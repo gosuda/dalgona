@@ -19,7 +19,7 @@ type keywordRequest struct {
 
 func (k *keywordRequest) advance(gtx layout.Context, d *Dock, env frame) {
 	text := d.editor.Draft().Text
-	if env.Thread == (state.ThreadKey{}) || whitespaceOnly(text) || len(text) > keywordMatchLimit {
+	if env.Thread == (state.ThreadKey{}) || len(text) > keywordMatchLimit || whitespaceOnly(text) || parseEntry(text).kind == entryCommand {
 		k.text, k.due = text, time.Time{}
 		return
 	}

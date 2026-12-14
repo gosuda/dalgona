@@ -186,6 +186,7 @@ describe("thread command panels", () => {
 	);
 
 	test.each([
+		{ panel: "clear", action: "Clear context", method: "thread/clear" },
 		{ panel: "compact", action: "Compact", method: "thread/compact/start" },
 		{ panel: "review", action: "Start review", method: "review/start" },
 		{ panel: "rewind", action: "Rewind", method: "thread/revert" },
@@ -297,6 +298,48 @@ describe("thread command panels", () => {
 		);
 	});
 
+	test("/clear waits for confirmation and resets only the open thread's context", async () => {
+		const { session, calls } = activeSession({ "thread/clear": () => ({}) });
+		session.transcript = {
+			...session.transcript,
+			items: [
+				{
+					id: "u1",
+					kind: "userMessage",
+					text: "keep this visible",
+					turnId: "turn-1",
+					keywords: [],
+				},
+			],
+		};
+		render(App, { props: { session } });
+		session.openPanel("clear");
+		const dialog = within(await screen.findByRole("dialog"));
+		await fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+		expect(session.panel).toBeNull();
+		expect(calls.some(({ method }) => method === "thread/clear")).toBe(false);
+
+		session.connection = "connected";
+		await tick();
+		const field = screen.getByRole("textbox", { name: "Message" });
+		await fireEvent.input(field, { target: { value: "/clear" } });
+		await fireEvent.keyDown(field, { key: "Enter" });
+		await fireEvent.click(
+			await screen.findByRole("button", { name: "Clear context" }),
+		);
+		await vi.waitFor(() => expect(session.panel).toBeNull());
+		const actions = calls.filter(
+			({ method }) =>
+				method.startsWith("thread/") || method.startsWith("turn/"),
+		);
+		expect(actions).toEqual([
+			{ method: "thread/clear", params: { threadId: "thread-1" } },
+		]);
+		expect(session.activeThreadId).toBe("thread-1");
+		expect(screen.getByText("keep this visible")).toBeTruthy();
+		session.stop();
+	});
+
 	test("rewind asks before calling thread/revert", async () => {
 		const { session, calls } = activeSession({
 			"dalgona/thread/tree": tree,
@@ -358,6 +401,7 @@ describe("thread command panels", () => {
 
 	test.each([
 		{ panel: "new", command: "new" },
+		{ panel: "clear", command: "clear" },
 		{ panel: "compact", command: "compact" },
 		{ panel: "fork", command: "fork" },
 		{ panel: "tree", command: "tree" },
@@ -1161,12 +1205,13 @@ test("a resume panel reopened during an earlier attempt starts enabled and keeps
 });
 
 type PanelAction = {
-	readonly kind: "fork" | "tree" | "rewind" | "compact" | "review";
+	readonly kind: "fork" | "tree" | "rewind" | "clear" | "compact" | "review";
 	readonly title: string;
 	readonly method:
 		| "forkThread"
 		| "setLeaf"
 		| "rewindTo"
+		| "clearContext"
 		| "compactThread"
 		| "startReview";
 	readonly turnId: string | null;
@@ -1211,6 +1256,17 @@ const panelActions: readonly PanelAction[] = [
 			await tick();
 			await fireEvent.click(
 				within(dialog).getByRole("button", { name: "Rewind" }),
+			);
+		},
+	},
+	{
+		kind: "clear",
+		title: "Clear the model context?",
+		method: "clearContext",
+		turnId: null,
+		act: async (dialog) => {
+			await fireEvent.click(
+				within(dialog).getByRole("button", { name: "Clear context" }),
 			);
 		},
 	},

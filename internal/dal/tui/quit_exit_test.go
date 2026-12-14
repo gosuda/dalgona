@@ -1,12 +1,67 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 )
 
 const finishedCommandItem = `{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"commandExecution","id":"i2","command":"ls","commandActions":[],"cwd":"/w","status":"completed","aggregatedOutput":"a"}}`
+
+func TestSlashExitFlushesLocallyWithoutSendingOrQueuing(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, state, id, row string
+		mod                  tea.KeyMod
+	}{
+		{name: "before startup", state: stateIdle, row: "No thread was started"},
+		{name: "offline", state: stateDisconnected, id: "t1", row: "dal --resume t1"},
+		{name: "working", state: stateRunning, id: "t1", row: "dal --resume t1"},
+		{name: "busy Alt+Enter", state: stateRunning, id: "t1", row: "dal --resume t1", mod: tea.ModAlt},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			caller := new(fakeCaller)
+			m := newTestModel(caller, Options{})
+			m.conn.product = "dal"
+			m.thread.id, m.thread.state = test.id, test.state
+			if test.state == stateDisconnected {
+				m.conn.link.Endpoint, m.conn.client = "offline", nil
+			}
+			m = typeKeys(t, m, "/exit")
+			m, _ = updateWithCommand(t, m, press(tea.KeyEnter, test.mod, ""))
+			assertContains(t, strings.Join(m.out.pending, "\n"), test.row)
+			m = rawUpdate(t, m, dockQueryTimeoutMsg{query: m.anchorState().query})
+			m = rawUpdate(t, m, settledMsg{n: m.out.settleN})
+			m, cmd := updateWithCommand(t, m, printedMsg{})
+			if !quitReturned(cmd) || len(caller.calls) != 0 || len(m.queue) != 0 || len(m.input.history.entries) != 0 {
+				t.Fatalf("/exit: quitting %t, calls %#v, queue %q, history %#v", m.quitting, caller.calls, queuedTexts(m.queue), m.input.history.entries)
+			}
+		})
+	}
+}
+
+func TestExitAndClearRequireExactCommandsWithoutArguments(t *testing.T) {
+	t.Parallel()
+	for _, draft := range []string{"/exi", "/exit now", "/clea", "/clear now"} {
+		t.Run(draft, func(t *testing.T) {
+			t.Parallel()
+			caller := new(fakeCaller)
+			m := typeKeys(t, panelModel(t, caller), draft)
+			m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+			if m.quitting || m.confirm != nil || len(caller.calls) != 0 {
+				t.Fatalf("%q acted: quitting %t, confirm %#v, calls %#v", draft, m.quitting, m.confirm, caller.calls)
+			}
+			if name, _, ok := strings.Cut(draft, " "); ok {
+				assertShown(t, m, "usage: "+name)
+				if got := m.input.composer.Value(); got != draft {
+					t.Fatalf("rejected draft = %q, want %q", got, draft)
+				}
+			}
+		})
+	}
+}
 
 func TestQuitWaitsForExitRow(t *testing.T) {
 	t.Parallel()

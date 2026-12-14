@@ -290,6 +290,9 @@ func (m *machineModel) machineConnected(s *machineSession, change MachinePhase) 
 	view := &s.model
 	view.conn.link = change.Link
 	view.conn.client = machineCaller{set: m.set, link: change.Link}
+	if view.notice == view.conn.lost {
+		view.noticef("")
+	}
 	view.conn.lost = ""
 	view.setServerInfo(&change.Initialized)
 	if s.automatic {

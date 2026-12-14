@@ -26,6 +26,7 @@ func hostileThread() []dalevent.Event {
 		dalevent.ToolStarted{CallID: "c1", TurnID: "t0", Tool: "exec", Args: jsontext.Value(`{}`), Class: "exec"},
 		dalevent.ToolCompleted{CallID: "c1", OK: true, Recovered: "none"},
 		dalevent.TurnCompleted{TurnID: "t0", Status: "completed"},
+		dalevent.Compaction{FirstKeptSeq: 10, Method: dalevent.CompactionClear},
 		dalevent.TurnStarted{TurnID: "t1"},
 		dalevent.AssistantMessage{ItemID: "a1", TurnID: "t1", StopReason: "tool_calls", ToolCalls: []dalevent.ToolCall{
 			{ID: "d0", Name: "exec", Args: jsontext.Value(`{}`)},

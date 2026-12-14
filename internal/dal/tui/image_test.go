@@ -267,7 +267,7 @@ func TestImagesOverTenMiBRefused(t *testing.T) {
 	if got := len(m.input.composer.images()); got != 2 {
 		t.Fatalf("composer holds %d image chips, want 2 under the 10 MiB request limit", got)
 	}
-	if want := "images total 12582912 bytes; the limit is 10485760 bytes (10 MiB) per request"; m.notice != want {
+	if want := "images total 12 MiB; the limit is 10 MiB per request"; m.notice != want {
 		t.Fatalf("notice = %q, want %q", m.notice, want)
 	}
 }

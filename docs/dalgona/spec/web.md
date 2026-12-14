@@ -417,6 +417,7 @@ Dismiss MUST remove its notice and move focus to the message field.
 A notice with the same text as a notice on the page MUST replace it.
 The page MUST keep at most five notices. It MUST remove the oldest first.
 A failed request MUST show `<action>: <detail>.`. While connected, the notice MUST offer `Try again`, which repeats the request. Otherwise it MUST offer `Reconnect`.
+A failed thread start MUST omit RPC codes and direct users without a configured model to `/model` or `/preset`.
 A queued follow-up whose send fails MUST leave the queue. Its notice's `Try again` MUST send it once.
 A dropped connection MUST show `Disconnected from dalgona.` with `Reconnect` once no attempts remain.
 A failed first or manual connect MUST show `Unable to connect to dalgona: <detail>. Check that dalgona web is still running.` with `Reconnect`.
@@ -607,11 +608,26 @@ The composer MUST NOT offer file completion for a command argument.
 Enter on a command with an ASCII space MUST keep the draft.
 Enter in this state MUST NOT open a panel, send the draft, or show an unknown-command error.
 ArrowUp and ArrowDown MUST move the highlight through the list.
-Enter or Tab MUST open the panel of the highlighted command and MUST clear the message field.
+Enter or Tab MUST open the highlighted command's panel and clear the message field only when its preconditions hold.
+An unavailable slash command MUST show its precondition label and MUST preserve the draft on activation.
+Without an open thread, `/model`, `/preset`, `/settings` and `/help` MUST remain available when connected. The menu MUST show the first applicable label in this table.
+
+| Condition | Label | Slash commands |
+|---|---|---|
+| Disconnected | `Needs connection` | All except `/exit`, `/help` and `/sandbox` |
+| No open thread | `Needs active thread` | `/clear`, `/compact`, `/fork`, `/tree`, `/revert`, `/advisor`, `/mail`, `/review`, `/flow`, `/agents`, `/btw`, `/undo-files`, `/handoff`, `/copy` |
+| Turn running | `Needs idle thread` | `/new`, `/clear`, `/compact`, `/fork`, `/tree`, `/revert`, `/undo-files`, `/handoff`, `/run` |
+
+Menu activation and form submission MUST check the same command preconditions before clearing the draft.
 Escape MUST close the command list and MUST keep the message field.
 Recalling a message or editing a follow-up MUST reopen the command list when the text starts with `/`.
 A message that starts with `//` MUST be sent with one slash removed.
 A first word that holds a second slash, such as `/etc/hosts`, MUST be sent as text.
+The client MUST handle `/exit` locally, even while offline, during a turn, or without an open thread.
+It MUST preserve thread history and leave other clients connected.
+The `/clear` confirmation MUST ask `Clear the model context?`
+After confirmation, `/clear` MUST send `thread/clear` for the idle thread and keep the transcript visible.
+Success MUST acknowledge that context was cleared and thread history kept.
 Submit with a command name that no command has MUST NOT send the message.
 That submit MUST show `No command named /<name>. Start with // to send a message that begins with /.`
 
@@ -622,6 +638,8 @@ That submit MUST show `No command named /<name>. Start with // to send a message
 | `/login` | login | Log in to a provider |
 | `/resume` | resume | Open an earlier thread |
 | `/new` | new | Start a new thread |
+| `/clear` | clear | Reset model context without changing the thread or removing its history |
+| `/exit` | none | Disconnect this client and stop automatic reconnects |
 | `/compact` | compact | Compact this thread |
 | `/fork` | fork | Fork this thread at a turn |
 | `/tree` | tree | Move to another branch of this thread |
@@ -631,7 +649,7 @@ That submit MUST show `No command named /<name>. Start with // to send a message
 | `/review` | review | Review changes |
 | `/help` | keys | Show keys |
 | `/preset` | preset | Switch a model preset |
-| `/usage` | usage | Show session spend and provider quotas |
+| `/usage` | usage | Show spending and provider quotas |
 | `/flow` | flow | Inspect callers of changed symbols |
 | `/agents` | agents | Inspect subagent topology and lanes |
 | `/btw` | btw | Ask a side question without changing the thread |
@@ -717,7 +735,7 @@ The mail panel MUST show run-on-mail, the pending mail count, the automatic-turn
 It MUST offer turning run-on-mail on or off with `dalgona/mail/set` and MUST show the returned status.
 The review panel MUST send `review/start` with the chosen target and MUST NOT send it with an empty branch, commit, or instructions.
 Each user message MUST show a Rewind to here control that opens the rewind panel on that turn.
-While a turn runs, `/new`, `/compact`, `/fork`, `/tree`, `/revert`, `/undo-files`, and `/handoff` MUST NOT open a panel.
+While a turn runs, `/new`, `/clear`, `/compact`, `/fork`, `/tree`, `/revert`, `/undo-files`, and `/handoff` MUST NOT open a panel.
 That refusal MUST show `/<name> is unavailable while a turn is working; wait for it to finish or interrupt it first` with Interrupt and Close actions.
 
 The preset panel MUST list presets from `dalgona/preset/list` and apply selections with `dalgona/preset/set`.

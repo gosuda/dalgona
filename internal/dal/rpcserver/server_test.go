@@ -198,6 +198,7 @@ func TestServeRunningThreadErrors(t *testing.T) {
 	turnID := startTurn(t, c, threadID, "wait")
 	c.ok("initialize", map[string]any{"clientInfo": map[string]string{"name": "test", "version": "0"}}, nil)
 	running := "thread " + threadID + " is running"
+	c.fails("thread/clear", map[string]any{"threadId": threadID}, rpc.CodeInvalidRequest, running)
 	c.fails("thread/revert", map[string]any{"threadId": threadID, "beforeTurnId": turnID}, rpc.CodeInvalidRequest, running)
 	c.fails("thread/fork", map[string]any{"threadId": threadID}, rpc.CodeInvalidRequest, running)
 	c.fails("turn/start", prompt(threadID, "again"), rpc.CodeInvalidRequest, running)

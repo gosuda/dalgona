@@ -11,6 +11,7 @@ const (
 	MethodThreadNameSet    = "thread/name/set"
 	MethodThreadArchive    = "thread/archive"
 	MethodThreadUnarchive  = "thread/unarchive"
+	MethodThreadClear      = "thread/clear"
 	MethodRemoteStatus     = "dalgona/remote/status"
 	MethodRemotePull       = "dalgona/remote/pull"
 	MethodRemoteGC         = "dalgona/remote/gc"

@@ -188,13 +188,30 @@ func TestSettingsSavesIconsAndStatusHide(t *testing.T) {
 	}
 }
 
+func TestSettingsSaveNamesSettingsAndDestination(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(new(fakeCaller), Options{})
+	m.reportSettingsSave(nil, "config.toml")
+	if m.notice != "settings saved to config.toml" {
+		t.Errorf("notice = %q, want %q", m.notice, "settings saved to config.toml")
+	}
+	m.reportSettingsSave(map[string]string{"approval": "ask"}, "config.toml")
+	if m.notice != "settings saved to config.toml; open threads keep their approval and sandbox" {
+		t.Errorf("notice = %q, want %q", m.notice, "settings saved to config.toml; open threads keep their approval and sandbox")
+	}
+	m.reportSettingsSave(nil, "")
+	if m.notice != "settings saved" {
+		t.Errorf("notice = %q, want %q", m.notice, "settings saved")
+	}
+}
+
 func TestSettingsApprovalNotice(t *testing.T) {
 	t.Parallel()
 	m := openSettingsPanel(t, newTestModel(new(fakeCaller), Options{}), "ask")
 	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
 	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = runPickCommand(t, m, command)
-	if want := "saved; open threads keep their approval and sandbox"; m.notice != want {
+	if want := "settings saved; open threads keep their approval and sandbox"; m.notice != want {
 		t.Fatalf("notice = %q, want %q", m.notice, want)
 	}
 }
@@ -642,7 +659,7 @@ func TestSettingsEnumCyclingAndBooleanToggles(t *testing.T) {
 	if !reflect.DeepEqual(edits, want) {
 		t.Fatalf("batch edits = %#v, want %#v", edits, want)
 	}
-	if want := "saved; open threads keep their approval and sandbox"; m.notice != want {
+	if want := "settings saved; open threads keep their approval and sandbox"; m.notice != want {
 		t.Fatalf("notice = %q, want %q", m.notice, want)
 	}
 	m.input.composer.SetValue("/settings")
@@ -703,7 +720,7 @@ func TestSettingsWritableRootsPreservePathsAndClearWithEmptyList(t *testing.T) {
 	if got := batchEdits(caller); !reflect.DeepEqual(got, want) {
 		t.Fatalf("root edits = %#v, want %#v", got, want)
 	}
-	if m.notice != "saved; open threads keep their approval and sandbox" {
+	if m.notice != "settings saved; open threads keep their approval and sandbox" {
 		t.Fatalf("root-only save notice = %q", m.notice)
 	}
 	m = focusSettingRow(t, openSettingsPanel(t, m, "auto"), "sandbox.writable_roots")

@@ -1,6 +1,16 @@
 package agent
 
-import "context"
+import (
+	"context"
+	"strconv"
+)
+
+func (t *Thread) providerSession(clearedAt uint64) string {
+	if clearedAt == 0 {
+		return t.id
+	}
+	return t.id + "-clear-" + strconv.FormatUint(clearedAt, 10)
+}
 
 type fallbackContextKey struct{}
 

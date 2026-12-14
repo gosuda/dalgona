@@ -82,7 +82,7 @@ func (w *worker) checkLoopGuard(ctx context.Context, name string, args jsontext.
 	if err != nil {
 		return loopVerdict{}, err
 	}
-	path := event.ActivePath(v.records)
+	path := v.contextPath()
 	history, err := rehydrateLoopHistory(path, w.t.host.loadRaw)
 	if err != nil {
 		return loopVerdict{}, err
@@ -102,7 +102,7 @@ func (w *worker) recordLoopWrapup(ctx context.Context, verdict loopVerdict) erro
 	if err != nil {
 		return err
 	}
-	if active, _ := loopWrapupStatus(event.ActivePath(v.records)); active {
+	if active, _ := loopWrapupStatus(v.contextPath()); active {
 		return nil
 	}
 	action := event.GuardAction{

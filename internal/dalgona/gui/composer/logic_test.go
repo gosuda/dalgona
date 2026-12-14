@@ -62,10 +62,10 @@ func names(cs []command) []string {
 
 func TestRankCommandsKeepsEveryRequiredCommand(t *testing.T) {
 	want := []string{
-		"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert",
+		"model", "settings", "login", "resume", "new", "compact", "clear", "fork", "tree", "revert",
 		"advisor", "mail", "review", "help", "remote", "runner", "mcp", "changes", "files",
 		"terminal", "doctor", "failures", "preset", "usage", "flow", "agents", "btw",
-		"undo-files", "bug", "handoff", "copy", "keywords", "run", "sandbox",
+		"undo-files", "bug", "handoff", "copy", "keywords", "run", "sandbox", "exit",
 	}
 	if got := names(rankCommands("")); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("empty query lists %v, want %v", got, want)

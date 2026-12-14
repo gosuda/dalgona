@@ -983,6 +983,7 @@ describe("keyboard paths", () => {
 		fireEvent.keyDown(dialog(), { key: "Escape" });
 		expect(openDialogs()).toBe(0);
 		for (const command of slashCommands) {
+			if (command.panel === null) continue;
 			promptField().focus();
 			typeInPrompt(`/${command.name}`);
 			fireEvent.keyDown(promptField(), { key: "Enter" });
@@ -990,6 +991,52 @@ describe("keyboard paths", () => {
 			fireEvent.keyDown(dialog(), { key: "Escape" });
 			expect(openDialogs(), command.name).toBe(0);
 		}
+	});
+
+	test.each([
+		{ connection: "connected", thread: "thread-1", running: true },
+		{ connection: "connected", thread: null, running: false },
+		{ connection: "disconnected", thread: "thread-1", running: false },
+	] as const)(
+		"/exit disconnects locally without a panel ($connection, thread=$thread, running=$running)",
+		async ({ connection, thread, running }) => {
+			const { session } = connectedSession();
+			session.connection = connection;
+			session.activeThreadId = thread;
+			if (running) {
+				session.transcript = {
+					...session.transcript,
+					turnStatus: "inProgress",
+					turnId: "turn-1",
+				};
+			}
+			const exit = vi.spyOn(session, "exit");
+			render(App, { props: { session } });
+			const field = screen.getByRole("textbox", {
+				name: running ? "Message" : "Local command",
+			});
+			await userEvent.setup().type(field, "/exit{Enter}");
+			expect(exit).toHaveBeenCalledOnce();
+			expect(session.connection).toBe("disconnected");
+			expect(session.activeThreadId).toBe(thread);
+			expect(session.queuedFollowups).toEqual([]);
+			expect(openDialogs()).toBe(0);
+			session.stop();
+		},
+	);
+
+	test("the command palette can exit offline with no thread", async () => {
+		const session = new Session(vi.fn());
+		session.connection = "disconnected";
+		const exit = vi.spyOn(session, "exit");
+		render(App, { props: { session } });
+		await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+		const input = screen.getByRole("combobox", { name: "Command palette" });
+		await fireEvent.input(input, { target: { value: "/exit" } });
+		await fireEvent.keyDown(input, { key: "Enter" });
+		expect(exit).toHaveBeenCalledOnce();
+		expect(openDialogs()).toBe(0);
+		session.stop();
 	});
 
 	test("opens the review with Ctrl+O and closes it with Escape", async () => {
@@ -1075,6 +1122,35 @@ describe("point of regard and tab stops", () => {
 		);
 		return { session, handlers };
 	}
+
+	describe("refused composer actions", () => {
+		afterEach(() => localStorage.removeItem("dalgona.draft:thread-1"));
+
+		test.each(["Enter", "Tab", "option", "Steer"])(
+			"busy clear via %s offers refusal actions and retains the draft",
+			async (activation) => {
+				const { session } = runningSession();
+				render(App, { props: { session } });
+				const field = screen.getByRole("textbox", { name: "Message" });
+				await fireEvent.input(field, { target: { value: "/clear" } });
+				if (activation === "option") {
+					await fireEvent.pointerDown(
+						screen.getByRole("option", { name: /\/clear/ }),
+					);
+				} else if (activation === "Steer") {
+					await fireEvent.click(screen.getByRole("button", { name: "Steer" }));
+				} else await fireEvent.keyDown(field, { key: activation });
+				expect(field).toHaveProperty("value", "/clear");
+				expect(session.panel).toBeNull();
+				expect(
+					screen.queryByText(/\/clear is unavailable while a turn is working/),
+				).not.toBeNull();
+				expect(
+					session.notices.at(-1)?.actions?.map((action) => action.label),
+				).toEqual(["Interrupt", "Close"]);
+			},
+		);
+	});
 
 	test("exactly one point per view", async () => {
 		const empty = sessionWithHandler();
@@ -1425,6 +1501,12 @@ describe("page live regions", () => {
 		readonly button: string | null;
 		readonly shown: string;
 	}[] = [
+		{
+			kind: "clear",
+			turnId: null,
+			button: "Clear context",
+			shown: "no call in this test",
+		},
 		{
 			kind: "compact",
 			turnId: null,
@@ -1995,7 +2077,7 @@ describe("/run recipe wiring, fixed-slot dock capsule, and child back-bar", () =
 		await fireEvent.keyDown(input, { key: "Enter" });
 		expect(runRecipe).toHaveBeenCalledTimes(1);
 		expect(document.getElementById("composer-error")?.textContent).toContain(
-			"Cannot run a recipe while a turn is running",
+			"/run is unavailable while a turn is working; wait for it to finish or interrupt it first",
 		);
 		session.stop();
 	});

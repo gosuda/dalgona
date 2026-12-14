@@ -134,7 +134,7 @@ func (m *machineModel) reportMachineActionError(result machineActionResult) {
 	if !ok {
 		return
 	}
-	detail := fmt.Sprintf("Could not %s %s: %s", result.action.verb, sanitizeText(machine.Label), sanitizeText(result.err.Error()))
+	detail := fmt.Sprintf("Could not %s %s: %s", result.action.verb, sanitizeText(machine.Label), sanitizeText(failureCause(result.err)))
 	if m.panel != nil {
 		m.panel.err = detail
 	}
@@ -235,15 +235,28 @@ func (m *machineModel) machineKey(msg tea.KeyPressMsg) tea.Cmd {
 	if p.working {
 		return m.setupKey(key)
 	}
-	if key == "esc" {
+	switch key {
+	case "esc":
 		return m.cancelMachinePanel()
-	}
-	if key == "ctrl+c" || key == "ctrl+g" {
+	case "ctrl+c", "ctrl+g":
 		m.closeMachinePanel()
 		return nil
 	}
 	if p.form != nil {
+		if key == "enter" && p.form.field.value() == "/exit" {
+			m.closeMachinePanel()
+			m.active.model.quit()
+			return nil
+		}
 		return m.machineFormKey(msg)
+	}
+	if key == "/" {
+		m.closeMachinePanel()
+		active := &m.active.model
+		if command, handled := active.overlayKey(msg); handled {
+			return command
+		}
+		return active.panelCommand(msg)
 	}
 	return m.machineBrowseKey(key)
 }
@@ -397,7 +410,7 @@ func (m *machineModel) machineAdded(result machineActionResult) tea.Cmd {
 		p.working, p.stopSetup = false, nil
 	}
 	if result.err != nil {
-		text := "Could not add machine: " + sanitizeText(result.err.Error())
+		text := "Could not add machine: " + sanitizeText(failureCause(result.err))
 		if p == nil {
 			m.active.model.errorf("%s", text)
 		} else {

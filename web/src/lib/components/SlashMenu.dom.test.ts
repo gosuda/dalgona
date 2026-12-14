@@ -14,6 +14,65 @@ function field(): HTMLTextAreaElement {
 }
 
 describe("slash menu", () => {
+	test.each([
+		["model", "model"],
+		["preset", "preset"],
+		["settings", "settings"],
+		["help", "keys"],
+	] as const)("opens /%s before the first thread", (query, panel) => {
+		const node = field();
+		const onOpen = vi.fn();
+		render(SlashMenu, {
+			props: {
+				id: "command-list",
+				field: node,
+				localOnly: true,
+				query,
+				active: 0,
+				onOpen,
+				onClose: vi.fn(),
+			},
+		});
+		node.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+		expect(onOpen).toHaveBeenCalledWith(panel);
+	});
+	test.each([
+		["run", true, true, true, "Needs idle thread"],
+		["fork", false, false, true, "Needs active thread"],
+		["new", false, true, false, "Needs connection"],
+	] as const)(
+		"blocks /%s by keyboard and pointer and labels the reason",
+		(query, running, threadOpen, connected, label) => {
+			const node = field();
+			const onOpen = vi.fn();
+			render(SlashMenu, {
+				props: {
+					id: "command-list",
+					field: node,
+					query,
+					active: 0,
+					running,
+					localOnly: !threadOpen,
+					activeThreadId: threadOpen ? "t1" : null,
+					connected,
+					onOpen,
+					onClose: vi.fn(),
+				},
+			});
+			const option = screen.getByRole("option", {
+				name: new RegExp(`^/${query} `),
+			});
+			for (const key of ["Enter", "Tab"]) {
+				node.dispatchEvent(
+					new KeyboardEvent("keydown", { key, bubbles: true }),
+				);
+			}
+			option.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+			expect(onOpen).not.toHaveBeenCalled();
+			expect(option.textContent).toContain(label);
+		},
+	);
+
 	test("arrow keys move the active option and Enter opens its panel", () => {
 		const node = field();
 		const onOpen = vi.fn();
@@ -66,6 +125,7 @@ describe("slash menu", () => {
 				field: node,
 				query: "re",
 				active: 0,
+				activeThreadId: "t1",
 				onOpen,
 				onClose: vi.fn(),
 			},

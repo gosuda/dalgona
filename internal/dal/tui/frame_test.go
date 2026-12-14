@@ -430,7 +430,9 @@ func TestFailedInitializeCommitsErrorRow(t *testing.T) {
 	if !m.out.started {
 		t.Fatal("a failed start printed no row")
 	}
-	assertContains(t, lastEntry(t, m), "Could not start: dial failed retry later. Press ctrl+c to exit.")
+	if row := lastEntry(t, m); !strings.HasPrefix(row, "Could not start: dial failed retry later. Press Ctrl+C to exit.") {
+		t.Fatalf("initialization error row: %q", row)
+	}
 }
 
 const invThreadStarted = `{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`

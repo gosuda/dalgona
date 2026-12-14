@@ -245,7 +245,7 @@ func (d *Dock) footerRightWidgets(env frame, look dockLook) []layout.Widget {
 		correct := control{click: &d.ui.correct, label: "Change model", describe: string(errImagesRefused), variant: variantSecondary, height: theme.FieldActionHeight}
 		items = append(items, func(gtx layout.Context) layout.Dimensions { return correct.layout(gtx, look) })
 	}
-	if running(env) {
+	if running(env) && d.editor.Draft().Text != exitText {
 		queue := control{click: &d.ui.queue, label: "Queue follow-up", describe: "Alt+Enter", variant: variantQuiet, reason: sendBlock(env), height: theme.FieldActionHeight}
 		items = append(items, func(gtx layout.Context) layout.Dimensions { return queue.layout(gtx, look) })
 	}
@@ -304,6 +304,8 @@ func (d *Dock) placeholder() string {
 
 func (d *Dock) help(gtx layout.Context, env frame) string {
 	switch {
+	case d.editor.Draft().Text == exitText:
+		return "Enter to close this window. The daemon keeps running."
 	case d.guard.armed(gtx.Now) && running(env):
 		return helpArmed
 	case d.entry().kind == entryShell:
@@ -421,6 +423,8 @@ func (d *Dock) primaryControl(env frame) control {
 		height: theme.FieldActionHeight, radius: chrome.InnerRadiusDp(theme.RadiusField, theme.Space2),
 	}
 	switch {
+	case d.editor.Draft().Text == exitText:
+		c.label, c.variant = "Close window", variantSecondary
 	case d.entry().kind == entryShell:
 		c.label, c.variant = "Run", variantSecondary
 		c.reason = d.refuseShellReason(env)

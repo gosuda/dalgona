@@ -273,6 +273,10 @@ func (m *model) slashSubmit(composer editor, text string) (string, tea.Cmd, bool
 	name, arg, kind := composer.slashParts()
 	switch kind {
 	case slashCommand:
+		if exactCommands[name] && (arg != "" || len(composer.chips) > 0) {
+			m.noticef("usage: /%s", name)
+			return "", nil, true
+		}
 		m.input.composer.SetValue("")
 		return "", m.executeSlash(name, arg), true
 	case slashUnknown:
@@ -347,15 +351,15 @@ func (m *model) promptStart(items []rpc.InputItem) rpc.TurnStartParams {
 func (m *model) promptFits(method string, params any, items []rpc.InputItem) bool {
 	data, err := json.Marshal(items)
 	if err != nil {
-		m.errorf("Cannot encode prompt input: %v; shorten the draft or remove an attachment", err)
+		m.errorf("Prompt encoding failed: %s. Reduce the draft or remove an attachment.", failureCause(err))
 		return false
 	}
 	if len(data) > promptInputLimit {
-		m.errorf("Prompt input exceeds 15 MiB of encoded JSON. Reduce the draft or remove an attachment.")
+		m.errorf("Send failed: prompt input exceeds 15 MiB of encoded JSON. Reduce the draft or remove an attachment.")
 		return false
 	}
 	if err := rpc.ValidateCallFrame(method, params); err != nil {
-		m.errorf("Cannot send prompt: %v. Reduce the draft or remove an attachment.", err)
+		m.errorf("Send failed: %s. Reduce the draft or remove an attachment.", failureCause(err))
 		return false
 	}
 	return true
@@ -377,14 +381,14 @@ func promptInput(text string, images []chip) []rpc.InputItem {
 }
 
 func (m *model) queueFollowup() tea.Cmd {
+	if m.slashTakesPriority() {
+		return m.slashEnter()
+	}
 	composer := m.input.composer
 	text := composer.Expanded()
 	held := len(composer.images()) != 0
 	if textinput.Blank(text) && !held {
 		return nil
-	}
-	if busyWord(m.thread.state) == "" && composer.readsSlash() {
-		return m.slashEnter()
 	}
 	if held {
 		m.noticef("a follow-up cannot hold an image; press Enter to send the draft or remove the image")
@@ -406,6 +410,18 @@ func (m *model) queueFollowup() tea.Cmd {
 		return m.startQueuedFollowup()
 	}
 	return nil
+}
+
+func (m *model) slashTakesPriority() bool {
+	c := m.input.composer
+	if !c.readsSlash() {
+		return false
+	}
+	if busyWord(m.thread.state) == "" {
+		return true
+	}
+	start := c.slashStart() + 1
+	return exactCommands[string(c.text[start:slashTokenEnd(c, start)])]
 }
 
 func (m *model) slashEnter() tea.Cmd {
@@ -446,7 +462,7 @@ func (m *model) startQueuedFollowup() tea.Cmd {
 	items := textInput(next.text)
 	params := m.promptStart(items)
 	if err := rpc.ValidateCallFrame("turn/start", params); err != nil {
-		m.errorf("Cannot send follow-up: %v. Use Alt+Up or the queue to edit the draft.", err)
+		m.errorf("Follow-up failed: %s. Use Alt+Up or the queue to edit the draft.", failureCause(err))
 		return nil
 	}
 	m.queue = m.queue[1:]
@@ -531,6 +547,8 @@ func (m *model) applyPreludeResult(msg resultMsg) (tea.Cmd, bool) {
 
 func (m *model) stalePreludeThread(msg resultMsg) bool {
 	switch msg.op {
+	case confirmClear:
+		return msg.text != m.thread.id || msg.value != m.thread.turnRevision
 	case "new", "fork", "latest", "sandboxStatus":
 		return msg.seq != 0 && msg.seq != m.pendingState().seq
 	default:
@@ -542,8 +560,8 @@ func (m *model) failPreludeInitialize(msg resultMsg) (tea.Cmd, bool) {
 	if msg.op != "initialize" || msg.err == nil {
 		return nil, false
 	}
-	flat := strings.Join(strings.Fields(msg.err.Error()), " ")
-	m.commit("welcome", []string{m.screen.fit(sanitizeText("Could not start: "+flat+". Press ctrl+c to exit."), terminalWidth(m.screen.width))})
+	flat := strings.Join(strings.Fields(failureCause(msg.err)), " ")
+	m.commit("welcome", []string{m.screen.fit(sanitizeText("Could not start: "+flat+". Press Ctrl+C to exit."), terminalWidth(m.screen.width))})
 	return nil, true
 }
 
@@ -562,11 +580,14 @@ func (m *model) applySuccessResult(msg resultMsg) tea.Cmd {
 	case "rewind":
 		m.applyRewind(msg.text)
 		return nil
+	case confirmClear:
+		m.thread.usage.EstimatedContextTokens = new(int)
+		m.noticef("context cleared; thread history kept")
+		return nil
 	case copyKind, "copyLatest":
 		return m.applyCopy(msg)
-	default:
-		return m.applyConfirmation(msg)
 	}
+	return m.applyConfirmation(msg)
 }
 
 func (m *model) applyLatestResult(msg resultMsg) tea.Cmd {
@@ -770,7 +791,7 @@ func advisorFailure(err error) string {
 	if rpcErr, ok := errors.AsType[*rpc.RPCError](err); ok && rpcErr.Code == -32001 {
 		return sanitizeText("advisor unavailable: " + rpcErr.Message + "; set [advisor] enabled = true in config.toml, then restart dalgona")
 	}
-	return sanitizeText(fmt.Sprintf("advisor request failed: %v; retry the /advisor command", err))
+	return sanitizeText(fmt.Sprintf("Advisor request failed: %s. Retry the /advisor command.", failureCause(err)))
 }
 
 func advisorStatusText(states []rpc.AdvisorState) string {
@@ -800,7 +821,7 @@ func (m *model) applyConfirmation(msg resultMsg) tea.Cmd {
 	case "modelSet", "modelEffort":
 		return m.applyModelResult(msg)
 	case "steer":
-		m.noticef("steering message accepted")
+		m.noticef("New instruction accepted.")
 	case "rename":
 		m.noticef("thread renamed to %s", msg.text)
 	}
@@ -834,22 +855,31 @@ func (m *model) applyResultError(msg resultMsg) tea.Cmd {
 	}
 	if msg.op == "interrupt" {
 		if msg.turnID == "" || msg.turnID == m.thread.turnID {
-			m.errorf("interrupt failed: %v; press Esc twice to try again", msg.err)
+			m.errorf("Interrupt failed: %s. Press Esc twice to try again.", failureCause(msg.err))
 		}
 		return nil
 	}
-	if m.panelFailed(msg) {
+	if m.panelFailed(msg) || m.uncertainPrompt(msg) {
 		return nil
 	}
-	if m.uncertainPrompt(msg) {
-		return nil
-	}
+	return m.promptFailure(msg)
+}
+
+func (m *model) promptFailure(msg resultMsg) tea.Cmd {
 	m.restorePrompt(msg)
-	if msg.op == "keywords" {
-		m.errorf("keyword highlighting unavailable: %v; prompting is ready, restart to retry", msg.err)
+	cause := failureCause(msg.err)
+	if msg.op == "new" && cause == "agent: no model is configured; pick one with /model" {
+		m.errorf("New thread failed: no model is configured. Choose one with /model or select a preset with /preset.")
 		return nil
 	}
-	m.errorf("%s failed: %v; retry, %s, or /new", resultLabel(msg.op), msg.err, m.resumeHint())
+	switch msg.op {
+	case "keywords":
+		m.errorf("Keyword highlighting failed: %s. You can send prompts. Restart to retry.", cause)
+	case "resumed":
+		m.errorf("Resume failed: %s. Run /resume to pick a thread, or /new.", cause)
+	default:
+		m.errorf("%s failed: %s. Retry, use %s, or start a thread with /new.", cmp.Or(operationLabels[msg.op], "Request"), cause, m.resumeHint())
+	}
 	return nil
 }
 
@@ -862,7 +892,7 @@ func (m *model) uncertainPrompt(msg resultMsg) bool {
 	}
 	m.setState(stateFailed)
 	m.thread.turnStartedAt = time.Time{}
-	m.errorf("%s outcome unknown; inspect the thread before sending again. The text is in history.", resultLabel(msg.op))
+	m.errorf("%s outcome unknown; inspect the thread before sending again. The text is in history.", msg.op)
 	return true
 }
 
@@ -880,16 +910,28 @@ func (m *model) restorePrompt(msg resultMsg) {
 	}
 }
 
-func resultLabel(op string) string {
-	switch op {
-	case "tree", "revertTree", "rewindTree":
-		return "turn list"
-	case "recipeRun":
-		return "run"
-	case "sandboxStatus":
-		return "sandbox status"
+var operationLabels = map[string]string{
+	"tree": "Turn list", "revertTree": "Turn list", "rewindTree": "Turn list", "forkTree": "Turn list",
+	"recipeRun": "Recipe run", "sandboxStatus": "Sandbox status", "send": "Send", "steer": "New instruction",
+	"followup": "Follow-up", "models": "Model list", "threads": "Thread list", "latest": "Latest thread lookup",
+	"new": "New thread", "fork": "Thread fork",
+	"rewind": "Rewind", confirmClear: "Context reset", copyKind: "Copy", "copyLatest": "Copy", "review": "Review",
+	"compact": "Compaction", "revert": "Revert", "leaf": "Branch change", "modelSet": "Model change",
+	"modelEffort": "Effort change", "rename": "Thread rename",
+}
+
+func failureCause(err error) string {
+	cause := err.Error()
+	if wire, ok := errors.AsType[*rpc.RPCError](err); ok {
+		cause = wire.Message
 	}
-	return op
+	if rest, ok := strings.CutPrefix(cause, "rpc error -"); ok {
+		code, message, found := strings.Cut(rest, ": ")
+		if _, parseErr := strconv.ParseUint(code, 10, 64); found && parseErr == nil {
+			cause = message
+		}
+	}
+	return cmp.Or(strings.TrimSuffix(strings.TrimSpace(cause), "."), "unknown error")
 }
 
 func (m *model) restoreComposer(text string) {
@@ -907,7 +949,7 @@ func (m *model) restoreComposer(text string) {
 func (m *model) applyKeywords(value any) tea.Cmd {
 	keywords, ok := value.(*[]keyword)
 	if !ok {
-		m.errorf("keyword list has an unexpected shape; restart the TUI to retry")
+		m.errorf("Keyword lookup failed: unexpected response. Restart to retry.")
 		return nil
 	}
 	m.input.keywords = *keywords
@@ -1239,7 +1281,7 @@ func (m *model) applyLogin(value any) tea.Cmd {
 }
 
 func (m *model) unexpectedResult(name string) tea.Cmd {
-	m.errorf("%s", name+" response has an unexpected shape; reconnect and retry")
+	m.errorf("Request failed: unexpected %s response. Reconnect and retry.", name)
 	return nil
 }
 

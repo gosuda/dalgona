@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
@@ -312,7 +313,7 @@ func (a *actor) forkSource(lastTurn string) forkSource {
 	if a.busy || a.undoing {
 		return forkSource{err: runningError(a.t.id)}
 	}
-	path := event.ActivePath(a.records)
+	path := a.forkPath()
 	end := len(path)
 	if lastTurn != "" {
 		end = forkEnd(path, a.state.CompletedTurns[lastTurn])
@@ -322,6 +323,20 @@ func (a *actor) forkSource(lastTurn string) forkSource {
 	}
 	events := forkEvents(a.records, path[:end], a.forkMailPrompts(path[:end]))
 	return forkSource{created: a.t.created, bound: a.state.Runner, events: events}
+}
+
+func (a *actor) forkPath() []event.Seqd {
+	path := event.ActivePath(a.records)
+	if a.state.ClearedAt == 0 {
+		return path
+	}
+	index, found := slices.BinarySearchFunc(path, a.state.ClearedAt, func(item event.Seqd, seq uint64) int {
+		return cmp.Compare(item.Seq, seq)
+	})
+	if !found {
+		path = slices.Insert(path, index, a.records[a.state.ClearedAt-1])
+	}
+	return path
 }
 
 func forkEvents(records, path []event.Seqd, mailPrompts map[string]string) []event.Seqd {
@@ -406,6 +421,22 @@ func lastAtOrBefore(renumbered map[uint64]uint64, old uint64) uint64 {
 		}
 	}
 	return best
+}
+
+func (t *Thread) ClearContext(ctx context.Context) error {
+	return askErr(ctx, t, func(a *actor) error {
+		if err := a.requireIdle(); err != nil {
+			return err
+		}
+		if a.state.Archived {
+			return archivedError(t.id)
+		}
+		_, err := a.append(ctx, event.Compaction{
+			Method: event.CompactionClear, FirstKeptSeq: a.head() + 1,
+			TokensBefore: usedTokens(t.compactionView(a.view())), Operation: operationOf(ctx),
+		})
+		return err
+	})
 }
 
 func (t *Thread) Compact(ctx context.Context) error {

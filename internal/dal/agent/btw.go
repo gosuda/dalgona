@@ -17,6 +17,7 @@ type SideAnswer struct {
 
 type sidePrepared struct {
 	provider  string
+	sessionID string
 	fullModel string
 	req       model.Request
 }
@@ -30,7 +31,7 @@ func (t *Thread) AskSideQuestion(ctx context.Context, question string) (SideAnsw
 	if err != nil {
 		return SideAnswer{}, err
 	}
-	answer, err := t.runSideRequest(ctx, prep.provider, prep.req)
+	answer, err := t.runSideRequest(ctx, prep)
 	if err != nil {
 		return SideAnswer{}, err
 	}
@@ -57,6 +58,7 @@ func (t *Thread) prepareSideRequest(ctx context.Context, question string) (sideP
 	}
 	return sidePrepared{
 		provider:  provider,
+		sessionID: t.providerSession(v.state.ClearedAt),
 		fullModel: settings.Model,
 		req:       model.Request{Model: modelID, System: system, Messages: messages},
 	}, nil
@@ -76,20 +78,20 @@ func (t *Thread) sideQuestionMessages(v view, question string) ([]model.Message,
 	return copied, nil
 }
 
-func (t *Thread) runSideRequest(ctx context.Context, provider string, req model.Request) (string, error) {
+func (t *Thread) runSideRequest(ctx context.Context, prep sidePrepared) (string, error) {
 	registry, err := t.host.cfg.Providers(nil)
 	if err != nil {
 		return "", err
 	}
 	btwCtx := WithFallbackContext(ctx, FallbackContext{
-		SessionID: t.id,
+		SessionID: prep.sessionID,
 		Role:      "lead",
 		Preset:    t.effectivePreset(ctx),
 		OnNotice: func(msg string) {
 			t.emitFallbackNotice("lead", msg)
 		},
 	})
-	stream, err := registry.Stream(btwCtx, provider, req)
+	stream, err := registry.Stream(btwCtx, prep.provider, prep.req)
 	if err != nil {
 		return "", err
 	}

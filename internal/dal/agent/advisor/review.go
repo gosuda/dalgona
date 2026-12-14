@@ -36,9 +36,10 @@ type review struct {
 }
 
 type reviewInput struct {
-	text  string
-	head  uint64
-	reset bool
+	text       string
+	head       uint64
+	reset      bool
+	clearChild bool
 }
 
 type advisor struct {
@@ -239,13 +240,21 @@ func (a *advisor) input(cursor uint64) (reviewInput, error) {
 	if err != nil {
 		return reviewInput{}, fmt.Errorf("advisor: read primary: %w", err)
 	}
-	return reviewInput{text: boundedRender(read.Events), head: read.Head, reset: read.Reset}, nil
+	a.mu.Lock()
+	clearChild := a.child != nil && a.current.seq < read.ClearedAt
+	a.mu.Unlock()
+	return reviewInput{text: boundedRender(read.Events), head: read.Head, reset: read.Reset || clearChild, clearChild: clearChild}, nil
 }
 
 func (a *advisor) submit(ctx context.Context, in reviewInput) error {
 	child, err := a.ensureChild(ctx)
 	if err != nil {
 		return err
+	}
+	if in.clearChild {
+		if clearErr := child.ClearContext(ctx); clearErr != nil {
+			return fmt.Errorf("advisor: clear review context: %w", clearErr)
+		}
 	}
 	status, err := child.Status()
 	if err != nil {
@@ -472,6 +481,9 @@ func (a *advisor) deliver(ctx context.Context, note pendingNote) error {
 	})
 	if err != nil {
 		return fmt.Errorf("advisor: deliver note: %w", err)
+	}
+	if got == "" {
+		return nil
 	}
 	a.rt.delivered(got, note.severity)
 	a.guard.Delivered(note.key)

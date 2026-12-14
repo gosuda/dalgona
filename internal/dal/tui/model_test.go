@@ -296,6 +296,7 @@ func TestModelSlashCommands(t *testing.T) {
 		method string
 	}{
 		{input: "/new", method: "thread/start"},
+		{input: "/clear", method: "thread/clear"},
 		{input: "/compact", method: "thread/compact/start"},
 	}
 	for _, test := range confirmed {

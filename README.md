@@ -242,6 +242,8 @@ Prefix these commands and flags with `dal` or `dalgona`:
 | `/usage [refresh]` | Inspect provider quota bars, balance, or local-only status. |
 | `/login [provider]` | Open grouped sign-in (`Signed in`, `Providers`, `Runners`) or sign in to a provider. |
 | `/resume [id]`, `/new` | Search or open an earlier thread, or start a new one. |
+| `/clear` | Confirm while the thread is idle to reset model context. Keep the same thread and its history. Use `/new` for a separate thread. |
+| `/exit` | Exit the terminal, disconnect this Web client, or close this desktop window. Other clients stay connected. You can exit during a turn. |
 | `/rename <title>` | Name the active TUI thread. |
 | `/run <target> [prompt]` | Run a built-in recipe (`boost`, `teamwork`, `swarm`) or `.star` workflow. |
 | `/compact`, `/fork`, `/tree`, `/revert` | Compact context, fork, switch journal branches, or rewind journal pointers. |

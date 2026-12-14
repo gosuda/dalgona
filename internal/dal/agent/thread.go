@@ -787,8 +787,20 @@ type view struct {
 
 func (v view) head() uint64 { return uint64(len(v.records)) }
 
+func (v view) contextPath() []event.Seqd {
+	start := v.state.ClearedAt
+	if start != 0 {
+		start--
+	}
+	return event.ActivePath(v.records[start:])
+}
+
+func (a *actor) view() view {
+	return view{records: a.records, sizes: a.sizes, state: a.state}
+}
+
 func (t *Thread) view(ctx context.Context) (view, error) {
-	return ask(ctx, t, func(a *actor) view { return view{records: a.records, sizes: a.sizes, state: a.state} })
+	return ask(ctx, t, (*actor).view)
 }
 
 func (t *Thread) Done() <-chan struct{} { return t.stopped }

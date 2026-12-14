@@ -102,10 +102,10 @@ func (m *model) copyChosen(item listItem) tea.Cmd {
 
 func (m *model) sendToClipboard(target copyTarget) tea.Cmd {
 	if len(target.text) > copyLimit {
-		m.errorf("%s is %d bytes, over the 1 MiB clipboard limit; ask the agent to write it to a file", target.what, len(target.text))
+		m.errorf("%s is %s; clipboard limit: 1 MiB; ask the agent to write it to a file", target.what, overLimitSize(len(target.text), copyLimit))
 		return nil
 	}
-	m.noticef("Sent %s to the terminal clipboard · %s", target.what, pluralText(len(textLines(target.text)), "line"))
+	m.noticef("sent %s to the terminal clipboard · %s", target.what, pluralText(len(textLines(target.text)), "line"))
 	return tea.SetClipboard(target.text)
 }
 

@@ -150,6 +150,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 | `thread/name/set {threadId, name}` | `{}`. Subscribers receive `thread/name/updated`. |
 | `thread/archive`, `thread/unarchive {threadId}` | `{}` and `{thread}`. Subscribers receive `thread/archived` or `thread/unarchived`. |
 | `thread/compact/start {threadId}` | `{}` after the compaction. |
+| `thread/clear {threadId}` | `{}` after the server journals the reset. The server MUST keep the thread ID, settings, and visible history. It MUST exclude earlier conversation from future model requests without calling a model or generating a summary. |
 | `thread/revert {threadId, beforeTurnId}` | `{thread}` with no turns. Subscribers receive `thread/reverted`. |
 | `thread/fork {threadId, lastTurnId?}` | `ThreadForkResponse`. The server also sends `thread/started` for the fork. |
 | `turn/start {threadId, input, effort?, model?, approvalPolicy?, sandboxPolicy?}` | `{turn}` with status `inProgress`. `effort` overrides the reasoning effort for this turn only. A non-empty `effort` outside `low`, `medium`, `high`, `xhigh`, `max` MUST give `-32602` `unsupported model_reasoning_effort <value>`. An `effort` outside the model's declared levels MUST give `-32602` `unsupported reasoning effort: <value>`. A model that declares no level MUST accept the `effort` and send the request without one. `model`, `approvalPolicy`, and `sandboxPolicy` override this turn and later turns on the active path. A missing value keeps the thread value. A turn `approvalPolicy` MUST NOT lower the thread mode. The server applies the stricter of the thread mode and the mapped turn mode. The order is `yolo` < `auto` < `ask`. A bare `model` id takes the provider of the thread model. The server MUST accept an `image` input item only with a `data:` URL. The server MUST accept a `localImage` input item only with an absolute path. The server MUST ignore the `detail` member of an image input item. The server MUST read a local image file that the daemon user can read. The server MUST return `-32602` for an image that is missing or has the wrong type. |
@@ -205,7 +206,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 | `dalgona/plugin/commands {}` | `{commands}`. Lists registered Starlark plugin commands with their names and descriptions. |
 | `dalgona/plugin/run {threadId, name, args?}` | `{status, prints, value?, error?}`. Runs a named Starlark plugin command against a thread and returns its output. |
 
-`thread/revert`, `thread/fork`, `turn/start`, and `dalgona/thread/leaf/set` require an idle thread. A running thread MUST give `-32600` `thread <id> is running`.
+`thread/clear`, `thread/revert`, `thread/fork`, `turn/start`, and `dalgona/thread/leaf/set` require an idle thread. A running thread MUST give `-32600` `thread <id> is running`.
 
 A client MUST handle `dalgona/auth/completed` (`{transactionId, target, provider, state, success, error?}`) as follows. On `success` true, it MUST close the login panel, show `Signed in to <provider>`, and request `model/list` again. On `state` `failed`, it MUST keep the panel open and show `error` beside the active flow. A client MUST NOT promise that a turn resumes after a login.
 
@@ -364,7 +365,8 @@ Turn objects carry `startedAt` and `completedAt` as Unix seconds, and `durationM
 | `tool.started` | `item/started` once per call. This opens a nested call whose name was unknown at approval time. |
 | `tool.completed` | `item/completed`. For the `todo` tool, also `turn/plan/updated` |
 | `tool.judged` | `dalgona/tool/judged {threadId, turnId, itemId, verdict, summary, paths, by, fallback?, judges?}`, live only. `by` names the answering model. `fallback` names the primary model and its failure. `judges` holds `{part, by, fallback?}` for each part of a split unit. |
-| `compaction` | `contextCompaction` item, and `thread/tokenUsage/updated` with `estimatedContextTokens` |
+| `compaction` with method `clear` | `thread/tokenUsage/updated` with `estimatedContextTokens: 0`. The server MUST NOT emit a `contextCompaction` item. |
+| Other `compaction` events | `contextCompaction` item, and `thread/tokenUsage/updated` with `estimatedContextTokens` |
 | `model.retry` | `error` with `willRetry: true` |
 | `thread.named` | `thread/name/updated` |
 | `thread.archived` | `thread/archived` or `thread/unarchived` |

@@ -41,6 +41,8 @@ func TestFoldRejectsIllegalTransitions(t *testing.T) {
 			event.ScriptEffect{RunID: "s", N: 1, Op: "time", ArgsSHA: digest, Result: jsontext.Value(`1`)},
 		}},
 		{name: "running branch", events: []event.Event{event.TurnStarted{TurnID: "t"}, event.Branch{}}},
+		{name: "clear during turn", events: []event.Event{event.TurnStarted{TurnID: "t"}, event.Compaction{Method: "clear", FirstKeptSeq: 2}}},
+		{name: "clear points at earlier history", events: []event.Event{event.ThreadNamed{Name: "named"}, event.Compaction{Method: "clear", FirstKeptSeq: 1}}},
 		{name: "unknown branch parent", events: []event.Event{
 			event.TurnStarted{TurnID: "t"}, event.TurnCompleted{TurnID: "t", Status: "completed"}, event.Branch{ParentSeq: 1},
 		}},

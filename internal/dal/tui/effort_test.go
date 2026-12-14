@@ -210,7 +210,7 @@ func TestResumeErrorPreservesThread(t *testing.T) {
 	if m.pending == nil || m.pending.target != "" {
 		t.Fatalf("failed resume left pending armed: %+v", m.pending)
 	}
-	if !strings.Contains(m.notice, "resumed failed") {
+	if !strings.Contains(m.notice, "Resume failed") {
 		t.Fatalf("failure notice missing: %q", m.notice)
 	}
 }
@@ -230,7 +230,7 @@ func TestResumePendingOverflowPreservesThread(t *testing.T) {
 	if m.pending == nil || !m.pending.failed {
 		t.Fatalf("overflow did not fail the pending resume: %+v", m.pending)
 	}
-	if !strings.Contains(m.notice, "resume to b aborted") {
+	if !strings.Contains(m.notice, "snapshot for b. Run /resume again.") {
 		t.Fatalf("overflow notice missing: %q", m.notice)
 	}
 	m.applyResumed(&resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "b"}}, resumeSeq: 1})
@@ -261,7 +261,7 @@ func TestResumePendingOverflowWithNoThreadAdoptsNoThread(t *testing.T) {
 	for range pendingResumeLimit + 1 {
 		m.applyNotification(newNotification("dalgona/turn/effort", effort))
 	}
-	if m.pending == nil || !m.pending.failed || !strings.Contains(m.notice, "resume to b aborted") {
+	if m.pending == nil || !m.pending.failed || !strings.Contains(m.notice, "snapshot for b. Run /resume again.") {
 		t.Fatalf("overflow did not fail the pending resume: %+v, notice %q", m.pending, m.notice)
 	}
 	for _, late := range []notificationMsg{

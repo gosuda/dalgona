@@ -619,7 +619,7 @@ func (a *actor) turnMailHop(turnID string) uint8 {
 }
 
 func (a *actor) lastTurnMailHop() uint8 {
-	for _, item := range slices.Backward(event.ActivePath(a.records)) {
+	for _, item := range slices.Backward(a.view().contextPath()) {
 		if started, ok := item.Event.(event.TurnStarted); ok {
 			return a.turnMailHop(started.TurnID)
 		}
@@ -631,7 +631,7 @@ func renderedMailHop(v view) uint8 {
 	if len(pendingMail(v.state.Mail)) == 0 {
 		return 0
 	}
-	kept, _ := afterCompaction(event.ActivePath(v.records))
+	kept, _ := afterCompaction(v.contextPath())
 	var hop uint8
 	for _, item := range kept {
 		received, ok := item.Event.(event.MailReceived)
@@ -709,7 +709,7 @@ func pendingMailIDs(pending []event.MailMessage) []string {
 }
 
 func (a *actor) mailPrompt(pending []event.MailMessage) string {
-	kept, _ := afterCompaction(event.ActivePath(a.records))
+	kept, _ := afterCompaction(a.view().contextPath())
 	rendered := make(map[string]bool, len(pending))
 	for _, item := range kept {
 		if received, ok := item.Event.(event.MailReceived); ok {

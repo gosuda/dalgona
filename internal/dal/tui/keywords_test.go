@@ -23,7 +23,7 @@ func TestFailedKeywordListLeavesPromptingReady(t *testing.T) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.thread.id = "t1"
 	m, _ = drive(t, m, resultMsg{op: "keywords", err: errors.New("method not found")})
-	if want := "keyword highlighting unavailable: method not found; prompting is ready, restart to retry"; m.notice != want {
+	if want := "Keyword highlighting failed: method not found. You can send prompts. Restart to retry."; m.notice != want {
 		t.Fatalf("notice = %q, want %q", m.notice, want)
 	}
 	if m.thread.state != stateIdle {

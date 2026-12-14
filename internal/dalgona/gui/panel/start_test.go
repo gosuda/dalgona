@@ -63,6 +63,14 @@ func TestLocalStartUsesTheNativeFolderChooser(t *testing.T) {
 	}
 }
 
+func TestStartWithoutModelNamesDesktopControlsInsteadOfDaemonCommand(t *testing.T) {
+	h := newThreadHarness(t, threadB)
+	h.click("Start thread")
+	h.fail(h.call("thread/start"), "agent: no model is configured; pick one with /model")
+	h.want("Unable to start the thread on box: no model is configured. Choose a model in Model or apply a preset in Preset.", "Try again")
+	h.reject("agent:", "/model")
+}
+
 func TestStartFailureKeepsChoicesAndOffersRetry(t *testing.T) {
 	h := newThreadHarness(t, threadB)
 	h.typeInto(&h.panels.start.path, "/srv/app")

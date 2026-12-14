@@ -256,6 +256,7 @@ export class Session {
 	loadingTranscript: boolean = $state(false);
 	startingThread: boolean = $state(false);
 	notices: readonly Notice[] = $state.raw([]);
+	private refusalId: number | null = null;
 	private pendingResume: string | null = null;
 	private settingsNoticeId: number = $state(0);
 	settingsConflict: boolean = $state(false);
@@ -407,10 +408,7 @@ export class Session {
 				this.pendingResume = null;
 				this.clearSettingsFailure();
 				this.nextThreadCursor = null;
-				this.loadingThreads = false;
-				this.requests = [];
-				this.shownRequestId = null;
-				this.questionSubmissions = new Map();
+				this.clearConnectionRequests();
 				this.sandboxCapabilities = null;
 				this.notificationsEnabled = false;
 			},
@@ -544,6 +542,18 @@ export class Session {
 
 	stop(): void {
 		this.conn.stop();
+	}
+
+	exit(): void {
+		this.conn.exit();
+		this.clearConnectionRequests();
+	}
+
+	private clearConnectionRequests(): void {
+		this.loadingThreads = false;
+		this.requests = [];
+		this.shownRequestId = null;
+		this.questionSubmissions = new Map();
 	}
 
 	connect(): Promise<void> {
@@ -694,6 +704,16 @@ export class Session {
 		await this.conn
 			.requireClient()
 			.call("thread/compact/start", { threadId }, parseVoidResponse);
+	}
+
+	async clearContext(): Promise<void> {
+		const threadId = this.requireThread();
+		await this.conn
+			.requireClient()
+			.call("thread/clear", { threadId }, parseVoidResponse);
+		if (threadId === this.activeThreadId) {
+			this.pushNotice("info", "Context cleared; thread history kept");
+		}
 	}
 
 	async forkThread(lastTurnId: string): Promise<void> {
@@ -1143,6 +1163,7 @@ export class Session {
 					this.requests,
 				);
 			}
+			this.clearRefusal();
 			this.activeThreadId = threadId;
 			this.openCwd = result.cwd;
 			this.transcript = transcriptForThread(result.thread, this.knownChildren);
@@ -1167,6 +1188,7 @@ export class Session {
 					() => void this.selectThread(threadId),
 				);
 				if (error instanceof RpcError && error.code === -32602) {
+					this.clearRefusal();
 					this.activeThreadId = null;
 					this.threadStatus = null;
 					this.transcript = emptyTranscript(null);
@@ -1196,6 +1218,7 @@ export class Session {
 			this.pendingResume = null;
 			this.upsertThread(result.thread);
 			const threadId = result.thread.summary.id;
+			this.clearRefusal();
 			this.activeThreadId = threadId;
 			this.openCwd = result.cwd;
 			this.transcript = transcriptForThread(result.thread);
@@ -1216,11 +1239,17 @@ export class Session {
 			this.clearErrors();
 			void this.loadAdvisor(result.thread.summary.id);
 		} catch (error) {
-			this.reportFailure(
-				"Unable to start thread",
-				error,
-				() => void this.createThread(),
-			);
+			if (selection === this.selectionGeneration) {
+				const detail =
+					error instanceof RpcError ? error.detail : errorMessage(error);
+				this.reportFailure(
+					"Unable to start thread",
+					detail === "agent: no model is configured; pick one with /model"
+						? "No model is configured. Choose one with /model or select a preset with /preset."
+						: detail,
+					() => void this.createThread(),
+				);
+			}
 		} finally {
 			if (selection === this.selectionGeneration) {
 				this.startingThread = false;
@@ -1825,6 +1854,12 @@ export class Session {
 		return id;
 	}
 
+	private clearRefusal(): void {
+		if (this.refusalId === null) return;
+		this.dismiss(this.refusalId);
+		this.refusalId = null;
+	}
+
 	private clearErrors(): void {
 		this.notices = this.notices.filter((notice) => notice.tone !== "error");
 	}
@@ -2065,17 +2100,19 @@ export class Session {
 		this.refuseCommandWhileRunning(name);
 	}
 
-	private refuseCommandWhileRunning(name: string): void {
+	refuseCommandWhileRunning(name: string): void {
 		const text = `/${name} is unavailable while a turn is working; wait for it to finish or interrupt it first`;
-		this.notify("warning", text, [
-			{ label: "Interrupt", run: () => void this.interruptTurn() },
+		const threadId = this.activeThreadId;
+		const turnId = this.transcript.turnId;
+		this.clearRefusal();
+		const id = this.pushNotice("warning", text, [
 			{
-				label: "Close",
-				run: () => {
-					this.notices = this.notices.filter((notice) => notice.text !== text);
-				},
+				label: "Interrupt",
+				run: () => void this.interruptTurn(threadId, turnId),
 			},
+			{ label: "Close", run: () => this.dismiss(id) },
 		]);
+		this.refusalId = id;
 	}
 
 	private sendLoginCancel(transactionId: string): Promise<void> {
@@ -2184,6 +2221,14 @@ export class Session {
 				notification.threadId,
 				notification.turn.status,
 			);
+		}
+		if (
+			(notification.type === "turnStarted" ||
+				notification.type === "turnCompleted") &&
+			notification.threadId === this.activeThreadId &&
+			notification.turn.id === this.transcript.turnId
+		) {
+			this.clearRefusal();
 		}
 		if (notification.type === "turnCompleted") {
 			const { [notification.threadId]: wait, ...others } = this.retryWaits;

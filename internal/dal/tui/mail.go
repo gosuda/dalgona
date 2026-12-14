@@ -53,5 +53,5 @@ func mailFailure(err error) string {
 	if rpcErr, ok := errors.AsType[*rpc.RPCError](err); ok && rpcErr.Code == rpc.CodeMethodNotFound {
 		return "mail unavailable: this server has no postbox; open the thread in dalgona"
 	}
-	return sanitizeText(fmt.Sprintf("mail request failed: %v; retry the /mail command", err))
+	return sanitizeText(fmt.Sprintf("Mail request failed: %s. Retry the /mail command.", failureCause(err)))
 }

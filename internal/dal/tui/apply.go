@@ -36,7 +36,7 @@ func (m *model) holdPendingResume(msg notificationMsg) bool {
 	if len(p.held) >= pendingResumeLimit {
 		p.failed = true
 		p.held = nil
-		m.errorf("resume to %s aborted: more than %d live notifications arrived before the snapshot; run /resume again", p.target, pendingResumeLimit)
+		m.errorf("Resume failed: more than %d live notifications arrived before the snapshot for %s. Run /resume again.", pendingResumeLimit, p.target)
 		return true
 	}
 	p.held = append(p.held, msg)
@@ -826,11 +826,11 @@ func (m *model) noticeMoved(title string) {
 }
 
 func (m *model) protocolError(method string, err error) {
-	m.errorf("protocol error in %s: %v; reconnect with %s or use /new", method, err, m.resumeHint())
+	m.errorf("protocol error in %s: %s; reconnect with %s or use /new", method, failureCause(err), m.resumeHint())
 }
 
 func (m *model) loginFailed(cause string) {
-	m.errorf("Login failed: %s; run /login again", cause)
+	m.errorf("Login failed: %s. Run /login again.", cause)
 }
 
 func (m *model) resumeHint() string {

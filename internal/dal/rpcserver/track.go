@@ -643,7 +643,9 @@ func (t *tracker) compaction(seq uint64, ev event.Event) {
 	e, _ := ev.(event.Compaction)
 	t.applyUsage(e)
 	turnID := t.currentTurn()
-	t.startComplete(turnID, &rpc.Item{Type: rpc.KindCompaction, ID: fmt.Sprintf("compaction-%d", seq)})
+	if e.Method != clearContextMethod {
+		t.startComplete(turnID, &rpc.Item{Type: rpc.KindCompaction, ID: fmt.Sprintf("compaction-%d", seq)})
+	}
 	t.notifyUsage(turnID)
 }
 

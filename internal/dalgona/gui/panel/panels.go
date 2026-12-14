@@ -26,6 +26,7 @@ type textInputChecker interface {
 
 var refusedWhileRunning = map[string]bool{
 	"compact":    true,
+	"clear":      true,
 	"fork":       true,
 	"tree":       true,
 	"revert":     true,
@@ -46,7 +47,7 @@ type Panels struct {
 	login     loginPanel
 	resume    resumePanel
 	start     newThreadPanel
-	compact   compactPanel
+	context   contextPanel
 	fork      forkPanel
 	tree      treePanel
 	rewind    rewindPanel
@@ -78,7 +79,7 @@ func (p *Panels) SetOpenLink(fn func(string) error) {
 
 func RouteNames() []string {
 	return []string{
-		"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert",
+		"help", "model", "settings", "login", "resume", "new", "compact", "clear", "fork", "tree", "revert",
 		"advisor", "mail", "review", "preset", "usage", "flow", "agents", "btw", "undo-files",
 		"bug", "handoff", "copy", "keywords",
 	}
@@ -87,7 +88,7 @@ func RouteNames() []string {
 func (p *Panels) lookup(name string) panel {
 	routes := map[string]panel{
 		"help": &p.help, "model": &p.model, "settings": &p.settings, "login": &p.login, "resume": &p.resume,
-		"new": &p.start, "compact": &p.compact, "fork": &p.fork, "tree": &p.tree, "revert": &p.rewind,
+		"new": &p.start, "compact": &p.context, "clear": &p.context, "fork": &p.fork, "tree": &p.tree, "revert": &p.rewind,
 		"advisor": &p.advisor, "mail": &p.mail, "review": &p.review, "preset": &p.preset, "usage": &p.usage,
 		"flow": &p.flow, "agents": &p.agents, "btw": &p.btw, "undo-files": &p.undoFiles, "bug": &p.bug,
 		"handoff": &p.handoff, "copy": &p.copyOut, "keywords": &p.keywords,

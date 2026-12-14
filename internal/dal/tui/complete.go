@@ -561,8 +561,12 @@ func (m *model) runPopup() tea.Cmd {
 		return nil
 	}
 	name := m.input.popup.selected()
+	if exactCommands[name] && m.input.popup.query == name {
+		m.input.popup = nil
+		return m.submitPrompt()
+	}
 	e := &m.input.composer
-	if commandNamed(name).args != "" || e.slashEnd(e.slashStart()) < len(e.text) || len(e.chips) > 0 {
+	if exactCommands[name] || commandNamed(name).args != "" || e.slashEnd(e.slashStart()) < len(e.text) || len(e.chips) > 0 {
 		m.completePopup()
 		return nil
 	}

@@ -37,6 +37,7 @@ func init() {
 		"thread/archive":           (*server).threadArchive,
 		"thread/unarchive":         (*server).threadUnarchive,
 		"thread/compact/start":     (*server).threadCompact,
+		rpc.MethodThreadClear:      (*server).threadClear,
 		"thread/revert":            (*server).threadRevert,
 		"thread/fork":              (*server).threadFork,
 		"turn/start":               (*server).turnStart,

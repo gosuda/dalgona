@@ -228,6 +228,9 @@ function runPaletteAction(action: PaletteAction): void {
 		case "panel":
 			session.openPanel(action.panel);
 			return;
+		case "exit":
+			session.exit();
+			return;
 		case "toggleSidebar":
 			toggleSidebar();
 			return;
@@ -537,6 +540,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				retrying={session.retryRemainingMs !== null}
 				acceptsImages={session.modelAcceptsImages}
 				onOpenPanel={(kind) => session.openPanel(kind)}
+				onBusyCommand={(name) => session.refuseCommandWhileRunning(name)}
+				onExit={() => session.exit()}
 				onRunRecipe={(target, prompt) => session.runRecipe(target, prompt)}
 				cwd={activeThread?.cwd ?? ""}
 				onShell={(command) => session.runShell(command)}

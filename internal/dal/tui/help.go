@@ -26,7 +26,7 @@ var keyTable = []keyHelp{
 	{"Compose", "Enter", "sends the prompt, runs a shell line, or activates the highlighted panel row"},
 	{"Compose", "Shift+Enter, Ctrl+J", "inserts a newline"},
 	{"Compose", "\\ then Enter", "replaces the backslash with a newline"},
-	{"Compose", "Alt+Enter", "queues the draft as a follow-up"},
+	{"Compose", "Alt+Enter", "queues a follow-up. Typed /clear and /exit are never queued"},
 	{"Compose", "Up, Down", "move between wrapped rows; on the first or last line, recall history"},
 	{"Compose", "Ctrl+R", "opens the prompt history search"},
 	{"Compose", "Alt+Up", "moves the newest queued text back into an empty editor"},

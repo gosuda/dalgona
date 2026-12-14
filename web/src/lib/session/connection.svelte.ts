@@ -131,6 +131,17 @@ export class ConnectionDriver {
 		this.cancelReconnect();
 	}
 
+	exit(): void {
+		this.stop();
+		this.callbacks.setState("disconnected");
+		this.callbacks.clearErrors();
+		this.reconnectNoticeId = this.callbacks.notify(
+			"info",
+			"Disconnected from dalgona.",
+			[this.reconnectAction()],
+		);
+	}
+
 	async connect(): Promise<void> {
 		this.cancelReconnect();
 		await this.openConnection(false);

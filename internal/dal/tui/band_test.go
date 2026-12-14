@@ -124,7 +124,7 @@ func TestStatusBandStatusHide(t *testing.T) {
 	}
 	m = bandModel("/work/ws")
 	m, _ = drive(t, m, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "statusHide", Value: []any{"model"}}}}})
-	if m.notice != "status_hide: model cannot be hidden" {
+	if m.notice != "The model segment cannot be hidden." {
 		t.Fatalf("notice = %q", m.notice)
 	}
 	if !strings.Contains(bandRowOf(m), "gpt-test") {

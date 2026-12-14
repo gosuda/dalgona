@@ -106,8 +106,8 @@ func TestCycleApprovalFailureRollsBackAndPreservesPrefs(t *testing.T) {
 	if m.prefs["approval"] != "ask" {
 		t.Fatalf("prefs[approval] = %q, want ask", m.prefs["approval"])
 	}
-	if !strings.Contains(m.notice, "mode change failed") {
-		t.Fatalf("notice = %q, want mode change failed", m.notice)
+	if !strings.Contains(m.notice, "Mode change failed: disk full") {
+		t.Fatalf("notice = %q, want Mode change failed: disk full", m.notice)
 	}
 	_ = submitPromptText(t, m, "after failure")
 	requireTurnOverrides(t, caller.calls[1], "", "on-request", "workspaceWrite")
@@ -130,8 +130,8 @@ func TestCycleEffortFailureRollsBack(t *testing.T) {
 	if m.thread.effort != "low" {
 		t.Fatalf("rolled back effort = %q, want low", m.thread.effort)
 	}
-	if !strings.Contains(m.notice, "mode change failed") {
-		t.Fatalf("notice = %q, want mode change failed", m.notice)
+	if !strings.Contains(m.notice, "Mode change failed: disk full") {
+		t.Fatalf("notice = %q, want Mode change failed: disk full", m.notice)
 	}
 	_ = submitPromptText(t, m, "after effort failure")
 	requireTurnOverrides(t, caller.calls[1], "low", "", "workspaceWrite")

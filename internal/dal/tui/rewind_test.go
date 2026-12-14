@@ -150,7 +150,7 @@ func TestRewindReadFailureSendsNoRevert(t *testing.T) {
 	if got := m.input.composer.Value(); got != "" {
 		t.Fatalf("composer after the failed rewind = %q, want it empty", got)
 	}
-	assertShown(t, m, "rewind failed: boom")
+	assertShown(t, m, "Rewind failed: boom")
 }
 
 func TestRewindOfTurnAbsentFromReadSendsNoRevert(t *testing.T) {
@@ -161,7 +161,7 @@ func TestRewindOfTurnAbsentFromReadSendsNoRevert(t *testing.T) {
 	if got, want := callMethods(caller.calls), []string{"dalgona/thread/tree", "thread/read"}; !slices.Equal(got, want) {
 		t.Fatalf("calls = %q, want %q", got, want)
 	}
-	assertShown(t, m, "rewind failed: turn turn-2 is not on the active path")
+	assertShown(t, m, "Rewind failed: turn turn-2 is not on the active path")
 }
 
 func TestEscEscRewindRestoresMultilinePrompt(t *testing.T) {
@@ -252,7 +252,7 @@ func TestTurnListErrorNamesTheList(t *testing.T) {
 	t.Parallel()
 	m := rawUpdate(t, idleRewindModel(&treeCaller{}), tea.WindowSizeMsg{Width: 100, Height: 12})
 	m, _ = drive(t, m, resultMsg{op: "rewindTree", err: errors.New("boom")})
-	assertShown(t, m, "turn list failed: boom")
+	assertShown(t, m, "Turn list failed: boom")
 	if strings.Contains(m.View().Content, "rewindTree") {
 		t.Fatalf("the error names the internal op:\n%s", m.View().Content)
 	}

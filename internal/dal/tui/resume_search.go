@@ -116,7 +116,7 @@ func (m *model) applyResumeSearch(msg resultMsg) {
 	search := reply.search
 	search.cancel = nil
 	if msg.err != nil {
-		search.err = resumeText(msg.err.Error())
+		search.err = resumeText(failureCause(msg.err))
 		return
 	}
 	m.list.appendResumeMatches(reply.page, m.thread.id)

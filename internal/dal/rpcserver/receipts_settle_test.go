@@ -133,7 +133,11 @@ func TestInterruptedCompactReceiptSettlesFromTheJournal(t *testing.T) {
 		c.awaitEvent("turn/completed", nil)
 	}
 	compacted := c.effect("thread/compact/start", threadID, map[string]any{})
-	requireSettledFromJournal(t, r, c, compacted, lostEffect(compacted.method, threadID))
+	cleared := c.effect("thread/clear", threadID, map[string]any{})
+	requireSettledFromJournal(t, r, c, compacted, cleared, lostEffect(compacted.method, threadID), lostEffect(cleared.method, threadID))
+	requireSettledFromJournal(t, r, c,
+		journaledCase{method: cleared.method, threadID: threadID, operationID: compacted.operationID},
+		journaledCase{method: compacted.method, threadID: threadID, operationID: cleared.operationID})
 }
 
 func TestInterruptedTurnControlReceiptsSettleFromTheJournal(t *testing.T) {

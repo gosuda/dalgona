@@ -735,7 +735,7 @@ func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
 	params, err := decodeQuestion(msg.params)
 	if err != nil {
 		msg.answer <- requestAnswer{err: err}
-		m.errorf("question request failed: %v; reconnect and retry the turn", err)
+		m.errorf("Question request failed: %s. Reconnect and retry the turn.", failureCause(err))
 		return nil
 	}
 	if len(params.Questions) == 0 {
@@ -777,8 +777,14 @@ func (m *model) openQuestion(threadID, requestID string) *questionCard {
 
 func (m *model) applyAnswerWarning(params jsontext.Value) error {
 	event, err := decodeParams[rpc.WarningNotification](params)
-	if err != nil || event.RequestID == "" {
+	if err != nil {
 		return err
+	}
+	if event.RequestID == "" {
+		if event.ThreadID == m.thread.id {
+			m.noticef("%s", event.Message)
+		}
+		return nil
 	}
 	card := m.openQuestion(event.ThreadID, event.RequestID)
 	if card == nil || !card.sent {
@@ -938,7 +944,7 @@ func (m *model) finishQuestion(dismissed bool) {
 	value := cancelledResponse()
 	if !dismissed {
 		if err := card.checkAnswers(); err != nil {
-			m.errorf("Answer not sent: %v; edit the answer and submit again", err)
+			m.errorf("Answer not sent: %s; edit the answer and submit again", failureCause(err))
 			return
 		}
 		value = card.response()

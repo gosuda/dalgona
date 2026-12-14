@@ -93,7 +93,7 @@ func TestCopyPickerListsTargetsNewestFirst(t *testing.T) {
 	if m.list != nil {
 		t.Fatal("the copy list stayed open after Enter")
 	}
-	if want := "Sent command to the terminal clipboard · 2 lines"; m.notice != want {
+	if want := "sent command to the terminal clipboard · 2 lines"; m.notice != want {
 		t.Fatalf("notice = %q, want %q", m.notice, want)
 	}
 }
@@ -101,8 +101,8 @@ func TestCopyPickerListsTargetsNewestFirst(t *testing.T) {
 func TestCopyLatestCodeAndCommand(t *testing.T) {
 	t.Parallel()
 	cases := []struct{ input, clipboard, notice string }{
-		{"/copy code", copyGo, "Sent code block to the terminal clipboard · 2 lines"},
-		{"/copy cmd", copyCommand, "Sent command to the terminal clipboard · 2 lines"},
+		{"/copy code", copyGo, "sent code block to the terminal clipboard · 2 lines"},
+		{"/copy cmd", copyCommand, "sent command to the terminal clipboard · 2 lines"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.input, func(t *testing.T) {
@@ -185,7 +185,7 @@ func TestCopyRefusesTextOverTheLimit(t *testing.T) {
 	if got := clipboardTexts(command); len(got) != 0 {
 		t.Fatalf("a command over the limit reached the clipboard: %d bytes", len(got[0]))
 	}
-	if want := "command is 1048577 bytes, over the 1 MiB clipboard limit; ask the agent to write it to a file"; m.notice != want || !m.noticeError {
+	if want := "command is just over 1 MiB; clipboard limit: 1 MiB; ask the agent to write it to a file"; m.notice != want || !m.noticeError {
 		t.Fatalf("notice = %q, want the error %q", m.notice, want)
 	}
 	atLimit := []rpc.Turn{{ID: "turn-1", Items: []rpc.Item{{Type: "commandExecution", ID: "c1", Command: big[1:]}}}}

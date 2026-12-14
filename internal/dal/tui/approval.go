@@ -165,7 +165,7 @@ func (m *model) applyRequest(msg serverRequestMsg) tea.Cmd {
 	request, err := decodeApproval(msg.method, msg.params)
 	if err != nil {
 		msg.answer <- requestAnswer{err: err}
-		m.errorf("approval request failed: %v; reconnect and retry the turn", err)
+		m.errorf("Approval request failed: %s. Reconnect and retry the turn.", failureCause(err))
 		return nil
 	}
 	if m.requestClosed(request.threadID, msg) {

@@ -1,27 +1,74 @@
-<script lang="ts">
+<script module lang="ts">
 import {
 	type PanelKind,
 	type SlashCommand,
 	slashCommands,
 } from "#lib/commands.ts";
+import {
+	commandPrecondition,
+	type PaletteContext,
+	paletteCommands,
+} from "#lib/palette.ts";
+
+const commandsById = new Map(
+	paletteCommands.map((command) => [command.id, command]),
+);
+
+type CommandState = Pick<
+	PaletteContext,
+	"connected" | "activeThreadId" | "running"
+>;
+
+function commandReason(
+	command: SlashCommand,
+	state: CommandState,
+): string | null {
+	const spec = commandsById.get(`cmd:${command.name}`);
+	if (spec === undefined) throw new Error(`missing command: ${command.name}`);
+	return commandPrecondition(spec, state);
+}
+
+export function activateSlashCommand(
+	command: SlashCommand,
+	state: CommandState,
+	onOpen: (kind: PanelKind | null) => void,
+	onBusyCommand?: (name: string) => void,
+): void {
+	const reason = commandReason(command, state);
+	if (reason === null) onOpen(command.panel);
+	else if (reason === "Needs idle thread") onBusyCommand?.(command.name);
+}
+</script>
+
+<script lang="ts">
 import CompletionList from "#lib/components/CompletionList.svelte";
 import { isImeKey } from "#lib/ime.ts";
 
 interface Props {
 	readonly id: string;
 	readonly field: HTMLTextAreaElement | undefined;
+	readonly localOnly?: boolean;
 	readonly query: string;
+	readonly running?: boolean;
+	readonly connected?: boolean;
+	readonly activeThreadId?: string | null;
 	active: number;
-	readonly onOpen: (kind: PanelKind) => void;
+	readonly onOpen: (kind: PanelKind | null) => void;
+	readonly onBusyCommand?: ((name: string) => void) | undefined;
 	readonly onClose: () => void;
 }
 
 let {
 	id,
 	field,
+	localOnly = false,
 	query,
+	running = false,
+	connected = true,
+	activeThreadId = null,
 	active = $bindable(0),
 	onOpen,
+	onBusyCommand,
 	onClose,
 }: Props = $props();
 
@@ -33,13 +80,26 @@ const matches = $derived(
 const highlighted = $derived(
 	matches.length === 0 ? 0 : Math.min(active, matches.length - 1),
 );
+const state = $derived({
+	connected,
+	activeThreadId: localOnly ? null : activeThreadId,
+	running,
+});
 const items = $derived(
-	matches.map((command) => ({
-		id: command.name,
-		primary: `/${command.name}`,
-		secondary: command.summary,
-	})),
+	matches.map((command) => {
+		const reason = commandReason(command, state);
+		return {
+			id: command.name,
+			primary: `/${command.name}`,
+			secondary: reason ?? command.summary,
+		};
+	}),
 );
+
+function select(index: number): void {
+	const command = matches[index];
+	if (command !== undefined) activateSlashCommand(command, state, onOpen, onBusyCommand);
+}
 
 $effect(() => {
 	void query;
@@ -70,8 +130,13 @@ function onKey(event: KeyboardEvent): void {
 		!event.altKey;
 	const command: SlashCommand | undefined = matches[highlighted];
 	if (!opens || command === undefined) return;
+	if (
+		command.panel === null &&
+		(event.key !== "Enter" || query !== command.name)
+	)
+		return;
 	event.preventDefault();
-	onOpen(command.panel);
+	select(highlighted);
 }
 
 $effect(() => {
@@ -87,10 +152,7 @@ $effect(() => {
 	label="Commands"
 	{items}
 	active={highlighted}
-	onSelect={(index) => {
-		const command = matches[index];
-		if (command !== undefined) onOpen(command.panel);
-	}}
+	onSelect={select}
 />
 {#if matches.length === 0}
 	<p class="no-match">

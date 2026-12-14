@@ -26,6 +26,7 @@ The native client MUST preserve their semantics rather than infer behavior from 
 | Rename | `thread/name/set` | Uses the thread identifier. |
 | Archive or restore | `thread/archive`, `thread/unarchive` | Archive can invoke destructive runner cleanup. |
 | Compact | `thread/compact/start` | Runs the existing compaction operation. |
+| Clear context | `thread/clear` (new) | Requires an idle thread. Resets model context without changing the thread ID, settings, or visible history. |
 | Revert or fork | `thread/revert`, `thread/fork` | Requires an idle thread. |
 | Inspect or select branch | `dalgona/thread/tree`, `dalgona/thread/leaf/set` | Leaf changes require an idle thread. |
 | Send prompt | `turn/start` | Requires an idle thread. |
@@ -518,6 +519,7 @@ This member is legal only after `mutationReceipts:1` and exact method membership
 Covered existing methods are `thread/start`, `thread/name/set`, `thread/archive`, `thread/unarchive`, `thread/compact/start`, `thread/revert`, and `thread/fork`.
 They also include `turn/start`, `turn/steer`, `turn/interrupt`, `review/start`, `dalgona/thread/leaf/set`, the advisor mutations, and `dalgona/mail/set`.
 Both config write methods and both remote management mutations are covered.
+The new `thread/clear` method uses `dalgonaOperationId` under the same negotiation rules.
 Native clients MUST NOT assume older backends honor an ignored operation identifier.
 
 The server reserves an operation identifier and canonical parameter digest durably before dispatching its external effect.
@@ -559,7 +561,8 @@ Each covered thread mutation records its operation identifier on the journal eve
 | `thread/unarchive` | `thread.archived` with `archived:false` | The current thread object. |
 | `thread/revert` | `branch` | The current thread object. |
 | `dalgona/thread/leaf/set` | `branch` | `{}` |
-| `thread/compact/start` | `compaction` | `{}` |
+| `thread/compact/start` | `compaction` with method `manual` | `{}` |
+| `thread/clear` | `compaction` with method `clear` | `{}` |
 | `turn/start` | `user.message` | The message turn with status `inProgress`. |
 | `turn/steer` | `user.message` | The message turn identifier. |
 | `turn/interrupt` | `turn.completed` of the interrupted turn | `{}` |

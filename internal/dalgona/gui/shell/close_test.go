@@ -53,6 +53,23 @@ func TestCloseSkipsDecisionsAnotherWindowKeeps(t *testing.T) {
 	}
 }
 
+func TestComposerExitUsesTheWindowCloseDecision(t *testing.T) {
+	h := newHarness(t)
+	v := pendingView()
+	h.shell.closeWindow = func() {
+		if !h.shell.Closing(v, CloseScope{}) {
+			h.windows.closed++
+		}
+	}
+	h.settle(v)
+	h.composer.envs[len(h.composer.envs)-1].CloseWindow()
+	h.settle(v)
+	h.click(v, keepOpenLabel)
+	if h.windows.closed != 0 || h.has(decisionsTitle) {
+		t.Fatal("Keep open did not cancel the composer's window close request")
+	}
+}
+
 func TestCloseAnywayConfirmsAndKeepOpenAsksAgain(t *testing.T) {
 	h := newHarness(t)
 	v := pendingView()

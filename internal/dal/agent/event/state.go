@@ -88,6 +88,7 @@ type State struct {
 	Children        map[string]ChildState
 	Runner          *RunnerBound
 	LastCompaction  *Compaction
+	ClearedAt       uint64
 	Todos           []TodoItem
 	TodoBlob        *BlobRef
 	Grants          map[string]string
@@ -755,9 +756,7 @@ func storeGrant(s *State, key string, tool string) {
 func foldStateEvent(s *State, seq uint64, e Event) error {
 	switch value := e.(type) {
 	case Compaction:
-		copy := value
-		s.LastCompaction = &copy
-		return nil
+		return foldCompaction(s, seq, value)
 	case ContextPruned:
 		return requireTurn(s, value.TurnID)
 	case ChildSpawned:
@@ -767,6 +766,21 @@ func foldStateEvent(s *State, seq uint64, e Event) error {
 	default:
 		return fmt.Errorf("event: fold: %T does not match %s", e, e.Type())
 	}
+}
+
+func foldCompaction(s *State, seq uint64, marker Compaction) error {
+	if marker.Method == CompactionClear {
+		if s.TurnID != "" {
+			return errors.New("event: fold: clear while a turn runs")
+		}
+		if marker.FirstKeptSeq != seq {
+			return errors.New("event: fold: clear must start at its own sequence")
+		}
+		s.ClearedAt = seq
+		s.Todos, s.TodoBlob = nil, nil
+	}
+	s.LastCompaction = &marker
+	return nil
 }
 
 func foldChild(s *State, e ChildSpawned) error {

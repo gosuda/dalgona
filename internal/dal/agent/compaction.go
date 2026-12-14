@@ -45,8 +45,8 @@ type compactionView struct {
 }
 
 func (t *Thread) compactionView(v view) compactionView {
-	path := event.ActivePath(v.records)
-	out := compactionView{path: path}
+	path := v.contextPath()
+	out := compactionView{path: path, lastMarker: v.state.ClearedAt}
 	var firstKept uint64
 	for _, item := range path {
 		if value, ok := item.Event.(event.Compaction); ok {
@@ -237,7 +237,7 @@ func (w *worker) summarize(ctx context.Context, cv compactionView, cut int, stat
 	reasoning := model.ClampEffort(resolved.Effort, caps.Efforts)
 	req := model.Request{Model: modelID, System: prompt.Compaction, Messages: []model.Message{{Role: "user", Text: input}}, Reasoning: reasoning}
 	sumCtx := WithFallbackContext(ctx, FallbackContext{
-		SessionID: w.t.id,
+		SessionID: w.conversationID,
 		Role:      "smol",
 		Preset:    w.t.effectivePreset(ctx),
 		OnNotice: func(msg string) {

@@ -625,7 +625,7 @@ func (m *model) applyHumaneResult(msg resultMsg) (tea.Cmd, bool) {
 	switch msg.op {
 	case "presets":
 		if msg.err != nil {
-			m.errorf("preset list failed: %v", msg.err)
+			m.errorf("Preset list failed: %s. Run /preset again.", failureCause(msg.err))
 			return nil, true
 		}
 		return m.applyPresets(msg), true
@@ -667,21 +667,21 @@ func (m *model) applyHumaneThreadResult(msg resultMsg) (tea.Cmd, bool) {
 	switch msg.op {
 	case "undoFilesDryRun":
 		if msg.err != nil {
-			m.errorf("undo-files failed: %v", msg.err)
+			m.errorf("File restore preview failed: %s. Run /undo-files again.", failureCause(msg.err))
 			return nil, true
 		}
 		m.applyUndoFilesDryRun(msg)
 		return nil, true
 	case "undoFilesApply":
 		if msg.err != nil {
-			m.errorf("undo-files failed: %v", msg.err)
+			m.errorf("File restore failed: %s. Check your files before retrying /undo-files.", failureCause(msg.err))
 			return nil, true
 		}
 		m.applyUndoFilesDone(msg)
 		return nil, true
 	case "handoff":
 		if msg.err != nil {
-			m.errorf("handoff failed: %v", msg.err)
+			m.errorf("Handoff failed: %s. Run /handoff again.", failureCause(msg.err))
 			return nil, true
 		}
 		return m.applyHandoffResult(msg), true

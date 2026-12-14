@@ -9,6 +9,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 )
 
+const exitText = "/exit"
+
 type command struct {
 	name        string
 	summary     string

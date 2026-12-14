@@ -24,10 +24,11 @@ const (
 	contextRequest    = "request"
 )
 
+const appEntries = len(Commands) + 1
+
 const (
-	appNewWindow = len(Commands) + iota
-	appCloseWindow
-	appEntries
+	appNewWindow   = appEntries - 2
+	appCloseWindow = appEntries - 1
 )
 
 type appMenu struct {
@@ -51,7 +52,7 @@ func appLabel(entry int) string {
 }
 
 func (s *Shell) appReason(entry int) string {
-	if entry >= len(Commands) {
+	if entry >= len(Commands) || Commands[entry].Name == "exit" {
 		return ""
 	}
 	return Commands[entry].Needs.Unmet(s.open != (state.ThreadKey{}), false)
@@ -71,9 +72,15 @@ func (s *Shell) updateAppMenu(gtx layout.Context) {
 		}
 	}
 	for i := range s.apps.items {
-		if s.apps.items[i].Clicked(gtx) && s.appReason(i) == "" {
+		entry := i
+		if entry == len(Commands)-1 {
+			entry = appNewWindow
+		} else if entry == len(Commands) {
+			entry = appCloseWindow
+		}
+		if s.apps.items[i].Clicked(gtx) && s.appReason(entry) == "" {
 			s.apps.open = false
-			s.runApp(i)
+			s.runApp(entry)
 		}
 	}
 }
@@ -153,9 +160,15 @@ func (s *Shell) appMenuButton(gtx layout.Context, f frame) layout.Dimensions {
 	if !s.apps.open {
 		return s.dropdown(gtx, f, toggle, menu{})
 	}
-	items := make([]button, len(s.apps.items))
-	for i := range items {
-		items[i] = button{click: &s.apps.items[i], label: appLabel(i), reason: s.appReason(i), role: platform.RoleMenuItem}
+	items := make([]button, 0, len(s.apps.items))
+	for i := range s.apps.items {
+		entry := i
+		if entry == len(Commands)-1 {
+			entry = appNewWindow
+		} else if entry == len(Commands) {
+			entry = appCloseWindow
+		}
+		items = append(items, button{click: &s.apps.items[i], label: appLabel(entry), reason: s.appReason(entry), role: platform.RoleMenuItem})
 	}
 	return s.dropdown(gtx, f, toggle, menu{items: items, list: &s.apps.list, bounds: s.appMenuBounds(gtx)})
 }

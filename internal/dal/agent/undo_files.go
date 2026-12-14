@@ -69,20 +69,27 @@ func (t *Thread) beginUndo(ctx context.Context, reserve bool) (view, error) {
 	return res.view, res.err
 }
 
-func (a *actor) beginUndo(reserve bool) undoStart {
+func (a *actor) requireIdle() error {
 	if a.closing {
-		return undoStart{err: ErrClosed}
+		return ErrClosed
 	}
 	if a.damage != nil {
-		return undoStart{err: fmt.Errorf("%w: %w", ErrDamaged, a.damage)}
+		return fmt.Errorf("%w: %w", ErrDamaged, a.damage)
 	}
 	if a.busy || a.undoing || a.state.Status == event.StatusTurnRunning || a.state.Status == event.StatusAwaitingApproval {
-		return undoStart{err: runningError(a.t.id)}
+		return runningError(a.t.id)
+	}
+	return nil
+}
+
+func (a *actor) beginUndo(reserve bool) undoStart {
+	if err := a.requireIdle(); err != nil {
+		return undoStart{err: err}
 	}
 	if reserve {
 		a.undoing = true
 	}
-	return undoStart{view: view{records: a.records, sizes: a.sizes, state: a.state}}
+	return undoStart{view: a.view()}
 }
 
 func (t *Thread) endUndo() {

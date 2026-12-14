@@ -43,9 +43,10 @@ type Note struct {
 }
 
 type Read struct {
-	Events []event.Seqd
-	Head   uint64
-	Reset  bool
+	Events    []event.Seqd
+	Head      uint64
+	ClearedAt uint64
+	Reset     bool
 }
 
 type Status struct {

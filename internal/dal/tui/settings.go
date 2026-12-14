@@ -576,17 +576,17 @@ func (m *model) applySettingsSaved(msg resultMsg) tea.Cmd {
 }
 
 func (m *model) reportSettingsSave(submitted map[string]string, path string) {
+	notice := "settings saved"
+	if path != "" {
+		notice += " to " + path
+	}
 	for key := range submitted {
 		if key == "approval" || strings.HasPrefix(key, "sandbox.") {
-			m.noticef("saved; open threads keep their approval and sandbox")
-			return
+			notice += "; open threads keep their approval and sandbox"
+			break
 		}
 	}
-	if path == "" {
-		m.noticef("Settings saved")
-		return
-	}
-	m.noticef("Saved to %s", path)
+	m.noticef("%s", notice)
 }
 
 func (m *model) commitSetting(saved *settingsPanel, key, text string) {
@@ -624,7 +624,7 @@ func (m *model) settingsFailed(msg resultMsg) bool {
 
 func (m *model) settingsReadError(msg resultMsg) {
 	reply, ok := msg.value.(*panelSettingsReply)
-	text := sanitizeText(fmt.Sprintf("Could not load settings: %v", msg.err))
+	text := sanitizeText(fmt.Sprintf("Could not load settings: %s", failureCause(msg.err)))
 	if !ok {
 		m.errorf("%s; run /settings to try again", text)
 		return
@@ -638,7 +638,7 @@ func (m *model) settingsReadError(msg resultMsg) {
 func (m *model) settingsSaveError(err error) {
 	saved := m.saving
 	m.saving = nil
-	text := sanitizeText(fmt.Sprintf("Could not save settings: %v", err))
+	text := sanitizeText(fmt.Sprintf("Could not save settings: %s", failureCause(err)))
 	if m.settings == nil {
 		m.errorf("%s; run /settings and save again", text)
 		return

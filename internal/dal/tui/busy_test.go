@@ -19,7 +19,7 @@ func TestThreadCommandsRefusedMidTurn(t *testing.T) {
 		{state: stateAwaitingInput, word: "waiting for an answer"},
 	}
 	for _, state := range states {
-		for _, name := range []string{"new", "resume", "fork", "compact", "tree", "revert"} {
+		for _, name := range []string{"new", "clear", "resume", "fork", "compact", "tree", "revert"} {
 			t.Run(state.state+" /"+name, func(t *testing.T) {
 				t.Parallel()
 				assertRefused(t, name, state.state, state.word)
@@ -89,7 +89,7 @@ func assertRefusedOnEnter(t *testing.T, m model, caller *fakeCaller, name string
 
 func TestConfirmRefusedWhenTurnStarted(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"new", "compact", "revert", "rewind"} {
+	for _, name := range []string{"new", "clear", "compact", "revert", "rewind"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			caller := new(fakeCaller)
@@ -106,6 +106,17 @@ func TestConfirmRefusedWhenTurnStarted(t *testing.T) {
 			m = startTurn(t, armModel(m))
 			assertRefusedOnEnter(t, m, caller, name)
 		})
+	}
+}
+
+func TestBusyAltEnterCannotQueueClearAsAPrompt(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := runningModel(caller)
+	m.input.composer.SetValue("/clear")
+	m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
+	if len(m.queue) != 0 || m.confirm != nil || m.notice != busyNotice("clear") {
+		t.Fatalf("busy /clear: queue %q, confirm %#v, notice %q", queuedTexts(m.queue), m.confirm, m.notice)
 	}
 }
 

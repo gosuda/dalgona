@@ -215,12 +215,20 @@ func (d *Dock) openCommand(env frame, c command) {
 		d.primeRunCommand(env)
 		return
 	}
+	if c.name == "exit" && d.editor.Draft().Text != exitText {
+		d.notice.fail("Type /exit to close this window.")
+		return
+	}
 	if reason := c.unmet(d.context(env)); reason != "" {
 		d.notice.fail(reason)
 		return
 	}
 	d.clearField(env)
 	d.notice.clear()
+	if c.name == "exit" {
+		env.CloseWindow()
+		return
+	}
 	route := shell.Route{Panel: c.name, Thread: env.Thread}
 	if c.name == "help" {
 		route.Context = "composer"
