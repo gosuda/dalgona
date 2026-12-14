@@ -59,6 +59,16 @@ func TestBuiltinPresetsResolveAgainstAuthenticatedProviders(t *testing.T) {
 	assertOpenAIGooglePresets(t, presets)
 }
 
+func TestBuiltinPresetsUseAuthenticatedSmolModels(t *testing.T) {
+	for _, preset := range config.BuiltinPresets("google", "anthropic") {
+		smol := preset.Roles["smol"]
+		want := []string{"google/gemini-3.5-flash-lite"}
+		if preset.Smol != "anthropic/claude-haiku-5-5" || smol.Model != preset.Smol || !slices.Equal(smol.Fallbacks, want) {
+			t.Errorf("%s smol = %q, role = %+v, want Anthropic smol followed by %v", preset.Name, preset.Smol, smol, want)
+		}
+	}
+}
+
 func assertBuiltinPresetOrder(t *testing.T, presets []config.PresetSpec) {
 	t.Helper()
 	if len(presets) != 3 {
