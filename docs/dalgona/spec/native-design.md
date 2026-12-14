@@ -241,6 +241,7 @@ Quiet controls MUST have no fill or edge at rest.
 Destructive controls MUST use a failed-text label and edge.
 Disabled controls MUST use `tone`, `line`, and `dim`.
 Every focusable control MUST draw the registered focus ring.
+When the transcript itself has keyboard focus, its viewport MUST show the full focus ring inside all four edges.
 The client MUST paint each focus ring outside its control clip boundary so focus outlines never clip.
 Full-width rows MUST keep the entire focus ring inside the scroll viewport and clear of the scrollbar and option mark.
 

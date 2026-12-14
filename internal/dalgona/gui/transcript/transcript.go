@@ -229,6 +229,7 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 	t.level = t.verbosity(env)
 	size := gtx.Constraints.Max
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
+	defer t.drawFocusRing(gtx)
 	tv, ok := env.View.Thread(env.Thread)
 	if !ok {
 		event.Op(gtx.Ops, &t.focus)
@@ -259,6 +260,16 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 	t.settleCopy(gtx)
 	t.trimSources(p)
 	return layout.Dimensions{Size: size}
+}
+
+func (t *Transcript) drawFocusRing(gtx layout.Context) {
+	if t.env.Modal || t.review.active() || !gtx.Focused(&t.focus) {
+		return
+	}
+	width := chrome.Dp(gtx, theme.FocusWidth)
+	inset := chrome.Dp(gtx, theme.FocusOffset) + width/2
+	bounds := image.Rectangle{Max: gtx.Constraints.Max}.Inset(inset)
+	chrome.StrokeRRect(gtx, t.palette.Text, bounds, chrome.Dp(gtx, theme.RadiusEdit), width)
 }
 
 func (t *Transcript) layoutInput(gtx layout.Context, env shell.Env, p *pane) {
