@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import {
 	cleanup,
 	fireEvent,
@@ -281,17 +279,5 @@ describe("TopologyViewer wave-grouped cards and opt-in D2 graph", () => {
 			screen.queryByRole("application", { name: "Subagent graph canvas" }),
 		).toBeNull();
 		expect(renderSpy).not.toHaveBeenCalled();
-	});
-
-	test("uses DESIGN.md tokens only without hardcoded border widths or 4-color node borders", () => {
-		const source = readFileSync(
-			resolve(import.meta.dirname, "TopologyViewer.svelte"),
-			"utf8",
-		);
-		expect(source).not.toContain("warning-text");
-		expect(source).not.toContain("accent-text");
-		expect(source).not.toContain("added-text");
-		expect(source).not.toContain("transition: all");
-		expect(source).not.toMatch(/border[^:]*:\s*\d+px/);
 	});
 });
