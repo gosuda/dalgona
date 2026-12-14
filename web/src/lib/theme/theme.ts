@@ -97,8 +97,7 @@ function themeCss(block: ThemeBlock): string {
 }
 
 export function tokenCss(): string {
-	const motion =
-		"@media (prefers-reduced-motion: reduce){:root{--motion-breath:0s;--motion-quick:0s;--motion-enter:0s;--press-scale:1;--enter-scale:1}}";
+	const motion = `@media (prefers-reduced-motion: reduce){:root{--motion-breath:0s;--motion-quick:0s;--motion-enter:0s;--motion-fade:${scale.motionQuick};--press-scale:1;--enter-scale:1}}`;
 	const transparency =
 		"@media (prefers-reduced-transparency: reduce){:root{--chrome-opacity:1;--chrome-blur:0px;--scrim-opacity:1}}";
 	const contrast =
@@ -115,12 +114,31 @@ export function tokenCss(): string {
 	].join("");
 }
 
+function suppressTransitions(doc: Document): void {
+	const view = doc.defaultView;
+	if (!view) return;
+	const style = doc.createElement("style");
+	style.textContent =
+		"*,*::before,*::after,*::backdrop{transition:none!important}";
+	doc.head.append(style);
+	void doc.documentElement.offsetHeight;
+	view.requestAnimationFrame(() => {
+		view.requestAnimationFrame(() => style.remove());
+	});
+}
+
 export function installTokens(doc: Document): void {
 	if (doc.getElementById("dalgona-tokens") !== null) return;
 	const style = doc.createElement("style");
 	style.id = "dalgona-tokens";
 	style.textContent = tokenCss();
 	doc.head.append(style);
+	doc.defaultView
+		?.matchMedia?.("(prefers-color-scheme: dark)")
+		.addEventListener("change", () => {
+			const theme = doc.documentElement.getAttribute("data-theme");
+			if (theme === "auto" || theme === "auto-soft") suppressTransitions(doc);
+		});
 }
 
 export function applyTheme(
@@ -132,7 +150,9 @@ export function applyTheme(
 		doc.defaultView?.matchMedia("(prefers-color-scheme: dark)").matches ===
 		true;
 	const resolved = resolveTheme(setting, prefersDark);
+	const previous = doc.documentElement.getAttribute("data-theme");
 	doc.documentElement.setAttribute("data-theme", setting);
+	if (previous !== null && previous !== setting) suppressTransitions(doc);
 	storage.setItem(themeStorageKey, setting);
 	let meta = doc.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
 	if (meta === null) {

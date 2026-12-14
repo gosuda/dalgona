@@ -116,7 +116,7 @@ async function copyMessage(text: string): Promise<void> {
 	@media (hover: hover) and (pointer: fine) {
 		.turn-actions {
 			opacity: 0;
-			transition: opacity var(--motion-quick) ease;
+			transition: opacity var(--motion-quick) var(--ease);
 		}
 
 		article:hover .turn-actions,

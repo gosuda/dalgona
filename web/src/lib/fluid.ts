@@ -113,7 +113,6 @@ export function stepSpring(
 	velocity: number,
 	target: number,
 	dtSec: number,
-	dampingRatio: number = 1,
 	responseSec: number = 0.35,
 ): SpringState {
 	const clampedDt = Math.min(Math.max(dtSec, 0), 0.05);
@@ -122,7 +121,7 @@ export function stepSpring(
 	}
 	const omega = (2 * Math.PI) / responseSec;
 	const stiffness = omega * omega;
-	const damping = 2 * dampingRatio * omega;
+	const damping = 2 * omega;
 	const substeps = Math.max(1, Math.ceil(clampedDt / 0.004));
 	const stepDt = clampedDt / substeps;
 	let x = position;
@@ -132,7 +131,10 @@ export function stepSpring(
 		v += acceleration * stepDt;
 		x += v * stepDt;
 	}
-	if (Math.abs(x - target) < 0.25 && Math.abs(v) < 2) {
+	if (
+		(position - target) * (x - target) <= 0 ||
+		(Math.abs(x - target) < 0.25 && Math.abs(v) < 2)
+	) {
 		return { position: target, velocity: 0, settled: true };
 	}
 	return { position: x, velocity: v, settled: false };

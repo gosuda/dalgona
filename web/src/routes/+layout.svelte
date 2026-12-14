@@ -19,6 +19,13 @@ applyTheme(
 let { children } = $props();
 </script>
 
+<svelte:window
+	onkeydowncapture={() =>
+		document.documentElement.toggleAttribute("data-keyboard", true)}
+	onpointerdowncapture={() =>
+		document.documentElement.toggleAttribute("data-keyboard", false)}
+/>
+
 <svelte:boundary>
 	{@render children()}
 	{#snippet failed()}

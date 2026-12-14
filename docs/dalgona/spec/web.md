@@ -871,12 +871,17 @@ Each visible control MUST be at least 24 by 24 CSS pixels. Under a fine pointer,
 
 Form text MUST be at least 16 pixels. `web/checks/input-size.js` checks this rule.
 
-Under `prefers-reduced-motion: reduce`, animations MUST stop, and the elapsed text MUST NOT change without a new item. `web/checks/reduced-motion.js` checks this rule.
+Under `prefers-reduced-motion: reduce`, continuous animations MUST stop, and the elapsed text MUST NOT change without a new item. `web/checks/reduced-motion.js` checks this rule.
 
 The sticky thread header, non-blocking Changed Files drawer, and narrow-viewport dock MUST use translucent frosted `surface` chrome (`--chrome-opacity`, `--chrome-blur`).
 Under `prefers-reduced-transparency: reduce`, `prefers-contrast: more`, or `forced-colors: active`, translucent chrome and modal scrims MUST use solid `surface` or `canvas` with `backdrop-filter: none`.
 Discrete modal panels MUST materialize along their trigger origin from `@starting-style` `scale(var(--enter-scale))` over `var(--motion-enter)` with `var(--ease-out-curve)`.
 Under `prefers-reduced-motion: reduce`, modal transitions and gesture springs MUST drop scale and spring motion.
+Pointer-opened panels and drawers MUST retain only a quick opacity fade under reduced motion.
+Gesture springs MUST stop at their target without crossing it, or stop immediately when reduced motion takes effect.
+Theme changes MUST NOT animate controls, including when the system palette changes.
+The narrow sidebar MUST close faster than it opens when sliding.
+Thread rows and list options MAY transition only their background colour for at most 150 ms.
 Keyboard-initiated dialogs and `/` or `@` popups MUST NOT animate on entrance.
 Discrete action buttons MUST transition active press `scale(var(--press-scale))` over `var(--motion-quick)` with `var(--ease-out-curve)`.
 High-frequency list rows, `[role="option"]` items, and disabled controls MUST NOT scale on press.

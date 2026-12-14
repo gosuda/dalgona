@@ -1594,7 +1594,7 @@ function onKeydown(event: KeyboardEvent): void {
 		border: var(--border-width) solid var(--strong);
 		border-radius: var(--radius-card);
 		background: var(--canvas);
-		transition: border-color var(--motion-quick) ease;
+		transition: border-color var(--motion-quick) var(--ease);
 	}
 
 	.composer-card.has-queue {

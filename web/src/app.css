@@ -254,7 +254,7 @@ dd,
 
 @media (prefers-reduced-motion: no-preference) {
 	button {
-		transition-property: background-color, border-color, color;
+		transition-property: background-color;
 		transition-duration: var(--motion-quick);
 		transition-timing-function: var(--ease);
 	}
@@ -265,13 +265,21 @@ dd,
 			var(--ease), var(--ease), var(--ease), var(--ease-out-curve);
 	}
 
-	button:not(.thread, .thread-choice, [role="option"]):active {
+	:root:not([data-keyboard])
+		button:not(
+			.thread,
+			.thread-choice,
+			[role="option"],
+			:disabled,
+			[aria-disabled="true"]
+		):active {
 		scale: var(--press-scale);
 	}
+}
 
-	button:is(:disabled, [aria-disabled="true"]):active {
-		scale: none;
-	}
+:root[data-keyboard] {
+	--motion-enter: 0s;
+	--motion-fade: 0s;
 }
 
 .frosted-chrome {
@@ -325,7 +333,7 @@ dialog.panel[open]:not(.instant)::backdrop {
 @media (prefers-reduced-motion: reduce) {
 	dialog.panel[open]:not(.instant),
 	dialog.panel[open]:not(.instant)::backdrop {
-		transition: none;
+		transition: opacity var(--motion-fade) var(--ease);
 		transform: none;
 	}
 }

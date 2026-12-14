@@ -945,8 +945,26 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		@media (prefers-reduced-motion: no-preference) {
 			.shell :global(.sidebar) {
 				transition-property: transform, visibility;
-				transition-duration: var(--motion-enter);
+				transition-duration: var(--motion-quick);
 				transition-timing-function: var(--ease-out-curve);
+			}
+
+			.shell.drawer-open :global(.sidebar) {
+				transition-duration: var(--motion-enter);
+			}
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			.shell :global(.sidebar) {
+				transform: none;
+				opacity: 0;
+				transition-property: opacity, visibility;
+				transition-duration: var(--motion-fade);
+				transition-timing-function: var(--ease);
+			}
+
+			.shell.drawer-open :global(.sidebar) {
+				opacity: 1;
 			}
 		}
 
