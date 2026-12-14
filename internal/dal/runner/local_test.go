@@ -558,12 +558,9 @@ func TestLocal_sandboxConfinesWrites(t *testing.T) {
 	}
 	dir := t.TempDir()
 	local := newTestLocal(t, filepath.Join(dir, "runs"))
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	outside := filepath.Join(home, "outside-"+strconv.Itoa(os.Getpid()))
-	t.Cleanup(func() { _ = os.Remove(outside) })
+	outside := filepath.Join(t.TempDir(), "outside")
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	script := `touch ./inside && touch "$1"; rc=$?; echo rc=$rc`
 	startTestProcess(t, local, ProcessSpec{ID: "sandbox", Argv: []string{"sh", "-c", script, "_", outside}, Dir: dir, Sandbox: Sandbox{Mode: SandboxWorkspaceWrite, WritableRoots: []string{dir}}})
 	state := waitForExit(t, local, "sandbox")
