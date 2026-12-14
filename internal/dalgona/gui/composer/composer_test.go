@@ -335,23 +335,27 @@ func TestDisabledCommandStatesItsPrerequisite(t *testing.T) {
 }
 
 func TestExitRequestsOnlyLocalWindowClosure(t *testing.T) {
-	for _, mode := range []string{"no thread", "offline", "running"} {
+	for _, mode := range []string{"no thread", "offline", "offline button", "running", "pending with queue"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newHarness(t, Host{})
 			switch mode {
 			case "no thread":
 				h.env.Thread = state.ThreadKey{}
-			case "offline":
+			case "offline", "offline button":
 				h.view.openThread("").Phase = client.PhaseOffline
 			case "running":
 				h.view.openThread("turn-1")
+			case "pending with queue":
+				h.view.openThread("turn-1")
+				h.env.Deciding = true
+				h.view.followUps[testKey] = []state.FollowUp{{ID: 11, Text: "later"}}
 			}
 			closing := 0
 			h.env.CloseWindow = func() { closing++ }
 			h.focus()
 			h.typeText("/exit")
 			h.wait(settleDelay)
-			if mode == "offline" {
+			if mode == "offline button" {
 				h.click("Close window")
 			} else {
 				h.press(key.NameReturn, 0)

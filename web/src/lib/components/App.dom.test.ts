@@ -866,6 +866,7 @@ describe("request queue", () => {
 describe("keyboard paths", () => {
 	afterEach(() => {
 		cleanup();
+		vi.restoreAllMocks();
 	});
 
 	test("reaches each control in order with Tab", async () => {
@@ -1026,12 +1027,16 @@ describe("keyboard paths", () => {
 					turnId: "turn-1",
 				};
 			}
+			vi.spyOn(window, "close").mockImplementation(() => {});
 			const exit = vi.spyOn(session, "exit");
 			render(App, { props: { session } });
 			const field = screen.getByRole("textbox", {
 				name: running ? "Message" : "Local command",
 			});
 			await userEvent.setup().type(field, "/exit{Enter}");
+			if (running) {
+				expect(localStorage.getItem("dalgona.draft:thread-1")).toBeNull();
+			}
 			expect(exit).toHaveBeenCalledOnce();
 			expect(session.connection).toBe("disconnected");
 			expect(session.activeThreadId).toBe(thread);
@@ -1041,15 +1046,75 @@ describe("keyboard paths", () => {
 		},
 	);
 
+	test.each(["title", "body", "shifted"])(
+		"typing /exit from %s prevents browser find and disconnects",
+		async (mode) => {
+			const { session, handlers } = connectedSession();
+			handlers.onRequest(commandApproval("req-1", "cmd-1"));
+			vi.spyOn(window, "close").mockImplementation(() => {});
+			render(App, { props: { session } });
+			await tick();
+			const title = screen.getByRole("heading", { name: "Run this command?" });
+			const target = mode === "body" ? document.body : title;
+			const slash = new KeyboardEvent("keydown", {
+				key: "/",
+				code: mode === "shifted" ? "Digit7" : "Slash",
+				shiftKey: mode === "shifted",
+				bubbles: true,
+				cancelable: true,
+			});
+			target.dispatchEvent(slash);
+			expect(slash.defaultPrevented).toBe(true);
+			for (const key of ["e", "x", "i", "t", "Enter"]) {
+				await fireEvent.keyDown(target, { key });
+			}
+			expect(session.connection).toBe("disconnected");
+			session.stop();
+		},
+	);
+
+	test.each(["approval", "panel"])(
+		"/exit closes the client from %s and offers explicit reconnect",
+		async (mode) => {
+			const { session, handlers } = connectedSession();
+			handlers.onRequest(commandApproval("req-1", "cmd-1"));
+			const exit = vi.spyOn(session, "exit");
+			const close = vi.spyOn(window, "close").mockImplementation(() => {});
+			render(App, { props: { session } });
+			const user = userEvent.setup();
+			if (mode === "panel") {
+				session.openPanel("keys");
+				await tick();
+				expect(openDialogs()).toBe(1);
+				await user.keyboard("/exit{Enter}");
+			} else {
+				await user.type(promptField(), "/exit{Enter}");
+			}
+			expect(exit).toHaveBeenCalledOnce();
+			expect(session.requests).toEqual([]);
+			expect(session.connection).toBe("disconnected");
+			expect(close).toHaveBeenCalledOnce();
+			expect(openDialogs()).toBe(0);
+			expect(screen.queryByRole("textbox")).toBeNull();
+			await user.keyboard("{Control>}k{/Control}");
+			expect(openDialogs()).toBe(0);
+			const connect = vi.spyOn(session, "connect");
+			await user.click(screen.getByRole("button", { name: "Reconnect" }));
+			expect(connect).toHaveBeenCalledOnce();
+			session.stop();
+		},
+	);
+
 	test("the command palette can exit offline with no thread", async () => {
 		const session = new Session(vi.fn());
 		session.connection = "disconnected";
+		vi.spyOn(window, "close").mockImplementation(() => {});
 		const exit = vi.spyOn(session, "exit");
 		render(App, { props: { session } });
 		await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
 		const input = screen.getByRole("combobox", { name: "Command palette" });
 		await fireEvent.input(input, { target: { value: "/exit" } });
-		await fireEvent.keyDown(input, { key: "Enter" });
+		await fireEvent.pointerDown(screen.getByRole("option", { name: /exit/i }));
 		expect(exit).toHaveBeenCalledOnce();
 		expect(openDialogs()).toBe(0);
 		session.stop();

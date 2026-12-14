@@ -230,13 +230,71 @@ function startSidebarThread(): void {
 	void session.createThread();
 }
 
+let closed = $state(false);
+let exitPrefix = "";
+
+function exit(): void {
+	if (closed) return;
+	closed = true;
+	paletteOpen = false;
+	drawerOpen = false;
+	filesDrawerOpen = false;
+	session.closePanel();
+	session.exit();
+	window.close();
+}
+
+function reconnect(): void {
+	closed = false;
+	void session.connect();
+}
+
+function exitCommand(event: KeyboardEvent): void {
+	const target = event.target;
+	const prefix = exitPrefix;
+	exitPrefix = "";
+	if (
+		target instanceof HTMLTextAreaElement &&
+		target.matches("#prompt, #local-command")
+	)
+		return;
+	if (
+		closed ||
+		isImeKey(event) ||
+		event.metaKey ||
+		((event.ctrlKey || event.altKey) && !event.getModifierState("AltGraph"))
+	)
+		return;
+	const field =
+		target instanceof HTMLTextAreaElement ||
+		(target instanceof HTMLInputElement &&
+			(target.selectionStart !== null ||
+				target.type === "email" ||
+				target.type === "number"));
+	const value = field ? target.value : prefix;
+	if (event.key === "Enter" && !event.shiftKey && value === "/exit") {
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		exit();
+		return;
+	}
+	if (field || (target instanceof HTMLElement && target.isContentEditable))
+		return;
+	const next = prefix + event.key;
+	if ("/exit".startsWith(next)) {
+		exitPrefix = next;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+	}
+}
+
 function runPaletteAction(action: PaletteAction): void {
 	switch (action.kind) {
 		case "panel":
 			session.openPanel(action.panel);
 			return;
 		case "exit":
-			session.exit();
+			exit();
 			return;
 		case "toggleSidebar":
 			toggleSidebar();
@@ -251,7 +309,7 @@ function runPaletteAction(action: PaletteAction): void {
 }
 
 function onWindowKeydown(event: KeyboardEvent): void {
-	if (event.defaultPrevented || isImeKey(event)) return;
+	if (closed || event.defaultPrevented || isImeKey(event)) return;
 	if (
 		(event.metaKey || event.ctrlKey) &&
 		!event.altKey &&
@@ -324,7 +382,14 @@ function onWindowKeydown(event: KeyboardEvent): void {
 <svelte:head>
 	<title>{titleText}</title>
 </svelte:head>
-<svelte:window onkeydown={onWindowKeydown} />
+<svelte:window onkeydowncapture={exitCommand} onkeydown={onWindowKeydown} />
+{#if closed}
+	<main>
+		<h1>Client closed</h1>
+		<p>You can close this tab or reconnect to resume.</p>
+		<button type="button" onclick={reconnect}>Reconnect</button>
+	</main>
+{:else}
 
 <a class="skip-link" href="#transcript">Skip to transcript</a>
 
@@ -570,7 +635,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				acceptsImages={session.modelAcceptsImages}
 				onOpenPanel={(kind) => session.openPanel(kind)}
 				onBusyCommand={(name) => session.refuseCommandWhileRunning(name)}
-				onExit={() => session.exit()}
+				onExit={exit}
 				onRunRecipe={(target, prompt) => session.runRecipe(target, prompt)}
 				cwd={activeThread?.cwd ?? ""}
 				onShell={(command) => session.runShell(command)}
@@ -620,6 +685,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	<ThreadPanels {session} />
 </div>
 
+{/if}
 <style>
 	.shell {
 		display: grid;

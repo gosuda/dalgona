@@ -402,7 +402,7 @@ A source file can remain referenced only while its identity and digest still mat
 
 At a persistence limit, editing continues in memory with an explicit unsaved indicator.
 The GUI offers export, removal of another saved draft, or explicit discard.
-Window closure requires a decision before losing unsaved content.
+Window closure requires a decision before losing unsaved content. The explicit command `/exit` supplies that decision for unsaved drafts, queued follow-ups, pending requests and terminal attachments.
 It MUST NOT truncate a prompt, discard attachments, or evict a draft silently.
 Large pasted attachments retain their normal send limits and receive a visible storage error if persistence lacks capacity.
 

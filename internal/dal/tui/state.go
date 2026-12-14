@@ -174,6 +174,7 @@ type liveState struct {
 type inputState struct {
 	composer      editor
 	panelDraft    *editor
+	exitPrefix    string
 	history       history
 	keywords      []keyword
 	marks         []keywordSpan

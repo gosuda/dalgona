@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -39,6 +41,78 @@ type closeFlow struct {
 }
 
 func (c closeFlow) asking() bool { return len(c.decisions)+len(c.unsent)+len(c.terminals) > 0 }
+
+func (s *Shell) exit() {
+	s.close = closeFlow{confirmed: true}
+	run(s.closeWindow)
+}
+
+func (s *Shell) readExit(gtx layout.Context) {
+	if s.textInputFocused(gtx) {
+		s.exitPrefix, s.exitText = "", ""
+		return
+	}
+	target := s.commands.Focus
+	if target != nil && !gtx.Focused(target) {
+		s.exitPrefix, s.exitText = "", ""
+		target = nil
+	}
+	for {
+		filter := key.Filter{Optional: key.ModShift}
+		if s.exitPrefix == "" && s.exitText == "" {
+			filter.Name = "/"
+		}
+		ev, ok := gtx.Event(filter, key.FocusFilter{Target: target})
+		if !ok {
+			return
+		}
+		if s.exitEvent(ev) {
+			s.exit()
+			return
+		}
+	}
+}
+
+func (s *Shell) exitEvent(ev event.Event) bool {
+	switch k := ev.(type) {
+	case key.EditEvent:
+		s.exitPrefix = ""
+		s.exitText = commandPrefix(s.exitText, k.Text)
+	case key.Event:
+		if k.State != key.Press {
+			return false
+		}
+		if k.Name == key.NameReturn || k.Name == key.NameEnter {
+			complete := s.exitText == "/exit" || s.exitPrefix == "/exit"
+			s.exitPrefix, s.exitText = "", ""
+			return complete && k.Modifiers == 0
+		}
+		s.exitKey(k)
+	}
+	return false
+}
+
+func (s *Shell) exitKey(k key.Event) {
+	if s.exitText != "" {
+		if len(k.Name) != 1 || k.Name == key.NameSpace {
+			s.exitText = ""
+		}
+		return
+	}
+	if k.Modifiers != 0 && k.Name != "/" {
+		s.exitPrefix = ""
+		return
+	}
+	s.exitPrefix = commandPrefix(s.exitPrefix, strings.ToLower(string(k.Name)))
+}
+
+func commandPrefix(prefix, text string) string {
+	const command = "/exit"
+	if strings.HasPrefix(command[len(prefix):], text) {
+		return command[:len(prefix)+len(text)]
+	}
+	return ""
+}
 
 func (s *Shell) Closing(v *state.View, scope CloseScope) bool {
 	if s.close.confirmed {

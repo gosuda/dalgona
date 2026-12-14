@@ -151,7 +151,19 @@ func Parent(gtx layout.Context) platform.NodeID {
 	return ""
 }
 
+func (a Actions) trackFocus(gtx layout.Context) {
+	commands, ok := gtx.Values[platform.WindowCommandsKey].(*platform.WindowCommands)
+	if !ok || a.Editor != nil {
+		return
+	}
+	a.bind()
+	if a.Tag != nil && gtx.Focused(a.Tag) {
+		commands.Focus = a.Tag
+	}
+}
+
 func Group(gtx layout.Context, n platform.SemanticNode, a Actions, w layout.Widget) layout.Dimensions {
+	a.trackFocus(gtx)
 	f := frameFor(gtx)
 	if f == nil {
 		return w(gtx)
@@ -166,6 +178,7 @@ func Group(gtx layout.Context, n platform.SemanticNode, a Actions, w layout.Widg
 }
 
 func Add(gtx layout.Context, bounds image.Rectangle, n platform.SemanticNode, a Actions) {
+	a.trackFocus(gtx)
 	if f := frameFor(gtx); f != nil {
 		mark(gtx, bounds, f.register(n, a))
 	}

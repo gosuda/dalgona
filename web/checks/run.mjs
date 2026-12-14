@@ -249,8 +249,11 @@ async function openTab(browser) {
 		flatten: true,
 	});
 	const errors = [];
+	const sockets = new Set();
 	browser.listen(({ method, params, sessionId: from }) => {
 		if (from !== sessionId) return;
+		if (method === "Network.webSocketCreated") sockets.add(params.requestId);
+		if (method === "Network.webSocketClosed") sockets.delete(params.requestId);
 		if (method === "Runtime.exceptionThrown") {
 			const details = params.exceptionDetails;
 			errors.push(details.exception?.description ?? details.text);
@@ -262,8 +265,9 @@ async function openTab(browser) {
 	});
 	const send = (method, params) => browser.send(method, params, sessionId);
 	await send("Runtime.enable");
+	await send("Network.enable");
 	await send("Emulation.setFocusEmulationEnabled", { enabled: true });
-	return { send, errors };
+	return { send, errors, sockets };
 }
 
 async function evaluate(tab, expression) {
@@ -333,6 +337,7 @@ async function emulate(tab, view, forced) {
 
 async function load(tab, url) {
 	await tab.send("Page.navigate", { url: "about:blank" });
+	tab.sockets.clear();
 	const { errorText } = await tab.send("Page.navigate", { url });
 	if (errorText !== undefined) {
 		throw new Error(`navigate: ${errorText}`);
@@ -827,18 +832,25 @@ async function runningExit(tab) {
 			? true
 			: "waiting for slow output",
 	);
+	if (!tab.sockets.size) throw new Error("running /exit: no live socket");
 	await say(tab, "/exit");
 	await act(tab, "running /exit", () => {
-		if (document.querySelector("dialog[open]")) return { fail: "panel opened" };
+		const controls = document.querySelectorAll(
+			"button, input, textarea, a[href], select",
+		);
 		return (
-			document.body.textContent.includes("Disconnected from dalgona.") ||
-			"no disconnect notice"
+			(document.querySelector("main h1")?.textContent === "Client closed" &&
+				controls.length === 1 &&
+				controls[0].textContent.trim() === "Reconnect" &&
+				!controls[0].disabled &&
+				!document.querySelector("dialog[open]")) ||
+			"expected only Client closed and Reconnect"
 		);
 	});
-	const { word } = await look(tab);
-	if (word !== "Offline")
-		throw new Error(`running /exit: ${word} (want Offline)`);
-	console.log("ok running /exit: offline without a panel");
+	await poll("running /exit", stateLimit, () =>
+		tab.sockets.size === 0 ? true : "client socket still open",
+	);
+	console.log("ok running /exit: client closed, socket released");
 }
 
 async function reducedMotion(tab) {

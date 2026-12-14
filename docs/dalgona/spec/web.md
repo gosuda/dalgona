@@ -661,6 +661,11 @@ A message that starts with `//` MUST be sent with one slash removed.
 A first word that holds a second slash, such as `/etc/hosts`, MUST be sent as text.
 The client MUST handle `/exit` locally, even while offline, during a turn, or without an open thread.
 It MUST preserve thread history and leave other clients connected.
+Typing `/exit` then Enter MUST work in open dialogs and during pending requests without answering them.
+The client MUST recognize the typed characters from any focus, including a slash entered with Shift.
+Text fields MUST keep slashes as text and exit only on Enter with exactly `/exit`.
+The client MUST release its connection without interrupting the turn, stop automatic reconnects and request tab closure.
+If the tab stays open, only a closed notice and a Reconnect action MUST remain.
 The `/clear` confirmation MUST ask `Clear the model context?`
 After confirmation, `/clear` MUST send `thread/clear` for the idle thread and keep the transcript visible.
 Success MUST acknowledge that context was cleared and thread history kept.

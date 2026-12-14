@@ -470,7 +470,12 @@ It MUST NOT send a message.
 
 Only the exact command `/exit` without arguments MAY request window closure from the composer.
 A partial or fuzzy command match MUST NOT close the window.
-The command MUST use the same local close request, confirmation, and cleanup as Close window, even offline, during a turn, or without an open thread.
+The command MUST close this window without confirmation, even offline, during a turn, or without an open thread.
+Typing `/exit` then Enter MUST also work in a modal panel or during a pending decision.
+The client MUST recognize the typed characters from any focus, including a slash entered with Shift.
+Text fields MUST keep slashes as text and exit only on Enter with exactly `/exit`.
+The global palette MUST offer Exit client for exactly `/exit` and keep Close window as a separate action.
+The window MUST release its subscriptions and detach terminals as Close window does.
 It MUST NOT send a message, interrupt the turn, or stop the daemon.
 
 The palette MUST retain these existing commands.

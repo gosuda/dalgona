@@ -3,11 +3,16 @@
 package shell
 
 import (
+	"image"
 	"testing"
 
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
@@ -53,20 +58,117 @@ func TestCloseSkipsDecisionsAnotherWindowKeeps(t *testing.T) {
 	}
 }
 
-func TestComposerExitUsesTheWindowCloseDecision(t *testing.T) {
+func TestExitUsesTypedCharactersOnFocusedButton(t *testing.T) {
 	h := newHarness(t)
 	v := pendingView()
+	h.settle(v)
+	h.focus(v, &h.shell.apps.toggle)
+	h.press(v, "7", key.ModShift)
+	for _, ch := range "/exit" {
+		h.router.Queue(key.EditEvent{Text: string(ch)})
+		h.frame(v)
+	}
+	h.press(v, key.NameReturn, 0)
+	if h.windows.closed != 1 {
+		t.Fatalf("typed exit closed %d windows", h.windows.closed)
+	}
+}
+
+func TestOnlyExactFilterTextExits(t *testing.T) {
+	h := newHarness(t)
+	v := waitingFilterSnapshot().View()
+	h.settle(v)
+	ed := h.shell.sidebar.ensureFilter()
+	h.focus(v, ed.Tag())
+	for _, text := range []string{"path/exit", "/exit"} {
+		h.router.Queue(key.EditEvent{Range: key.Range{End: len(ed.Draft().Text)}, Text: text})
+		h.frame(v)
+		h.press(v, key.NameReturn, 0)
+		if ed.Draft().Text != text || (h.windows.closed == 1) != (text == "/exit") {
+			t.Fatalf("typed %q, got %q and %d closes", text, ed.Draft().Text, h.windows.closed)
+		}
+	}
+}
+
+type approvalTitle struct {
+	*requestPart
+}
+
+func (a *approvalTitle) Layout(gtx layout.Context, _ Env) layout.Dimensions {
+	event.Op(gtx.Ops, a)
+	for {
+		if _, ok := gtx.Event(key.FocusFilter{Target: a}); !ok {
+			break
+		}
+	}
+	size := image.Pt(gtx.Constraints.Max.X, 32)
+	access.Add(gtx, image.Rectangle{Max: size}, platform.SemanticNode{Role: platform.RoleHeading, Name: "Run this command?"}, access.Actions{Tag: a})
+	return layout.Dimensions{Size: size}
+}
+
+func TestExitFromRequestFocus(t *testing.T) {
+	for _, mods := range []key.Modifiers{0, key.ModShift} {
+		h := newHarness(t)
+		v := pendingView()
+		h.request.showing = true
+		title := &approvalTitle{h.request}
+		h.shell.parts.Request = title
+		h.settle(v)
+		h.focus(v, title)
+		if !h.focused(title) {
+			t.Fatal("approval title did not receive focus")
+		}
+		h.press(v, "/", mods)
+		h.router.Queue(key.EditEvent{Text: "/"})
+		h.frame(v)
+		for i, name := range []key.Name{"E", "X", "I", "T"} {
+			h.router.Queue(key.Event{Name: name, State: key.Press}, key.EditEvent{Text: "exit"[i : i+1]})
+			h.frame(v)
+		}
+		h.press(v, key.NameReturn, 0)
+		if h.windows.closed != 1 || h.shell.close.asking() {
+			t.Errorf("slash modifiers=%v closed=%d confirmation=%t", mods, h.windows.closed, h.shell.close.asking())
+		}
+	}
+}
+
+func TestExitClosesWithoutAnotherDecision(t *testing.T) {
+	for _, mode := range []string{"composer", "modal", "queued", "palette"} {
+		t.Run(mode, func(t *testing.T) {
+			checkUnconditionalExit(t, mode)
+		})
+	}
+}
+
+func checkUnconditionalExit(t *testing.T, mode string) {
+	h := newHarness(t)
+	v := pendingView()
+	if mode == "queued" {
+		v = draftView(true)
+	}
 	h.shell.closeWindow = func() {
-		if !h.shell.Closing(v, CloseScope{}) {
+		if !h.shell.Closing(v, CloseScope{Terminals: []string{"terminal"}}) {
 			h.windows.closed++
 		}
 	}
 	h.settle(v)
-	h.composer.envs[len(h.composer.envs)-1].CloseWindow()
+	switch mode {
+	case "palette":
+		h.press(v, "K", key.ModShortcut)
+		setPaletteQuery(t, h, v, "/exit")
+		h.press(v, key.NameReturn, 0)
+	case "composer", "queued":
+		h.composer.envs[len(h.composer.envs)-1].CloseWindow()
+	case "modal":
+		h.shell.Closing(v, CloseScope{})
+		h.settle(v)
+		for _, name := range []key.Name{"/", "E", "X", "I", "T", key.NameReturn} {
+			h.press(v, name, 0)
+		}
+	}
 	h.settle(v)
-	h.click(v, keepOpenLabel)
-	if h.windows.closed != 0 || h.has(decisionsTitle) {
-		t.Fatal("Keep open did not cancel the composer's window close request")
+	if h.windows.closed != 1 || h.shell.close.asking() {
+		t.Fatalf("closed=%d pending confirmation=%t", h.windows.closed, h.shell.close.asking())
 	}
 }
 
