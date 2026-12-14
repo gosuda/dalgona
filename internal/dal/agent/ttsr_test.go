@@ -224,31 +224,25 @@ func TestTTSRWithSideEffectsSkipsRecoveryAndExecutesZeroTools(t *testing.T) {
 
 func TestLayer4SemanticProgressWatchdogCatchesKeepaliveStall(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
-	thread := h.start()
-	w := &worker{t: thread, turnID: "turn-wd", attempt: &attemptGuard{}}
-	stream := model.NewEventStream(t.Context(), 16)
-	stopKeepalive := make(chan struct{})
-	defer close(stopKeepalive)
-	go func() {
-		ticker := time.NewTicker(10 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				stream.Emit(model.Usage{Input: 1})
-				stream.Emit(model.TextDelta{Text: ""})
-			case <-stopKeepalive:
-				return
-			}
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		thread := h.start()
+		w := &worker{t: thread, turnID: "turn-wd", attempt: &attemptGuard{}}
+		stream := model.NewEventStream(t.Context(), 16)
+		ctx := withSemanticProgressTimeout(t.Context(), 60*time.Millisecond)
+		consumed := make(chan error, 1)
+		go func() { consumed <- w.consume(ctx, stream, &reply{itemID: "item-wd"}) }()
+		for range 5 {
+			time.Sleep(10 * time.Millisecond)
+			stream.Emit(model.Usage{Input: 1})
+			stream.Emit(model.TextDelta{Text: ""})
 		}
-	}()
-
-	ctx := withSemanticProgressTimeout(t.Context(), 60*time.Millisecond)
-	err := w.consume(ctx, stream, &reply{itemID: "item-wd"})
-	if !errors.Is(err, errStreamSemanticStall) {
-		t.Fatalf("consume err = %v, want errStreamSemanticStall", err)
-	}
+		time.Sleep(20 * time.Millisecond)
+		stream.Finish(nil)
+		if err := <-consumed; !errors.Is(err, errStreamSemanticStall) {
+			t.Fatalf("consume err = %v, want errStreamSemanticStall", err)
+		}
+	})
 }
 
 func TestLayer4SemanticWatchdogResetsOnProgressAndPausesInBand(t *testing.T) {
@@ -284,29 +278,31 @@ func TestLayer4SemanticWatchdogResetsOnProgressAndPausesInBand(t *testing.T) {
 
 func TestLayer4SemanticWatchdogResetsFullBudgetOnInBandLeave(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
-	thread := h.start()
-	inBand := newInBandCalls()
-	inBand.enter()
-	w := &worker{t: thread, turnID: "turn-leave", attempt: &attemptGuard{}, inBand: inBand}
-	stream := model.NewEventStream(t.Context(), 16)
-	go func() {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		thread := h.start()
+		inBand := newInBandCalls()
+		inBand.enter()
+		w := &worker{t: thread, turnID: "turn-leave", attempt: &attemptGuard{}, inBand: inBand}
+		stream := model.NewEventStream(t.Context(), 16)
+		ctx := withSemanticProgressTimeout(t.Context(), 100*time.Millisecond)
+		res := &reply{itemID: "item-leave"}
+		consumed := make(chan error, 1)
+		go func() { consumed <- w.consume(ctx, stream, res) }()
 		time.Sleep(80 * time.Millisecond)
 		inBand.leave()
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(99 * time.Millisecond)
 		stream.Emit(model.TextDelta{Text: "post-tool reply"})
 		stream.Emit(model.Done{StopReason: "stop"})
 		stream.Finish(nil)
-	}()
 
-	ctx := withSemanticProgressTimeout(t.Context(), 100*time.Millisecond)
-	res := &reply{itemID: "item-leave"}
-	if err := w.consume(ctx, stream, res); err != nil {
-		t.Fatalf("consume aborted post-tool think time after inBand.leave(): %v", err)
-	}
-	if res.text.String() != "post-tool reply" {
-		t.Fatalf("text = %q, want %q", res.text.String(), "post-tool reply")
-	}
+		if err := <-consumed; err != nil {
+			t.Fatalf("consume aborted post-tool think time after inBand.leave(): %v", err)
+		}
+		if res.text.String() != "post-tool reply" {
+			t.Fatalf("text = %q, want %q", res.text.String(), "post-tool reply")
+		}
+	})
 }
 
 func sseTextChunks(chunks ...string) string {
