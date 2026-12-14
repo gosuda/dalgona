@@ -35,7 +35,7 @@ type frame struct {
 func (d *Dock) layoutCard(gtx layout.Context, ps paints, f frame) layout.Dimensions {
 	budget := gtx.Constraints.Max.Y
 	gtx.Constraints.Min = image.Point{}
-	return d.outer.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+	return d.outerBar.LayoutList(gtx, ps.palette, &d.outer, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 		return d.cardFrame(gtx, ps, f, budget)
 	})
 }

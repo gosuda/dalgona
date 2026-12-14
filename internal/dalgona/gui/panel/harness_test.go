@@ -53,6 +53,7 @@ type harness struct {
 	router     *input.Router
 	now        time.Time
 	size       image.Point
+	textScale  float32
 	snap       state.Snapshot
 	calls      map[state.CallID]state.CallView
 	thread     state.ThreadKey
@@ -185,7 +186,7 @@ func (h *harness) open(r shell.Route) {
 
 func (h *harness) gtx(ops *op.Ops) layout.Context {
 	return layout.Context{
-		Ops: ops, Now: h.now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Ops: ops, Now: h.now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: max(1, h.textScale)},
 		Constraints: layout.Exact(h.size), Source: h.router.Source(),
 	}
 }

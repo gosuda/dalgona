@@ -275,6 +275,9 @@ Modal panels MUST animate entry with `enterScale` over `motionEnter` (disabled u
 Desktop modal panels, the palette and decision cards MUST stop painting and release input immediately on dismissal.
 Clicking the backdrop scrim outside a clean or read-only modal MAY dismiss it through the unified dismiss callback.
 At minimum window dimensions, clearance MUST shrink before required controls become unreachable.
+At 320 by 320 dp with 200 percent text, panels MUST keep footer actions visible and reserve a scrollable body for overflowing lists.
+The decider status and its action MUST stack when the action would leave less than half the row for status.
+Decision cards MUST show a scrollbar when the card exceeds the viewport.
 A panel MUST retain its close action while an operation runs.
 Closing a panel MUST follow the cancellation contract of that operation.
 Dismiss button activation, panel `Escape`, and editor cancellation MUST route through one unified panel dismiss callback.

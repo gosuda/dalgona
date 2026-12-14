@@ -30,6 +30,7 @@ type Dock struct {
 	details    layout.List
 	detailsBar chrome.Scrollbar
 	outer      layout.List
+	outerBar   chrome.Scrollbar
 	enter      chrome.EnterMotion
 	viewport   int
 	items      int

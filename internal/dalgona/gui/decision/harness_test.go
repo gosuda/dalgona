@@ -42,6 +42,7 @@ type harness struct {
 	shaper           *text.Shaper
 	now              time.Time
 	size             image.Point
+	textScale        float32
 	modal            bool
 	textInputFocused bool
 	still            bool
@@ -80,7 +81,7 @@ func (h *harness) frame(sc scene) layout.Dimensions {
 	h.now = h.now.Add(16 * time.Millisecond)
 	ops := new(op.Ops)
 	gtx := layout.Context{
-		Ops: ops, Now: h.now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Ops: ops, Now: h.now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: max(1, h.textScale)},
 		Constraints: layout.Constraints{Max: h.size}, Source: h.router.Source(),
 	}
 	gtx = h.ax.Begin(gtx)
@@ -90,6 +91,25 @@ func (h *harness) frame(sc scene) layout.Dimensions {
 	h.ime.state = h.router.EditorState()
 	h.nodes = h.router.AppendSemantics(h.nodes[:0])
 	return dims
+}
+
+func TestMinimumWindowLargeTextApprovalScrollbar(t *testing.T) {
+	h := newHarness(t)
+	h.size, h.textScale, h.still = image.Pt(320, 320), 2, true
+	sc := sceneWith(thread(request("r1", methodCommand, 1, commandParams)))
+	dims := h.frame(sc)
+	before := h.must("Accept", semantic.Button).Desc.Bounds
+	x := float32(dims.Size.X - 4)
+	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 12)})
+	h.frame(sc)
+	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 290)})
+	h.frame(sc)
+	h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: f32.Pt(x, 290)})
+	h.frame(sc)
+	after := h.must("Accept", semantic.Button).Desc.Bounds
+	if after.Min.Y >= before.Min.Y {
+		t.Fatalf("dragging approval scrollbar did not reveal actions: %v to %v", before, after)
+	}
 }
 
 func (h *harness) node(label string, class semantic.ClassOp) (input.SemanticNode, bool) {
