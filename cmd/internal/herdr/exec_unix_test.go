@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,6 +22,8 @@ func fakeExecutable(t *testing.T, body string) (string, string) {
 	record := filepath.Join(dir, "argv.log")
 	binary := filepath.Join(dir, "herdr")
 	script := "#!/bin/sh\n{ printf '%s\\n' \"$@\"; printf '%s\\n' --end--; } >> '" + record + "'\n" + body
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -26,12 +27,12 @@ func checkListRemainder(t *testing.T, body []string, rows, cursor int) {
 	for scroll := range len(body) + 1 {
 		p := panelView{layout: panelList, body: body, cursor: cursor, scroll: scroll}
 		start, shown := bodyWindow(p, rows)
-		if len(shown) != min(rows, len(body)) || !slices.Contains(shown, fmt.Sprint(cursor)) {
+		if len(shown) != min(rows, len(body)) || !slices.Contains(shown, strconv.Itoa(cursor)) {
 			t.Fatalf("n=%d rows=%d cursor=%d scroll=%d: wrong height or missing selection in %q", len(body), rows, cursor, scroll, shown)
 		}
-		hiddenBelow := shown[len(shown)-1] != fmt.Sprint(len(body)-1)
+		hiddenBelow := shown[len(shown)-1] != strconv.Itoa(len(body)-1)
 		for i, line := range shown {
-			want := fmt.Sprint(start + i)
+			want := strconv.Itoa(start + i)
 			if rows > 1 && i == len(shown)-1 && hiddenBelow {
 				want = fmt.Sprintf("↓ %d more lines · Ctrl+O full view · ↑/↓ scroll", len(body)-start-i)
 			}

@@ -10,6 +10,68 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 )
 
+func TestDelegatedAutoEffortChangesOnlyOnCacheSafeModels(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		id     string
+		second string
+	}{
+		{"gpt-6-pro", "low"},
+		{"gpt-6.1-sol", "high"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			judge := &effortJudge{answers: []string{"low", "high"}}
+			h := newHarness(t, judge.configure, func(h *harness) {
+				h.cfg.Config.Model = "openai/" + tc.id
+			})
+			h.host.cacheModels("openai", []model.Model{
+				{ID: "gpt-6-pro", Efforts: []string{"low", "high"}},
+				{ID: "gpt-6.1-sol", Efforts: []string{"low", "high"}, CacheSafeEffort: true},
+			}, time.Time{})
+			parent := h.start()
+			seedSpawnCalls(t, h, parent, "delegate", 1)
+			child, err := parent.childFor(t.Context(), "delegate-0", "child", TaskRequest{Prompt: "summarize", Effort: "auto"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, task := range []string{"summarize", "investigate"} {
+				h.submit(child, task)
+				h.waitIdle(child)
+			}
+			requireTurnEfforts(t, h.events(child.ID()), "low", tc.second)
+			changes := wireEffortChanges(t, h.model.raw(1))
+			var want []string
+			if tc.second == "high" {
+				want = []string{"high"}
+			}
+			if !slices.Equal(changes, want) {
+				t.Fatalf("delegated wire changes %v, want %v", changes, want)
+			}
+		})
+	}
+}
+
+func wireEffortChanges(t *testing.T, raw string) []string {
+	t.Helper()
+	input := effortInput(t, raw)
+	var changes []string
+	for _, item := range input {
+		var update struct {
+			Type      string `json:"type"`
+			Reasoning struct {
+				Effort string `json:"effort"`
+			} `json:"reasoning"`
+		}
+		if err := json.Unmarshal(item, &update); err != nil {
+			t.Fatal(err)
+		}
+		if update.Type == "configuration_update" {
+			changes = append(changes, update.Reasoning.Effort)
+		}
+	}
+	return changes
+}
+
 func TestReturnToDefaultPreservesEarlierEffortChanges(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withPresetModel)

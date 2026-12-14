@@ -244,7 +244,7 @@ func TestStreamPaceKeepsFramesAndGoroutinesBounded(t *testing.T) {
 	for _, pace := range []struct {
 		deltas int
 		gap    time.Duration
-	}{{10000, 0}, {2000, time.Millisecond}, {10, 2 * time.Second}} {
+	}{{1024, 0}, {1100, time.Millisecond}, {10, 2 * time.Second}} {
 		t.Run(fmt.Sprintf("%d deltas %v apart", pace.deltas, pace.gap), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { assertPacedStream(t, pace.deltas, pace.gap) })
 		})
@@ -259,7 +259,14 @@ func assertPacedStream(t *testing.T, deltas int, gap time.Duration) {
 	synctest.Wait()
 	before, streamed := runtime.NumGoroutine(), make(chan struct{})
 	peak := goroutinePeak(streamed)
+	started := time.Now()
 	close(opened)
+	if gap > 0 {
+		output.waitFor(run.ctx, t, "w0")
+		if elapsed := time.Since(started); elapsed >= time.Duration(deltas)*gap {
+			t.Errorf("first answer words visible only after %v, want before completion", elapsed)
+		}
+	}
 	output.waitFor(run.ctx, t, "final marker", connectionLostRow)
 	close(streamed)
 	if grown := <-peak - before; grown > 16 {

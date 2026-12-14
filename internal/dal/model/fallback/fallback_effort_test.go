@@ -12,6 +12,37 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/model/fallback"
 )
 
+func TestCacheSafeFallbackCannotChangeHeldPrimaryEffort(t *testing.T) {
+	router := fallback.NewRouter(pool.New(pool.Options{Store: seedFallbackStore(t)}))
+	plan := fallback.Plan{
+		SessionID:     "held",
+		Primary:       fallback.Candidate{Provider: "openai", Model: "gpt-6-pro", Wire: "openai-responses", Efforts: []string{"low", "high"}},
+		FallbackChain: []fallback.Candidate{{Provider: "openai", Model: "gpt-6.1-sol", Wire: "openai-responses", Efforts: []string{"low", "medium"}}},
+		RevertPolicy:  fallback.RevertCooldownExpiry,
+	}
+	req := model.Request{Model: plan.Primary.Model, Reasoning: "high", Messages: []model.Message{{Role: "user"}}}
+	var attempts []model.Request
+	cb := fallback.Callbacks{SkipTransientRetry: true, Open: func(ctx context.Context, _ fallback.Candidate, _ pool.Lease, got model.Request) (model.Stream, error) {
+		attempts = append(attempts, got)
+		if len(attempts) == 1 {
+			return scriptedStream(ctx, model.Error{Status: http.StatusServiceUnavailable, Err: errors.New("overloaded")}), nil
+		}
+		return scriptedStream(ctx, model.Done{StopReason: "stop"}), nil
+	}}
+	for range 2 {
+		if _, err := router.Execute(t.Context(), plan, req, cb); err != nil {
+			t.Fatal(err)
+		}
+		req.Messages = append(req.Messages, model.Message{Role: "assistant"}, model.Message{Role: "user"})
+	}
+	if len(attempts) != 3 {
+		t.Fatalf("expected primary, fallback, primary, got %v", attempts)
+	}
+	checkEffortHistory(t, attempts[0], "gpt-6-pro", "high", model.EffortPlan{})
+	checkEffortHistory(t, attempts[1], "gpt-6.1-sol", "medium", model.EffortPlan{})
+	checkEffortHistory(t, attempts[2], "gpt-6-pro", "high", model.EffortPlan{})
+}
+
 func TestFallbackDoesNotLeakOrErasePrimaryAutoEffortHistory(t *testing.T) {
 	for _, target := range []string{"gpt-6.1-sol", "gpt-6-pro"} {
 		t.Run(target, func(t *testing.T) { checkAutoEffortHop(t, target) })

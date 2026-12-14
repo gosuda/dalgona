@@ -677,6 +677,7 @@ live-up-dalgona:
         'base_url = "http://127.0.0.1:18081/v1"' 'api_key_env = "LOCAL_LLM_KEY"' \
         '' '[providers.openai]' 'base_url = "http://127.0.0.1:18081/v1"' \
         '[models."local/qwen-test"]' 'context_window = 32000' 'efforts = ["low", "medium", "high"]' > "$w/dalgona/config.toml"
+    printf '%s\n' '' '[roles]' 'smol = "local/qwen-small"' >> "$w/dalgona/config.toml"
     printf '%s\n' '' '[edit_review]' 'feedback = ["lost_code"]' >> "$w/dalgona/config.toml"
     printf 'export HOME=%q DAL_HOME=%q DALGONA_HOME=%q LOCAL_LLM_KEY=sk-live-test\n' "$w/fakehome" "$w/dalgona" "$w/dalgona" > "$w/env"
     base=(env -i PATH="$PATH" HOME="$w/fakehome" DAL_HOME="$w/dalgona" DALGONA_HOME="$w/dalgona" LOCAL_LLM_KEY=sk-live-test)
