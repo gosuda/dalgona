@@ -6,10 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
 func TestMain(m *testing.M) {
+	hosttest.Dispatch()
 	if len(os.Args) > 1 && os.Args[1] == "__shim" {
 		os.Exit(runner.ShimMain(os.Args[2:]))
 	}

@@ -2,6 +2,7 @@ package scripthost_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 	"github.com/gosuda/dalgona/internal/dal/scripthost"
 )
 
@@ -63,6 +65,7 @@ func TestCustomRecipeCannotDeclareScratch(t *testing.T) {
 
 func TestCustomBoostVerifierPublishesScratchClaim(t *testing.T) {
 	t.Parallel()
+	report := hosttest.Command(t, "append", ".dalgona-verify/check.log", "report")
 	h := newHarness(t, func(h *harness) {
 		h.cfg.Product = config.ProductDal
 		h.cfg.Config.Product = config.ProductDal
@@ -71,7 +74,7 @@ func TestCustomBoostVerifierPublishesScratchClaim(t *testing.T) {
 		h.scripts.Mode = config.ToolModeNormal
 		h.cfg.OnChildStarted = func(_ *agent.Thread, req agent.TaskRequest) {
 			if strings.HasPrefix(req.Prompt, "Run independent oracle verification") {
-				h.model.push(toolCall("report", "exec", `{"command":"mkdir -p .dalgona-verify && echo report > .dalgona-verify/check.log"}`), yield("result", `"reported"`))
+				h.model.push(toolCall("report", "exec", fmt.Sprintf(`{"command":%q}`, report)), yield("result", `"reported"`))
 			}
 		}
 	})

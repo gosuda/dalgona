@@ -12,6 +12,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )
@@ -19,10 +20,7 @@ import (
 func outsideUndoRoot(t *testing.T) string {
 	t.Helper()
 	outside := t.TempDir()
-	temp := t.TempDir()
-	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
-		t.Setenv(key, temp)
-	}
+	hosttest.SetDirs(t, hosttest.Dirs{Temp: t.TempDir()})
 	return outside
 }
 

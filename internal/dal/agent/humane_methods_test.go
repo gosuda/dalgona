@@ -8,6 +8,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 )
 
 func TestAskSideQuestionAppendsZeroJournalRecordsAndSendsZeroTools(t *testing.T) {
@@ -132,7 +133,7 @@ func TestGateCommandRetriesUntilGreenAndFailsAfterLimit(t *testing.T) {
 	t.Run("fails after max gate attempts", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t, func(h *harness) {
-			h.cfg.GateCommand = "echo gate-broken >&2; exit 2"
+			h.cfg.GateCommand = hosttest.Command(t, "eprint", "gate-broken", "exit", "2")
 		})
 		h.model.push(text("try 1"), text("try 2"), text("try 3"))
 		thread := h.start()

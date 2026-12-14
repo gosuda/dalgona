@@ -2,17 +2,19 @@ package agent
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 )
 
 func pendingCounter(t *testing.T, h *harness, thread *Thread, id string) (<-chan Update, string) {
 	t.Helper()
 	window := thread.Subscribe()
-	h.model.push(calls(call{id: id, name: "exec", args: `{"command":"echo ran >> counter"}`}))
+	h.model.push(calls(call{id: id, name: "exec", args: `{"command":` + strconv.Quote(hosttest.Command(t, "append", "counter", "ran")) + `}`}))
 	h.submit(thread, "append one line")
 	prompt := nextApprovalPrompt(t, window)
 	if prompt.CallID != id || prompt.RequestID == "" || h.read("counter") != "initial\n" {

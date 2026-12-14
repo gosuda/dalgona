@@ -25,6 +25,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
@@ -654,7 +655,7 @@ func TestServeThreadStartGateRunsServerSide(t *testing.T) {
 		llmReply{body: sseText("third")},
 	)
 	c := r.connect()
-	threadID := startThread(t, r, c, map[string]any{"gate": "echo gate-err >&2; exit 2"})
+	threadID := startThread(t, r, c, map[string]any{"gate": hosttest.Command(t, "eprint", "gate-err", "exit", "2")})
 	startTurn(t, c, threadID, "do work")
 	var completed rpc.TurnCompletedNotification
 	for _, note := range c.collect() {

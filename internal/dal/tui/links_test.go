@@ -62,7 +62,7 @@ func TestQueuedRowKeepsItsThreadRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := url.URL{Scheme: "file", Host: host, Path: filepath.Join(a.thread.cwd, "a.txt")}
+	want := url.URL{Scheme: "file", Host: host, Path: filepath.ToSlash(filepath.Join(a.thread.cwd, "a.txt"))}
 	a.queueRows([]string{"./a.txt"})
 	a.out.held = []heldCommit{{key: "wait", waiting: true}}
 	a.queueRows([]string{"./a.txt"})
