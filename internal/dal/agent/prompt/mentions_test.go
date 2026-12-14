@@ -13,14 +13,14 @@ func TestMentionsAttachWorkspaceFile(t *testing.T) {
 	t.Parallel()
 	cwd := t.TempDir()
 	writeTestFile(t, filepath.Join(cwd, "go.mod"), "module example.com/project")
-	mentions := prompt.Mentions("explain @go.mod", cwd)
+	mentions := prompt.Mentions("explain @go.mod", cwd, nil)
 	if len(mentions) != 1 {
 		t.Fatalf("mention count = %d, want 1", len(mentions))
 	}
 	if mentions[0].Path != "go.mod" || mentions[0].Text != "module example.com/project" {
 		t.Fatalf("mention = %#v", mentions[0])
 	}
-	if got := prompt.Mentions("mail@go.mod", cwd); len(got) != 0 {
+	if got := prompt.Mentions("mail@go.mod", cwd, nil); len(got) != 0 {
 		t.Fatalf("email-like token produced mentions: %#v", got)
 	}
 }
@@ -31,14 +31,14 @@ func TestMentionsRejectOutsidePath(t *testing.T) {
 	cwd := filepath.Join(base, "cwd")
 	writeTestFile(t, filepath.Join(cwd, "inside.txt"), "inside")
 	writeTestFile(t, filepath.Join(base, "outside.txt"), "outside")
-	if got := prompt.Mentions("explain @inside.txt", cwd); len(got) != 1 || got[0].Text != "inside" {
+	if got := prompt.Mentions("explain @inside.txt", cwd, nil); len(got) != 1 || got[0].Text != "inside" {
 		t.Fatalf("inside control produced mentions: %#v", got)
 	}
-	if got := prompt.Mentions("explain @../outside.txt", cwd); len(got) != 0 {
+	if got := prompt.Mentions("explain @../outside.txt", cwd, nil); len(got) != 0 {
 		t.Fatalf("outside path produced mentions: %#v", got)
 	}
 	absoluteOutside := filepath.Join(base, "outside.txt")
-	if got := prompt.Mentions("explain @"+absoluteOutside, cwd); len(got) != 0 {
+	if got := prompt.Mentions("explain @"+absoluteOutside, cwd, nil); len(got) != 0 {
 		t.Fatalf("absolute outside path produced mentions: %#v", got)
 	}
 }
@@ -56,10 +56,10 @@ func TestMentionsRejectEscapingSymlink(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(cwd, "link.txt")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if got := prompt.Mentions("explain @inlink.txt", cwd); len(got) != 1 || got[0].Text != "inside" {
+	if got := prompt.Mentions("explain @inlink.txt", cwd, nil); len(got) != 1 || got[0].Text != "inside" {
 		t.Fatalf("in-workspace symlink produced mentions: %#v", got)
 	}
-	if got := prompt.Mentions("explain @link.txt", cwd); len(got) != 0 {
+	if got := prompt.Mentions("explain @link.txt", cwd, nil); len(got) != 0 {
 		t.Fatalf("escaping symlink produced mentions: %#v", got)
 	}
 }
@@ -68,7 +68,7 @@ func TestMentionsProjectLargeText(t *testing.T) {
 	t.Parallel()
 	cwd := t.TempDir()
 	writeTestFile(t, filepath.Join(cwd, "large.txt"), strings.Repeat("x", 70*1024))
-	mentions := prompt.Mentions("@large.txt", cwd)
+	mentions := prompt.Mentions("@large.txt", cwd, nil)
 	if len(mentions) != 1 {
 		t.Fatalf("mention count = %d, want 1", len(mentions))
 	}
@@ -101,10 +101,41 @@ func TestMentionsMarkBinaryFile(t *testing.T) {
 			if err := os.WriteFile(path, test.data, 0o644); err != nil {
 				t.Fatalf("write binary file: %v", err)
 			}
-			mentions := prompt.Mentions("@blob.bin", cwd)
+			mentions := prompt.Mentions("@blob.bin", cwd, nil)
 			if len(mentions) != 1 || mentions[0].Text != "[binary file skipped]" {
 				t.Fatalf("binary mentions = %#v", mentions)
 			}
 		})
+	}
+}
+
+func listedCatalog(listed ...string) func(string) (string, bool) {
+	return func(token string) (string, bool) {
+		for _, id := range listed {
+			if id == token {
+				return id, true
+			}
+		}
+		return "", false
+	}
+}
+
+func TestMentionsWorkspaceFileNamedLikeModelWins(t *testing.T) {
+	t.Parallel()
+	cwd := t.TempDir()
+	writeTestFile(t, filepath.Join(cwd, "openai", "gpt-5"), "notes")
+	got := prompt.Mentions("read @openai/gpt-5", cwd, listedCatalog("openai/gpt-5"))
+	if len(got) != 1 || got[0].Path != "openai/gpt-5" || got[0].Text != "notes" || got[0].Model != "" {
+		t.Fatalf("mentions = %#v, want the workspace file", got)
+	}
+}
+
+func TestMentionsModelOnlyWhenCatalogListsIt(t *testing.T) {
+	t.Parallel()
+	cwd := t.TempDir()
+	catalog := listedCatalog("openai/gpt-5:high")
+	got := prompt.Mentions("ask @openai/gpt-5:high then @openai/gpt-5:high and @a/b", cwd, catalog)
+	if len(got) != 1 || got[0].Model != "openai/gpt-5:high" || got[0].Path != "" {
+		t.Fatalf("mentions = %#v, want one model mention and @a/b as text", got)
 	}
 }

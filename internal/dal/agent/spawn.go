@@ -124,10 +124,22 @@ func (t *Thread) childID(ctx context.Context, callID string) (string, error) {
 }
 
 func (t *Thread) childFor(ctx context.Context, callID, id string, req TaskRequest) (*Thread, error) {
+	child, err := t.resolveChild(ctx, callID, id, req)
+	if err == nil && req.OnChildCreated != nil {
+		req.OnChildCreated(child.id)
+	}
+	t.notifyChildStarted(child, req, err)
+	return child, err
+}
+
+func (t *Thread) resolveChild(ctx context.Context, callID, id string, req TaskRequest) (*Thread, error) {
 	callID = unescapedCall(callID)
 	v, err := t.view(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if recorded, found := childOf(v.state, callID); found && t.host.hasChildThread(recorded) {
+		return t.host.Resume(ctx, recorded)
 	}
 	spec, err := t.childSpec(ctx, req, t.host.effectiveSettings(t.created, v.records, t.host.Config()))
 	if err != nil {
@@ -137,12 +149,7 @@ func (t *Thread) childFor(ctx context.Context, callID, id string, req TaskReques
 	if err != nil {
 		return nil, err
 	}
-	child, err := t.host.openChild(ctx, spec, id, inheritedSandboxEvents(t.id, v)...)
-	if err == nil && req.OnChildCreated != nil {
-		req.OnChildCreated(child.id)
-	}
-	t.notifyChildStarted(child, req, err)
-	return child, err
+	return t.host.openChild(ctx, spec, id, inheritedSandboxEvents(t.id, v)...)
 }
 
 func inheritedSandboxEvents(parentID string, v view) []event.Event {
@@ -256,9 +263,9 @@ func (t *Thread) childSpec(ctx context.Context, req TaskRequest, current Setting
 	if req.Model == "" {
 		return spec, nil
 	}
-	resolved, err := t.host.ResolveRoleSpecForThread(ctx, t.id, req.Model, current.Model)
+	resolved, err := t.host.taskRole(ctx, t.id, req.Model, current.Model)
 	if err != nil {
-		return spec, fmt.Errorf("agent: task model %q: %w", req.Model, err)
+		return spec, err
 	}
 	spec.Model = resolved.Model
 	if resolved.Effort != "" {
@@ -267,11 +274,15 @@ func (t *Thread) childSpec(ctx context.Context, req TaskRequest, current Setting
 	return spec, nil
 }
 
-func (h *Host) openChild(ctx context.Context, spec ThreadSpec, id string, inherited ...event.Event) (*Thread, error) {
+func (h *Host) hasChildThread(id string) bool {
 	h.hostStateMu.Lock()
 	_, exists := h.sessions[id]
 	h.hostStateMu.Unlock()
-	if exists {
+	return exists
+}
+
+func (h *Host) openChild(ctx context.Context, spec ThreadSpec, id string, inherited ...event.Event) (*Thread, error) {
+	if h.hasChildThread(id) {
 		return h.Resume(ctx, id)
 	}
 	return h.startSessionWith(ctx, spec, id, inherited...)

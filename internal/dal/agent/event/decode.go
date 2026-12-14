@@ -91,7 +91,7 @@ func decodeMention(raw jsontext.Value) (Mention, error) {
 	}
 	r := objectReader{fields: fields}
 	path, text, textBlob := r.textItem("path")
-	return Mention{Path: path, Text: text, TextBlob: textBlob}, r.err
+	return Mention{Path: path, Text: text, TextBlob: textBlob, Model: r.str("model")}, r.err
 }
 
 func decodeImage(raw jsontext.Value) (Image, error) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
@@ -14,17 +15,18 @@ import (
 )
 
 type preparedInput struct {
-	kind           InputKind
-	text           string
-	textBlob       *event.BlobRef
-	notices        []event.Notice
-	mentions       []event.Mention
-	images         []event.Image
-	effort         string
-	settings       Settings
-	verbatim       bool
-	expectedTurnID string
-	mailHop        uint8
+	kind            InputKind
+	text            string
+	textBlob        *event.BlobRef
+	notices         []event.Notice
+	mentions        []event.Mention
+	mentionWarnings []string
+	images          []event.Image
+	effort          string
+	settings        Settings
+	verbatim        bool
+	expectedTurnID  string
+	mailHop         uint8
 }
 
 func (t *Thread) Submit(ctx context.Context, in Input) error {
@@ -41,7 +43,7 @@ func (t *Thread) submitAt(ctx context.Context, in Input, mailHop uint8) error {
 	if err := t.ensureTools(ctx); err != nil {
 		return err
 	}
-	prepared, err := t.prepareInput(in)
+	prepared, err := t.prepareInput(ctx, in)
 	if err != nil {
 		return err
 	}
@@ -49,7 +51,15 @@ func (t *Thread) submitAt(ctx context.Context, in Input, mailHop uint8) error {
 		return err
 	}
 	prepared.mailHop = mailHop
-	return askErr(ctx, t, func(a *actor) error { return a.submit(ctx, prepared) })
+	return askErr(ctx, t, func(a *actor) error {
+		if submitErr := a.submit(ctx, prepared); submitErr != nil {
+			return submitErr
+		}
+		if len(prepared.mentionWarnings) > 0 {
+			a.publish(Update{Kind: UpdateWarning, Thread: t.id, Warning: strings.Join(prepared.mentionWarnings, " ")})
+		}
+		return nil
+	})
 }
 
 func (t *Thread) rejectStaleSteer(ctx context.Context, in Input) error {
@@ -67,7 +77,7 @@ func (t *Thread) rejectStaleSteer(ctx context.Context, in Input) error {
 	return checkSteerTarget(turnID, preparedInput{kind: kind, expectedTurnID: in.ExpectedTurnID})
 }
 
-func (t *Thread) prepareInput(in Input) (preparedInput, error) {
+func (t *Thread) prepareInput(ctx context.Context, in Input) (preparedInput, error) {
 	kind := in.Kind
 	if kind == "" {
 		kind = InputPrompt
@@ -93,10 +103,10 @@ func (t *Thread) prepareInput(in Input) (preparedInput, error) {
 	if in.Verbatim {
 		return out, nil
 	}
-	return out, t.annotate(&out, in.Text)
+	return out, t.annotate(ctx, &out, masked)
 }
 
-func (t *Thread) annotate(out *preparedInput, text string) error {
+func (t *Thread) annotate(ctx context.Context, out *preparedInput, text string) error {
 	for _, word := range keywords.Match(text, t.host.keywords, t.toolNames()) {
 		maskedNotice, err := t.host.mask(word.Notice)
 		if err != nil {
@@ -108,17 +118,44 @@ func (t *Thread) annotate(out *preparedInput, text string) error {
 		}
 		out.notices = append(out.notices, event.Notice{Word: word.Word, Text: noticeText, TextBlob: noticeBlob})
 	}
-	for _, mention := range prompt.Mentions(text, t.created.Cwd) {
-		maskedMention, err := t.host.mask(mention.Text)
-		if err != nil {
-			return err
+	catalog := func(token string) (string, bool) {
+		id, reason := t.host.mentionedModel(ctx, t.id, token)
+		if reason != "" {
+			warning := t.host.maskedText("@" + token + " " + reason + ". Sent as text.")
+			if !slices.Contains(out.mentionWarnings, warning) {
+				out.mentionWarnings = append(out.mentionWarnings, warning)
+			}
 		}
-		mentionText, mentionBlob, err := t.host.textPayload(maskedMention)
-		if err != nil {
-			return err
-		}
-		out.mentions = append(out.mentions, event.Mention{Path: mention.Path, Text: mentionText, TextBlob: mentionBlob})
+		return id, reason == ""
 	}
+	for _, mention := range prompt.Mentions(text, t.created.Cwd, catalog) {
+		if err := t.appendMention(out, mention); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *Thread) appendMention(out *preparedInput, mention prompt.Mention) error {
+	if mention.Model != "" {
+		masked, err := t.host.mask(mention.Model)
+		if err != nil {
+			return err
+		}
+		if masked == mention.Model {
+			out.mentions = append(out.mentions, event.Mention{Model: mention.Model})
+		}
+		return nil
+	}
+	maskedMention, err := t.host.mask(mention.Text)
+	if err != nil {
+		return err
+	}
+	mentionText, mentionBlob, err := t.host.textPayload(maskedMention)
+	if err != nil {
+		return err
+	}
+	out.mentions = append(out.mentions, event.Mention{Path: mention.Path, Text: mentionText, TextBlob: mentionBlob})
 	return nil
 }
 

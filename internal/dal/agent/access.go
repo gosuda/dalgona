@@ -122,9 +122,13 @@ func (h *Host) Models(ctx context.Context) ([]model.Model, error) {
 }
 
 func (h *Host) listModels(ctx context.Context, registry *model.Registry, provider string) ([]model.Model, error) {
+	identity := h.catalogIdentity(ctx, provider)
 	models, err := adapterModels(ctx, registry, provider)
 	if err != nil {
 		return nil, err
+	}
+	if !h.storeCatalog(ctx, provider, identity, models) || len(models) == 0 {
+		return nil, nil
 	}
 	out := make([]model.Model, 0, len(models))
 	for _, item := range models {

@@ -88,6 +88,8 @@ Its identity MUST combine the canonical provider endpoint and authenticated acco
 It MUST NOT contain access tokens.
 Account changes MUST invalidate the in-memory catalog before discovery continues.
 Foreign or corrupt cached catalogs MUST be ignored.
+The host MUST scope cached model lists, empty results, and concurrent lookups by provider, endpoint, and authenticated identity.
+Discovery MUST discard results when the endpoint or authenticated identity changes during lookup.
 Transport failures and server 5xx responses MUST use the matching cache, or the static offline list.
 The offline list retains the Codex donor ids, context limits, effort levels, and image support.
 The static offline list MUST take its model values from Codex `codex-rs/models-manager/models.json`.

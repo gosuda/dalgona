@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -114,6 +116,75 @@ func TestExactPaletteRejectsArgumentsAndChips(t *testing.T) {
 	}
 }
 
+func TestCatalogRefreshReplacesOpenMentionModels(t *testing.T) {
+	t.Parallel()
+	for _, query := range []string{"@m:", "@gpt"} {
+		m := mentionModel(t, &fileSearchCaller{})
+		m, _ = typeCommand(t, m, query)
+		want := []string{"new/gpt"}
+		if query == "@gpt" {
+			m, _ = drive(t, m, searchResultMsg{seq: m.input.popup.seq, files: []fileHit{{Path: "gpt.go"}}, symbols: []rpc.SymbolMatch{{Name: "GPT"}}})
+			want = []string{"gpt.go", "new/gpt", "GPT"}
+		}
+		m.input.popup.cursor = len(m.input.popup.items) - 1
+		m, _ = drive(t, m, resultMsg{op: "levels", value: &rpc.ModelListResponse{Data: []rpc.Model{{ID: "new/gpt"}}}})
+		assertIDs(t, query, m.input.popup.items, want...)
+		if m.input.popup.selected() != want[len(want)-1] {
+			t.Fatalf("%s selection did not clamp to the last row", query)
+		}
+	}
+}
+
+func TestMissingFileSearchNoticeAlongsideModels(t *testing.T) {
+	t.Parallel()
+	m := mentionModel(t, &fileSearchCaller{})
+	m, _ = typeCommand(t, m, "@gpt")
+	m, _ = drive(t, m, searchResultMsg{seq: m.input.popup.seq, err: &rpc.RPCError{Code: -32601}})
+	rows := strings.Join(m.popupLines(), "\n")
+	assertContains(t, rows, "openai/gpt-5")
+	assertContains(t, rows, "File search is unavailable on this server")
+}
+
+func TestBareMentionListsNoModels(t *testing.T) {
+	t.Parallel()
+	m := mentionModel(t, &fileSearchCaller{})
+	m, command := typeCommand(t, m, "@")
+	m = runFileSearch(t, m, command)
+	if got := m.input.popup.items; len(got) != 0 {
+		t.Fatalf("bare @ listed %q", itemIDs(got))
+	}
+}
+
+func TestModelOnlyMentionListsVisibleModelsWithoutFiles(t *testing.T) {
+	t.Parallel()
+	caller := &fileSearchCaller{hits: []fileHit{{Path: "m/opus.go"}}}
+	m := mentionModel(t, caller)
+	m, command := typeCommand(t, m, "@m:")
+	m = runFileSearch(t, m, command)
+	assertIDs(t, "@m: rows", m.input.popup.items,
+		"openai/gpt-5", "anthropic/opus", "openai/gpt-4", "openai/gpt-mini", "local/gpt-small", "local/gpt-tiny", "local/g_p_t")
+	m, command = typeCommand(t, m, "opus")
+	m = runFileSearch(t, m, command)
+	assertIDs(t, "@m:opus rows", m.input.popup.items, "anthropic/opus")
+	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	if got, want := m.input.composer.Value(), "@anthropic/opus "; got != want {
+		t.Fatalf("accepting a model gave %q, want %q", got, want)
+	}
+}
+
+func TestOpenMentionPutsCloseModelsBetweenFilesAndSymbols(t *testing.T) {
+	t.Parallel()
+	m := mentionModel(t, &fileSearchCaller{})
+	m, _ = typeCommand(t, m, "@gpt")
+	m, _ = drive(t, m, searchResultMsg{
+		seq:     m.input.popup.seq,
+		files:   []fileHit{{Path: "zz/gpt.go"}, {Path: "a/gpt.go"}},
+		symbols: []rpc.SymbolMatch{{Name: "GptClient", Path: "a/gpt.go", Line: 3}},
+	})
+	assertIDs(t, "@gpt rows", m.input.popup.items,
+		"zz/gpt.go", "a/gpt.go", "openai/gpt-5", "openai/gpt-4", "openai/gpt-mini", "local/gpt-small", "GptClient")
+}
+
 func TestLocalFolderEntriesRankBeforeTheCap(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -126,4 +197,17 @@ func TestLocalFolderEntriesRankBeforeTheCap(t *testing.T) {
 	if len(got) != popupItems || got[0] != filepath.Base(dir)+"/abc" || slices.Contains(got, filepath.Base(dir)+"/xabc") {
 		t.Fatalf("folder entries for abc = %q", got)
 	}
+}
+
+func TestOpenMentionKeepsModelRowsWhenFilesFillTheCap(t *testing.T) {
+	t.Parallel()
+	m := mentionModel(t, &fileSearchCaller{})
+	m, _ = typeCommand(t, m, "@local/gpt-")
+	files := make([]fileHit, 0, popupItems)
+	for i := range popupItems {
+		files = append(files, fileHit{Path: fmt.Sprintf("f%d.go", i)})
+	}
+	m, _ = drive(t, m, searchResultMsg{seq: m.input.popup.seq, files: files, symbols: []rpc.SymbolMatch{{Name: "Gpt"}}})
+	assertIDs(t, "@local/gpt- rows", m.input.popup.items,
+		"f0.go", "f1.go", "f2.go", "f3.go", "f4.go", "f5.go", "local/gpt-small", "local/gpt-tiny")
 }

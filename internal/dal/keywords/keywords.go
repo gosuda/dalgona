@@ -318,12 +318,35 @@ func maskInlineAndTags(input []rune, hidden []bool) {
 			i = maskInlineAt(input, hidden, i)
 		case '<':
 			i = maskTagAt(input, hidden, i)
+		case '{':
+			i = maskPlaceholderAt(input, hidden, i)
 		case '[':
 			i = maskChipAt(input, hidden, i)
 		default:
 			i++
 		}
 	}
+}
+
+func maskPlaceholderAt(input []rune, hidden []bool, start int) int {
+	const prefix = "{{secret:"
+	if !hasRunePrefix(input[start:], prefix) {
+		return start + 1
+	}
+	first := start + len(prefix)
+	for i := first; i < len(input); i++ {
+		switch input[i] {
+		case '{', '\r', '\n':
+			return start + 1
+		case '}':
+			if i > first && hasRunePrefix(input[i:], "}}") {
+				blank(hidden, start, i+2)
+				return i + 2
+			}
+			return start + 1
+		}
+	}
+	return start + 1
 }
 
 func maskChipAt(input []rune, hidden []bool, start int) int {

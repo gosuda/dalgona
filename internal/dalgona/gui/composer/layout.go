@@ -357,7 +357,7 @@ func (d *Dock) paletteView(gtx layout.Context, env frame, look dockLook) layout.
 func (d *Dock) filesView(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
 	status := d.files.status(env)
 	list := func(gtx layout.Context) layout.Dimensions {
-		return d.files.rows.layout(gtx, look, labelFiles, completionRows(d.files.shown), min(d.files.active, len(d.files.shown)-1))
+		return d.files.rows.layout(gtx, look, d.files.heading(), completionRows(d.files.shown), min(d.files.active, len(d.files.shown)-1))
 	}
 	note := func(gtx layout.Context) layout.Dimensions {
 		return d.popupNoteCard(gtx, look, status)

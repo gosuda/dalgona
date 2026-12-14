@@ -463,6 +463,7 @@ export function reduceNotification(
 		case "threadName":
 		case "advisorNote":
 		case "requestResolved":
+		case "threadWarning":
 		case "requestWarning":
 			return state;
 		case "childSpawned": {

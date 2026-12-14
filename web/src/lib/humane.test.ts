@@ -9,6 +9,7 @@ import {
 	buildMentionCandidates,
 	clearLocalDraft,
 	loadLocalDraft,
+	modelScopeQuery,
 	parseMentionQuery,
 	saveLocalDraft,
 	searchHistoryReverse,
@@ -24,6 +25,7 @@ import type {
 	AppNotification,
 	ASTDiffSummary,
 	JsonValue,
+	ModelOption,
 	RpcHandlers,
 	ThreadSummary,
 } from "./types";
@@ -182,6 +184,7 @@ describe("Power Pack composer helpers", () => {
 			"src/lib/",
 			[{ fileName: "diff.ts", path: "src/lib/diff.ts", root: "/w" }],
 			[],
+			[],
 			20,
 		);
 		expect(folderCandidates[0]).toMatchObject({
@@ -192,6 +195,7 @@ describe("Power Pack composer helpers", () => {
 		const rangeCandidates = buildMentionCandidates(
 			"src/lib/diff.ts:L1-L9",
 			[{ fileName: "diff.ts", path: "src/lib/diff.ts", root: "/w" }],
+			[],
 			[],
 			20,
 		);
@@ -240,6 +244,7 @@ describe("Power Pack composer helpers", () => {
 					endLine: 9,
 				},
 			],
+			[],
 			20,
 		);
 		expect(symbolCandidates).toMatchObject([
@@ -269,6 +274,143 @@ describe("Power Pack composer helpers", () => {
 				insertText: "@VirtualSym ",
 			},
 		]);
+	});
+
+	const catalog = (id: string, label: string, hidden = false): ModelOption => ({
+		id,
+		label,
+		description: "",
+		hidden,
+		efforts: [],
+		defaultEffort: null,
+		presets: [],
+		inputModalities: [],
+	});
+	const models = [
+		catalog("openai/gpt-5", "GPT 5"),
+		catalog("openai/gpt-5-mini", "GPT 5 Mini"),
+		catalog("anthropic/claude-hidden", "Hidden Claude", true),
+		catalog("anthropic/claude-opus-5-5", "Claude Opus"),
+	];
+	const kinds = (rows: readonly { readonly kind: string }[]) =>
+		rows.map((row) => row.kind);
+
+	test("a bare @ lists no model", () => {
+		expect(buildMentionCandidates("", [], [], models, 20)).toEqual([]);
+	});
+
+	test("@m: lists visible models only, in model-list order, and inserts the ID without the scope prefix", () => {
+		expect(modelScopeQuery("m:op")).toBe("op");
+		expect(modelScopeQuery("src/m:")).toBeNull();
+		const files = [{ fileName: "m.ts", path: "m.ts", root: "/w" }];
+		const rows = buildMentionCandidates("m:", files, [], models, 20);
+		expect(rows.map((row) => row.primary)).toEqual([
+			"openai/gpt-5",
+			"openai/gpt-5-mini",
+			"anthropic/claude-opus-5-5",
+		]);
+		expect(rows[0]?.insertText).toBe("@openai/gpt-5 ");
+		const narrowed = buildMentionCandidates("m:opus", files, [], models, 20);
+		expect(narrowed.map((row) => row.primary)).toEqual([
+			"anthropic/claude-opus-5-5",
+		]);
+	});
+
+	test("an open query adds models after files and before symbols, never a hidden one", () => {
+		const files = [{ fileName: "gpt.ts", path: "src/gpt.ts", root: "/w" }];
+		const symbols = [
+			{
+				name: "gptHelper",
+				kind: "function",
+				path: "src/gpt.ts",
+				line: 3,
+				endLine: 4,
+			},
+		];
+		const rows = buildMentionCandidates("gpt", files, symbols, models, 20);
+		expect(kinds(rows)).toEqual(["file", "model", "model", "symbol"]);
+		expect(buildMentionCandidates("hidden", [], [], models, 20)).toEqual([]);
+		expect(buildMentionCandidates("claude-h", [], [], models, 20)).toEqual([]);
+	});
+
+	test("an open query offers a model only on an exact, prefix or substring match and at most four", () => {
+		expect(buildMentionCandidates("gp5", [], [], models, 20)).toEqual([]);
+		expect(buildMentionCandidates("gpt-5mini", [], [], models, 20)).toEqual([]);
+		const many = Array.from({ length: 7 }, (_, index) =>
+			catalog(`p/model-${index}`, `Model ${index}`),
+		);
+		expect(buildMentionCandidates("model", [], [], many, 20)).toHaveLength(4);
+		expect(buildMentionCandidates("m:", [], [], many, 20)).toHaveLength(7);
+	});
+
+	test("matching models are always kept: files fill the rest of the cap and symbols take what is left", () => {
+		const files = Array.from({ length: 20 }, (_, index) => ({
+			fileName: `gpt${index}.ts`,
+			path: `src/gpt${index}.ts`,
+			root: "/w",
+		}));
+		const symbols = [
+			{
+				name: "gptSym",
+				kind: "function",
+				path: "src/x.ts",
+				line: 1,
+				endLine: 2,
+			},
+		];
+		const rows = buildMentionCandidates("gpt", files, symbols, models, 20);
+		expect(rows).toHaveLength(20);
+		expect(kinds(rows)).toEqual([
+			...Array.from({ length: 18 }, () => "file"),
+			"model",
+			"model",
+		]);
+		expect(rows[0]?.primary).toBe("gpt0.ts");
+		const fewer = buildMentionCandidates(
+			"gpt",
+			files.slice(0, 5),
+			symbols,
+			models,
+			20,
+		);
+		expect(kinds(fewer)).toEqual([
+			"file",
+			"file",
+			"file",
+			"file",
+			"file",
+			"model",
+			"model",
+			"symbol",
+		]);
+	});
+
+	test("file results keep the server order and only built folders are ranked", () => {
+		const files = [
+			{ fileName: "z.ts", path: "src/z.ts", root: "/w" },
+			{ fileName: "a.ts", path: "lib/a.ts", root: "/w" },
+			{ fileName: "m.ts", path: "src/m.ts", root: "/w" },
+		];
+		const rows = buildMentionCandidates("s", files, [], [], 20);
+		expect(
+			rows.filter((row) => row.kind === "file").map((row) => row.primary),
+		).toEqual(["z.ts", "a.ts", "m.ts"]);
+		const folders = buildMentionCandidates("lib/", files, [], [], 20);
+		expect(folders[0]).toMatchObject({ kind: "folder", primary: "lib/" });
+	});
+
+	test("reverse history ranks a prefix above a subsequence and keeps recency on ties", () => {
+		const list = ["a_b_c old", "abc newest", "xabc"];
+		expect(searchHistoryReverse(list, "abc")).toEqual([
+			"abc newest",
+			"xabc",
+			"a_b_c old",
+		]);
+		expect(searchHistoryReverse(["abc one", "abc two"], "abc")).toEqual([
+			"abc two",
+			"abc one",
+		]);
+		expect(searchHistoryReverse(list, "acb")).toEqual([]);
 	});
 
 	test("searches prompt history newest-first and deduplicates", () => {

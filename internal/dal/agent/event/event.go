@@ -95,6 +95,7 @@ type Mention struct {
 	Path     string
 	Text     string
 	TextBlob *BlobRef
+	Model    string
 }
 
 type Image struct {
@@ -347,14 +348,24 @@ func validateNotices(notices []Notice) error {
 
 func validateMentions(mentions []Mention) error {
 	for i, mention := range mentions {
-		if mention.Path == "" {
-			return fmt.Errorf("mentions[%d]: path must not be empty", i)
-		}
-		if err := optionalTextPayload("mention text", mention.Text, mention.TextBlob); err != nil {
+		if err := validateMention(mention); err != nil {
 			return fmt.Errorf("mentions[%d]: %w", i, err)
 		}
 	}
 	return nil
+}
+
+func validateMention(mention Mention) error {
+	if mention.Model != "" {
+		if mention.Path != "" || mention.Text != "" || mention.TextBlob != nil {
+			return errors.New("a model mention carries no path or text")
+		}
+		return nil
+	}
+	if mention.Path == "" {
+		return errors.New("path must not be empty")
+	}
+	return optionalTextPayload("mention text", mention.Text, mention.TextBlob)
 }
 
 func validateImages(images []Image) error {

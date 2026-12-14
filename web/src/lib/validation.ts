@@ -1475,6 +1475,13 @@ function requestResolvedNotice(params: Members): AppNotification | null {
 function warningNotice(params: Members): AppNotification | null {
 	const { threadId, requestId, field, reason, message } = params;
 	if (
+		requestId === undefined &&
+		typeof threadId === "string" &&
+		typeof message === "string"
+	) {
+		return { type: "threadWarning", threadId, message };
+	}
+	if (
 		typeof threadId !== "string" ||
 		(typeof requestId !== "string" && typeof requestId !== "number") ||
 		typeof field !== "string" ||

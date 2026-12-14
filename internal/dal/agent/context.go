@@ -181,11 +181,7 @@ func (b *transcript) renderUser(e event.UserMessage) string {
 	b.keep(err)
 	var out strings.Builder
 	out.WriteString(text)
-	for _, mention := range e.Mentions {
-		body, err := b.host.loadText(mention.Text, mention.TextBlob)
-		b.keep(err)
-		out.WriteString("\n\n<file path=\"" + html.EscapeString(mention.Path) + "\">\n" + body + "\n</file>")
-	}
+	b.writeMentions(&out, e.Mentions)
 	for _, notice := range e.Notices {
 		body, err := b.host.loadText(notice.Text, notice.TextBlob)
 		b.keep(err)
@@ -196,6 +192,26 @@ func (b *transcript) renderUser(e event.UserMessage) string {
 	}
 	b.asides = nil
 	return out.String()
+}
+
+func (b *transcript) writeMentions(out *strings.Builder, mentions []event.Mention) {
+	var models []string
+	for _, mention := range mentions {
+		if mention.Model != "" {
+			masked, err := b.host.mask(mention.Model)
+			b.keep(err)
+			if masked == mention.Model {
+				models = append(models, mention.Model)
+			}
+			continue
+		}
+		body, err := b.host.loadText(mention.Text, mention.TextBlob)
+		b.keep(err)
+		out.WriteString("\n\n<file path=\"" + html.EscapeString(mention.Path) + "\">\n" + body + "\n</file>")
+	}
+	if len(models) > 0 {
+		out.WriteString("\n\n<model-mention ids=\"" + html.EscapeString(strings.Join(models, " ")) + "\" use=\"task tool model argument, only when the user asks for delegation\"/>")
+	}
 }
 
 func (b *transcript) note(e event.AdvisorNote) {

@@ -87,7 +87,7 @@ type ceilingRun struct {
 
 func runUnderCeiling(t *testing.T, parentTools, childTools []tool.Tool, first response) ceilingRun {
 	t.Helper()
-	h := newHarness(t, withToolsByModel(parentTools, childTools))
+	h := newHarness(t, withToolsByModel(parentTools, childTools), withCatalog(t, "gpt-child"))
 	h.write("notes.txt", "ceiling bytes")
 	script := newChildScript(map[string][]response{"child a": {first, yieldData("ya", `"A"`)}})
 	h.model.route = script.route

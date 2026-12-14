@@ -25,6 +25,8 @@ func Validate(value Graph) error
 A graph MUST contain 1 to 64 nodes, including extensions. Its serialized size MUST NOT exceed 1048576 bytes. Submitted node order is preserved. Canonical needs and writes are lexical.
 
 Node ids MUST match `[a-z][a-z0-9_-]{0,47}`. Profile names use the same grammar. An empty profile means explorer. Each node MUST have at most 63 distinct needs. A need MUST NOT name the node itself. A prompt MUST be valid UTF-8, contain non-whitespace text, and fit within 65536 bytes.
+A profile matching a preset role MUST select that role’s model.
+Other named profiles MUST inherit the parent thread’s model.
 
 ## Writes and isolation
 

@@ -1,13 +1,20 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { waitFor } from "@testing-library/dom";
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ShellRun } from "#lib/attachments.ts";
 import Composer from "#lib/components/Composer.svelte";
 import { isBlank } from "#lib/text/validate.ts";
 import type { FileMatch } from "#lib/types.ts";
+import { parsePresetListResponse } from "#lib/validation.ts";
 
 function baseProps() {
 	return {
@@ -847,6 +854,299 @@ describe("file mention", () => {
 			expect(field.value).toBe("@pkg/model.go ");
 		});
 		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	const catalog = ["openai/gpt-5", "openai/gpt-secret", "anthropic/claude"].map(
+		(id) => ({
+			id,
+			label: id.toUpperCase(),
+			description: "",
+			hidden: id === "openai/gpt-secret",
+			efforts: [],
+			defaultEffort: null,
+			presets: [],
+			inputModalities: ["text"],
+		}),
+	);
+
+	test("model suffix offers only delegable efforts", async () => {
+		const models = catalog.map((model) => ({
+			...model,
+			efforts: ["turbo", "high"],
+		}));
+		render(Composer, {
+			props: {
+				...baseProps(),
+				models,
+				onFileSearch: async () => [],
+			},
+		});
+		const field = screen.getByRole("textbox", { name: "Message" });
+		await fireEvent.input(field, {
+			target: { value: "@m:openai/gpt-5:" },
+		});
+		const list = await screen.findByRole("listbox", { name: "Models" });
+		expect(
+			within(list)
+				.getAllByRole("option")
+				.map((row) => row.querySelector(".primary")?.textContent),
+		).toEqual(["openai/gpt-5:high"]);
+		await fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => {
+			expect(field).toHaveProperty("value", "@openai/gpt-5:high ");
+		});
+	});
+
+	test.each([
+		["Enter", "loaded"],
+		["Tab", "loaded"],
+		["Enter", "failed"],
+		["Tab", "failed"],
+	])(
+		"%s cannot accept a catalog row before roles settle (%s)",
+		async (key, outcome) => {
+			vi.useFakeTimers();
+			try {
+				const reply = Promise.withResolvers<object>();
+				const socket = { call: vi.fn(() => reply.promise) };
+				const props = baseProps();
+				render(Composer, {
+					props: {
+						...props,
+						draftKey: "thread-1",
+						models: catalog,
+						onMentionRoles: () => socket.call().then(parsePresetListResponse),
+					},
+				});
+				const field = screen.getByRole("textbox", { name: "Message" });
+				await fireEvent.input(field, { target: { value: "@m:" } });
+				expect(await fireEvent.keyDown(field, { key })).toBe(false);
+				expect(field).toHaveProperty("value", "@m:");
+				await fireEvent.keyDown(field, { key: "ArrowDown" });
+				expect(await fireEvent.keyDown(field, { key })).toBe(false);
+				expect(field).toHaveProperty("value", "@m:");
+				expect(screen.queryByRole("listbox")).toBeNull();
+				expect(screen.getByText("Loading roles…")).toBeTruthy();
+				if (outcome === "failed") {
+					reply.reject(new Error("offline"));
+					await vi.advanceTimersByTimeAsync(0);
+					expect(screen.getByRole("alert").textContent).toContain("offline.");
+					await fireEvent.keyDown(field, { key: "ArrowDown" });
+					expect(
+						screen.getByRole("option", { selected: true }).textContent,
+					).toContain("anthropic/claude");
+					await fireEvent.keyDown(field, { key });
+					expect(field).toHaveProperty("value", "@anthropic/claude ");
+					expect(props.onSend).not.toHaveBeenCalled();
+					return;
+				}
+				reply.resolve({
+					active: "focus",
+					presets: [],
+					roles: {
+						advisor: {
+							role: "advisor",
+							model: "vendor/mentor",
+							inherited: false,
+						},
+					},
+				});
+				await vi.advanceTimersByTimeAsync(0);
+				expect(
+					screen.getByRole("option", { selected: true }).textContent,
+				).toContain("advisor");
+				await fireEvent.keyDown(field, { key });
+				expect(field).toHaveProperty("value", "@advisor ");
+				expect(props.onSend).not.toHaveBeenCalled();
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	test.each(["Enter", "Tab"])(
+		"%s keeps a pending role selector in the draft",
+		async (key) => {
+			vi.useFakeTimers();
+			try {
+				const pending = Promise.withResolvers<void>();
+				const props = baseProps();
+				render(Composer, {
+					props: {
+						...props,
+						draftKey: "thread-1",
+						onMentionRoles: async () => {
+							await pending.promise;
+							return {
+								active: "focus",
+								presets: [],
+								roles: {
+									smol: {
+										role: "smol",
+										model: "vendor/small",
+										inherited: false,
+									},
+								},
+							};
+						},
+					},
+				});
+				const field = screen.getByRole("textbox", { name: "Message" });
+				await fireEvent.input(field, { target: { value: "@m:smol" } });
+				expect(await fireEvent.keyDown(field, { key })).toBe(false);
+				expect(props.onSend).not.toHaveBeenCalled();
+				expect(field).toHaveProperty("value", "@m:smol");
+				pending.resolve();
+				await vi.advanceTimersByTimeAsync(0);
+				await fireEvent.keyDown(field, { key });
+				expect(field).toHaveProperty("value", "@smol ");
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	test("a failed role lookup offers one retry that restores role completion", async () => {
+		vi.useFakeTimers();
+		try {
+			const lookup = vi
+				.fn(async () => ({
+					active: "focus",
+					presets: [],
+					roles: {
+						smol: { role: "smol", model: "vendor/small", inherited: false },
+					},
+				}))
+				.mockRejectedValueOnce(new Error("offline"));
+			render(Composer, {
+				props: {
+					...baseProps(),
+					models: catalog,
+					draftKey: "thread-1",
+					onMentionRoles: lookup,
+				},
+			});
+			const field = screen.getByRole("textbox", { name: "Message" });
+			await fireEvent.input(field, { target: { value: "@m:" } });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(screen.getByRole("alert").textContent).toContain("offline.");
+			await fireEvent.keyDown(field, { key: "ArrowDown" });
+			expect(
+				screen.getByRole("option", { selected: true }).textContent,
+			).toContain("anthropic/claude");
+			await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(screen.getByRole("alert").textContent).toBe("");
+			await fireEvent.keyDown(field, { key: "Enter" });
+			expect(field).toHaveProperty("value", "@smol ");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("a thread role precedes catalog IDs and inserts its name", async () => {
+		render(Composer, {
+			props: {
+				...baseProps(),
+				draftKey: "thread-1",
+				models: catalog,
+				onMentionRoles: async () => ({
+					active: "Focus",
+					presets: [],
+					roles: {
+						advisor: {
+							role: "advisor",
+							model: "vendor/mentor",
+							inherited: false,
+						},
+					},
+				}),
+			},
+		});
+		const field = screen.getByRole("textbox", { name: "Message" });
+		await fireEvent.input(field, { target: { value: "@m:" } });
+		await screen.findByText("vendor/mentor");
+		await fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() =>
+			expect((field as HTMLTextAreaElement).value).toBe("@advisor "),
+		);
+	});
+
+	test("@m: lists visible models only, runs no file search, and Enter inserts the model without the scope prefix", async () => {
+		const onSend = vi.fn();
+		const onFileSearch = vi.fn(() => Promise.resolve([]));
+		render(Composer, {
+			props: { ...baseProps(), onSend, onFileSearch, models: catalog },
+		});
+		const field = screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+		await fireEvent.input(field, { target: { value: "@m:" } });
+		const list = await screen.findByRole("listbox", { name: "Models" });
+		expect(
+			within(list)
+				.getAllByRole("option")
+				.map((option) => option.querySelector(".primary")?.textContent),
+		).toEqual(["openai/gpt-5", "anthropic/claude"]);
+		await fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => {
+			expect(field.value).toBe("@openai/gpt-5 ");
+		});
+		expect(onFileSearch).not.toHaveBeenCalled();
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	test("a bare @ keeps the completion list closed", async () => {
+		vi.useFakeTimers();
+		try {
+			const onFileSearch = vi.fn(() => Promise.resolve([]));
+			render(Composer, {
+				props: { ...baseProps(), onFileSearch, models: catalog },
+			});
+			const field = screen.getByRole("textbox", { name: "Message" });
+			await fireEvent.input(field, { target: { value: "@" } });
+			await vi.advanceTimersByTimeAsync(200);
+			expect(screen.queryByRole("listbox")).toBeNull();
+			expect(onFileSearch).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("an open query with only model matches labels the list Models", async () => {
+		render(Composer, {
+			props: { ...baseProps(), onFileSearch: async () => [], models: catalog },
+		});
+		const field = screen.getByRole("textbox", { name: "Message" });
+		await fireEvent.input(field, { target: { value: "@gpt" } });
+		const list = await screen.findByRole("listbox");
+		expect(within(list).getByRole("option").textContent).toContain(
+			"openai/gpt-5",
+		);
+		expect(screen.getByRole("listbox", { name: "Models" })).toBe(list);
+	});
+
+	test("an open query lists files first, then matching visible models under one heading", async () => {
+		const onFileSearch = vi.fn(() =>
+			Promise.resolve([
+				{ fileName: "gpt.go", path: "pkg/gpt.go", root: "/work" },
+			]),
+		);
+		render(Composer, {
+			props: { ...baseProps(), onFileSearch, models: catalog },
+		});
+		const field = screen.getByRole("textbox", { name: "Message" });
+		await fireEvent.input(field, { target: { value: "@gpt" } });
+		const list = await screen.findByRole("listbox", {
+			name: "Files and models",
+		});
+		await waitFor(() => {
+			expect(
+				within(list)
+					.getAllByRole("option")
+					.map((option) => option.querySelector(".primary")?.textContent),
+			).toEqual(["gpt.go", "openai/gpt-5"]);
+		});
 	});
 
 	test("Enter after the query changes inserts nothing and sends nothing until the new search answers", async () => {

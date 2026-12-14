@@ -24,9 +24,12 @@ const (
 	negativeModelsTTL     = time.Minute
 )
 
+type catalogIdentity struct{ account string }
+
 type modelCache struct {
-	models  []model.Model
-	expires time.Time
+	identity catalogIdentity
+	models   []model.Model
+	expires  time.Time
 }
 
 var (
@@ -542,50 +545,29 @@ func (h *Host) capabilities(ctx context.Context, registry *model.Registry, id st
 }
 
 func (h *Host) providerModels(ctx context.Context, registry *model.Registry, provider string) []model.Model {
-	if models, ok := h.cachedModels(provider); ok {
+	return h.modelsForIdentity(ctx, registry, provider, h.catalogIdentity(ctx, provider))
+}
+
+func (h *Host) modelsForIdentity(ctx context.Context, registry *model.Registry, provider string, identity catalogIdentity) []model.Model {
+	if models, ok := h.cachedModels(provider, identity); ok {
 		return models
 	}
 	adapter, found := registry.Provider(provider)
 	if !found {
 		return nil
 	}
-	models := h.lookupModels(ctx, adapter, provider)
-	if len(models) == 0 {
-		if ctx.Err() == nil {
-			h.cacheModels(provider, nil, h.clock().Add(negativeModelsTTL))
-		}
-		return nil
-	}
-	return models
-}
-
-func (h *Host) cachedModels(provider string) ([]model.Model, bool) {
-	h.hostStateMu.Lock()
-	cached, ok := h.models[provider]
-	now := h.clock()
-	h.hostStateMu.Unlock()
-	if !ok {
-		return nil, false
-	}
-	if !cached.expires.IsZero() && !now.Before(cached.expires) {
-		return nil, false
-	}
-	return cached.models, true
-}
-
-func (h *Host) lookupModels(ctx context.Context, adapter model.Provider, provider string) []model.Model {
-	out, err, _ := h.modelsGroup.Do(provider, func() (any, error) {
+	key := fmt.Sprintf("%q:%q", provider, identity.account)
+	out, err, _ := h.modelsGroup.Do(key, func() (any, error) {
 		lookupCtx, cancel := context.WithTimeoutCause(ctx, providerModelsTimeout, errModelsTimeout)
 		defer cancel()
-		models, lerr := adapter.Models(lookupCtx)
-		if lerr != nil {
-			return nil, lerr
+		models, err := adapter.Models(lookupCtx)
+		if err != nil {
+			models = nil
 		}
-		if len(models) == 0 {
-			return []model.Model{}, nil
+		if !h.storeCatalog(ctx, provider, identity, models) {
+			return nil, err
 		}
-		h.cacheModels(provider, models, time.Time{})
-		return models, nil
+		return models, err
 	})
 	if err != nil {
 		h.log.Warn("agent: list provider models", "provider", provider, "error", err)
@@ -594,10 +576,31 @@ func (h *Host) lookupModels(ctx context.Context, adapter model.Provider, provide
 	return models
 }
 
-func (h *Host) cacheModels(provider string, models []model.Model, expires time.Time) {
+func (h *Host) cachedModels(provider string, identity catalogIdentity) ([]model.Model, bool) {
 	h.hostStateMu.Lock()
-	h.models[provider] = modelCache{models: models, expires: expires}
+	cached, ok := h.models[provider]
 	h.hostStateMu.Unlock()
+	if !ok || cached.identity != identity {
+		return nil, false
+	}
+	if !cached.expires.IsZero() && !h.clock().Before(cached.expires) {
+		return nil, false
+	}
+	return cached.models, true
+}
+
+func (h *Host) storeCatalog(ctx context.Context, provider string, identity catalogIdentity, models []model.Model) bool {
+	entry := modelCache{identity: identity, models: models}
+	if len(models) == 0 {
+		entry.expires = h.clock().Add(negativeModelsTTL)
+	}
+	h.hostStateMu.Lock()
+	defer h.hostStateMu.Unlock()
+	if ctx.Err() != nil || h.catalogIdentity(ctx, provider) != identity {
+		return false
+	}
+	h.models[provider] = entry
+	return true
 }
 
 func (h *Host) contextOverrides() map[string]int {

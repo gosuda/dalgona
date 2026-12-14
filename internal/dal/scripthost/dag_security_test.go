@@ -172,7 +172,7 @@ func TestBoostVerifierExecutesAgainstIsolatedSnapshot(t *testing.T) {
 		h.cfg.Config.Advisor.Subagents = true
 		h.scripts.Mode = config.ToolModeNormal
 		h.cfg.OnChildStarted = func(child *agent.Thread, req agent.TaskRequest) {
-			if req.Model != "verifier" {
+			if !strings.HasPrefix(req.Prompt, "Run independent oracle verification") {
 				return
 			}
 			verifierID = child.ID()

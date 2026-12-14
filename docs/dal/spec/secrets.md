@@ -5,6 +5,7 @@ The host MUST mask approval decider state before sending it.
 If approval state masking fails, the host MUST decline the action without calling any decider.
 The host MUST mask decoded remote argument strings and the complete command before approval. Invalid remote JSON MUST cause rejection before any decider call.
 If overlapping masks produce conflicting results for remote arguments or commands, the host MUST decline the action before calling a decider.
+Model mention annotations MUST omit identifiers changed by masking before journal storage and when rebuilding model requests.
 
 Masking MUST use reversible placeholders. Environment values use `{{secret:<ENV_NAME>}}`. The environment source includes every variable whose name ends in `_API_KEY`, `_TOKEN`, `_SECRET`, or `_PASSWORD`.
 

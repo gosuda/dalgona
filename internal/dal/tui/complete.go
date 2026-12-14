@@ -24,20 +24,26 @@ const (
 	popupFile       = "file"
 	fileDebounce    = 120 * time.Millisecond
 	fileSearchGone  = "File search is unavailable on this server"
-	noCommand       = "No matching command"
+	noCommand       = "No matching command: try /help."
 	fileRPCNotFound = -32601
 
-	localPrefixFloor = 40000
+	modelMentionPrefix = "m:"
+	mentionModelFloor  = 30000
+	mentionModelRows   = 4
+	localPrefixFloor   = 40000
 )
 
 type completion struct {
-	kind   string
-	items  []listItem
-	cursor int
-	query  string
-	span   [2]int
-	seq    int
-	notice string
+	kind    string
+	items   []listItem
+	cursor  int
+	query   string
+	span    [2]int
+	seq     int
+	notice  string
+	search  searchResultMsg
+	roles   []rpc.Model
+	roleSeq int
 }
 
 type fileHit struct {
@@ -67,11 +73,23 @@ func (c *completion) refilter(query string, machines bool) {
 	c.cursor = min(c.cursor, max(0, len(c.items)-1))
 }
 
-func (c *completion) emptyText() string {
-	if c.kind == popupCommand && len(c.items) == 0 {
+func (m *model) popupHint() string {
+	c := m.input.popup
+	switch {
+	case len(c.items) != 0 || c.notice != "":
+		return c.notice
+	case c.kind == popupCommand:
 		return noCommand
+	case strings.HasPrefix(c.query, modelMentionPrefix):
+		if len(m.thread.models) == 0 && len(c.roles) == 0 {
+			return "Sign in with /login or use /preset."
+		}
+		return "Try another model name."
+	case c.search.seq == 0:
+		return "Type a file or symbol name."
+	default:
+		return "Try another file or symbol name."
 	}
-	return c.notice
 }
 
 func (c *completion) move(delta int) {
@@ -212,7 +230,85 @@ func (m *model) matchPopup(typed bool) tea.Cmd {
 func (m *model) openFilePopup(query string) tea.Cmd {
 	m.input.fileSeq++
 	m.input.popup = newFileCompletion(query, m.input.fileSeq)
-	return m.debounceFile(m.input.fileSeq)
+	return m.lookupMention(m.input.popup)
+}
+
+func (m *model) refreshThreadMentions() tea.Cmd {
+	popup := m.input.popup
+	if popup == nil || popup.kind != popupFile || !strings.HasPrefix(popup.query, modelMentionPrefix) {
+		return nil
+	}
+	return m.syncPopup(true)
+}
+
+func (m *model) lookupMention(popup *completion) tea.Cmd {
+	if strings.HasPrefix(popup.query, modelMentionPrefix) {
+		popup.refreshMentions(m.thread.models)
+		if popup.roleSeq == 0 && m.thread.id != "" {
+			popup.roleSeq = popup.seq
+			return m.callRPC(rpc.MethodPresetList, rpc.PresetListParams{ThreadID: m.thread.id}, resultMsg{op: "mentionRoles", text: m.thread.id, seq: popup.seq, value: new(rpc.PresetListResult)})
+		}
+		return nil
+	}
+	popup.roleSeq, popup.roles = 0, nil
+	return m.debounceFile(popup.seq)
+}
+
+func mentionEffortModels(models []rpc.Model, query string) []rpc.Model {
+	base, prefix, ok := strings.CutLast(query, ":")
+	if !ok {
+		return models
+	}
+	index := slices.IndexFunc(models, func(m rpc.Model) bool { return m.ID == base })
+	if index < 0 {
+		return models
+	}
+	var choices []rpc.Model
+	for _, m := range models {
+		if strings.HasPrefix(m.ID, query) {
+			choices = append(choices, m)
+		}
+	}
+	prefix = strings.ToLower(prefix)
+	for _, option := range models[index].SupportedReasoningEfforts {
+		effort := option.ReasoningEffort
+		if !strings.HasPrefix(effort, prefix) || !slices.Contains([]string{"auto", "low", "medium", "high", "xhigh", "max"}, effort) {
+			continue
+		}
+		id := base + ":" + effort
+		if !slices.ContainsFunc(models, func(other rpc.Model) bool { return other.ID == id }) {
+			choices = append(choices, rpc.Model{ID: id, DisplayName: models[index].DisplayName})
+		}
+	}
+	return choices
+}
+
+func modelMentionItems(models []rpc.Model, query string, floor, limit int) []listItem {
+	models = mentionEffortModels(models, query)
+	candidates := make([]ranker.Candidate, len(models))
+	for i, item := range models {
+		candidates[i] = ranker.Candidate{ID: item.ID, Fields: []string{item.ID, item.DisplayName}}
+	}
+	var items []listItem
+	for _, match := range ranker.Rank(query, candidates, 0) {
+		if match.Score < floor || len(items) == limit {
+			break
+		}
+		item := models[match.Index]
+		if (textinput.Field{Name: "path"}).Check(item.ID) != nil {
+			continue
+		}
+		items = append(items, listItem{id: item.ID, label: sanitizeText(item.ID), detail: modelMentionDetail(item)})
+	}
+	return items
+}
+
+func modelMentionDetail(item rpc.Model) string {
+	name := sanitizeText(item.DisplayName)
+	if name == "" || name == sanitizeText(item.ID) {
+		return "model"
+	}
+	return "model · " + name
 }
 
 func (m *model) refreshFilePopup(query string) tea.Cmd {
@@ -227,7 +323,8 @@ func (m *model) refreshFilePopup(query string) tea.Cmd {
 	m.input.fileSeq++
 	popup.query, popup.seq = query, m.input.fileSeq
 	popup.items, popup.cursor = nil, 0
-	return m.debounceFile(popup.seq)
+	popup.search, popup.notice = searchResultMsg{}, ""
+	return m.lookupMention(popup)
 }
 
 func (m *model) debounceFile(seq int) tea.Cmd {
@@ -373,20 +470,58 @@ func (m *model) applySearch(msg searchResultMsg) {
 	if popup == nil || popup.kind != popupFile || popup.seq != msg.seq {
 		return
 	}
-	popup.items = nil
 	if msg.err != nil {
 		m.fileSearchFailed(popup, msg.err)
-		return
+		msg = searchResultMsg{}
 	}
-	popup.items = buildSearchPopupItems(msg)
-	popup.cursor = min(popup.cursor, max(0, len(popup.items)-1))
+	popup.search = msg
+	popup.refreshMentions(m.thread.models)
+	if popup.notice != "" && len(popup.items) >= panelRows(panelPopup, m.screen.height) {
+		m.noticef("%s", popup.notice)
+		popup.notice = ""
+	}
 }
 
-func buildSearchPopupItems(msg searchResultMsg) []listItem {
+func (m *model) applyMentionRoles(msg resultMsg) {
+	popup := m.input.popup
+	if msg.text != m.thread.id || popup == nil || popup.roleSeq != msg.seq {
+		return
+	}
+	if msg.err != nil {
+		m.errorf("Roles unavailable. Reopen @m: (%s)", failureCause(msg.err))
+		return
+	}
+	result, ok := msg.value.(*rpc.PresetListResult)
+	if !ok {
+		return
+	}
+	for _, role := range []string{rpc.PresetRoleSmol, rpc.PresetRoleSlow, rpc.PresetRoleDefault, rpc.PresetRoleAdvisor} {
+		if id := result.Roles[role].Model; id != "" {
+			popup.roles = append(popup.roles, rpc.Model{ID: role, DisplayName: id})
+		}
+	}
+	popup.refreshMentions(m.thread.models)
+}
+
+func (c *completion) refreshMentions(models []rpc.Model) {
+	if rest, ok := strings.CutPrefix(c.query, modelMentionPrefix); ok {
+		if len(c.roles) > 0 {
+			models = slices.Concat(c.roles, models)
+		}
+		c.items = modelMentionItems(models, rest, 0, popupItems)
+	} else {
+		matches := modelMentionItems(models, c.query, mentionModelFloor, mentionModelRows)
+		c.items = buildSearchPopupItems(c.search, matches)
+	}
+	c.cursor = min(c.cursor, max(0, len(c.items)-1))
+}
+
+func buildSearchPopupItems(msg searchResultMsg, models []listItem) []listItem {
 	items := make([]listItem, 0, popupItems)
 	seen := make(map[string]struct{}, popupItems)
+	limit := popupItems - len(models)
 	add := func(item listItem) {
-		if len(items) >= popupItems {
+		if len(items) >= limit {
 			return
 		}
 		if _, dup := seen[item.id]; dup {
@@ -397,6 +532,10 @@ func buildSearchPopupItems(msg searchResultMsg) []listItem {
 	}
 	appendDirItems(msg.dirs, add)
 	appendFileItems(msg.files, msg.suffix, add)
+	limit = popupItems
+	for _, item := range models {
+		add(item)
+	}
 	appendSymbolItems(msg.symbols, add)
 	return items
 }
@@ -589,8 +728,8 @@ func (m *model) popupLines() []string {
 	for i := range rows {
 		if i >= len(popup.items) {
 			line := ""
-			if i == 0 {
-				line = th.paint(roleDim, m.screen.fit(popup.emptyText(), bodyWidth))
+			if i == len(popup.items) {
+				line = th.paint(roleDim, m.screen.fit(m.popupHint(), bodyWidth))
 			}
 			lines = append(lines, m.screen.fit(panelRowPrefix(th, false)+line, width))
 			continue

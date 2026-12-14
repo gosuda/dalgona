@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -173,6 +174,143 @@ func TestHistorySearchRanksPrefixBeforeNewerSubsequence(t *testing.T) {
 	h.press(key.NameReturn, 0)
 	if h.text() != "a_b_c" {
 		t.Fatalf("Ctrl+R lost the subsequence: %q", h.text())
+	}
+}
+
+func TestMentionBareAtDoesNotOfferModelsOrRequestSymbols(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.endpoints = []state.EndpointView{{ID: testEndpoint, Models: []rpc.Model{{ID: "vendor/some/model", DisplayName: "First"}}}}
+	h.typeText("ask @")
+	h.wait(settleDelay)
+	if h.shows("Models") || h.shows("vendor/some/model") || h.shows("First") {
+		t.Fatal("bare @ offered a model")
+	}
+	if findMethodCall(intentsOf[state.Call](h), rpc.MethodSymbolSearch).ID != "" {
+		t.Fatal("bare @ requested symbols")
+	}
+}
+
+func TestMentionExplicitListKeepsFifthModelAndStaysDismissed(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.endpoints = []state.EndpointView{{ID: testEndpoint, Models: []rpc.Model{
+		{ID: "v/e"}, {ID: "v/d"}, {ID: "v/c"}, {ID: "v/b"}, {ID: "v/a"},
+	}}}
+	h.typeText("@m:")
+	h.press(key.NameEscape, 0)
+	h.wait(settleDelay)
+	if h.shows("Models") || h.text() != "@m:" {
+		t.Fatal("Escape reopened the model list or changed the field")
+	}
+	h.typeText("v")
+	h.press(key.NameUpArrow, 0)
+	h.press(key.NameReturn, 0)
+	if h.text() != "@v/a " {
+		t.Fatalf("explicit list was capped at four or reordered ties: %q", h.text())
+	}
+}
+
+func TestMentionExplicitModelsExcludeFilesAndHiddenRowsAndInsertFullID(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.endpoints = []state.EndpointView{{ID: testEndpoint, Models: []rpc.Model{
+		{ID: "vendor/hidden", Hidden: true},
+		{ID: "vendor/some/model", DisplayName: "First"},
+		{ID: "vendor/next"},
+	}}}
+	h.typeText("ask @m:")
+	h.wait(settleDelay)
+	if !h.shows("Models") || h.shows("Files") || h.shows("vendor/hidden") {
+		t.Fatal("explicit model list mixed in files or hidden models")
+	}
+	if len(intentsOf[state.SearchFiles](h)) != 0 || findMethodCall(intentsOf[state.Call](h), rpc.MethodSymbolSearch).ID != "" {
+		t.Fatal("model-only completion requested workspace results")
+	}
+	h.press(key.NameTab, 0)
+	if h.text() != "ask @vendor/some/model " || len(intentsOf[state.Send](h)) != 0 {
+		t.Fatalf("model selection did not replace the entire token: %q", h.text())
+	}
+}
+
+func TestMentionOpenQueryPreservesPathOrderAndRanksVisibleModelsBeforeSymbols(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.endpoints = []state.EndpointView{{ID: testEndpoint, Models: []rpc.Model{
+		{ID: "vendor/abc-hidden", Hidden: true},
+		{ID: "vendor/a_b_c"},
+		{ID: "vendor/abc-1"},
+		{ID: "vendor/abc-2"},
+		{ID: "vendor/abc-3"},
+		{ID: "vendor/abc-4"},
+		{ID: "vendor/top", DisplayName: "ABC"},
+	}}}
+	h.typeText("@abc")
+	searchReady(h, "z/abc.go", "abc")
+	call := findMethodCall(intentsOf[state.Call](h), rpc.MethodSymbolSearch)
+	raw, err := json.Marshal(rpc.SymbolSearchResult{Symbols: []rpc.SymbolMatch{{Name: "AbcType", Path: "types.go"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.view.calls[call.ID] = state.CallView{ID: call.ID, State: state.CallSucceeded, Result: jsontext.Value(raw)}
+	h.frame()
+	h.frame()
+	if !h.shows("Files and models") {
+		t.Fatal("mixed completion did not name both kinds")
+	}
+	want := []string{"z/abc.go", "abc", "vendor/top", "vendor/abc-1", "vendor/abc-2", "vendor/abc-3", "types.go"}
+	if len(h.dock.files.shown) != len(want) {
+		t.Fatalf("model cap or symbol placement changed: %+v", h.dock.files.shown)
+	}
+	for i, target := range want {
+		if got := h.dock.files.shown[i].insert; got != target {
+			t.Fatalf("choice %d inserts %q, want %q", i, got, target)
+		}
+	}
+	h.press(key.NameDownArrow, 0)
+	h.press(key.NameDownArrow, 0)
+	h.press(key.NameReturn, 0)
+	if h.text() != "@vendor/top " {
+		t.Fatalf("accepted the wrong mixed-list row: %q", h.text())
+	}
+}
+
+func TestMentionFullFilePageReservesBothModelRowsWithoutReorderingPaths(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.endpoints = []state.EndpointView{{ID: testEndpoint, Models: []rpc.Model{
+		{ID: "vendor/abc-first"}, {ID: "vendor/abc-second"},
+	}}}
+	h.typeText("@abc")
+	paths := make([]string, 20)
+	for i := range paths {
+		paths[i] = "src/abc" + strconv.Itoa(20-i)
+	}
+	searchReady(h, paths...)
+	rows := h.dock.files.shown
+	if len(rows) != 20 || rows[18].insert != "vendor/abc-first" || rows[19].insert != "vendor/abc-second" {
+		t.Fatalf("full file page displaced model rows or overflowed the cap: %+v", rows)
+	}
+	for i, path := range paths[:18] {
+		if rows[i].insert != path {
+			t.Fatalf("server path %d changed from %q to %q", i, path, rows[i].insert)
+		}
+	}
+	h.press(key.NameUpArrow, 0)
+	h.press(key.NameTab, 0)
+	if h.text() != "@vendor/abc-second " {
+		t.Fatalf("last visible choice inserted %q", h.text())
+	}
+}
+
+func TestMentionOpenQueryExcludesSubsequenceButExplicitModelsFindIt(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.endpoints = []state.EndpointView{{ID: testEndpoint, Models: []rpc.Model{{ID: "vendor/a_b_c"}}}}
+	h.typeText("@abc")
+	searchReady(h, "abc.go")
+	if !h.shows("Files") || h.shows("vendor/a_b_c") {
+		t.Fatal("open query admitted a scattered model match")
+	}
+	h.press(key.NameReturn, 0)
+	h.typeText("@m:abc")
+	h.press(key.NameReturn, 0)
+	if h.text() != "@abc.go @vendor/a_b_c " {
+		t.Fatalf("explicit query lost the scattered model match: %q", h.text())
 	}
 }
 

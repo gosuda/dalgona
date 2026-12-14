@@ -35,6 +35,7 @@ export const effectKinds = [
 	"threadName",
 	"advisorNote",
 	"requestResolved",
+	"threadWarning",
 	"requestWarning",
 	"retryWait",
 	"tokenUsage",

@@ -485,6 +485,9 @@ export class Session {
 				const text = resolutionNotice(notification.resolution, submitted);
 				if (text !== null) this.notify("info", text);
 			},
+			threadWarning: ({ threadId, message }) => {
+				if (threadId === this.activeThreadId) this.notify("warning", message);
+			},
 			requestWarning: (notification) => {
 				const submission = this.questionSubmissions.get(notification.requestId);
 				const request = this.requests.find(

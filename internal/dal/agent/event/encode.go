@@ -204,6 +204,9 @@ func noticeValue(e Notice) jsontext.Value {
 }
 
 func mentionValue(e Mention) jsontext.Value {
+	if e.Model != "" {
+		return objectValue(field("model", stringValue(e.Model)))
+	}
 	fields := []member{field("path", stringValue(e.Path)), field("text", stringValue(e.Text))}
 	return objectValue(optionalBlobField(fields, "text_blob", e.TextBlob)...)
 }

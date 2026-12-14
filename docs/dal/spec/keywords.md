@@ -26,7 +26,7 @@ A disabled entry MUST NOT appear in the merged table. This rule MUST allow `[key
 
 ## Prose matching
 
-`Match` MUST inspect only the supplied user prompt. It MUST NOT inspect synthetic messages or tool output. Matching MUST be case-sensitive. A keyword MUST appear in lowercase in both the table and the prompt.
+`Match` MUST inspect only the supplied user prompt. Generated secret placeholders MUST NOT activate keywords. It MUST NOT inspect synthetic messages or tool output. Matching MUST be case-sensitive. A keyword MUST appear in lowercase in both the table and the prompt.
 
 The prompt MUST satisfy [Input text](input-text.md) before matching.
 The matcher MUST NOT apply Unicode normalization, case folding, confusable substitution, or format-character removal to create a match.
