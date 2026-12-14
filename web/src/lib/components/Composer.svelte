@@ -750,13 +750,11 @@ function syncCaret(field: HTMLTextAreaElement): void {
 function onFileKey(event: KeyboardEvent): boolean {
 	const count = shownMentionCandidates.length;
 	if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-		if (count === 0) return false;
 		const step = event.key === "ArrowDown" ? 1 : -1;
 		fileActive = (fileActive + step + count) % count;
 		return true;
 	}
 	if (event.key === "Escape") {
-		if (!fileOpen) return false;
 		dismissedFileRoot = fileSearchRoot ?? "";
 		return true;
 	}
@@ -1158,7 +1156,7 @@ function onKeydown(event: KeyboardEvent): void {
 		editFollowup(followups.length - 1);
 		return;
 	}
-	if ((fileOpen || mentionPending) && onFileKey(event)) {
+	if (fileOpen && onFileKey(event)) {
 		event.preventDefault();
 		return;
 	}

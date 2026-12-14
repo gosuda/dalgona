@@ -634,7 +634,7 @@ The client MUST send the text unchanged.
 A change to the text after `@` or to the search root MUST clear the file list at once.
 A reply for an earlier search MUST NOT change the list.
 When the root changes and the mention still has a query, the client MUST search again under the new root.
-Enter or Tab MUST NOT send the message while a search for the current text is pending.
+While a mention lookup is pending, Enter MUST send the draft and Tab MUST move focus.
 A caret move inside the same `@` word MUST NOT start another search.
 Escape MUST close the file list and MUST keep the message field.
 A change to a different search root MUST clear that dismissal.
@@ -811,6 +811,7 @@ While a turn runs, `/new`, `/clear`, `/compact`, `/fork`, `/tree`, `/revert`, `/
 That refusal MUST show `/<name> is unavailable while a turn is working; wait for it to finish or interrupt it first` with Interrupt and Close actions.
 
 The preset panel MUST list presets from `dalgona/preset/list` and apply selections with `dalgona/preset/set`.
+Saving or resetting one role MUST preserve every other role's unsaved model and effort in the same scope.
 The preset panel MUST end with a Decider section.
 The section MUST read `Loading` until `dalgona/decider/list` answers.
 It MUST then list an Automatic row and the candidates in server order.

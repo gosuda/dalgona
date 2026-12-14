@@ -60,6 +60,43 @@ describe("PresetPanel scoped presets and 4-role overrides", () => {
 		vi.restoreAllMocks();
 	});
 
+	test("saving one role preserves every other model and effort draft", async () => {
+		const { session } = renderDeciders();
+		vi.spyOn(session, "setRole").mockResolvedValue(undefined);
+		await screen.findByLabelText("default model");
+		const others = ["slow", "smol", "advisor"];
+		for (const role of others) {
+			await fireEvent.input(screen.getByLabelText(`${role} model`), {
+				target: { value: `${role}-draft` },
+			});
+			await fireEvent.change(screen.getByLabelText(`${role} effort`), {
+				target: { value: "high" },
+			});
+		}
+		await fireEvent.input(screen.getByLabelText("default model"), {
+			target: { value: "saved" },
+		});
+		vi.mocked(session.listPresets).mockResolvedValue({
+			active: "",
+			presets: [],
+			roles: {
+				default: { role: "default", model: "resolved", inherited: false },
+			},
+		});
+		await fireEvent.click(screen.getByRole("button", { name: "Save default" }));
+		await screen.findByDisplayValue("resolved");
+		for (const role of others) {
+			expect(screen.getByLabelText(`${role} model`)).toHaveProperty(
+				"value",
+				`${role}-draft`,
+			);
+			expect(screen.getByLabelText(`${role} effort`)).toHaveProperty(
+				"value",
+				"high",
+			);
+		}
+	});
+
 	test.each([
 		["preset/list", "", "load presets"],
 		["preset/set", "Apply preset", "apply preset"],

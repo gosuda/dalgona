@@ -8,6 +8,7 @@ import {
 	screen,
 	within,
 } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { quoteText, type ShellRun } from "#lib/attachments.ts";
@@ -996,7 +997,7 @@ describe("file mention", () => {
 		["Enter", "failed"],
 		["Tab", "failed"],
 	])(
-		"%s cannot accept a catalog row before roles settle (%s)",
+		"%s accepts a catalog or role row only after roles settle (%s)",
 		async (key, outcome) => {
 			vi.useFakeTimers();
 			try {
@@ -1013,10 +1014,10 @@ describe("file mention", () => {
 				});
 				const field = screen.getByRole("textbox", { name: "Message" });
 				await fireEvent.input(field, { target: { value: "@m:" } });
-				expect(await fireEvent.keyDown(field, { key })).toBe(false);
+				expect(await fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
 				expect(field).toHaveProperty("value", "@m:");
 				await fireEvent.keyDown(field, { key: "ArrowDown" });
-				expect(await fireEvent.keyDown(field, { key })).toBe(false);
+				expect(await fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
 				expect(field).toHaveProperty("value", "@m:");
 				expect(screen.queryByRole("listbox")).toBeNull();
 				expect(screen.getByText("Loading roles…")).toBeTruthy();
@@ -1058,7 +1059,7 @@ describe("file mention", () => {
 	);
 
 	test.each(["Enter", "Tab"])(
-		"%s keeps a pending role selector in the draft",
+		"%s retains its normal action during a pending role lookup",
 		async (key) => {
 			vi.useFakeTimers();
 			try {
@@ -1086,13 +1087,21 @@ describe("file mention", () => {
 				});
 				const field = screen.getByRole("textbox", { name: "Message" });
 				await fireEvent.input(field, { target: { value: "@m:smol" } });
-				expect(await fireEvent.keyDown(field, { key })).toBe(false);
-				expect(props.onSend).not.toHaveBeenCalled();
-				expect(field).toHaveProperty("value", "@m:smol");
+				field.focus();
+				if (key === "Enter") {
+					await fireEvent.keyDown(field, { key });
+					expect(props.onSend.mock.calls[0]?.[0]).toBe("@m:smol");
+				} else {
+					const user = userEvent.setup({
+						advanceTimers: vi.advanceTimersByTimeAsync,
+					});
+					await user.tab();
+					expect(document.activeElement).not.toBe(field);
+					expect(field).toHaveProperty("value", "@m:smol");
+					expect(props.onSend).not.toHaveBeenCalled();
+				}
 				pending.resolve();
 				await vi.advanceTimersByTimeAsync(0);
-				await fireEvent.keyDown(field, { key });
-				expect(field).toHaveProperty("value", "@smol ");
 			} finally {
 				vi.useRealTimers();
 			}
@@ -1242,7 +1251,7 @@ describe("file mention", () => {
 		});
 	});
 
-	test("Enter after the query changes inserts nothing and sends nothing until the new search answers", async () => {
+	test("Enter sends the changed query without inserting a stale match", async () => {
 		const onSend = vi.fn();
 		const onFileSearch = vi.fn((query: string) =>
 			query === "mod"
@@ -1263,8 +1272,7 @@ describe("file mention", () => {
 		});
 		await fireEvent.input(field, { target: { value: "@modx" } });
 		await fireEvent.keyDown(field, { key: "Enter" });
-		expect(field.value).toBe("@modx");
-		expect(onSend).not.toHaveBeenCalled();
+		expect(onSend.mock.calls[0]?.[0]).toBe("@modx");
 	});
 
 	test.each([true, false])(
@@ -1313,7 +1321,7 @@ describe("file mention", () => {
 
 				await view.rerender({ fileSearchRoot: "/new" });
 				expect(screen.queryByRole("listbox", { name: "Files" })).toBeNull();
-				await fireEvent.keyDown(field, { key: "Enter" });
+				expect(await fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
 				expect(field.value).toBe("@mod");
 				expect(onSend).not.toHaveBeenCalled();
 				await vi.advanceTimersByTimeAsync(120);

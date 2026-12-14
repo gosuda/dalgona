@@ -235,7 +235,7 @@ describe("file completion across threads", () => {
 					cancellationToken: "composer",
 				})),
 			);
-			await fireEvent.keyDown(field, { key: "Enter" });
+			expect(await fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
 			expect(submitted).toEqual([]);
 			expect(field.value).toBe("@mod");
 

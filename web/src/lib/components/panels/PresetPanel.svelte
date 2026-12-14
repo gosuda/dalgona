@@ -123,34 +123,21 @@ const deciderAnnouncement = $derived.by(() => {
 	return row === undefined ? "" : `${row.name} · ${row.status}`;
 });
 
-function syncDrafts(next: PresetListResult): void {
+function syncDrafts(next: PresetListResult, savedRole?: PresetRole): void {
 	const base =
 		next.presets.find((item) => item.name === next.active) ??
 		next.presets.find((item) => item.active) ??
 		next.presets[0];
-	const nextModels: Record<PresetRole, string> = {
-		default: "",
-		slow: "",
-		smol: "",
-		advisor: "",
-	};
-	const nextEfforts: Record<PresetRole, string> = {
-		default: "",
-		slow: "",
-		smol: "",
-		advisor: "",
-	};
 	for (const { id } of roleOrder) {
+		if (savedRole !== undefined && id !== savedRole) continue;
 		const override = next.roles?.[id];
 		const baseModel =
 			id === "advisor"
 				? (base?.advisor ?? next.advisor ?? base?.roles?.[id]?.model ?? "")
 				: (base?.[id] ?? base?.roles?.[id]?.model ?? "");
-		nextModels[id] = override?.model ?? baseModel;
-		nextEfforts[id] = override?.effort ?? base?.roles?.[id]?.effort ?? "";
+		roleModels[id] = override?.model ?? baseModel;
+		roleEfforts[id] = override?.effort ?? base?.roles?.[id]?.effort ?? "";
 	}
-	roleModels = nextModels;
-	roleEfforts = nextEfforts;
 }
 
 function effectiveRoleState(role: PresetRole): RoleOverrideState {
@@ -187,6 +174,7 @@ function panelFailure(
 async function refreshPresets(
 	preserveScope: boolean,
 	targetScope?: PresetScope,
+	savedRole?: PresetRole,
 ): Promise<void> {
 	const seq = ++loadSeq;
 	loading = true;
@@ -212,14 +200,14 @@ async function refreshPresets(
 			loaded.presets.find((item) => item.active)?.name ||
 			loaded.presets[0]?.name ||
 			"";
-		syncDrafts(loaded);
+		syncDrafts(loaded, savedRole);
 	} catch (failure: unknown) {
 		if (seq !== loadSeq) return;
 		result = null;
 		problem = panelFailure(
 			"load presets",
 			failure,
-			() => void refreshPresets(preserveScope, requestedScope),
+			() => void refreshPresets(preserveScope, requestedScope, savedRole),
 		);
 	} finally {
 		if (seq === loadSeq) loading = false;
@@ -399,7 +387,7 @@ async function saveRoleOverride(
 	try {
 		if (draft === null) await session.setRole(role, "", "", target, true);
 		else await session.setRole(role, draft.model, draft.effort, target);
-		if (opened === session.openedPanel) await refreshPresets(true, scope);
+		if (opened === session.openedPanel) await refreshPresets(true, scope, role);
 	} catch (failure) {
 		if (opened !== session.openedPanel) return;
 		problem = panelFailure(
