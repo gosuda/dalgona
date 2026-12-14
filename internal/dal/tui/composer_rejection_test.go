@@ -88,9 +88,9 @@ func TestCtrlGReportsMissingTemporaryDirectoryAndPreservesDraft(t *testing.T) {
 	m := humaneModel(t, new(humaneCaller), t.TempDir())
 	m, _ = drive(t, m, tea.EnvMsg{"EDITOR=ed"})
 	m = typeKeys(t, m, "surviving draft")
-	missing := filepath.Join(t.TempDir(), "absent-temp")
+	t.Chdir(t.TempDir())
 	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
-		t.Setenv(key, missing)
+		t.Setenv(key, "absent-temp")
 	}
 	m, _ = drive(t, m, press('g', tea.ModCtrl, ""))
 	assertShown(t, m, "absent-temp")
