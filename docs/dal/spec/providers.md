@@ -190,6 +190,7 @@ An automatic yield reminder MUST reuse the delegated task's recorded automatic e
 A thread MUST keep the same level throughout a turn, including tool calls, retries and recovery.
 Models with `CacheSafeEffort` MUST pick again on each user turn.
 Other models MUST keep their first automatic pick until compaction or clear starts a new context.
+On those models, the first explicit turn override that changes effort within a context MUST warn once per thread about prompt cache loss.
 A retry after compaction MUST start the new context with the current turn's unchanged level.
 The server MUST reconstruct the initial effort and changes from the active journal path for the current model and context.
 It MUST replay each change before the corresponding user message and keep the initial top-level value unchanged.

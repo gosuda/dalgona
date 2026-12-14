@@ -30,7 +30,7 @@ func decodeTurnEvent(kind string, r *objectReader) (Event, error) {
 	case TypeTurnStarted:
 		return TurnStarted{TurnID: r.str("turn_id"), StartedAt: r.timestamp("started_at"), MailHop: r.u8("mail_hop")}, nil
 	case TypeTurnEffort:
-		return TurnEffort{TurnID: r.str("turn_id"), Effort: r.str("effort"), Model: r.str("model"), Auto: r.boolean("auto")}, nil
+		return TurnEffort{TurnID: r.str("turn_id"), Effort: r.str("effort"), Model: r.str("model"), Auto: r.boolean("auto"), CacheWarning: r.boolean("cache_warning")}, nil
 	case TypeTurnCompleted:
 		return TurnCompleted{
 			TurnID: r.str("turn_id"), Status: r.str("status"), Error: r.str("error"), CompletedAt: r.timestamp("completed_at"),

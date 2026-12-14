@@ -207,7 +207,7 @@ func (w *worker) request(ctx context.Context, v view, messages []model.Message) 
 	if err != nil {
 		return model.Request{}, err
 	}
-	if err = w.resolveTurnEffort(ctx, path, caps); err != nil {
+	if err = w.resolveTurnEffort(ctx, path, v.records, caps); err != nil {
 		return model.Request{}, err
 	}
 	return model.Request{
