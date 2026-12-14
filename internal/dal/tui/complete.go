@@ -717,7 +717,7 @@ func (m *model) runPopup() tea.Cmd {
 		return m.submitPrompt()
 	}
 	e := &m.input.composer
-	if exactCommands[name] || commandNamed(name).args != "" || e.slashEnd(e.slashStart()) < len(e.text) || len(e.chips) > 0 {
+	if exactCommands[name] || strings.HasPrefix(commandNamed(name).args, "<") || e.slashEnd(e.slashStart()) < len(e.text) || len(e.chips) > 0 {
 		m.completePopup()
 		return nil
 	}

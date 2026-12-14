@@ -98,12 +98,37 @@ func TestPaletteIgnoresDoubleSlash(t *testing.T) {
 	}
 }
 
+func TestPaletteRunsOnFirstEnter(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{"model": "model/list", "resume": "thread/list", "new": "Start a new thread?", "clear": "Clear the model context?"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			caller := new(fakeCaller)
+			m := newTestModel(caller, Options{})
+			m.thread.id = "t1"
+			m = typeKeys(t, m, "/"+name)
+			if m.input.popup == nil || m.input.popup.selected() != name {
+				t.Fatalf("missing highlight for /%s", name)
+			}
+			m, cmd := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+			if strings.HasSuffix(want, "/list") {
+				runCommand(t, m, cmd, "Enter did not request "+want)
+				if len(caller.calls) != 1 || caller.calls[0].method != want {
+					t.Fatalf("Enter called %v, want %s", caller.calls, want)
+				}
+				return
+			}
+			assertContains(t, dockText(m), want)
+		})
+	}
+}
+
 func TestPaletteEnterCompletesCommandWithArgument(t *testing.T) {
 	t.Parallel()
-	m := typeKeys(t, paletteModel(t), "/mo")
+	m := typeKeys(t, paletteModel(t), "/rena")
 	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if got := m.input.composer.Value(); got != "/model " {
-		t.Fatalf("enter gave %q, want %q", got, "/model ")
+	if got := m.input.composer.Value(); got != "/rename " {
+		t.Fatalf("enter gave %q, want %q", got, "/rename ")
 	}
 	if got := len(m.dockLines()); got != 4 {
 		t.Fatalf("dock after completing has %d lines, want 4", got)
