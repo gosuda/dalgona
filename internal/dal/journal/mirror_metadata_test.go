@@ -16,7 +16,7 @@ func TestBackupRecoversDamagedMirrorMetadata(t *testing.T) {
 			closeStore(t, store)
 			path := filepath.Join(dir, "state.db")
 			damageMirrorMetadata(t, path, damage)
-			before, err := os.Stat(path)
+			before, err := statIdentity(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -77,4 +77,13 @@ func requireQuarantinedMirror(t *testing.T, dir string, before os.FileInfo) {
 		}
 	}
 	t.Fatal("damaged mirror directory not preserved in quarantine")
+}
+
+func statIdentity(path string) (os.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return f.Stat()
 }
