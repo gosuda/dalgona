@@ -32,6 +32,26 @@ func TestParseRejectsAmbiguousWorkersModelPaths(t *testing.T) {
 	}
 }
 
+func TestAlternateSelectionsNameRegisteredVendorModels(t *testing.T) {
+	for _, tc := range []struct{ selected, signedIn string }{
+		{"typesafe/jev-latest", "openrouter"},
+		{"typesafe/jev-1.14", "openrouter"},
+		{"openrouter/typesafe/jev-1.14", "typesafe"},
+	} {
+		selection := decide.AlternateSelection(tc.selected, func(id string) bool { return id == tc.signedIn })
+		vendor, ok := decide.LookupVendor(tc.signedIn)
+		if !ok {
+			t.Fatalf("unknown vendor %q", tc.signedIn)
+		}
+		for value := range strings.SplitSeq(selection, " or ") {
+			spec, err := decide.Parse(value)
+			if err != nil || spec.Adapter != decide.AdapterDecisions || spec.Model != vendor.ID+"/"+vendor.Model {
+				t.Errorf("alternate for %q: %q parsed as %+v, %v, want %s", tc.selected, value, spec, err, vendor.Spec())
+			}
+		}
+	}
+}
+
 func TestResolveNeverReplacesExplicitUnsignedVendorWithAutomaticRoute(t *testing.T) {
 	for _, selected := range []string{"decisions:openrouter/typesafe/jev-1.14", "decisions:subq/other", "llm:local/team/model"} {
 		signedIn := func(id string) bool { return id == "typesafe" }

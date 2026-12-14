@@ -47,7 +47,8 @@ Further slashes MUST remain part of the model.
 OpenRouter Jev MUST use `decisions:openrouter/typesafe/jev-1.14`.
 A `typesafe` prefix MUST route directly to TypeSafe.
 When the selected vendor lacks credentials, sign-in guidance MUST also name any signed-in vendor's selection that routes the same model.
-For sign-in guidance, TypeSafe's `jev-latest` and `jev-1.14` MUST both count as routes to OpenRouter's `typesafe/jev-1.14`.
+For either TypeSafe input `jev-latest` or `jev-1.14`, guidance MUST suggest OpenRouter's `typesafe/jev-1.14` when signed in there.
+For OpenRouter Jev, guidance MUST suggest only `decisions:typesafe/jev-latest` when signed in to TypeSafe.
 Failed checks and approval requests MUST identify the failure and give a recovery step.
 Sign-in failures MUST include `/login <provider>` when the provider is known.
 Checks and approval declines MUST distinguish missing credentials from rejected credentials.

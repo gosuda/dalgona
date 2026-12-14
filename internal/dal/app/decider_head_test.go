@@ -46,7 +46,7 @@ func TestSmolCheckNeverProbesUnrelatedModels(t *testing.T) {
 
 func TestHostedDecisionDeclineOffersExactDirectSelection(t *testing.T) {
 	for _, tc := range []struct{ model, key, want string }{
-		{"typesafe/jev-1.14", "test", "decisions:typesafe/jev-1.14 or decisions:typesafe/jev-latest"},
+		{"typesafe/jev-1.14", "test", "decisions:typesafe/jev-latest"},
 		{"typesafe/jev-1.14", "", ""},
 		{"other/jev-1.14", "test", ""},
 	} {
