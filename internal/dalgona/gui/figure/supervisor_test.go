@@ -368,6 +368,46 @@ func TestSupervisorTimesOutWhenRendererStopsReading(t *testing.T) {
 	})
 }
 
+func TestSupervisorKeepsImageLeaseUntilBlockedWriteReturns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		worker := &workerProcess{stdin: writer, exited: make(chan struct{})}
+		s, err := NewSupervisor(SupervisorConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		s.worker = worker
+		released := make(chan struct{})
+		id, _, err := s.Image(ImageRequest{
+			Format: ImagePNG, Data: []byte("image"), Scale: 1, Viewport: [2]float64{640, 480},
+			ReleaseSource: func() { close(released) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		worker.stopOnce.Do(func() { close(worker.exited) })
+		s.Cancel(id)
+		synctest.Wait()
+		select {
+		case <-released:
+			t.Error("image lease released while the renderer write was blocked")
+		default:
+		}
+		if err := reader.Close(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case <-released:
+		default:
+			t.Error("image lease still held after the renderer write returned")
+		}
+	})
+}
+
 func TestSupervisorReleasesSourceAfterUnreadRendererIsKilled(t *testing.T) {
 	s := newTestSupervisor(t, testChildDeaf)
 	if err := s.ensureWorker(); err != nil {

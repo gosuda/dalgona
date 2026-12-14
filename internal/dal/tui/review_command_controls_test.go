@@ -8,6 +8,14 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+func TestReviewCommandHeaderExposesTerminalControls(t *testing.T) {
+	t.Parallel()
+	m := rowModel(t, 100)
+	m = rawUpdate(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":4,"item":{"type":"commandExecution","id":"c","command":"echo \u001b[31m\u007f\u009b","commandActions":[],"cwd":"/work","status":"completed","aggregatedOutput":"witness","exitCode":0}}`)))
+	m = rawUpdate(t, settleFrames(m), press('o', tea.ModCtrl, ""))
+	assertContains(t, ansi.Strip(m.View().Content), "echo <U+001B>[31m<U+007F><U+009B>")
+}
+
 func TestReviewCommandHeaderDistinguishesBidiFromLiteralAfterCompletion(t *testing.T) {
 	t.Parallel()
 	m := rowModel(t, 100)

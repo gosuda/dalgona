@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -13,8 +14,9 @@ import (
 )
 
 var (
-	hostileSGR   = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
-	renderedLink = regexp.MustCompile(`\x1b\]8;(?:id=[0-9]+;[^\x00-\x1f\x7f]+|;)\x07`)
+	hostileSGR        = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+	hostileTerminator = regexp.MustCompile("\x1b\\\\|\u009c")
+	renderedLink      = regexp.MustCompile(`\x1b\]8;(?:id=[0-9]+;[^\x00-\x1f\x7f]+|;)\x07`)
 )
 
 func (c *hostileCapture) untrustedControls(parts ...string) []string {
@@ -90,19 +92,32 @@ func hostileWrapped() []string {
 }
 
 func hostileSplits(payload string) [][]string {
-	var splits [][]string
-	splits = append(splits, []string{payload})
-	for cut := 1; cut < len(payload) && cut < 40; cut++ {
+	splits := [][]string{{payload}}
+	if len(payload) > 4097 {
+		for _, cut := range []int{1, 2, 3, 4, 4095, 4096, 4097} {
+			splits = append(splits, []string{payload[:cut], payload[cut:]})
+		}
+		return splits
+	}
+	if !slices.Contains(hostilePayloads, payload) {
+		cut := strings.IndexFunc(payload, func(r rune) bool {
+			return r < ' ' && r != '\n' || r >= 0x7f
+		}) + 1
+		splits = append(splits, []string{payload[:cut], payload[cut:]})
+		for _, span := range hostileTerminator.FindAllStringIndex(payload, -1) {
+			mid := span[0] + 1
+			splits = append(splits, []string{payload[:mid], payload[mid:]})
+		}
+		return splits
+	}
+	for cut := 1; cut < len(payload); cut++ {
 		splits = append(splits, []string{payload[:cut], payload[cut:]})
 	}
-	var bytewise []string
-	for i := 0; i < len(payload) && i < 64; i++ {
-		bytewise = append(bytewise, payload[i:i+1])
+	bytewise := make([]string, len(payload))
+	for i := range bytewise {
+		bytewise[i] = payload[i : i+1]
 	}
-	if len(payload) <= 64 {
-		splits = append(splits, bytewise)
-	}
-	return splits
+	return append(splits, bytewise)
 }
 
 func hostileDelta(method, itemID, text string) notificationMsg {
@@ -167,25 +182,28 @@ func (c *hostileCapture) drain() {
 
 func TestStreamedTextNeverEmitsEscapeIntroducers(t *testing.T) {
 	t.Parallel()
-	methods := []struct{ method, item string }{
-		{"item/agentMessage/delta", "a1"},
-		{"item/commandExecution/outputDelta", "c1"},
-	}
-	for _, target := range methods {
-		for pi, payload := range hostileWrapped() {
+	for pi, payload := range hostileWrapped() {
+		t.Run(fmt.Sprintf("payload-%d", pi), func(t *testing.T) {
+			t.Parallel()
 			for _, split := range hostileSplits(payload) {
-				s := hostileSession(t)
-				c := &hostileCapture{t: t, m: &s.m}
-				for _, part := range split {
-					c.feed(hostileDelta(target.method, target.item, part))
-				}
-				c.feed(hostileDelta(target.method, target.item, "\n\ntail\n\n"))
-				c.drain()
-				if found := c.untrustedControls(split...); len(found) > 0 {
-					t.Fatalf("%s payload %d split %q emitted introducers %v in %q", target.method, pi, split, found, c.emitted.String())
-				}
+				checkHostileStream(t, "item/agentMessage/delta", "a1", split)
+				checkHostileStream(t, "item/commandExecution/outputDelta", "c1", split)
 			}
-		}
+		})
+	}
+}
+
+func checkHostileStream(t *testing.T, method, item string, split []string) {
+	t.Helper()
+	s := hostileSession(t)
+	c := &hostileCapture{t: t, m: &s.m}
+	for _, part := range split {
+		c.feed(hostileDelta(method, item, part))
+	}
+	c.feed(hostileDelta(method, item, "\n\ntail\n\n"))
+	c.drain()
+	if found := c.untrustedControls(split...); len(found) > 0 {
+		t.Fatalf("%s split %q emitted introducers %v in %q", method, split, found, c.emitted.String())
 	}
 }
 

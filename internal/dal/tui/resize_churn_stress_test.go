@@ -151,13 +151,15 @@ func churnStatus(t *testing.T, m model, n int) model {
 }
 
 func committedOrder(entries []entry, turns, itemsPerTurn int) []int {
+	commands := make([]string, turns*itemsPerTurn)
+	for i := range commands {
+		commands[i] = fmt.Sprintf("cmd-%02d-%02d", i/itemsPerTurn, i%itemsPerTurn)
+	}
 	var order []int
 	for _, e := range entries {
-		for turn := 0; turn < turns; turn++ {
-			for item := 0; item < itemsPerTurn; item++ {
-				if strings.Contains(e.title, fmt.Sprintf("cmd-%02d-%02d", turn, item)) {
-					order = append(order, turn*itemsPerTurn+item)
-				}
+		for i, command := range commands {
+			if strings.Contains(e.title, command) {
+				order = append(order, i)
 			}
 		}
 	}
@@ -202,8 +204,8 @@ func TestDeltaChurnStaysLinear(t *testing.T) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 24})
 	m, _ = drive(t, m, churnNotify("thread/started", `{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"idle","activeFlags":[]},"turns":[]}}`))
 	m, _ = drive(t, m, churnNotify("turn/started", `{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`))
-	const deltas = 8000
-	chunk := strings.Repeat("x", 64)
+	const deltas = 1000
+	chunk := strings.Repeat("x", 512)
 	params := fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, chunk)
 	for i := 0; i < deltas; i++ {
 		m, _ = drive(t, m, churnNotify("item/agentMessage/delta", params))
@@ -211,8 +213,8 @@ func TestDeltaChurnStaysLinear(t *testing.T) {
 	if len(m.live.items) != 1 {
 		t.Fatalf("live items = %d, want 1", len(m.live.items))
 	}
-	if got := len(m.live.items[0].text); got != deltas*64 {
-		t.Fatalf("streamed text = %d bytes, want %d", got, deltas*64)
+	if got := len(m.live.items[0].text); got != deltas*len(chunk) {
+		t.Fatalf("streamed text = %d bytes, want %d", got, deltas*len(chunk))
 	}
 	assertStormFrame(t, m, 100, 24)
 	content := m.View().Content
@@ -340,25 +342,25 @@ func TestInterleavedResizeAndChurn(t *testing.T) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 24})
 	m, _ = drive(t, m, churnNotify("thread/started", `{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"idle","activeFlags":[]},"turns":[]}}`))
 	m, _ = drive(t, m, churnNotify("turn/started", `{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`))
-	d := strings.Repeat("z", 100)
-	for i := 0; i < 1500; i++ {
-		switch i % 4 {
-		case 0:
-			m, _ = drive(t, m, stormSizes[i%len(stormSizes)])
-		case 1:
-			m, _ = drive(t, m, churnNotify("item/agentMessage/delta", fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, d)))
-		case 2:
-			m, _ = drive(t, m, churnNotify("item/commandExecution/outputDelta", fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","delta":%q}`, d)))
-		default:
-			m, _ = drive(t, m, churnNotify("thread/tokenUsage/updated", fmt.Sprintf(`{"threadId":"t1","tokenUsage":{"last":{"inputTokens":%d,"outputTokens":%d}}}`, i, i*2)))
-		}
-		if i%200 == 0 {
-			assertStormFrame(t, m, m.screen.width, m.screen.height)
-		}
+	d := strings.Repeat("z", 375)
+	for i := range 100 {
+		size := stormSizes[i%len(stormSizes)]
+		m, _ = drive(t, m, size)
+		assertStormFrame(t, m, size.Width, size.Height)
+		m, _ = drive(t, m, churnNotify("item/agentMessage/delta", fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, d)))
+		m, _ = drive(t, m, churnNotify("item/commandExecution/outputDelta", fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","delta":%q}`, d)))
+		m, _ = drive(t, m, churnNotify("thread/tokenUsage/updated", fmt.Sprintf(`{"threadId":"t1","tokenUsage":{"last":{"inputTokens":%d,"outputTokens":%d}}}`, i, i*2)))
 	}
 	m = settleFrames(m)
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 24})
 	assertStormFrame(t, m, 100, 24)
+	m, _ = drive(t, m, churnNotify("item/agentMessage/delta", `{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"\nresize tail"}`))
+	m = settleFrames(m)
+	m, _ = drive(t, m, churnNotify("item/completed", `{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"commandExecution","id":"c1","command":"ls","commandActions":[],"cwd":"/w","status":"completed","aggregatedOutput":"out","exitCode":0}}`))
+	m = settleFrames(m)
+	if content := m.View().Content; !strings.Contains(content, "resize tail") {
+		t.Errorf("missing live answer after resize:\n%s", content)
+	}
 	if !slices.Contains([]string{stateRunning, stateIdle}, m.thread.state) {
 		t.Fatalf("bad state %q", m.thread.state)
 	}

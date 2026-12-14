@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/app"
@@ -67,6 +68,10 @@ func startPipeLSPSession(t *testing.T, handler func(lspMessage, io.Writer)) (*ls
 
 func TestLSPQueryDiagnosticsWaitsForPushAfterMethodNotFound(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, testLSPDiagnosticsPush)
+}
+
+func testLSPDiagnosticsPush(t *testing.T) {
 	targetURI := "file:///workspace/main.go"
 	otherURI := "file:///workspace/other.go"
 	sess, _ := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {
@@ -78,7 +83,7 @@ func TestLSPQueryDiagnosticsWaitsForPushAfterMethodNotFound(t *testing.T) {
 			"id":      msg.ID,
 			"error":   map[string]any{"code": lspMethodNotFoundErr, "message": "method not found"},
 		})
-		time.Sleep(25 * time.Millisecond)
+		synctest.Wait()
 		_ = writeLSPTestMessage(w, map[string]any{
 			"jsonrpc": "2.0",
 			"method":  "textDocument/publishDiagnostics",
@@ -89,6 +94,7 @@ func TestLSPQueryDiagnosticsWaitsForPushAfterMethodNotFound(t *testing.T) {
 				},
 			},
 		})
+		synctest.Wait()
 		_ = writeLSPTestMessage(w, map[string]any{
 			"jsonrpc": "2.0",
 			"method":  "textDocument/publishDiagnostics",
@@ -115,6 +121,10 @@ func TestLSPQueryDiagnosticsWaitsForPushAfterMethodNotFound(t *testing.T) {
 
 func TestLSPQueryDiagnosticsEmptyPushRemainsAvailable(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, testLSPEmptyDiagnosticsPush)
+}
+
+func testLSPEmptyDiagnosticsPush(t *testing.T) {
 	targetURI := "file:///workspace/clean.go"
 	var pushed atomic.Bool
 	sess, _ := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {
@@ -126,7 +136,7 @@ func TestLSPQueryDiagnosticsEmptyPushRemainsAvailable(t *testing.T) {
 			"id":      msg.ID,
 			"error":   map[string]any{"code": lspMethodNotFoundErr, "message": "method not found"},
 		})
-		time.Sleep(20 * time.Millisecond)
+		synctest.Wait()
 		pushed.Store(true)
 		_ = writeLSPTestMessage(w, map[string]any{
 			"jsonrpc": "2.0",
@@ -152,6 +162,10 @@ func TestLSPQueryDiagnosticsEmptyPushRemainsAvailable(t *testing.T) {
 
 func TestLSPQueryDiagnosticsReturnsUnavailableOnPushTimeout(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, testLSPDiagnosticsPushTimeout)
+}
+
+func testLSPDiagnosticsPushTimeout(t *testing.T) {
 	targetURI := "file:///workspace/silent.go"
 	otherURI := "file:///workspace/other.go"
 	sess, _ := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {

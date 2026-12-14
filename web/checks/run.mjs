@@ -692,6 +692,7 @@ async function liveChecks(tab, url) {
 	await reducedMotion(tab);
 	await settingsReload(tab, url);
 	await modelEffort(tab);
+	await modelMentions(tab);
 	await runningExit(tab);
 	if (tab.errors.length > 0)
 		throw new Error(`page errors: ${tab.errors.join("; ")}`);
@@ -759,6 +760,20 @@ async function settingsReload(tab, url) {
 	console.log("ok settings reload: verbosity and edit review");
 }
 
+async function recordedTurn(tab, text) {
+	const path =
+		process.env.DALGONA_STUB_RECORD ?? "/tmp/dg-dalgona/requests.jsonl";
+	await using record = await open(path);
+	const { size } = await record.stat();
+	await say(tab, text);
+	await until(tab, text, finished, turnLimit);
+	const lines = record.readLines({ start: size, autoClose: false });
+	const { value } = await lines[Symbol.asyncIterator]().next();
+	lines.close();
+	if (!value) throw new Error("no new stub request");
+	return JSON.parse(value);
+}
+
 async function modelEffort(tab) {
 	await say(tab, "/model");
 	await act(tab, "model effort", () => {
@@ -774,22 +789,34 @@ async function modelEffort(tab) {
 		`document.querySelector('dialog[open] input[name$="-effort"]:checked').value`,
 	);
 	await savePanel(tab, "save effort");
-	const path =
-		process.env.DALGONA_STUB_RECORD ?? "/tmp/dg-dalgona/requests.jsonl";
-	await using record = await open(path);
-	const { size } = await record.stat();
-	await say(tab, "hello");
-	await until(tab, "effort turn", finished, turnLimit);
-	const lines = record.readLines({ start: size, autoClose: false });
-	const { value } = await lines[Symbol.asyncIterator]().next();
-	lines.close();
-	if (!value) throw new Error("model effort: no new stub request");
-	const { turn, body } = JSON.parse(value);
+	const { turn, body } = await recordedTurn(tab, "hello");
 	if (turn !== "t-hello" || body.reasoning_effort !== expected)
 		throw new Error(
 			`model effort: ${turn} ${body.reasoning_effort} (want t-hello ${expected})`,
 		);
 	console.log(`ok model effort: ${expected}`);
+}
+
+async function modelMentions(tab) {
+	await act(tab, "start mention thread", startThread);
+	await until(tab, "mention thread", opened);
+	const text = "@smol @local/missing @local/missing and then this";
+	const { body } = await recordedTurn(tab, text);
+	const prompt = body.messages.at(-1).content;
+	if (
+		!prompt.includes(text) ||
+		!prompt.includes('<model-mention ids="local/qwen-small" ')
+	)
+		throw new Error(
+			"model mentions: missing original text or resolved smol role",
+		);
+	const notices = await evaluate(
+		tab,
+		`[...document.querySelectorAll(".notice")].filter(node => node.checkVisibility() && node.textContent.includes("@local/missing")).length`,
+	);
+	if (notices !== 1)
+		throw new Error(`model mentions: ${notices} visible notices (want 1)`);
+	console.log("ok model mentions: smol resolved and one missing model notice");
 }
 
 async function runningExit(tab) {

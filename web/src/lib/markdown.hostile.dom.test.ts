@@ -236,20 +236,21 @@ describe("generated soup", () => {
 		"-->",
 		"\\",
 	];
-	test("random concatenations stay inert", () => {
-		const rnd = xorshift(0x9e3779b9);
-		for (let i = 0; i < 400; i += 1) {
-			let s = "";
-			const n = 5 + Math.floor(rnd() * 60);
-			for (let j = 0; j < n; j += 1)
-				s += atoms[Math.floor(rnd() * atoms.length)];
-			render(s);
+	const rnd = xorshift(0x9e3779b9);
+	for (let i = 0; i < 400; i += 1) {
+		let source = "";
+		const n = 5 + Math.floor(rnd() * 60);
+		for (let j = 0; j < n; j += 1)
+			source += atoms[Math.floor(rnd() * atoms.length)];
+		const cut = Math.floor(rnd() * source.length);
+		test(`random concatenations stay inert: case ${i}, split ${cut}`, () => {
+			render(source);
 			const streaming = createStreamingMarkdown();
-			const cut = Math.floor(rnd() * s.length);
-			assertInert(dom(streaming.render(s.slice(0, cut), true)));
-			assertInert(dom(streaming.render(s, false)));
-		}
-	});
+			expect(render("# Test").querySelector("h3")?.textContent).toBe("Test");
+			assertInert(dom(streaming.render(source.slice(0, cut), true)));
+			assertInert(dom(streaming.render(source, false)));
+		});
+	}
 });
 
 describe("bounded rendering time", () => {

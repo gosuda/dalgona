@@ -150,9 +150,8 @@ describe("thread command panels", () => {
 					: screen.findByRole("navigation", { name: "Conversation threads" })),
 			);
 			expect(list.queryByText("Older thread")).toBeNull();
-			const more = await list.findByRole("button", {
-				name: "Load more threads",
-			});
+			const more = await list.findByText("Load more threads");
+			expect(list.getAllByRole("button")).toContain(more);
 			const user = userEvent.setup();
 			more.focus();
 			await user.keyboard("{Enter}");
@@ -174,9 +173,8 @@ describe("thread command panels", () => {
 			expect(fallback).toBeTruthy();
 			expect(document.activeElement).toBe(fallback);
 			expect(list.getAllByRole("listitem")).toHaveLength(101);
-			expect(
-				list.queryByRole("button", { name: "Load more threads" }),
-			).toBeNull();
+			expect(more.isConnected).toBe(false);
+			expect(list.queryByText("Load more threads")).toBeNull();
 			expect(select).not.toHaveBeenCalled();
 			await fireEvent.click(choice);
 			expect(select).toHaveBeenCalledWith("101");
