@@ -883,6 +883,7 @@ Private-use scalars, noncharacters, combining marks, variation selectors, joiner
 Missing glyphs MUST use the shared display fallback without deleting or replacing the source scalars.
 The presentation layer MUST suppress terminal escape sequences in streamed command and model output.
 It MUST remove only the escape sequence, and the text after the sequence MUST show.
+A terminal control string MUST end at BEL, ESC followed by backslash, or UTF-8 U+009C, even across deltas.
 A carriage return directly before a line feed MUST show as that one line break.
 This MUST also apply when the two characters arrive in different deltas.
 It MUST NOT normalize rendered text after the editor has measured source positions.

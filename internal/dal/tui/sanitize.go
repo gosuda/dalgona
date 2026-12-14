@@ -149,15 +149,10 @@ func skipCSI(text []byte, i int) int {
 }
 
 func skipStringSequence(text []byte, i int) int {
-	for i++; i < len(text); i++ {
-		switch {
-		case text[i] == 0x07:
-			return i + 1
-		case text[i] == 0x1b && i+1 < len(text) && text[i+1] == '\\':
-			return i + 2
-		}
+	if end, ok := stringEnd(text, i+1); ok {
+		return end
 	}
-	return i
+	return len(text)
 }
 
 func skipShortEscape(text []byte, i int) int {
