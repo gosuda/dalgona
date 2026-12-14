@@ -269,42 +269,29 @@ function mergeStartedItem(
 	return started;
 }
 
-function appendItem(
-	state: TranscriptState,
-	item: TranscriptItem,
-): {
-	readonly items: TranscriptItem[];
-	readonly itemIndex: ReadonlyMap<string, number>;
-} {
-	const { index, indexMap } = resolveItemIndex(state, item.id, item.turnId);
-	if (index < 0) {
-		const nextMap = new Map(indexMap);
-		nextMap.set(itemKey(item.turnId, item.id), state.items.length);
-		return { items: [...state.items, item], itemIndex: nextMap };
-	}
-	const next = state.items.slice();
-	const existing = next[index];
-	if (existing === undefined) return { items: next, itemIndex: indexMap };
-	next[index] = mergeStartedItem(existing, item);
-	return { items: next, itemIndex: indexMap };
+function finishedStream(item: TranscriptItem): boolean {
+	if (item.kind === "commandExecution") return item.status !== "inProgress";
+	return (
+		(item.kind === "agentMessage" || item.kind === "reasoning") && item.complete
+	);
 }
 
-function replaceItem(
+function updateItem(
 	state: TranscriptState,
 	item: TranscriptItem,
-): {
-	readonly items: TranscriptItem[];
-	readonly itemIndex: ReadonlyMap<string, number>;
-} {
+	event: "itemStarted" | "itemCompleted",
+): Pick<TranscriptState, "items" | "itemIndex"> | null {
 	const { index, indexMap } = resolveItemIndex(state, item.id, item.turnId);
 	if (index < 0) {
 		const nextMap = new Map(indexMap);
 		nextMap.set(itemKey(item.turnId, item.id), state.items.length);
 		return { items: [...state.items, item], itemIndex: nextMap };
 	}
-	const next = state.items.slice();
-	next[index] = item;
-	return { items: next, itemIndex: indexMap };
+	const existing = state.items[index];
+	if (existing === undefined || finishedStream(existing)) return null;
+	const updated =
+		event === "itemStarted" ? mergeStartedItem(existing, item) : item;
+	return { items: state.items.with(index, updated), itemIndex: indexMap };
 }
 
 function appendDelta(
@@ -412,7 +399,7 @@ function applyDelta(
 		};
 	}
 	const current = state.items[index];
-	if (current === undefined) {
+	if (current === undefined || finishedStream(current)) {
 		return state;
 	}
 	const updated = appendDelta(
@@ -537,35 +524,18 @@ export function reduceNotification(
 				...outcome,
 			};
 		}
-		case "itemStarted": {
-			if (!sameThread(state, notification.threadId)) {
-				return state;
-			}
-			const compacted = notification.item.kind === "contextCompaction";
-			const updated = appendItem(
-				state,
-				placedItem(notification.item, notification.turnId),
-			);
-			return {
-				...state,
-				...updated,
-				turnId: notification.turnId,
-				turnStartedAtMs: turnStart(state, notification.turnId),
-				consecutiveVerificationFailures: compacted
-					? 0
-					: state.consecutiveVerificationFailures,
-				lastTurnVerified: compacted ? false : state.lastTurnVerified,
-			};
-		}
+		case "itemStarted":
 		case "itemCompleted": {
 			if (!sameThread(state, notification.threadId)) {
 				return state;
 			}
 			const compacted = notification.item.kind === "contextCompaction";
-			const updated = replaceItem(
+			const updated = updateItem(
 				state,
 				placedItem(notification.item, notification.turnId),
+				notification.type,
 			);
+			if (updated === null) return state;
 			return {
 				...state,
 				...updated,
@@ -581,8 +551,10 @@ export function reduceNotification(
 			if (!sameThread(state, notification.threadId)) {
 				return state;
 			}
+			const updated = applyDelta(state, notification);
+			if (updated === state) return state;
 			return {
-				...applyDelta(state, notification),
+				...updated,
 				turnId: notification.turnId,
 				turnStartedAtMs: turnStart(state, notification.turnId),
 			};

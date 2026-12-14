@@ -992,10 +992,21 @@ describe("keyboard paths", () => {
 		expect(respond).toHaveBeenCalledWith(request, "accept");
 	});
 
+	test("only the status band carries a moon mark before and after choosing a thread", async () => {
+		const { session } = connectedSession();
+		session.activeThreadId = null;
+		render(App, { props: { session } });
+		expect(document.querySelectorAll("img.mark")).toHaveLength(1);
+		session.activeThreadId = "thread-1";
+		await tick();
+		expect(document.querySelectorAll("img.mark")).toHaveLength(1);
+	});
+
 	test("opens and closes every panel from the keyboard", () => {
 		const { session } = connectedSession();
 		render(App, { props: { session } });
 		fireEvent.keyDown(document.body, { key: "?" });
+		expect(dialog().querySelectorAll("img.mark")).toHaveLength(0);
 		expect(openDialogs()).toBe(1);
 		fireEvent.keyDown(dialog(), { key: "Escape" });
 		expect(openDialogs()).toBe(0);
@@ -1005,6 +1016,9 @@ describe("keyboard paths", () => {
 			typeInPrompt(`/${command.name}`);
 			fireEvent.keyDown(promptField(), { key: "Enter" });
 			expect(openDialogs(), command.name).toBe(1);
+			expect(dialog().querySelectorAll("img.mark"), command.name).toHaveLength(
+				0,
+			);
 			fireEvent.keyDown(dialog(), { key: "Escape" });
 			expect(openDialogs(), command.name).toBe(0);
 		}
@@ -1941,6 +1955,7 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 		await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
 		await tick();
 		expect(openDialogs()).toBe(1);
+		expect(dialog().querySelectorAll("img.mark")).toHaveLength(0);
 		const input = screen.getByRole("combobox", { name: "Command palette" });
 		await fireEvent.input(input, { target: { value: "target task" } });
 		await tick();

@@ -1,6 +1,5 @@
 <script lang="ts">
 import { type Component, onDestroy, tick, untrack } from "svelte";
-import Mark from "#lib/components/Mark.svelte";
 import ReviewView from "#lib/components/ReviewView.svelte";
 import AdvisorNote from "#lib/components/rows/AdvisorNote.svelte";
 import CommandCard from "#lib/components/rows/CommandCard.svelte";
@@ -573,7 +572,6 @@ function jumpToLatest(): void {
 	<div class="transcript-inner" bind:this={inner}>
 		{#if !threadId}
 			<section class="empty-state" aria-labelledby="empty-title">
-				<Mark />
 				<p class="kicker">No thread open</p>
 				<h2 id="empty-title">Pick a thread or start a new one</h2>
 				<p>{connected ? "Earlier threads appear in the list." : "Connect to dalgona to see your threads."}</p>

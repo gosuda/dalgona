@@ -145,6 +145,7 @@ describe("ChangedFilesDrawer", () => {
 			}) as HTMLDialogElement;
 			expect(dialog.tagName).toBe("DIALOG");
 			expect(dialog.open).toBe(true);
+			expect(dialog.querySelectorAll("img.mark")).toHaveLength(0);
 			expect(showModalSpy).toHaveBeenCalledTimes(1);
 			expect(view.container.querySelector(".files-scrim")).toBeNull();
 			expect(dialog.contains(document.activeElement)).toBe(true);
