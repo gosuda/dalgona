@@ -659,6 +659,9 @@ func (t *Transcript) headerExtras(gtx layout.Context, env shell.Env, p *pane, r 
 		return children
 	}
 	e := r.entry
+	if e.Kind == KindOther {
+		return append(children, t.tag(env, t.displayStatus(e)))
+	}
 	if toolKind(e.Kind) {
 		children = append(children, t.tag(env, t.displayStatus(e)), t.meta(gtx, env, exitWord(e), durationWord(e)))
 	}
