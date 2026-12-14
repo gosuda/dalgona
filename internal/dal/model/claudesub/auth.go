@@ -127,7 +127,7 @@ func SlotConfigDir(baseDir, identityKey string) string {
 		return baseDir
 	}
 	sum := sha256.Sum256([]byte(identityKey))
-	return filepath.Join(baseDir, "slots", hex.EncodeToString(sum[:8]))
+	return filepath.Join(baseDir, slotsDirName, hex.EncodeToString(sum[:8]))
 }
 
 func ResolveSlotConfigDir(baseDir, identityKey string) string {
@@ -147,7 +147,7 @@ func PrepareSlotStageDir(baseDir string) (string, error) {
 	if err := EnsureConfigDir(baseDir); err != nil {
 		return "", err
 	}
-	stageRoot := filepath.Join(baseDir, "pending")
+	stageRoot := filepath.Join(baseDir, pendingDirName)
 	if err := EnsureConfigDir(stageRoot); err != nil {
 		return "", err
 	}
@@ -193,21 +193,47 @@ func RemoveSlotConfigDir(ctx context.Context, binary, baseDir, identityKey strin
 	_ = os.RemoveAll(slotDir)
 }
 
+const (
+	slotsDirName   = "slots"
+	pendingDirName = "pending"
+)
+
 func rejectSymlinkComponents(dir string) error {
-	for cur := filepath.Clean(dir); ; {
+	clean := filepath.Clean(dir)
+	cur := filepath.Dir(configRoot(clean))
+	rel, err := filepath.Rel(cur, clean)
+	if err != nil {
+		return fmt.Errorf("claudesub: config dir: %w", err)
+	}
+	for name := range strings.SplitSeq(rel, string(filepath.Separator)) {
+		cur = filepath.Join(cur, name)
 		info, err := os.Lstat(cur)
-		if err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("claudesub: config dir must not traverse a symlink")
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("claudesub: stat config dir: %w", err)
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		cur = parent
+		if err != nil {
+			return fmt.Errorf("claudesub: stat config dir: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("claudesub: config dir must not traverse a symlink")
+		}
 	}
+	return nil
+}
+
+func configRoot(dir string) string {
+	parent := filepath.Dir(dir)
+	if isLayoutDirName(filepath.Base(parent)) {
+		return filepath.Dir(parent)
+	}
+	if isLayoutDirName(filepath.Base(dir)) {
+		return parent
+	}
+	return dir
+}
+
+func isLayoutDirName(name string) bool {
+	return name == slotsDirName || name == pendingDirName
 }
 
 func BuildEnv(parent []string, configDir string, extra map[string]string) []string {
