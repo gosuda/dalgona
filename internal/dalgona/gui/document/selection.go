@@ -120,6 +120,11 @@ func (d *Document) Text(from, to Position) (string, error) {
 	if fi > ti || (fi == ti && ft > tt) {
 		fi, ft, ti, tt = ti, tt, fi, ft
 	}
+	if d.literal || d.header.Format != FormatMarkdown {
+		start := d.at(fi, ft, After).Offset
+		end := d.at(ti, tt, Before).Offset
+		return d.source[start:end], nil
+	}
 	return d.ProjectedText(ProjectionPoint{Block: fi, Byte: ft}, ProjectionPoint{Block: ti, Byte: tt}), nil
 }
 

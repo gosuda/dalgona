@@ -3,6 +3,10 @@ package document
 import (
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
 type Style uint16
@@ -51,6 +55,9 @@ func (p *projector) add(source Span, text string, kind RunKind, style Style, lin
 	if text == "" {
 		return
 	}
+	if kind != Verbatim && strings.IndexFunc(text, bidiControl) >= 0 {
+		text = textinput.Escaped(text)
+	}
 	start := p.text.Len()
 	p.text.WriteString(text)
 	run := Run{Text: Span{Start: start, End: p.text.Len()}, Source: source, Kind: kind, Style: style, Link: link}
@@ -68,8 +75,20 @@ func mergeable(previous, next Run) bool {
 		previous.Source.End == next.Source.Start
 }
 
+func bidiControl(r rune) bool { return r >= 0x61c && unicode.Is(unicode.Bidi_Control, r) }
+
 func (p *projector) verbatim(source Span, style Style, link int) {
-	p.add(source, p.source[source.Start:source.End], Verbatim, style, link)
+	start := source.Start
+	for offset, r := range p.source[source.Start:source.End] {
+		if !bidiControl(r) {
+			continue
+		}
+		i := source.Start + offset
+		p.add(Span{Start: start, End: i}, p.source[start:i], Verbatim, style, link)
+		start = i + utf8.RuneLen(r)
+		p.add(Span{Start: i, End: start}, textinput.Visible(r), Decoded, style, link)
+	}
+	p.add(Span{Start: start, End: source.End}, p.source[start:source.End], Verbatim, style, link)
 }
 
 func (p *projector) projection() Projection {

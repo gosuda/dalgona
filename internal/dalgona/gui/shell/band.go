@@ -19,6 +19,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
@@ -92,8 +93,8 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	ep, _ := endpointOf(v, tv.Key.Endpoint)
 	hidden := ep.StatusHide
 	model := cmp.Or(tv.Model, tv.Thread.Model)
-	b := bandValues{model: model, live: tv.Live, cwd: tv.Thread.Cwd, detailOf: map[bandID]string{}}
-	b.detailOf[bandModel] = "model " + cmp.Or(model, "default")
+	b := bandValues{model: textinput.Escaped(model), live: tv.Live, cwd: tv.Thread.Cwd, detailOf: map[bandID]string{}}
+	b.detailOf[bandModel] = "model " + cmp.Or(b.model, "default")
 	add := func(it bandItem, ok bool) {
 		if ok && !slices.Contains(hidden, bandNames[it.id]) {
 			b.items = append(b.items, it)
@@ -104,7 +105,7 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	add(bandItem{id: bandApproval, glyph: cmp.Or(approvalGlyphs[tv.Approval], tv.Approval), label: "Approval " + tv.Approval, detail: "approval " + tv.Approval}, tv.Approval != "")
 	outer := tv.OuterSandbox || ep.Capabilities.Sandbox != nil && ep.Capabilities.Sandbox.OuterSandbox
 	add(sandboxItem(tv.EffectiveSandbox, outer), tv.EffectiveSandbox != "")
-	add(folderItem(tv.Thread.Cwd))
+	add(folderItem(textinput.Escaped(tv.Thread.Cwd)))
 	add(bandItem{id: bandQueue, glyph: glyphQueue, label: queueLabel(queued), count: fmt.Sprint(queued), detail: queueLabel(queued)}, queued > 0)
 	add(contextItem(tv.Usage))
 	candy, candyWord := CandyStatusFor(tv)
@@ -333,7 +334,7 @@ func (b *band) itemWidget(s *Shell, name theme.Name, values bandValues, it bandI
 		}, func(gtx layout.Context) layout.Dimensions {
 			dims := b.layoutBandButton(gtx, s.shaper, name, it, folderOpen)
 			if folderOpen && !s.anyModal() && values.cwd != "" {
-				b.deferFolderPopover(gtx, s, name, values.cwd, dims.Size)
+				b.deferFolderPopover(gtx, s, name, textinput.Escaped(values.cwd), dims.Size)
 			}
 			return dims
 		})

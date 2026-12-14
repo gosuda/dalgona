@@ -94,7 +94,7 @@ func (d *Dock) trustItems(ps paints, f frame) []layout.Widget {
 		d.fact(ps, "Workspace", textinput.ApprovalText(params.Cwd)),
 		d.fact(ps, "Servers", ""),
 		codeText(ps, command, theme.SizeSmall),
-		d.reason(ps, params.Reason),
+		d.reason(ps, textinput.ApprovalText(params.Reason)),
 		d.childItem(ps, f),
 		d.note(ps, trustNote),
 	)
@@ -103,12 +103,12 @@ func (d *Dock) trustItems(ps paints, f frame) []layout.Widget {
 func (d *Dock) permissionItems(ps paints, f frame) []layout.Widget {
 	params := f.card.details.permission
 	items := compact(
-		d.fact(ps, "Thread", params.ThreadID),
-		d.fact(ps, "Runner", params.RunnerID),
-		d.fact(ps, "Binding", params.BindingRevision),
-		d.fact(ps, "Root", params.Root),
-		d.fact(ps, "Rights", strings.Join(params.Rights, ", ")),
-		d.reason(ps, params.Reason),
+		d.fact(ps, "Thread", textinput.ApprovalText(params.ThreadID)),
+		d.fact(ps, "Runner", textinput.ApprovalText(params.RunnerID)),
+		d.fact(ps, "Binding", textinput.ApprovalText(params.BindingRevision)),
+		d.fact(ps, "Root", textinput.ApprovalText(params.Root)),
+		d.fact(ps, "Rights", textinput.ApprovalText(strings.Join(params.Rights, ", "))),
+		d.reason(ps, textinput.ApprovalText(params.Reason)),
 		d.childItem(ps, f),
 	)
 	for _, note := range rightsNotes(params.Rights) {

@@ -94,6 +94,10 @@ func writeSeparator(w io.Writer, tail byte) error {
 
 func (d *Document) WriteSource(i int, w io.Writer) error {
 	b := d.blocks[i]
+	if d.literal || d.header.Format != FormatMarkdown {
+		_, err := io.WriteString(w, d.source[b.Span.Start:b.Span.End])
+		return err
+	}
 	if b.Kind == KindMath && b.Math.Len() > 0 {
 		_, err := io.WriteString(w, d.source[b.Math.Start:b.Math.End])
 		return err

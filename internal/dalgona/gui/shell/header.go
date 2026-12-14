@@ -91,9 +91,9 @@ func (s *Shell) WindowTitle(fr Frame) string {
 	f := s.prepare(fr)
 	t, ok := s.headerTag(f)
 	if !ok {
-		return "dalgona · " + s.openTitle(f)
+		return "dalgona · " + textinput.Escaped(s.openTitle(f))
 	}
-	return "dalgona · " + s.openTitle(f) + " · " + t.Name()
+	return "dalgona · " + textinput.Escaped(s.openTitle(f)) + " · " + t.Name()
 }
 
 func (s *Shell) updateHeader(gtx layout.Context, f frame) {
@@ -291,7 +291,7 @@ func (s *Shell) titleRow(gtx layout.Context, f frame, compact bool) layout.Dimen
 func (s *Shell) backNavigationBar(gtx layout.Context, f frame, parent state.ThreadKey) layout.Dimensions {
 	return s.control(gtx, f.palette, button{
 		click: &s.backTo,
-		label: backPrefix + s.backTitle(f, parent),
+		label: backPrefix + textinput.Escaped(s.backTitle(f, parent)),
 		id:    "thread-back-parent",
 	})
 }
@@ -357,7 +357,7 @@ func (s *Shell) titleText(gtx layout.Context, f frame) layout.Dimensions {
 		return s.inlineRenameField(gtx, f.palette)
 	}
 	p := f.palette
-	full := s.openTitle(f)
+	full := textinput.Escaped(s.openTitle(f))
 	st := chrome.TextStyle{
 		Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeHeading,
 		Leading: theme.LeadingQuestion, Tracking: theme.TrackingTitle, Color: p.Text, MaxLines: 1,

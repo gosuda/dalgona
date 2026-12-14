@@ -13,6 +13,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -197,9 +198,9 @@ func railPreviewText(r *row) string {
 	}
 	runes := []rune(clean)
 	if len(runes) <= turnRailPreviewRunes {
-		return clean
+		return textinput.Escaped(clean)
 	}
-	return string(runes[:turnRailPreviewRunes-1]) + "…"
+	return textinput.Escaped(string(runes[:turnRailPreviewRunes-1]) + "…")
 }
 
 func activeRailTurnID(p *pane) string {
