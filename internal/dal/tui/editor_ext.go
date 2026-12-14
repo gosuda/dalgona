@@ -154,15 +154,23 @@ func (m *model) saveWorkspaceDraft() {
 	}
 	text := m.input.composer.Expanded()
 	if textinput.Blank(text) {
-		_ = os.Remove(path)
+		m.removeWorkspaceDraft(path)
 		return
 	}
-	_ = writeFileAtomic(path, []byte(text))
+	if err := writeFileAtomic(path, []byte(text)); err != nil {
+		m.errorf("Draft save failed: %s. Check cache permissions and disk space.", failureCause(err))
+	}
 }
 
 func (m *model) clearWorkspaceDraft() {
 	if path, ok := m.writableDraftPath(); ok {
-		_ = os.Remove(path)
+		m.removeWorkspaceDraft(path)
+	}
+}
+
+func (m *model) removeWorkspaceDraft(path string) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		m.errorf("Draft removal failed: %s. Check cache permissions.", failureCause(err))
 	}
 }
 
