@@ -29,6 +29,10 @@ A read that fails for another reason MUST log `rpc: read failure`. A transport t
 
 Every response and notification in the Codex subset MUST validate against the vendored schema in `internal/dal/rpc/testdata/codex-schema` (Codex commit `c9b4267c370a755da12ec1c8648c2451163212b7`). Extension methods and notifications under `dalgona/` MUST validate against `internal/dal/rpc/testdata/dalgona-schema`. The server encodes every message with `encoding/json/jsontext` or `encoding/json/v2`.
 
+Clients can read available features and limits with `dalgona/capabilities/read`.
+The [native protocol](../../dalgona/spec/native-protocol.md) specifies the `dalgona/` extensions for history, image reads, operation receipts, request details, MCP configuration, workspaces, and terminals.
+It also covers remote runners, diagnostics, failure records, and reporting.
+
 ## Text inputs
 
 [Input text](input-text.md) defines the shared input contract for GUI, TUI, web, and daemon callers.
@@ -146,6 +150,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 |---|---|
 | `thread/start {model?, modelProvider?, cwd?, approvalPolicy?, sandbox?, gate?, config?}` | `ThreadStartResponse`. The server also sends `thread/started`. A missing `model` takes the model from the current settings. A `model` without `/` is a Codex bare id: the server prefixes it with `modelProvider`, or else with the provider of the current settings model. A missing `approvalPolicy` or `sandbox` takes the current settings value. `config.model_reasoning_effort` sets the thread's default reasoning effort: every turn of the thread that sends no `effort` uses it, and a turn's own `effort` wins. It is journaled with the thread, so `thread/resume` and `thread/fork` keep it, and the response reports it as `reasoningEffort`. A non-empty value outside `auto`, `low`, `medium`, `high`, `xhigh`, `max` MUST give `-32602` `unsupported model_reasoning_effort <value>`. An explicit value outside the declared levels of the thread's model MUST give `-32602` `unsupported reasoning effort: <value>` before the server creates a thread. A model that declares no level MUST accept the value and send each request without one. An optional `gate` command runs on the server after each completed turn. |
 | `thread/resume {threadId, excludeTurns?}` | `ThreadResumeResponse` with all turns of the active path. The snapshot MUST replay the full active path, including history before a compaction marker. When `excludeTurns` is `true`, `thread.turns` MUST be `[]`. The `tokenUsage` member MUST still hold the totals of the full active path. |
+| `thread/unsubscribe {threadId}` | `{status}`. A nonempty `threadId` is required. Removing the calling connection's watch returns `unsubscribed`. Otherwise a known thread returns `notSubscribed` and an unknown thread returns `notLoaded`. |
 | `thread/list {cursor?, limit?, archived?}` | Threads ordered by `updatedAt`, newest first. `archived` selects archived threads. `limit` defaults to 50. `nextCursor` is the offset of the next page. |
 | `thread/read {threadId, includeTurns?}` | `{thread}`. Turns are present only with `includeTurns`. |
 | `thread/turns/list {threadId, cursor?, limit?, sortDirection?, itemsView?}` | `{data, nextCursor?, backwardsCursor?}`. `data` holds one page of turns of the active path. [Paged turns](#paged-turns) gives the rules. |

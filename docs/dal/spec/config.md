@@ -45,6 +45,12 @@ The default approval mode is `auto`. The default `[sandbox]` table sets `mode = 
 The loader MUST reject `compaction_threshold` outside `[0, 1]`. Zero selects the default threshold.
 The loader MUST reject negative `compaction_keep_tokens` values.
 
+Dal and Dalgona accept two top-level stream timeouts as Go duration strings.
+`stream_start_timeout` limits the wait for the first provider event and defaults to `"1m"`.
+`stream_idle_timeout` limits inactivity on the provider stream and defaults to `"5m"`.
+The loader accepts zero and negative durations but rejects malformed strings and values outside the signed 64-bit nanosecond range.
+Providers can apply their own defaults or minimums.
+
 ## Sandbox settings
 
 The `[sandbox]` table configures local harness confinement in both products.

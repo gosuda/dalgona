@@ -704,6 +704,8 @@ The `/preset` palette title MUST match the slash command summary.
 | Command | Panel | Summary |
 |---|---|---|
 | `/model` | model | Choose a model or preset |
+| `/run <target> [prompt]` | agents | Run `boost`, `teamwork`, `swarm`, or a workspace `.star` file while connected with no turn running |
+| `/sandbox [mode]` | sandbox | Inspect sandbox status or request `read-only`, `workspace-write`, or `off` for this thread |
 | `/settings` | settings | Change theme, verbosity, approval, status items, edit review, and notifications |
 | `/login` | login | Log in to a provider |
 | `/resume` | resume | Open an earlier thread |

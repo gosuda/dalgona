@@ -87,15 +87,17 @@ When the connection of `dal` ends, the TUI MUST enter `disconnected` and show `c
 
 The status band is one row of fixed fields at the bottom of the dock.
 
-The band MUST show these items in this order: `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `status`, `cost`, `context`, and `mark`. The left group holds `model` through `status`. The right group holds `cost`, `context`, and `mark`.
+The left group MUST show these items in order: `machine`, `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `agents`, and `status`. The right group MUST show `cost`, `context`, and `mark` in that order.
 
+- `machine` shows the selected Dalgona machine as `<label> [<phase>]`. Dal omits this item.
 - `model` shows the model name as text. The client MUST NOT hide it.
 - `effort` shows one glyph for the effort rank. It is hidden when the model has fewer than two effort levels.
 - `approval` shows one glyph for `ask`, `auto`, or `yolo`.
 - `sandbox` shows one glyph for `read-only`, `workspace-write`, or `off`. When the harness sandbox is unavailable or in fallback, the client MUST show the `off` glyph and MUST NOT paint a confined glyph.
 - `folder` shows the folder name, cut to 16 cells with `...`.
 - `queue` shows `+` and the count of queued follow-ups. It is shown only when a follow-up is queued.
-- `status` shows plain state words paired with the candy state: `Ready`, `High context · 85%+`, `Stuck · <n> fails`, or `Verified`. The client MUST NOT hide it.
+- `agents` shows waiting and working subagent counts and any nonzero failure count. The client MUST omit it when all three counts are zero.
+- `status` shows the candy state as `Ready`, `High context · 85%+`, `Stuck · <n> fails`, or `Verified`.
 - `cost` shows the thread cost in US dollars, with no glyph. It is shown only when `tokenUsage.costUsdMicros` is present.
 - `context` shows the percent of the context window in use. In `nerd` mode, a moon gauge comes before the percent.
 - `mark` shows the product name.
@@ -125,7 +127,7 @@ A superseded `thread/start` or `thread/fork` result or error MUST NOT change the
 The client MUST discard a queued startup open if a newer thread start, resume, or fork has begun on that machine.
 If the buffer exceeds its limit, the resume MUST fail and keep the current thread.
 
-The setting `status_hide` lists items to hide. Its default is empty. The client MUST NOT hide `model` or `status`.
+The setting `status_hide` lists items to hide. Its default is empty. The setting MUST NOT hide `machine`, `model`, `agents`, or `status`.
 An attempt to hide the model MUST show `The model segment cannot be hidden.`
 
 The percent of `context` MUST keep four cells, and the count of `queue` MUST keep three cells. The text of `cost` MUST keep seven cells, aligned to the right. A changed value MUST NOT move any other item.
@@ -136,7 +138,7 @@ The next provider usage report MUST replace the estimate.
 
 The client MUST round the cost to whole cents, half up, before it picks the form of the text. Below 100 dollars, the text MUST read `$<d>.<cc>`. From 100 dollars to below 10000 dollars, it MUST read `$<whole>`. From 10000 dollars, it MUST read `$9999+`. A partial cost MUST add `+` to the first two forms.
 
-When the row is too narrow, the client MUST drop whole items in this order: `status`, `folder`, `queue`, `cost`, `effort`, and `mark`. It MUST NOT drop `model`, `context`, `approval`, or `sandbox`, except as the `machine` rule below states. When those still do not fit, it MUST cut the `model` text with `...`. The `machine` item of [Machines](#machines) outranks every other item. When the row still does not fit after that cut, the client MUST show the `machine` item alone, cut to the row.
+To fit the row, the client MUST drop items in order: `status`, `folder`, `queue`, `agents`, `cost`, `effort`, then `mark`. It MUST NOT drop `model`, `context`, `approval`, or `sandbox`, except as the `machine` rule below states. When those still do not fit, it MUST cut the `model` text with `...`. The `machine` item of [Machines](#machines) outranks every other item. When the row still does not fit after that cut, the client MUST show the `machine` item alone, cut to the row.
 
 ## Machines
 
@@ -667,6 +669,10 @@ Kitty and iTerm2 MUST receive PNG images with alpha. Kitty MUST delete the image
 | Esc, with no turn to interrupt | After a stopped turn the notice reads `stopped; nothing to interrupt`. After a failed turn it reads `failed; nothing to interrupt`. After a lost connection Esc shows the `connection lost` notice again. In an idle prompt with a draft it reads `idle, draft kept; nothing to interrupt`, the draft stays, and no rewind hint shows. In these states Esc sends no `turn/interrupt`, also during a rate-limit wait |
 | Ctrl+C twice | Quits. With a draft that holds no text, the first press keeps the draft and shows `Ctrl+C again to exit` in the live row. With a draft that holds text, the first press moves the draft into history and shows `Draft saved to history · Ctrl+C again to exit`. When that draft holds an image, the live row shows `Draft saved to history, images dropped · Ctrl+C again to exit`. A second press within 2000 ms quits |
 | Ctrl+R | Opens the history panel of sent prompts. Enter loads the highlighted prompt into the editor. Delete removes it. Shell mode ignores Ctrl+R |
+| `/machines [action]` | Opens the [Machines](#machines) panel in Dalgona, even offline. Actions are `status`, `add`, `connect`, `disconnect`, and `select`. Dal runs locally without machine management. |
+| `/settings` | Opens the settings panel for the connected machine |
+| `/sandbox [mode]` | Shows sandbox status or sets the requested mode for this thread to `read-only`, `workspace-write`, or `off` |
+| `/run <target> [prompt]` | Calls `dalgona/recipe/run` on an idle, open thread. The target is `boost`, `teamwork`, `swarm`, or a workspace `.star` file. |
 | `/model [id]` | `model/list` list panel, or `config/value/write` key `model` |
 | `/resume [id]` | `thread/list` list panel, or `thread/resume` with turns included |
 | `/rename <title>` | `thread/name/set` with the title as `name`. The notice reads `thread renamed to <title>`. Without a title, the TUI MUST send nothing and MUST show `usage: /rename <title>` |
@@ -1244,5 +1250,5 @@ The sandbox choice is an ask card with the options Accept and Dangerously accept
 - `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.
 - `/run <target> [prompt]` and `dal run` MUST start built-in recipes (`boost`, `teamwork`, `swarm`) or workspace `.star` files.
 - The agent loop MUST enforce a deterministic 64-call `loop_guard` ring (`loopRingCap = 64`).
-- The bottom subagent dock MUST hold a fixed-slot `Agents · N waiting · M working` capsule. Viewing a child thread MUST show a `Back to <parent>` navigation bar.
+- The status band MUST show `Agents · N waiting · M working` when subagent counts are present and space permits. Viewing a child thread MUST show a `Back to <parent>` navigation bar.
 - `/agents` MUST show Wave-grouped agent cards and an opt-in 4-palette D2 `Graph` tab.

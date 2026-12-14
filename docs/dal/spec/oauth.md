@@ -106,7 +106,7 @@ Z.AI MUST use the authorization-code flow without PKCE using client id `client_P
 
 `internal/dal/auth/pool` MUST resolve credentials in `a/b/c` order. It MUST call `AdoptExternalChanges` before slot selection. Before any stream delta, a 401 or revoked 403 MUST refresh the current slot once before rotating to a sibling slot. Pre-delta 429, 529, 402, quota exhaustion, `subscription_expired`, `plan_expired`, `billing_not_active`, and `invalid_grant` responses MUST mark the slot cooled down or expired and rotate.
 
-The pool MUST attempt each slot at most once per turn. Exhausted pools MUST return a per-slot status summary without raw secrets. Non-lead roles MUST respect a 10 percent `usage_reserve_pct` reserve on the lead slot. External re-login of a cooled-down slot MUST clear its block automatically. Rotation MUST NOT occur after any stream delta emits.
+The pool MUST attempt each slot at most once per turn. Exhausted pools MUST return a per-slot status summary without raw secrets. Non-lead roles MUST respect the configured `usage_reserve_pct` on the lead slot. The default is 10 percent. A value of `0` disables the reserve. External re-login of a cooled-down slot MUST clear its block automatically. Rotation MUST NOT occur after any stream delta emits.
 
 ## Cursor deep link
 
