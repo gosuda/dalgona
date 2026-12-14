@@ -390,6 +390,18 @@ func TestNerdBandGlyphsCountOneCell(t *testing.T) {
 	}
 }
 
+func TestAutoDoesNotShiftEffortGlyphs(t *testing.T) {
+	t.Parallel()
+	m := bandModel("/work/ws")
+	m.thread.levels = map[string][]string{"gpt-test": {"auto", "low", "high"}}
+	for effort, want := range map[string]string{"low": "⣀", "high": "⣿"} {
+		m.thread.effort = effort
+		if row := bandRowOf(m); !strings.Contains(row, want) {
+			t.Errorf("%s effort lacks %s with auto available: %q", effort, want, row)
+		}
+	}
+}
+
 func TestEffortGlyphFollowsRank(t *testing.T) {
 	t.Parallel()
 	m := bandModel("/work/ws")

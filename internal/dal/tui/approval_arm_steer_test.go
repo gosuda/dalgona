@@ -338,7 +338,7 @@ func TestApprovalArmingCueTransitionsAt500ms(t *testing.T) {
 		openHeight := len(m.dockLines())
 		now = now.Add(decisionArmWindow - time.Millisecond)
 		unarmed := m.View().Content
-		assertContains(t, stripANSI(unarmed), "y accept · arming…")
+		assertContains(t, unarmed, m.screen.dockTheme().paint(roleDim, "y accept · arming… · a accept for thread"))
 		assertNoBackgroundSGR(t, "unarmed approval", unarmed)
 
 		now = now.Add(time.Millisecond)

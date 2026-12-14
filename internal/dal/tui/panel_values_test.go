@@ -84,7 +84,7 @@ func TestApprovalCardPreservesPathTailAndReviewKey(t *testing.T) {
 		m.approvals[0].reason = strings.Repeat("detail ", 18) + "reason-tail"
 		p := m.approvalPanel()
 		view := stripANSI(strings.Join(framePanel(&m.screen, p, 9), "\n"))
-		assertContains(t, view, "project-tail", "Ctrl+O full view", "a accept for thread", "n decline · Esc cancel · Tab steer")
+		assertContains(t, view, "cwd ...", "project-tail", "Ctrl+O full view", "a accept for thread", "n decline · Esc cancel · Tab steer")
 		if strings.Contains(stripANSI(p.title), "Waiting") {
 			t.Error("approval title repeats Waiting")
 		}
