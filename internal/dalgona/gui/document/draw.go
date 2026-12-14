@@ -19,6 +19,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/unit"
+	"golang.org/x/text/width"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document/code"
 )
@@ -65,6 +66,7 @@ type RowLayout struct {
 	row    int
 	glyphs []text.Glyph
 	width  float32
+	cell   float32
 	marker []text.Glyph
 	tokens []code.Span
 	table  *tableRowLayout
@@ -197,6 +199,7 @@ func (r *RowLayout) shapeSegment(gtx layout.Context, shaper *text.Shaper, t Typo
 		MaxWidth: 1 << 24,
 		Locale:   gtx.Locale,
 	}, source[s.text.Start:s.text.End])
+	first := len(clusters)
 	at := s.text.Start
 	current := r.emptyCluster(segment{text: Span{Start: at, End: at}, style: s.style})
 	for g, ok := shaper.NextGlyph(); ok; g, ok = shaper.NextGlyph() {
@@ -217,7 +220,22 @@ func (r *RowLayout) shapeSegment(gtx layout.Context, shaper *text.Shaper, t Typo
 	if n := len(clusters); n > 0 && clusters[n-1].Text.End < s.text.End {
 		clusters[n-1].Text.End = s.text.End
 	}
+	if s.style&InlineCode != 0 || monospaced(r.block.Kind) {
+		r.alignWide(gtx, shaper, t, clusters[first:])
+	}
 	return clusters
+}
+
+func (r *RowLayout) alignWide(gtx layout.Context, shaper *text.Shaper, t Typography, clusters []Cluster) {
+	for i, c := range clusters {
+		if c.Text.Len() == 0 || r.block.Projection.Text[c.Text.Start] < utf8.RuneSelf {
+			continue
+		}
+		props, _ := width.LookupString(r.block.Projection.Text[c.Text.Start:c.Text.End])
+		if kind := props.Kind(); kind == width.EastAsianWide || kind == width.EastAsianFullwidth {
+			clusters[i].Advance = 2 * r.codeCell(gtx, shaper, t)
+		}
+	}
 }
 
 func (r *RowLayout) inlineBox(t Typography, s segment) (InlineBox, bool) {
@@ -301,8 +319,8 @@ func (t Typography) fontFor(b Block, style Style) font.Font {
 	if style&Strong != 0 {
 		f.Weight = font.Bold
 	}
-	if style&Emphasis != 0 {
-		f.Style = font.Italic
+	if style&Emphasis != 0 && f.Weight < font.SemiBold {
+		f.Weight = font.SemiBold
 	}
 	return f
 }
@@ -335,16 +353,23 @@ func (t Typography) sizeFor(b Block, style Style) unit.Sp {
 	}
 }
 
+func (r *RowLayout) codeCell(gtx layout.Context, shaper *text.Shaper, t Typography) float32 {
+	if r.cell != 0 {
+		return r.cell
+	}
+	shaper.LayoutString(text.Parameters{Font: t.Mono, PxPerEm: em(text.Parameters{}.PxPerEm, gtx.Sp(t.CodeSize)), MaxWidth: 1 << 24}, " ")
+	for g, ok := shaper.NextGlyph(); ok; g, ok = shaper.NextGlyph() {
+		r.cell += float32(g.Advance) / 64
+	}
+	return r.cell
+}
+
 func (r *RowLayout) tabStops(gtx layout.Context, shaper *text.Shaper, t Typography, width float32) func(float32) float32 {
 	if r.block.Kind == KindTable {
 		column := width / float32(max(len(r.block.Alignments), 1))
 		return func(x float32) float32 { return (float32(int(x/column)) + 1) * column }
 	}
-	shaper.LayoutString(text.Parameters{Font: t.Mono, PxPerEm: em(text.Parameters{}.PxPerEm, gtx.Sp(t.CodeSize)), MaxWidth: 1 << 24}, " ")
-	space := float32(0)
-	for g, ok := shaper.NextGlyph(); ok; g, ok = shaper.NextGlyph() {
-		space += float32(g.Advance) / 64
-	}
+	space := r.codeCell(gtx, shaper, t)
 	stop := max(space*float32(max(t.TabSpaces, 1)), 1)
 	return func(x float32) float32 { return (float32(int(x/stop)) + 1) * stop }
 }
