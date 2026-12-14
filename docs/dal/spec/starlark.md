@@ -111,6 +111,8 @@ A `data` value that cannot decode MUST fail with status `failed`, code `invalid_
 
 A cell MUST NOT reach `eval` or `yield`. A cell MUST stop at its 1025th tool call with status `limit_exceeded` and code `limit_exceeded`. The first 1024 calls MUST run.
 
+The `eval` description MUST show a Starlark keyword call. For undefined bare dictionary keys matching tool parameters, Starlark cells MUST suggest keyword arguments. For undefined `undefined`, `null`, `true`, or `false`, they MUST suggest `None`, `True`, and `False`. Both hints MUST share one line after the parse diagnostics.
+
 The reply MUST be:
 
 ```json
