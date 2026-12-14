@@ -307,7 +307,7 @@ describe("review view", () => {
 		);
 		await rerender({ target: target(original.replace("four", "changed")) });
 		expect(onQuote.mock.calls).toEqual([
-			["a.ts:3-5 (new)\n```diff\n+three\n+four\n+five\n```"],
+			['File ```"a.ts"```:3-5 (new)\n```diff\n+three\n+four\n+five\n```'],
 		]);
 	});
 

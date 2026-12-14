@@ -653,6 +653,22 @@ $effect(() => {
 	const next = insertion;
 	if (next === null || next.id === lastInsertionId) return;
 	lastInsertionId = next.id;
+	if (localOnly || parsed.kind !== "message" || mention !== null) {
+		error =
+			"Cannot insert text here. Finish the command or mention, then try again.";
+		return;
+	}
+	error = "";
+	const input = parseComposerText(next.text);
+	if (
+		input.kind !== "message" ||
+		input.text !== next.text ||
+		mentionAt(next.text, next.text.length) !== null
+	) {
+		addPaste(next.text, next.text.split("\n").length);
+		textarea?.focus();
+		return;
+	}
 	const prefix = text.length > 0 && !/\s$/.test(text) ? `${text} ` : text;
 	text = `${prefix}${next.text}`;
 	caret = text.length;
@@ -902,6 +918,10 @@ function onPaste(event: ClipboardEvent): void {
 	const lines = body.split("\n").length;
 	if (lines < PASTE_CHIP_LINES) return;
 	event.preventDefault();
+	addPaste(pasted, lines);
+}
+
+function addPaste(pasted: string, lines: number): void {
 	chips = [...chips, { kind: "paste", id: ++nextChipId, text: pasted, lines }];
 }
 

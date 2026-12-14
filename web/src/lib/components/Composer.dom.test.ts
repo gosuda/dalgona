@@ -13,6 +13,7 @@ import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { quoteText, type ShellRun } from "#lib/attachments.ts";
 import Composer from "#lib/components/Composer.svelte";
+import { Session } from "#lib/session.svelte.ts";
 import { isBlank } from "#lib/text/validate.ts";
 import type { FileMatch } from "#lib/types.ts";
 import { parsePresetListResponse } from "#lib/validation.ts";
@@ -2203,6 +2204,84 @@ describe("exact message text", () => {
 		expect(field().value).toBe("second build fix");
 	});
 
+	test("answer and keyword insertions preserve message classification and payload", async () => {
+		vi.useFakeTimers();
+		try {
+			const session = new Session(() => {
+				throw new Error("Unexpected connection");
+			});
+			const props = baseProps();
+			const onFileSearch = vi.fn(async () => []);
+			const { rerender } = render(Composer, {
+				props: { ...props, onFileSearch },
+			});
+			for (const start of ["!", "!!", "/", "//", "@", "answer\n@"]) {
+				for (const end of ["word", "reply\nmore @file"]) {
+					const value = start + end;
+					session.insertIntoComposer(value);
+					await rerender({ insertion: session.composerInsertion });
+					await vi.runOnlyPendingTimersAsync();
+					expect(onFileSearch).not.toHaveBeenCalled();
+					expect(field().value).toBe("");
+					await fireEvent.keyDown(field(), { key: "Enter" });
+					expect(props.onSend).toHaveBeenLastCalledWith("", {
+						texts: [value],
+						images: [],
+					});
+				}
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("insertions never extend a pending command, shell line or mention", async () => {
+		const { rerender } = render(Composer, { props: baseProps() });
+		const el = field();
+		let id = 0;
+		for (const value of ["!cmd", "!!cmd", "/model", "ask @file"]) {
+			await fireEvent.input(el, { target: { value } });
+			await rerender({ insertion: { id: ++id, text: "answer" } });
+			expect(el.value).toBe(value);
+			expect(screen.getByRole("alert").textContent).toContain("insert");
+		}
+	});
+
+	test("generated review paths submit as messages with intact diff lines", async () => {
+		const props = baseProps();
+		const onFileSearch = vi.fn(async () => []);
+		const { rerender } = render(Composer, {
+			props: { ...props, onFileSearch },
+		});
+		const lines = ["+@name", "-```", "+!text"];
+		const session = new Session(() => {
+			throw new Error("Unexpected connection");
+		});
+		for (const prefix of ["!", "!!", "/", "//", "@", "  !", " /", "`"]) {
+			for (const suffix of [
+				"x.ts",
+				"a\nb\r\t\u001b\u0085\u2028\u2029\u202e\u2066",
+				"`".repeat((session.composerInsertion?.id ?? 0) + 1),
+			]) {
+				const path = prefix + suffix;
+				const text = quoteText(path, "new", 3, 5, lines);
+				session.insertIntoComposer(text);
+				await rerender({ insertion: session.composerInsertion });
+				const el = field();
+				await fireEvent.keyDown(el, { key: "Enter" });
+				expect(props.onSend.mock.calls.at(-1)?.[0]).toBe(text);
+				expect(onFileSearch).not.toHaveBeenCalled();
+				const [header, open, ...body] = text.split("\n");
+				const match = /^File (`+)(".*")\1:3-5 \(new\)$/u.exec(header ?? "");
+				expect(match?.[2]).not.toMatch(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u);
+				expect(JSON.parse(match?.[2] ?? "null")).toBe(path);
+				expect(path).not.toContain(match?.[1] ?? "");
+				expect(open).toBe(`${body.pop()}diff`);
+				expect(body).toEqual(lines);
+			}
+		}
+	});
+
 	test("quoted lines survive a thread switch", async () => {
 		const props = baseProps();
 		const quote = quoteText("a.ts", "old", 4, 4, ["-old"]);
@@ -2219,7 +2298,7 @@ describe("exact message text", () => {
 		await rerender({ draftKey: "quote-a" });
 		await fireEvent.click(screen.getByRole("button", { name: "Send" }));
 		expect(props.onSend.mock.calls[0]?.[0]).toBe(
-			"Explain this:\na.ts:4-4 (old)\n```diff\n-old\n```",
+			'Explain this:\nFile ```"a.ts"```:4-4 (old)\n```diff\n-old\n```',
 		);
 	});
 

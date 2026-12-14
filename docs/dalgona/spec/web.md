@@ -575,9 +575,19 @@ The client MUST time out a shell command after 120 seconds and keep at most 64 K
 A shell command MUST commit one row to the transcript and MUST NOT be journaled.
 The output MUST become a chip labelled `[Shell #n exit N, L lines]`. The next message MUST send the chip's text as one more text block.
 
+Review quotes, side answers, and keyword insertions MUST preserve the draft's command, shell, and mention classification.
+During a command, shell line, or active mention, the composer MUST reject insertion and explain how to retry.
+Inserted text classified alone as a command, shell line, or escaped slash MUST become a removable text chip.
+Text ending in a mention at the insertion caret MUST also become a chip.
+The chip MUST send the original text unchanged.
+Other insertions MUST append editable message text.
+
 In the review view, each numbered diff line MUST offer a button that starts or extends a quote range.
 A quote range MUST stay on one side of one hunk.
 Quote lines MUST insert the path, side, range, and fenced lines into the open draft as plain text.
+The header MUST start with `File ` so every path enters an empty draft as message text.
+The path MUST appear in double quotes inside a code span longer than any backtick run in the path.
+The client MUST escape double quotes, backslashes, line breaks, control characters, and bidirectional controls in the path.
 The fence MUST be longer than any backtick run in the quoted lines.
 Diff cards outside the review view MUST NOT offer quote buttons.
 

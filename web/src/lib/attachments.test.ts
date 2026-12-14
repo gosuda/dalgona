@@ -19,7 +19,7 @@ test("quoteText fences any body", () => {
 			5,
 			body,
 		).split("\n");
-		expect(label).toBe("a.ts:3-5 (new)");
+		expect(label).toBe('File ```"a.ts"```:3-5 (new)');
 		const marker = /^(`{3,})diff$/.exec(opening ?? "")?.[1];
 		expect(marker).toBeDefined();
 		const close = rest.findIndex(

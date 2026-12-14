@@ -1,3 +1,4 @@
+import { quote } from "#lib/text/display.ts";
 import type { JsonValue } from "./types";
 
 export const PASTE_CHIP_LINES: number = 10;
@@ -125,5 +126,6 @@ export function quoteText(
 ): string {
 	const body = lines.join("\n");
 	const marker = fence(body);
-	return `${path}:${start}-${end} (${side})\n${marker}diff\n${body}\n${marker}`;
+	const span = fence(path);
+	return `File ${span}${quote(path)}${span}:${start}-${end} (${side})\n${marker}diff\n${body}\n${marker}`;
 }
