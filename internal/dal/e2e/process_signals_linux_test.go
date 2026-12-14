@@ -22,6 +22,10 @@ func TestDalSignalPreservesExport(t *testing.T) {
 	bin := buildPTYBinaries(t)
 	stub := httptest.NewServer(llmstub.NewHandler(loadFixture(t), llmstub.Options{Key: ptyStubKey}))
 	t.Cleanup(stub.Close)
+	t.Run("interrupt/before-first-turn", func(t *testing.T) {
+		s := startSignalTerminal(t, bin, stub.URL)
+		requireTerminalExit(t, s, syscall.SIGINT)
+	})
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
 		t.Run(sig.String()+"/idle", func(t *testing.T) {
 			checkTerminalSignal(t, bin, stub.URL, sig, "hello")
@@ -38,13 +42,19 @@ func TestDalSignalPreservesExport(t *testing.T) {
 	}
 }
 
-func checkTerminalSignal(t *testing.T, bin ptyBinaries, url string, sig syscall.Signal, prompt string) {
+func startSignalTerminal(t *testing.T, bin ptyBinaries, url string) *ptySession {
 	t.Helper()
 	ws := newPTYWorkspace(t)
 	s := startPTYSession(t, ptyLaunchOpts{
 		bin: bin, baseURL: url + "/v1", wsDir: ws, term: "xterm-256color", cols: 120, rows: 36,
 	})
 	waitForStartupDock(t, s, filepath.Base(ws), 36)
+	return s
+}
+
+func checkTerminalSignal(t *testing.T, bin ptyBinaries, url string, sig syscall.Signal, prompt string) {
+	t.Helper()
+	s := startSignalTerminal(t, bin, url)
 	s.sendInput(t, prompt+"\r")
 	status := "completed"
 	if prompt == "take your time" {
@@ -56,16 +66,28 @@ func checkTerminalSignal(t *testing.T, bin ptyBinaries, url string, sig syscall.
 		}
 		return strings.Contains(screen, "Hello.") && !strings.Contains(screen, "Working")
 	})
-	if err := s.cmd.Process.Signal(sig); err != nil {
-		t.Fatal(err)
+	if status == "completed" {
+		s.sendInput(t, "\x1b")
+		s.waitUntil(t, "idle composer", ptyWaitTimeout, func(_, screen, _ string) bool {
+			return strings.Contains(screen, "Esc again to rewind")
+		})
 	}
-	if code := s.waitExit(t); sig != syscall.SIGHUP && code != 0 {
-		t.Fatalf("%s: interactive exit %d, want 0", sig, code)
-	}
+	requireTerminalExit(t, s, sig)
 	turn := requireSignalExport(t, exportMarkerThread(t, s), prompt, status)
 	_, reply, _ := turn.exchange()
 	if status == "completed" && reply != "Hello." {
 		t.Fatalf("lost completed response after %s: %q", sig, reply)
+	}
+}
+
+func requireTerminalExit(t *testing.T, s *ptySession, sig syscall.Signal) {
+	t.Helper()
+	if err := s.cmd.Process.Signal(sig); err != nil {
+		t.Fatal(err)
+	}
+	if code := s.waitExit(t); sig != syscall.SIGHUP && code != 0 {
+		_, screen, _ := s.snapshot()
+		t.Fatalf("%s: interactive exit %d, want 0:\n%s", sig, code, screen)
 	}
 }
 

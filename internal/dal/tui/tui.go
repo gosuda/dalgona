@@ -88,7 +88,7 @@ func Run(ctx context.Context, open OpenMachines, opts Options) (runErr error) {
 
 func programOptions(ctx context.Context, opts Options, paste *terminalPasteReader) []tea.ProgramOption {
 	options := []tea.ProgramOption{
-		tea.WithContext(ctx), tea.WithFPS(framesPerSecond),
+		tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithFPS(framesPerSecond),
 		tea.WithInput(opts.Input), tea.WithOutput(opts.Output), tea.WithFilter(paste.restore),
 	}
 	if opts.Width > 0 && opts.Height > 0 {
