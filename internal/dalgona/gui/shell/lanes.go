@@ -18,6 +18,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
@@ -63,13 +64,16 @@ func endpointOf(v *state.View, id client.EndpointID) (state.EndpointView, bool) 
 	if i < 0 {
 		return state.EndpointView{ID: id, Label: string(id)}, false
 	}
-	return eps[i], true
+	ep := eps[i]
+	ep.Label = textinput.Escaped(ep.Label)
+	return ep, true
 }
 
 func projectLanes(v *state.View) []lane {
 	eps := v.Endpoints()
 	lanes := make([]lane, 0, len(eps))
 	for _, ep := range eps {
+		ep.Label = textinput.Escaped(ep.Label)
 		l := lane{endpoint: ep, list: v.Lane(ep.ID)}
 		listed := make(map[string]bool, len(l.list.Rows))
 		for _, t := range l.list.Rows {
@@ -105,7 +109,7 @@ func rowOf(v *state.View, key state.ThreadKey, t rpc.Thread, tv *state.ThreadVie
 		}
 	}
 	return laneRow{
-		key: key, title: threadTitle(t), preview: t.Preview, model: t.Model,
+		key: key, title: threadTitle(t), preview: textinput.Escaped(t.Preview), model: textinput.Escaped(t.Model),
 		cwd: t.Cwd, updated: t.UpdatedAt, tag: tag, attention: attention, childWait: childWait,
 	}
 }
@@ -409,7 +413,7 @@ func groupByWorkspace(rows []laneRow) ([]workspaceGroup, bool) {
 }
 
 func (s *Shell) workspaceHeading(f frame, cwd string) layout.Widget {
-	label := cmp.Or(folderLabel(cwd), "Other")
+	label := cmp.Or(textinput.Escaped(folderLabel(cwd)), "Other")
 	return func(gtx layout.Context) layout.Dimensions {
 		p := f.palette
 		st := chrome.TextStyle{
@@ -423,7 +427,7 @@ func (s *Shell) workspaceHeading(f frame, cwd string) layout.Widget {
 			}
 		}
 		return tip.Layout(gtx, chrome.TooltipSpec{
-			Shaper: s.shaper, Palette: p, Text: cwd, Hovered: hover.Hovered(),
+			Shaper: s.shaper, Palette: p, Text: textinput.Escaped(cwd), Hovered: hover.Hovered(),
 		}, func(gtx layout.Context) layout.Dimensions {
 			dims := layout.Inset{Top: logical(theme.Space3), Bottom: logical(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return chrome.DrawText(gtx, s.shaper, st, label)
@@ -525,6 +529,7 @@ func (s *Shell) groupedRowsBlock(f frame, l lane, rows []laneRow) layout.Widget 
 }
 
 func (s *Shell) threadRow(gtx layout.Context, f frame, r laneRow) layout.Dimensions {
+	r.title = textinput.Escaped(r.title)
 	p := f.palette
 	click := s.nav.row(r.key)
 	selected := r.key == s.open

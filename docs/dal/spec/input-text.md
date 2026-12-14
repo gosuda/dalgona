@@ -201,6 +201,7 @@ Approval commands MUST visibly escape default-ignorable scalars and all controls
 To keep the display reversible, approval commands MUST escape the opening `<` in literal `<U+` prefixes as `<U+003C>`.
 Model-authored question projections retain the explicit display transformations in [Ask tool](ask.md).
 Bidirectional controls MUST be inspectable and isolated from surrounding labels, paths, endpoints, and action names.
+Desktop code, notice, and patch blocks MUST visibly escape bidirectional controls and copy the original source bytes.
 Natural right-to-left text MUST remain supported. Non-ASCII text alone MUST NOT trigger a warning.
 Transcript command headers MUST expose controls and literal escape markers exactly as approval cards do. Copying a whole command MUST preserve its source bytes.
 An escaped display MUST copy the original accepted source through its normal copy action.

@@ -13,6 +13,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -143,7 +144,11 @@ func (s *Shell) buildNotices(f frame) []noticeEntry {
 	for _, l := range s.notices.locals {
 		out = append(out, noticeEntry{id: fmt.Sprintf("local:%d", l.id), text: l.text, failure: l.failure, actions: []noticeAction{actDismiss}, local: l.id})
 	}
-	return boundNotices(s.notices.byArrival(out))
+	out = boundNotices(s.notices.byArrival(out))
+	for i := range out {
+		out[i].text = textinput.Escaped(out[i].text)
+	}
+	return out
 }
 
 func (n *noticeStack) byArrival(entries []noticeEntry) []noticeEntry {

@@ -173,8 +173,8 @@ func parseSettings(reply settingsReply) parsedSettings {
 		spec, known := settingSpecs[s.Key]
 		spec.key = s.Key
 		if !known {
-			spec.legend = s.Key
-			spec.problem = "Choose a value for " + s.Key + "."
+			spec.legend = textinput.Escaped(s.Key)
+			spec.problem = "Choose a value for " + spec.legend + "."
 			k := s.Value.Kind()
 			spec.numeric = k == jsontext.KindNumber
 			if k == jsontext.KindTrue || k == jsontext.KindFalse {

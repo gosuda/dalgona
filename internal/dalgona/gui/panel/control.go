@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -113,6 +114,8 @@ func (c *Choice) Item(gtx layout.Context, f *Frame, env shell.Env, o Option) lay
 }
 
 func (c *Choice) mark(gtx layout.Context, f *Frame, env shell.Env, o Option, class semantic.ClassOp) layout.Dimensions {
+	o.Label = textinput.Escaped(o.Label)
+	o.Description = textinput.Escaped(o.Description)
 	if !o.Disabled {
 		f.Focusable(&c.Clickable)
 	}

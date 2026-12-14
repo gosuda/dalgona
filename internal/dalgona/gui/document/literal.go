@@ -24,6 +24,7 @@ type literalSection struct {
 	start   int
 	rows    []Span
 	wrapped bool
+	escaped bool
 }
 
 type patchScan struct {
@@ -153,14 +154,21 @@ func (d *Document) scanLine(s *literalScan, line Span) {
 			s.patch = s.patch.next(text)
 		}
 	}
+	if s.section.escaped || strings.IndexFunc(d.source[line.Start:line.End], bidiControl) >= 0 {
+		s.section.escaped = true
+		return
+	}
 	var wrapped bool
 	s.section.rows, wrapped = boundedRows(d.source[s.section.start:], Span{Start: line.Start - s.section.start, End: line.End - s.section.start}, s.section.rows)
 	s.section.wrapped = s.section.wrapped || wrapped
 }
 
 func resumeSection(source string, last Block) (literalSection, int) {
-	text := source[last.Span.Start:]
-	line := strings.LastIndexByte(text[:last.Rows[len(last.Rows)-1].Start], '\n') + 1
+	text := strings.TrimSuffix(source[last.Span.Start:last.Span.End], "\n")
+	line := strings.LastIndexByte(text, '\n') + 1
+	if len(last.Projection.Text) != last.Span.Len() {
+		return literalSection{start: last.Span.Start, escaped: true}, last.Span.Start + line
+	}
 	keep := sort.Search(len(last.Rows), func(i int) bool { return last.Rows[i].Start >= line })
 	rows := make([]Span, keep, keep+1)
 	copy(rows, last.Rows)
@@ -177,7 +185,13 @@ func (d *Document) literalBlock(section literalSection, end int) Block {
 		Body:       Span{Start: 0, End: len(text)},
 		Rows:       section.rows,
 	}
-	if text != "" {
+	if section.escaped {
+		p := projector{source: d.source}
+		p.verbatim(block.Span, 0, 0)
+		block.Projection = p.projection()
+		block.Body.End = len(block.Projection.Text)
+		block.Rows, section.wrapped = lineRows(block.Projection.Text, 0, section.rows[:0])
+	} else if text != "" {
 		block.Projection.Runs = []Run{{Text: block.Body, Source: block.Span, Kind: Verbatim}}
 	}
 	block.Fingerprint = projectionFingerprint(block.Projection)
