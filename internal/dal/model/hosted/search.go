@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -20,15 +19,19 @@ type Request struct {
 	Client   *http.Client
 	Endpoint string
 	Header   http.Header
-	Payload  map[string]any
+	Payload  func(*model.JSONEncoder)
 }
 
-func (r Request) Send(ctx context.Context, decode func(jsontext.Value) error) error {
-	body, err := json.Marshal(r.Payload)
-	if err != nil {
+func (r Request) Send(ctx context.Context, decode func(*jsontext.Decoder) error) error {
+	var body bytes.Buffer
+	encoder := model.NewJSONEncoder(&body)
+	encoder.BeginObject()
+	r.Payload(encoder)
+	encoder.EndObject()
+	if err := encoder.Err(); err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.Endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.Endpoint, &body)
 	if err != nil {
 		return err
 	}
@@ -44,7 +47,16 @@ func (r Request) Send(ctx context.Context, decode func(jsontext.Value) error) er
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return consume(ctx, resp, decode)
+	return consume(ctx, resp, func(data jsontext.Value) error {
+		decoder := jsontext.NewDecoder(bytes.NewBuffer(data))
+		if err := decode(decoder); err != nil {
+			return err
+		}
+		if err := model.RequireJSONEOF(decoder); err != nil {
+			return errors.New("invalid search response")
+		}
+		return nil
+	})
 }
 
 func consume(ctx context.Context, resp *http.Response, decode func(jsontext.Value) error) error {
@@ -69,6 +81,25 @@ func consume(ctx context.Context, resp *http.Response, decode func(jsontext.Valu
 		return errors.New("search response too large")
 	}
 	return decode(raw)
+}
+
+func UserMessage(encoder *model.JSONEncoder, key, query string) {
+	encoder.Key(key)
+	encoder.BeginArray()
+	encoder.BeginObject()
+	encoder.StringKey("role", "user")
+	encoder.StringKey("content", query)
+	encoder.EndObject()
+	encoder.EndArray()
+}
+
+func ReadField(decoder *jsontext.Decoder, name string, read func() error) error {
+	return model.ReadObjectFields(decoder, func(key string) error {
+		if key != name {
+			return decoder.SkipValue()
+		}
+		return read()
+	})
 }
 
 func Results(called bool, hits []model.WebHit, err error) ([]model.WebHit, error) {
