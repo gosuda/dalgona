@@ -1,7 +1,6 @@
 package app
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
@@ -15,11 +14,11 @@ func TestSmolCheckNeverProbesUnrelatedModels(t *testing.T) {
 		wantMessage              string
 		requests                 []string
 	}{
-		{"no tier", "", "", "", "The decision model is unavailable", nil},
-		{"missing preset head", "review", "", "", "Set roles.smol or select a preset with a smol model", nil},
+		{"no tier", "", "", "", "The decision model is unavailable. Check your connection or select another model", nil},
+		{"missing preset head", "review", "", "", "No smol model is configured. Set roles.smol or select a preset with a smol model", nil},
 		{"role overrides missing head", "review", "local/probe", "", "", []string{"probe"}},
 		{"preset head", "review", "", "local/probe", "", []string{"probe"}},
-		{"unusable role overrides preset", "review", "local/missing", "local/probe", "The decision model is unavailable", []string{"missing"}},
+		{"unusable role overrides preset", "review", "local/missing", "local/probe", "The decision model is unavailable. Check your connection or select another model", []string{"missing"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			catalog := &judgeCatalog{models: `{"data":[{"id":"probe"}]}`, answers: []string{"probe"}, configure: func(cfg *config.Config) {
@@ -47,7 +46,7 @@ func TestSmolCheckNeverProbesUnrelatedModels(t *testing.T) {
 
 func TestHostedDecisionDeclineOffersExactDirectSelection(t *testing.T) {
 	for _, tc := range []struct{ model, key, want string }{
-		{"typesafe/jev-1.14", "test", " or select decisions:typesafe/jev-1.14"},
+		{"typesafe/jev-1.14", "test", "decisions:typesafe/jev-1.14 or decisions:typesafe/jev-latest"},
 		{"typesafe/jev-1.14", "", ""},
 		{"other/jev-1.14", "test", ""},
 	} {
@@ -56,9 +55,10 @@ func TestHostedDecisionDeclineOffersExactDirectSelection(t *testing.T) {
 			j := catalog.judges(t, "decisions:openrouter/"+tc.model, "")
 			t.Setenv("TYPESAFE_API_KEY", tc.key)
 			got, err := j.decider().Decide(t.Context(), agent.Action{})
-			if err != nil || got.Allow || !strings.HasSuffix(got.Reason, "run dalgona login openrouter"+tc.want) {
-				t.Fatalf("decline = %+v, error = %v, want guidance suffix %q", got, err, tc.want)
+			if err != nil || got.Allow {
+				t.Fatalf("decision = %+v, error = %v, want decline", got, err)
 			}
+			assertDecisionLogin(t, got.Reason, "openrouter", tc.want)
 		})
 	}
 }

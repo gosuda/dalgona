@@ -175,6 +175,57 @@ func TestAuthWorkersAIRejectsPartialAccountPairsBeforeStorage(t *testing.T) {
 	}
 }
 
+func TestDeciderCheckOffersSignedInJevRoute(t *testing.T) {
+	t.Setenv("TYPESAFE_API_KEY", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
+	const direct = "decisions:typesafe/jev-latest"
+	const hosted = "decisions:openrouter/typesafe/jev-1.14"
+	for _, tc := range []struct{ spec, provider, alternate, want string }{
+		{direct, "typesafe", "openrouter", hosted},
+		{hosted, "openrouter", "typesafe", direct},
+		{"decisions:typesafe/jev-1.13", "typesafe", "openrouter", ""},
+		{direct, "typesafe", "subq", ""},
+	} {
+		msg := missingCredentialMessage(t, tc.spec, tc.alternate)
+		if !strings.Contains(msg, "not signed in") {
+			t.Errorf("missing credential: %q", msg)
+		}
+		if !strings.Contains(msg, "/login "+tc.provider) || !strings.Contains(msg, tc.want) || tc.want == "" && strings.Contains(msg, "decisions:") {
+			t.Errorf("%s with %s signed in: %q, want login and route %q", tc.spec, tc.alternate, msg, tc.want)
+		}
+	}
+}
+
+func missingCredentialMessage(t *testing.T, spec, alternate string) string {
+	t.Helper()
+	r := newRig(t, config.ApprovalAuto)
+	if err := r.host.Auth().SetAPIKey(alternate, "decision-test"); err != nil {
+		t.Fatal(err)
+	}
+	var got rpc.DeciderCheckResponse
+	r.connect().ok(rpc.MethodDeciderCheck, rpc.DeciderCheckParams{Spec: spec}, &got)
+	if got.OK || got.Error == nil || got.Error.Kind != "signin" {
+		t.Fatalf("%s: expected sign-in failure, got %+v", spec, got)
+	}
+	return got.Error.Message
+}
+
+func TestDeciderCheckFailureGivesRecoveryAction(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		action string
+	}{
+		{context.DeadlineExceeded, "try again"},
+		{decide.ErrAnswer, "select another model"},
+		{errors.New("offline"), "check your connection"},
+	} {
+		got := deciderFailure(tc.err)
+		if !strings.Contains(strings.ToLower(got.Message), tc.action) {
+			t.Errorf("%s missing action %q: %q", got.Kind, tc.action, got.Message)
+		}
+	}
+}
+
 func TestDeciderCheckConnectionFailureKeepsGenericMessage(t *testing.T) {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(t.Context(), "tcp", "127.0.0.1:0")
@@ -182,8 +233,17 @@ func TestDeciderCheckConnectionFailureKeepsGenericMessage(t *testing.T) {
 		t.Fatalf("unexpected connection to port zero, close error: %v", conn.Close())
 	}
 	got := deciderFailure(err)
-	if got.Kind != "network" || got.Message != "The decision model is unavailable" {
+	if got.Kind != "network" || got.Message != "The decision model is unavailable. Check your connection or select another model" {
 		t.Fatalf("connection failure: %+v", got)
+	}
+}
+
+func TestDeciderRejectedCredentialRequiresReplacement(t *testing.T) {
+	for _, status := range []int{401, 403} {
+		got := deciderFailure(&decide.HTTPError{Status: status, Body: "private"})
+		if !strings.Contains(got.Message, "rejected") || !strings.Contains(got.Message, "again with /login") {
+			t.Errorf("HTTP %d: %q", status, got.Message)
+		}
 	}
 }
 

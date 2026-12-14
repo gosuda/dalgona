@@ -188,6 +188,9 @@ func (s *server) checkPrimary(ctx context.Context, probe *deciderProbe) (rpc.Dec
 	if err != nil {
 		response.Model = *probe.model.Load()
 		response.Error = deciderFailure(err)
+		if response.Error.Kind == "signin" {
+			response.Error.Message = signInMessage(response.Error.Message, spec.Adapter, response.Model, signedIn)
+		}
 	} else {
 		response.Model = result.Model
 	}
@@ -229,20 +232,34 @@ func decisionStatus(err error) int {
 	return 0
 }
 
+func signInMessage(message, adapter, modelID string, signedIn func(string) bool) string {
+	if provider, _, ok := strings.Cut(modelID, "/"); ok {
+		message += " " + provider
+	}
+	if adapter == decide.AdapterDecisions {
+		if selection := decide.AlternateSelection(modelID, signedIn); selection != "" {
+			message += " or select " + selection
+		}
+	}
+	return message
+}
+
 func deciderFailure(err error) *rpc.DeciderCheckError {
 	status := decisionStatus(err)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), status == http.StatusRequestTimeout:
-		return &rpc.DeciderCheckError{Kind: "timeout", Message: "The check timed out"}
-	case errors.Is(err, decide.ErrSignIn), errors.Is(err, auth.ErrNoCredential), status == http.StatusUnauthorized, status == http.StatusForbidden:
-		return &rpc.DeciderCheckError{Kind: "signin", Message: "Sign in with /login"}
+		return &rpc.DeciderCheckError{Kind: "timeout", Message: "The check timed out. Try again"}
+	case status == http.StatusUnauthorized, status == http.StatusForbidden:
+		return &rpc.DeciderCheckError{Kind: "signin", Message: "Credential rejected. Sign in again with /login"}
+	case errors.Is(err, decide.ErrSignIn), errors.Is(err, auth.ErrNoCredential):
+		return &rpc.DeciderCheckError{Kind: "signin", Message: "You are not signed in. Sign in with /login"}
 	case status == http.StatusTooManyRequests:
 		return &rpc.DeciderCheckError{Kind: "rate", Message: "Rate limit reached. Try again later"}
 	case errors.Is(err, decide.ErrAnswer), errors.Is(err, decide.ErrRefusal):
-		return &rpc.DeciderCheckError{Kind: "answer", Message: "The model did not return a valid answer"}
+		return &rpc.DeciderCheckError{Kind: "answer", Message: "The model did not return a valid answer. Select another model"}
 	case errors.Is(err, decide.ErrMissingSmolHead):
-		return &rpc.DeciderCheckError{Kind: "network", Message: "Set roles.smol or select a preset with a smol model"}
+		return &rpc.DeciderCheckError{Kind: "network", Message: "No smol model is configured. Set roles.smol or select a preset with a smol model"}
 	default:
-		return &rpc.DeciderCheckError{Kind: "network", Message: "The decision model is unavailable"}
+		return &rpc.DeciderCheckError{Kind: "network", Message: "The decision model is unavailable. Check your connection or select another model"}
 	}
 }

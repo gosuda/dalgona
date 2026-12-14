@@ -109,6 +109,17 @@ func TestAPIKeyFlowStartsWithoutCallbackAndSubmitsTheExactKey(t *testing.T) {
 	}
 }
 
+func TestDeciderLoginSuccessGuidesSelection(t *testing.T) {
+	h := newHarness(t)
+	h.open(shell.Route{Panel: "login", Context: "openai"})
+	h.answer(h.call(rpc.MethodAuthProviders), providers())
+	h.typeInto(&h.panels.login.key, "sk-test")
+	h.click("Log in")
+	h.answer(h.call(rpc.MethodAuthStart), rpc.AuthStatus{TransactionID: "tx-1", State: rpc.AuthStateAwaitingInput})
+	h.answer(h.call(rpc.MethodAuthSubmit), rpc.AuthStatus{TransactionID: "tx-1", State: rpc.AuthStateSucceeded})
+	h.want("Presets", "Decider", "choose OpenAI")
+}
+
 func TestAPIKeyFailureStaysBesideTheFieldAndSuccessClearsTheSecret(t *testing.T) {
 	h := loginOn(t, endpointOf(local, "local", client.PhaseConnected))
 	h.choose("OpenAI Not signed in")

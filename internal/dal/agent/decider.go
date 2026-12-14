@@ -5,8 +5,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -70,11 +72,11 @@ func (d clientDecider) Decide(ctx context.Context, a Action) (Decision, error) {
 	questions := deciderQuestions(a)
 	result, err := d.ask(ctx, state, questions)
 	if err != nil {
-		return Decision{By: "decider:" + d.model, Reason: fmt.Sprintf("declined by decider %s: %v", d.model, err)}, nil
+		return declinedDecision(d.model, err), nil
 	}
 	scores, err := scoreAnswers(result.Answers, questions)
 	if err != nil {
-		return Decision{By: "decider:" + result.Model, Reason: fmt.Sprintf("declined by decider %s: %v", result.Model, err)}, nil
+		return declinedDecision(result.Model, err), nil
 	}
 	allow := d.allows(scores, questions)
 	verb := "declined"
@@ -83,6 +85,27 @@ func (d clientDecider) Decide(ctx context.Context, a Action) (Decision, error) {
 	}
 	reason := fmt.Sprintf("%s by decider %s: %s (threshold %s)", verb, askAttribution(result), scoreText(scores), formatScore(d.threshold))
 	return Decision{Allow: allow, By: "decider:" + result.Model, Reason: reason, Scores: scores}, nil
+}
+
+func declinedDecision(modelID string, err error) Decision {
+	primary := err
+	if fallback, ok := errors.AsType[*decide.FallbackError](err); ok {
+		primary = fallback.PrimaryErr
+	}
+	var reason string
+	if errors.Is(primary, decide.ErrSignIn) {
+		provider, _, _ := strings.Cut(modelID, "/")
+		reason = fmt.Sprintf("declined by decider %s: you are not signed in, so use /login %s", modelID, provider)
+		if _, rejected := errors.AsType[*decide.HTTPError](primary); rejected {
+			reason = fmt.Sprintf("declined by decider %s: credential rejected, sign in again with /login %s", modelID, provider)
+		}
+		if route, ok := errors.AsType[*decide.AlternateRouteError](primary); ok {
+			reason += " or select " + route.Selection
+		}
+	} else {
+		reason = fmt.Sprintf("declined by decider %s: %v. Select another model or try again", modelID, err)
+	}
+	return Decision{By: "decider:" + modelID, Reason: reason}
 }
 
 func deciderQuestions(a Action) map[string]decide.Question {

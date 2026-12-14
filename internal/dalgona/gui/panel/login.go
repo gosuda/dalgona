@@ -44,6 +44,7 @@ type loginPanel struct {
 	retry       Button
 	choices     []Choice
 	picked      string
+	deciderKey  string
 	signInBtn   Button
 	apiKeyBtn   Button
 	flowChoices []Choice
@@ -78,6 +79,7 @@ func (l *loginPanel) open(r shell.Route) {
 	*l = loginPanel{endpoint: r.Thread.Endpoint, thread: r.Thread.Thread, orphans: orphans, picker: picker, opened: make(chan error, 1)}
 	if r.Context != "" {
 		l.picked = targetKey(rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: r.Context})
+		l.deciderKey = l.picked
 	}
 	l.filter = newField("Filter providers", linePolicy)
 	l.key = newField("API key", keyPolicy)
@@ -270,6 +272,9 @@ func (l *loginPanel) finish(s *scene) {
 	switch l.flow.status.State {
 	case rpc.AuthStateSucceeded:
 		l.done = "Logged in to " + d.DisplayName + "."
+		if l.deciderKey != "" && l.picked == l.deciderKey {
+			l.done += " Open Presets, select Decider and choose " + d.DisplayName + "."
+		}
 		l.addingSlot = false
 		l.key.clear()
 		l.paste.clear()

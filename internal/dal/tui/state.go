@@ -74,6 +74,7 @@ type model struct {
 	list           *listPanel
 	confirm        *confirmation
 	login          *loginPanel
+	deciderLogin   string
 	help           *helpPanel
 	info           *infoPanel
 	machines       *machinePanel

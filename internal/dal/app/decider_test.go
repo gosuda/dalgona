@@ -27,7 +27,7 @@ func TestDecideWithoutHostDeclinesThroughFallback(t *testing.T) {
 	if got.Allow {
 		t.Fatalf("decision = %+v, want a decline", got)
 	}
-	if want := "declined by decider smol: judge model smol: decider: host is not ready"; got.Reason != want {
+	if want := "declined by decider smol: judge model smol: decider: host is not ready. Select another model or try again"; got.Reason != want {
 		t.Fatalf("reason = %q, want %q", got.Reason, want)
 	}
 }

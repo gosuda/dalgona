@@ -72,6 +72,7 @@ func (p *loginPanel) move(delta, count int) {
 }
 
 func (m *model) openLogin(provider string) tea.Cmd {
+	m.deciderLogin = ""
 	m.login = &loginPanel{loading: true, want: sanitizeText(provider)}
 	m.input.field = textField{}
 	return m.call("providers", rpc.MethodAuthProviders, rpc.AuthProvidersParams{}, new(rpc.AuthProvidersResponse), "")

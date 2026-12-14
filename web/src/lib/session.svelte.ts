@@ -307,6 +307,7 @@ export class Session {
 	openedPanels: Partial<Record<PanelKind, true>> = $state({});
 	loginProviders: readonly LoginProvider[] = $state.raw([]);
 	loginFocus: string | null = $state(null);
+	private deciderLogin: string | null = null;
 	login: LoginFlow | null = $state.raw(null);
 	panelTurnId: string | null = $state(null);
 	flowTarget: { readonly symbol?: string; readonly path?: string } | null =
@@ -635,6 +636,7 @@ export class Session {
 			return;
 		}
 		if (this.panel === "login" && kind !== "login") this.cancelLogin();
+		this.deciderLogin = null;
 		this.clearSettingsFailure();
 		this.panelGeneration += 1;
 		this.panel = kind;
@@ -964,7 +966,10 @@ export class Session {
 
 	openLoginFor(provider: string): void {
 		this.openPanel("login");
-		if (this.panel === "login") this.loginFocus = provider;
+		if (this.panel === "login") {
+			this.loginFocus = provider;
+			this.deciderLogin = provider;
+		}
 	}
 
 	async readUsage(refresh: boolean = false): Promise<UsageReadResult> {
@@ -2241,7 +2246,12 @@ export class Session {
 		}
 		if (resolution.signedInProvider !== null) {
 			this.reloadModels();
-			this.notify("info", `Signed in to ${resolution.signedInProvider}`);
+			const provider = resolution.signedInProvider;
+			const guidance =
+				this.panel === "login" && this.deciderLogin === provider
+					? `. Open Presets, select Decider and choose ${provider}.`
+					: "";
+			this.notify("info", `Signed in to ${provider}${guidance}`);
 			if (this.panel === "login") this.closePanel();
 		}
 	}

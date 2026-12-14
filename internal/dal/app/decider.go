@@ -214,7 +214,11 @@ func (l lazyJudgeClient) Ask(ctx context.Context, state jsontext.Value, question
 		}
 		return decide.Result{}, err
 	}
-	return client.Ask(ctx, state, questions)
+	result, err := client.Ask(ctx, state, questions)
+	if errors.Is(err, decide.ErrSignIn) {
+		l.j.creds.log.Error("decision sign-in failed", "error", l.j.creds.store.Mask(err.Error()))
+	}
+	return result, err
 }
 
 func (j *judges) decisionToken(modelID string) decide.TokenFunc {
@@ -225,18 +229,12 @@ func (j *judges) decisionToken(modelID string) decide.TokenFunc {
 		if err == nil {
 			return key, nil
 		}
-		router, _ := decide.LookupVendor("openrouter")
-		direct, hosted := strings.CutPrefix(modelID, router.ID+"/")
-		if direct != router.Model {
-			return "", err
-		}
-		alternate, selection := router.ID, router.Spec()
-		if hosted {
-			alternate, _, _ = strings.Cut(direct, "/")
-			selection = decide.AdapterDecisions + ":" + direct
-		}
-		if _, routeErr := j.creds.apiKey(alternate, "")(ctx); routeErr == nil {
-			return "", fmt.Errorf("%w or select %s", err, selection)
+		selection := decide.AlternateSelection(modelID, func(id string) bool {
+			_, routeErr := j.creds.apiKey(id, "")(ctx)
+			return routeErr == nil
+		})
+		if selection != "" {
+			return "", &decide.AlternateRouteError{Cause: err, Selection: selection}
 		}
 		return "", err
 	}

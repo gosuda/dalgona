@@ -579,6 +579,34 @@ describe("login panel", () => {
 		);
 	});
 
+	test("decider login success explains how to choose the vendor", async () => {
+		const { session, rpc } = await connected({
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
+			]),
+			"dalgona/auth/start": () => apiKeyStart("openai"),
+			"dalgona/auth/submit": () => authSucceeded("openai"),
+		});
+		session.openLoginFor("openai");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		await screen.findByLabelText("API key for openai");
+		await session.startLogin("openai", "apiKey", "sk-test");
+		rpc.deliver({
+			type: "loginCompleted",
+			transactionId: "tx-1",
+			target: { kind: "provider", id: "openai" },
+			provider: "openai",
+			state: "succeeded",
+			success: true,
+			error: null,
+		});
+		expect(session.notices.map((notice) => notice.text)).toContainEqual(
+			expect.stringMatching(/Presets.*Decider.*choose openai/),
+		);
+	});
+
 	test("an API key login closes when the server confirms it", async () => {
 		const { session, rpc } = await connected({
 			"dalgona/auth/providers": providers([
