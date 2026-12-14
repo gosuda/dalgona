@@ -344,11 +344,12 @@ func TestSettingsRowPaintsFocusAndChange(t *testing.T) {
 	}
 
 	got = m.settingLine(row, false, true)
-	want = plainHead + rowTheme.paint(roleAccentText, value)
+	want = fmt.Sprintf("%-*s", settingsLabelCells, row.label+"*") + rowTheme.paint(roleAccentText, value)
 	if got != want {
 		t.Fatalf("changed row = %q, want %q", got, want)
 	}
 
+	assertContains(t, stripANSI(m.settingLine(row, true, true)), row.label+"*")
 	got = m.settingLine(row, false, false)
 	if got != plainHead+value {
 		t.Fatalf("plain row = %q, want %q", got, plainHead+value)

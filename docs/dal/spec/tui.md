@@ -358,6 +358,7 @@ The detail area MUST show no text on the Approval, Verbosity, Theme, and Notific
 Both products MUST keep the settings panel at 17 rows.
 Settings MUST reserve rows only for visible details.
 Settings values MUST start two cells after the widest label.
+A changed setting MUST show `*` immediately after its label without moving the value.
 Each settings row MUST show its label in the first column and its value after it. The focused row MUST show its label and its value in bold. A value that differs from the saved value MUST use the accent colour. The Status row MUST show `all shown` or `<n> hidden` for its value. Detail lines MUST use dim text.
 Up and Down MUST move between rows. Left and Right MUST change the value of a row. On Status, they MUST move between the status items.
 The detail area of Status MUST list the status items in columns of seven rows. A new column MUST start when a column holds seven items.
