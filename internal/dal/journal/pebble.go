@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -170,11 +171,58 @@ func lockPebbleDir(path string, gate *os.File) (*mirrorGuard, error) {
 var openMirrorHook = openMirror
 
 func openMirror(path string, lock *pebble.Lock) (*pebble.DB, error) {
-	db, err := pebble.Open(path, &pebble.Options{Lock: lock, Logger: mirrorLogger{}})
+	dirs := &openDirs{FS: vfs.Default, dirs: map[*openDir]struct{}{}}
+	db, err := pebble.Open(path, &pebble.Options{FS: dirs, Lock: lock, Logger: mirrorLogger{}})
+	if err != nil {
+		if closeErr := dirs.closeAll(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}
 	if err != nil && damagedPebbleMetadata(path, err) {
 		return nil, fmt.Errorf("%w: %w", pebble.ErrCorruption, err)
 	}
 	return db, err
+}
+
+type openDirs struct {
+	vfs.FS
+	mu   sync.Mutex
+	dirs map[*openDir]struct{}
+}
+
+type openDir struct {
+	vfs.File
+	owner *openDirs
+}
+
+func (d *openDirs) OpenDir(name string) (vfs.File, error) {
+	f, err := d.FS.OpenDir(name)
+	if err != nil {
+		return nil, err
+	}
+	dir := &openDir{File: f, owner: d}
+	d.mu.Lock()
+	d.dirs[dir] = struct{}{}
+	d.mu.Unlock()
+	return dir, nil
+}
+
+func (d *openDir) Close() error {
+	d.owner.mu.Lock()
+	delete(d.owner.dirs, d)
+	d.owner.mu.Unlock()
+	return d.File.Close()
+}
+
+func (d *openDirs) closeAll() error {
+	d.mu.Lock()
+	open := slices.Collect(maps.Keys(d.dirs))
+	d.mu.Unlock()
+	var result error
+	for _, dir := range open {
+		result = errors.Join(result, dir.Close())
+	}
+	return result
 }
 
 func damagedPebbleMetadata(path string, err error) bool {
@@ -980,7 +1028,7 @@ func quarantineDB(dir, quarantine string) error {
 		if _, statErr := os.Stat(src); statErr != nil {
 			continue
 		}
-		if renameErr := os.Rename(src, stem+suffix); renameErr != nil {
+		if renameErr := renameBackupDir(src, stem+suffix); renameErr != nil {
 			result = errors.Join(result, renameErr)
 		}
 	}

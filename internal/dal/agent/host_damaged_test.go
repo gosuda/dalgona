@@ -68,9 +68,11 @@ func TestSessionInfoPropagatesJournalIOError(t *testing.T) {
 	h := newHarness(t)
 	id := h.start().ID()
 	path := filepath.Join(h.home, "sessions", id, "journal.jsonl")
+	h.stopHost(h.host)
 	if err := os.Remove(path); err != nil {
 		t.Fatalf("agent: remove journal: %v", err)
 	}
+	h.reopenJournal()
 	reopened, err := NewHost(h.cfg)
 	if err != nil {
 		t.Fatalf("agent: NewHost: %v", err)
