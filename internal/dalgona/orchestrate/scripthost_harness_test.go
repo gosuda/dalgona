@@ -19,8 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/openai"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -32,6 +30,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/tool/exec"
 	"github.com/gosuda/dalgona/internal/dal/tool/read"
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/openai"
 )
 
 const productDefaultDecisionsModel = "typesafe/jev-1.14"

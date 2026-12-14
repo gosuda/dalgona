@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/openai"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/openai"
 )
 
 const (

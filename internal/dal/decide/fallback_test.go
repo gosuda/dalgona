@@ -14,7 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type askFunc func(ctx context.Context, call int32) (Result, error)

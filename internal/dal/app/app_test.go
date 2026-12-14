@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
@@ -31,6 +30,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/scripthost"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type keyRecorder struct {

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/claudetest"
 	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type streamResult struct {

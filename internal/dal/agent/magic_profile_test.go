@@ -7,10 +7,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dal/tool/patch"
 	"github.com/gosuda/dalgona/internal/dal/tool/read"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type stubMagicCompleter struct {

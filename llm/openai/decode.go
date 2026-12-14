@@ -9,7 +9,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 var errTerminalEvent = errors.New("openai: terminal response event")

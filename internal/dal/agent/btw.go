@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type SideAnswer struct {

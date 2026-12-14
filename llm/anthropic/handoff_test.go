@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/anthropic"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/anthropic"
 )
 
 func TestFallbackContentBlockDropsPreHandoffToolUseAndEmitsHandoff(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const askTimeout = 8 * time.Second

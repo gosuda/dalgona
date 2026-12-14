@@ -14,9 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/openai"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/openai"
 )
 
 const (

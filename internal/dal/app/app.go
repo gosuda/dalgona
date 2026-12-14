@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"weak"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/advisor"
 	"github.com/gosuda/dalgona/internal/dal/auth"
@@ -30,6 +29,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/tool/search"
 	"github.com/gosuda/dalgona/internal/dal/tool/todo"
 	"github.com/gosuda/dalgona/internal/dal/tool/webfetch"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type Options struct {

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/model/devin/wire"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const (

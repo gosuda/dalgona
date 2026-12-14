@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/decide"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const (

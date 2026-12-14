@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const magicSource = "function total(items: number[]) {\n\tlet sum = 0;\n\tfor (const item of items) {\n\t\tsum += item;\n\t}\n\tconsole.log(sum);\n\treturn sum;\n}\n"

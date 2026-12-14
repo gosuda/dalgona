@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestLoopGuardThreeStagesAndToolStripWrapup(t *testing.T) {

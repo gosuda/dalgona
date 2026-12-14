@@ -1,6 +1,6 @@
 package claudesub
 
-import "github.com/gosuda/dalgona/dal/model"
+import model "github.com/gosuda/dalgona/llm"
 
 type modelSeed struct {
 	id        string

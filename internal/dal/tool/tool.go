@@ -5,9 +5,9 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type Class int

@@ -12,10 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/anthropic"
-	"github.com/gosuda/dalgona/dal/model/chatcompat"
-	"github.com/gosuda/dalgona/dal/model/openai"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/model/antigravity"
@@ -24,6 +20,10 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/model/devin"
 	"github.com/gosuda/dalgona/internal/dal/model/google"
 	"github.com/gosuda/dalgona/internal/dal/model/zai"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/anthropic"
+	"github.com/gosuda/dalgona/llm/chatcompat"
+	"github.com/gosuda/dalgona/llm/openai"
 )
 
 const modelsTimeout = 5 * time.Second

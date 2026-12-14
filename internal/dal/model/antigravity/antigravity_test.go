@@ -13,9 +13,9 @@ import (
 
 	json "encoding/json/v2"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/model/antigravity"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const replyStream = "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"he\"}]}}]},\"traceId\":\"t1\"}\n\n" +

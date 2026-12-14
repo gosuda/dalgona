@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func buildExhaustedError(failures []CandidateFailure, now time.Time, product string) *ExhaustedError {

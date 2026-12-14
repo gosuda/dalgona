@@ -6,10 +6,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/anthropic"
-	"github.com/gosuda/dalgona/dal/model/chatcompat"
-	"github.com/gosuda/dalgona/dal/model/openai"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/anthropic"
+	"github.com/gosuda/dalgona/llm/chatcompat"
+	"github.com/gosuda/dalgona/llm/openai"
 )
 
 const (

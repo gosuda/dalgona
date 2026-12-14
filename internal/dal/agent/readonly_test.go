@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/tool/webfetch"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func startSpecThread(t *testing.T, h *harness, spec ThreadSpec) *Thread {

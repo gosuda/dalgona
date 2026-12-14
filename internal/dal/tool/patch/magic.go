@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/tool"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const (

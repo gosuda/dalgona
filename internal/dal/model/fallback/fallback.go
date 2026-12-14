@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type State uint8

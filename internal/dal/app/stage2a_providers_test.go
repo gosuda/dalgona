@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/claudetest"
@@ -26,6 +25,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/model/fallback"
 	"github.com/gosuda/dalgona/internal/dal/model/musecode"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestAllowlistExhaustionETAAndNoOpenAIFallthrough(t *testing.T) {

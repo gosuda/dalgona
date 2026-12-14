@@ -18,8 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/openai"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -28,6 +26,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dal/tool/read"
 	"github.com/gosuda/dalgona/internal/dal/tool/search"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/openai"
 )
 
 func TestMain(m *testing.M) {

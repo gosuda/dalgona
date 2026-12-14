@@ -14,7 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -24,6 +23,7 @@ import (
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
 	"github.com/gosuda/dalgona/internal/dal/tool/patch"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const subscriberBuffer = 4096

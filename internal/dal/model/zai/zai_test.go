@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/anthropic"
 	"github.com/gosuda/dalgona/internal/dal/model/zai"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/anthropic"
 )
 
 func TestZAIRoutesGLM5AnthropicAndFlashCoding(t *testing.T) {

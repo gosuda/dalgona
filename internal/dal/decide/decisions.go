@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type TokenFunc func(context.Context) (string, error)

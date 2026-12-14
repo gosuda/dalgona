@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/model/hosted"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func (p *Provider) WebSearch(ctx context.Context, id, query string) ([]model.WebHit, error) {

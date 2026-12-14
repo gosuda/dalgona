@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/chatcompat"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/chatcompat"
 )
 
 const (

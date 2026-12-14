@@ -23,8 +23,6 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/openai"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/claudetest"
@@ -35,6 +33,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dal/tool/exec"
 	"github.com/gosuda/dalgona/internal/dal/tool/read"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/openai"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 

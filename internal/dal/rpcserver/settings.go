@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	model "github.com/gosuda/dalgona/llm"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
 )

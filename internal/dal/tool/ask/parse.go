@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type invalid string

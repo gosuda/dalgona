@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/model/connectwire"
 	"github.com/gosuda/dalgona/internal/dal/model/cursor"
 	"github.com/gosuda/dalgona/internal/dal/model/cursor/wire"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func newCatalogServer(t *testing.T, listed []wire.ModelDetails, scripts ...func(*fakeConn)) (*fakeCursor, *httptest.Server) {

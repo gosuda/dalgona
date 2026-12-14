@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func appendJournalEvent(t *testing.T, store *journal.Store, sessionID string, ev event.Event) {

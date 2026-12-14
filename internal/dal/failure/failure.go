@@ -712,7 +712,7 @@ const (
 	stdPrefix        = "std/"
 )
 
-var moduleDirs = [...]string{"internal/dal/", "internal/dalgona/", "llmstub/", "internal/commentgate/", "internal/driftgate/", "internal/pingate/", "internal/testdir/", "cmd/", "assets/", "dal/"}
+var moduleDirs = [...]string{"internal/dal/", "internal/dalgona/", "llmstub/", "internal/commentgate/", "internal/driftgate/", "internal/pingate/", "internal/testdir/", "cmd/", "assets/", "llm/"}
 
 var moduleRoot = buildModuleRoot()
 
