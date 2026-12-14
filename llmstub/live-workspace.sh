@@ -1,7 +1,10 @@
 live_pid_running() {
     local state
     kill -0 "$1" 2>/dev/null || return 1
-    state=$(ps -p "$1" -o stat= 2>/dev/null) || return 0
+    if ! state=$(ps -p "$1" -o stat= 2>/dev/null); then
+        kill -0 "$1" 2>/dev/null
+        return
+    fi
     [[ "$state" != *Z* ]]
 }
 
