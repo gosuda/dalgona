@@ -128,9 +128,9 @@ func BuiltinPresets(authenticatedProviders ...string) []PresetSpec {
 	primarySet := model.Presets[primary]
 	fallbacks := ordered[1:]
 	return []PresetSpec{
-		buildBuiltinPreset(PresetBalanced, primary, primarySet, fallbacks, presetProfile{defaultRole: "default", defaultEffort: "medium", slowRole: "slow", slowEffort: "high", smolRole: "smol", smolEffort: "low", advisorRole: "slow", advisorEffort: "medium"}),
-		buildBuiltinPreset(PresetDeep, primary, primarySet, fallbacks, presetProfile{defaultRole: "slow", defaultEffort: "high", slowRole: "slow", slowEffort: "max", smolRole: "default", smolEffort: "medium", advisorRole: "slow", advisorEffort: "medium"}),
-		buildBuiltinPreset(PresetLight, primary, primarySet, fallbacks, presetProfile{defaultRole: "smol", defaultEffort: "low", slowRole: "default", slowEffort: "medium", smolRole: "smol", smolEffort: "low", advisorRole: "slow", advisorEffort: "medium"}),
+		buildBuiltinPreset(PresetBalanced, primary, primarySet, fallbacks, presetProfile{defaultRole: "default", defaultEffort: "medium", slowRole: "slow", slowEffort: "high", smolEffort: "low", advisorRole: "slow", advisorEffort: "medium"}),
+		buildBuiltinPreset(PresetDeep, primary, primarySet, fallbacks, presetProfile{defaultRole: "slow", defaultEffort: "high", slowRole: "slow", slowEffort: "max", smolEffort: "medium", advisorRole: "slow", advisorEffort: "medium"}),
+		buildBuiltinPreset(PresetLight, primary, primarySet, fallbacks, presetProfile{defaultRole: "smol", defaultEffort: "low", slowRole: "default", slowEffort: "medium", smolEffort: "low", advisorRole: "slow", advisorEffort: "medium"}),
 	}
 }
 
@@ -139,7 +139,6 @@ type presetProfile struct {
 	defaultEffort string
 	slowRole      string
 	slowEffort    string
-	smolRole      string
 	smolEffort    string
 	advisorRole   string
 	advisorEffort string
@@ -148,11 +147,11 @@ type presetProfile struct {
 func buildBuiltinPreset(name, primary string, primarySet model.Preset, altProviders []string, profile presetProfile) PresetSpec {
 	defModel := qualifyRoleModel(primary, selectRoleModel(primarySet, profile.defaultRole))
 	slowModel := qualifyRoleModel(primary, selectRoleModel(primarySet, profile.slowRole))
-	smolModel := qualifyRoleModel(primary, selectRoleModel(primarySet, profile.smolRole))
+	smolModel := qualifyRoleModel(primary, primarySet.Smol)
 	advisorModel := qualifyRoleModel(primary, selectRoleModel(primarySet, profile.advisorRole))
 	defFallbacks := collectRoleFallbacks(altProviders, profile.defaultRole, defModel)
 	slowFallbacks := collectRoleFallbacks(altProviders, profile.slowRole, slowModel)
-	smolFallbacks := collectRoleFallbacks(altProviders, profile.smolRole, smolModel)
+	smolFallbacks := collectRoleFallbacks(altProviders, "smol", smolModel)
 	advisorFallbacks := collectRoleFallbacks(altProviders, profile.advisorRole, advisorModel)
 	return PresetSpec{
 		Name:      name,
@@ -371,10 +370,23 @@ func (c *Config) mergePresets(doc *fileDoc) {
 func mergePresetDoc(existing PresetSpec, name string, entry presetDoc) PresetSpec {
 	spec := existing
 	spec.Name = name
-	set(entry.Default, &spec.Default)
-	set(entry.Slow, &spec.Slow)
-	set(entry.Smol, &spec.Smol)
-	set(entry.Advisor, &spec.Advisor)
+	mergeModel := func(role string, top, target *string) {
+		if entry.Roles[role].Model != nil {
+			*target = ""
+			return
+		}
+		if top != nil {
+			*target = *top
+			if prior, ok := spec.Roles[role]; ok {
+				prior.Model = ""
+				spec.Roles[role] = prior
+			}
+		}
+	}
+	mergeModel("default", entry.Default, &spec.Default)
+	mergeModel("slow", entry.Slow, &spec.Slow)
+	mergeModel("smol", entry.Smol, &spec.Smol)
+	mergeModel("advisor", entry.Advisor, &spec.Advisor)
 	set(entry.Effort, &spec.Effort)
 	if entry.Fallbacks != nil {
 		spec.Fallbacks = slices.Clone(entry.Fallbacks)
