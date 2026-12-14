@@ -11,6 +11,25 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+func TestConjoiningHangulWidth(t *testing.T) {
+	t.Parallel()
+	for _, method := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
+		s := screenState{method: method}
+		for _, syllable := range []string{"\u1112\u1161", "\u1112\u1161\u11ab", "하\u11ab"} {
+			text := syllable + "X"
+			if got := s.cells(text); got != 3 {
+				t.Errorf("%v: %q uses %d cells, want 3", method, text, got)
+			}
+			if got := s.fit(text, 3); got != text {
+				t.Errorf("fit = %q, want %q", got, text)
+			}
+			if got := s.wrap(text+"Y", 3); !slices.Equal(got, []string{text, "Y"}) {
+				t.Errorf("wrap %q = %q", text+"Y", got)
+			}
+		}
+	}
+}
+
 func TestCellsAndFitTable(t *testing.T) {
 	t.Parallel()
 	screen := screenState{method: ansi.GraphemeWidth}

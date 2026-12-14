@@ -393,6 +393,9 @@ func (m *model) loginBodyWidth() int {
 }
 
 func (m *model) loginURLRows(url string) []string {
+	if hasJoiningJamo(url) {
+		return m.screen.wrap(url, m.loginBodyWidth())
+	}
 	return strings.Split(m.screen.method.Hardwrap(m.screen.expand(url), m.loginBodyWidth(), true), "\n")
 }
 

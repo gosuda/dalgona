@@ -670,6 +670,7 @@ Removing the explicit `//` escape or `!` shell marker MUST preserve the remainin
 A message that starts with `/` MUST open the command list.
 The command list MUST rank command names against the text after `/` with the shared completion ranker.
 The ranker MUST order matches as exact, prefix, substring, subsequence, then trigram overlap.
+The ranker MUST compare NFC text and retry misses with decomposed text. Highlights MUST cover complete graphemes in the original field.
 Ties MUST keep declaration order.
 An empty text MUST list every command in declaration order.
 An ASCII space in a slash command MUST hide the command list.

@@ -429,9 +429,7 @@ func (m *model) approvalDetails(current approval, full bool) []string {
 		path := textinput.Escaped(current.cwd)
 		if !full {
 			room := panelBodyWidth(&m.screen) - len("cwd ")
-			if excess := m.screen.cells(path) - room; excess > 0 {
-				path = m.screen.method.TruncateLeft(path, excess+3, "...")
-			}
+			path = m.screen.fitSuffix(path, room)
 		}
 		lines = append(lines, "cwd "+path)
 	}

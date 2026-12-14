@@ -3,7 +3,12 @@ package completion
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"golang.org/x/text/unicode/norm"
 )
 
 type Candidate struct {
@@ -28,6 +33,22 @@ type ranker struct {
 	field      []rune
 	spans      []Span
 	best       []Span
+	alternate  *ranker
+	decomposed string
+	decomposes bool
+}
+
+func newRanker(query string) *ranker {
+	r := ranker{query: fold(nil, query), seen: make(map[[3]rune]int), decomposed: norm.NFD.String(query)}
+	r.prefix = make([]int, len(r.query))
+	for i := 1; i < len(r.query); i++ {
+		r.prefix[i] = r.advance(r.prefix[i-1], r.query[i])
+	}
+	for i := 2; i < len(r.query); i++ {
+		r.seen[[3]rune(r.query[i-2:i+1])] = 0
+	}
+	r.decomposes = r.decomposed != query
+	return &r
 }
 
 func Rank(query string, candidates []Candidate, limit int) []Match {
@@ -41,14 +62,7 @@ func Rank(query string, candidates []Candidate, limit int) []Match {
 		}
 		return matches
 	}
-	r := ranker{query: fold(nil, query), seen: make(map[[3]rune]int)}
-	r.prefix = make([]int, len(r.query))
-	for i := 1; i < len(r.query); i++ {
-		r.prefix[i] = r.advance(r.prefix[i-1], r.query[i])
-	}
-	for i := 2; i < len(r.query); i++ {
-		r.seen[[3]rune(r.query[i-2:i+1])] = 0
-	}
+	r := newRanker(norm.NFC.String(query))
 	var matches []Match
 	for i, candidate := range candidates {
 		if match := r.match(i, candidate.Fields); match.Score > 0 {
@@ -68,14 +82,37 @@ func fold(dst []rune, text string) []rune {
 	return dst
 }
 
+func (r *ranker) scoreField(text string) (int, norm.Form) {
+	composed := norm.NFC.String(text)
+	r.field = fold(r.field[:0], composed)
+	r.spans = r.spans[:0]
+	score := r.score()
+	if score > 0 {
+		return score, norm.NFC
+	}
+	decomposed := norm.NFD.String(composed)
+	if decomposed == composed && !r.decomposes {
+		return score, norm.NFC
+	}
+	if r.alternate == nil {
+		r.alternate = newRanker(r.decomposed)
+	}
+	a := r.alternate
+	a.field = fold(a.field[:0], decomposed)
+	a.spans = a.spans[:0]
+	score = a.score()
+	r.spans, a.spans = a.spans, r.spans
+	return score, norm.NFD
+}
+
 func (r *ranker) match(index int, fields []string) Match {
 	best := Match{Index: index}
+	var winningForm norm.Form
 	for i, text := range fields {
-		r.field = fold(r.field[:0], text)
-		r.spans = r.spans[:0]
-		score := r.score()
+		score, form := r.scoreField(text)
 		if score > best.Score {
 			best.Score, best.Field = score, i
+			winningForm = form
 			r.best, r.spans = r.spans, r.best
 		}
 		if score >= 50000 {
@@ -83,7 +120,7 @@ func (r *ranker) match(index int, fields []string) Match {
 		}
 	}
 	if best.Score > 0 {
-		best.Spans = slices.Clone(r.best)
+		best.Spans = originalSpans(fields[best.Field], winningForm, r.best)
 	}
 	return best
 }
@@ -173,6 +210,29 @@ func (r *ranker) overlap() int {
 		}
 	}
 	return shared
+}
+
+func originalSpans(text string, form norm.Form, spans []Span) []Span {
+	if len(text) == utf8.RuneCountInString(text) && !strings.Contains(text, "\r\n") {
+		return slices.Clone(spans)
+	}
+	var marked ranker
+	scalar, key := 0, 0
+	for len(spans) > 0 && text != "" {
+		end, _ := textinput.NextClusterBoundary(text, 0)
+		cluster := text[:end]
+		text = text[end:]
+		next := scalar + utf8.RuneCountInString(cluster)
+		key += utf8.RuneCountInString(form.String(cluster))
+		if spans[0].Start < key {
+			marked.highlight(scalar, next)
+		}
+		for len(spans) > 0 && spans[0].End <= key {
+			spans = spans[1:]
+		}
+		scalar = next
+	}
+	return marked.spans
 }
 
 func (r *ranker) highlight(start, end int) {

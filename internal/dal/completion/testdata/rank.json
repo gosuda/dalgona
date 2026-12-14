@@ -58,6 +58,26 @@
   {
     "name":"astral lowercase and combining mark keep original offsets", "query":"𐐨é", "limit":0,
     "candidates":[{"id":"decomposed","fields":["𐐀é","𐐁𐐀É"]},{"id":"composed","fields":["𐐀é"]}],
-    "expected":[{"id":"decomposed","score":31000,"field":1,"spans":[{"start":1,"end":4}]}]
+    "expected":[{"id":"decomposed","score":50000,"field":0,"spans":[{"start":0,"end":2}]},{"id":"composed","score":50000,"field":0,"spans":[{"start":0,"end":2}]}]
+  },
+  {
+    "name":"composed Hangul query equals decomposed jamo field", "query":"한", "limit":0,
+    "candidates":[{"id":"nfd","fields":["한"]}],
+    "expected":[{"id":"nfd","score":50000,"field":0,"spans":[{"start":0,"end":3}]}]
+  },
+  {
+    "name":"decomposed Hangul jamo prefix matches composed field", "query":"한z", "limit":0,
+    "candidates":[{"id":"prefix","fields":["한z!"]}],
+    "expected":[{"id":"prefix","score":40000,"field":0,"spans":[{"start":0,"end":2}]}]
+  },
+  {
+    "name":"ascii prefix matches combining accent field", "query":"e", "limit":0,
+    "candidates":[{"id":"accent","fields":["e\u0301"]}],
+    "expected":[{"id":"accent","score":40000,"field":0,"spans":[{"start":0,"end":2}]}]
+  },
+  {
+    "name":"emoji substring expands to ZWJ joined grapheme in decomposed field", "query":"👩", "limit":0,
+    "candidates":[{"id":"joined","fields":["한👩‍💻"]}],
+    "expected":[{"id":"joined","score":30000,"field":0,"spans":[{"start":3,"end":6}]}]
   }
 ]

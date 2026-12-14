@@ -1,3 +1,5 @@
+import { nextBoundary } from "./text/graphemes";
+
 interface Candidate {
 	readonly fields: readonly string[];
 }
@@ -106,6 +108,30 @@ function highlight(spans: Span[], start: number, end: number): void {
 	}
 }
 
+function originalSpans(
+	text: string,
+	form: "NFC" | "NFD",
+	spans: Span[],
+): Span[] {
+	if (!/[\u0080-\uffff]/.test(text) && !text.includes("\r\n")) return spans;
+	const marked: Span[] = [];
+	let scalar = 0;
+	let key = 0;
+	let index = 0;
+	for (let pos = 0; pos < text.length && index < spans.length; ) {
+		const end = nextBoundary(text, pos);
+		const cluster = text.slice(pos, end);
+		const next = scalar + Array.from(cluster).length;
+		key += Array.from(cluster.normalize(form)).length;
+		if ((spans[index]?.start ?? Infinity) < key)
+			highlight(marked, scalar, next);
+		while ((spans[index]?.end ?? Infinity) <= key) index++;
+		scalar = next;
+		pos = end;
+	}
+	return marked;
+}
+
 function subsequence(query: string[], field: string[], spans: Span[]): number {
 	let n = 0;
 	let first = 0;
@@ -127,9 +153,15 @@ export class Ranker {
 	readonly field: string[] = [];
 	generation: number = 0;
 	spans: Span[] = [];
+	readonly decomposed: string;
+	readonly decomposes: boolean;
+	alternate?: Ranker;
 
-	constructor(text: string) {
-		fold(text, this.query);
+	constructor(text: string, form: "NFC" | "NFD" = "NFC") {
+		const key = text.normalize(form);
+		this.decomposed = key.normalize("NFD");
+		this.decomposes = key !== this.decomposed;
+		fold(key, this.query);
 		this.prefix = new Uint32Array(this.query.length);
 		for (let i = 1; i < this.query.length; i++) {
 			this.prefix[i] = this.advance(this.prefix[i - 1] ?? 0, this.query[i]);
@@ -192,10 +224,23 @@ export class Ranker {
 	match(index: number, candidate: Candidate): Match | undefined {
 		let best: Match | undefined;
 		for (const [field, text] of candidate.fields.entries()) {
-			const score = this.score(text);
+			const composed = text.normalize("NFC");
+			let source: Ranker = this;
+			let score = this.score(composed);
+			if (!score) {
+				const decomposed = composed.normalize("NFD");
+				if (!this.decomposes && decomposed === composed) continue;
+				this.alternate ??= new Ranker(this.decomposed, "NFD");
+				source = this.alternate;
+				score = source.score(decomposed);
+			}
 			if (score <= (best?.score ?? 0)) continue;
-			const spans = this.spans;
-			this.spans = [];
+			const spans = originalSpans(
+				text,
+				source === this ? "NFC" : "NFD",
+				source.spans,
+			);
+			source.spans = [];
 			best = { index, score, field, spans };
 			if (score >= 50000) break;
 		}

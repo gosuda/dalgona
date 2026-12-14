@@ -272,6 +272,7 @@ Page movement MUST count only visible item rows, excluding the preview and hints
 The list MUST filter its items by the text of the input line.
 The list MUST rank items with the shared completion ranker.
 The ranker MUST order matches as exact, prefix, substring, subsequence, then trigram overlap of at least half the query trigrams.
+The ranker MUST compare NFC text and retry misses with decomposed text. Highlights MUST cover complete graphemes in the original field.
 Command, model, file and symbol completions MUST mark matched spans in the winning field with the keyword mark style.
 Model completions MUST rank sanitized labels and display names and mark only matching characters in the displayed text.
 From window height 5, the completion popup MUST keep the selected result visible.
@@ -941,6 +942,7 @@ Rune counts, UTF-8 lengths, and grapheme counts MUST NOT substitute for terminal
 The profile MUST cover ambiguous width, joined emoji, combining sequences, tabs, and visible control escapes.
 The profile has two width methods, the scalar method and the cluster method.
 The scalar method MUST add the `wcwidth` cells of each Unicode scalar. In this method, a joined emoji takes the cells of all its parts.
+Both methods MUST count a conjoining Hangul syllable as two cells, including decomposed syllables.
 The cluster method MUST divide text into extended grapheme clusters under Unicode Standard Annex 29 and MUST give each cluster one width. In this method, a joined emoji takes two cells.
 The client MUST start with the scalar method and MUST query terminal mode 2027.
 When the terminal reports mode 2027 as set, reset, or permanently set, the client MUST change to the cluster method.
