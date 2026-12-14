@@ -151,6 +151,7 @@ No real browser or IME evidence is recorded.
 - Above 52rem the page has two columns, the thread list and the workspace. `Cmd/Ctrl+B` and the header sidebar control MUST collapse and restore the desktop sidebar. The workspace holds the thread header with its status band, the transcript, and the composer. The transcript scrolls inside its own column.
 - At 52rem or narrower the sidebar MUST open as a slide-over drawer over a scrim and close on Escape, scrim tap, or thread selection. The document scrolls behind the workspace without horizontal overflow at 320px or 375px.
 - The open sidebar drawer MUST focus Close and make the workspace and skip link inert.
+- The thread drawer MUST keep at least 1rem of inline padding and place Start thread and Close below the wordmark.
 - Dismissing the drawer MUST restore Threads focus. Choosing or starting a thread MUST transfer focus to the composer or transcript.
 - The sidebar MUST group threads by working directory (`cwd`) and provide an inline filter field and a `Waiting` triage toggle.
 - Threads waiting on an approval or question MUST stay visible regardless of the sidebar filter and show a `Waiting` word tag with an attention cue.
@@ -161,7 +162,7 @@ No real browser or IME evidence is recorded.
 - The thread drawer MUST slide from the leading edge. The actions menu MUST align to the trailing edge.
 - Project names and settings actions MUST wrap. The settings body MUST fit without horizontal scrolling.
 - The header and expanded composer controls MUST follow document order. The page MUST reserve the sticky header height when scrolling to targets.
-- The viewport meta tag MUST include `viewport-fit=cover` and `interactive-widget=resizes-content`. The client MUST sync `--vvh` and `--vv-offset` from `window.visualViewport`. The header, dock, sidebar drawer, and overlay sheets MUST pad all four `env(safe-area-inset-*)` edges.
+- The viewport meta tag MUST include `viewport-fit=cover` and `interactive-widget=resizes-content`. The client MUST sync `--vvh` and `--vv-offset` from `window.visualViewport`. The header, dock, and overlay sheets MUST pad all four `env(safe-area-inset-*)` edges. The thread drawer MUST add safe-area padding only at the top, bottom, and leading edge.
 - The transcript follows new output only while the reader is within 32px of its end. Opening a thread follows its end. While no thread is open the client MUST NOT scroll to follow the transcript. While following, a `ResizeObserver` on `.transcript-inner` MUST keep streaming updates anchored to the end. Output that arrived after the client's last scroll or scroll event MUST NOT count as the reader leaving the end.
 - Transcript rows MUST have distinct keys even when a provider repeats a call id within one turn or across turns. Appending rows MUST preserve settled row keys for rendering, grouping and search. A render failure MUST name the page display problem and offer a `Reload` button.
 - Upward wheel input, downward touch drag, or `PageUp` on a scrollable transcript MUST disengage auto-follow immediately from pixel zero. A small upward scroll after that gesture MUST NOT snap back to the end.
