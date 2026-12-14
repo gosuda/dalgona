@@ -244,7 +244,7 @@ func (a *actor) childEnd() childEnd {
 	history := scanChild(a.records)
 	switch history.turn.Status {
 	case statusFailed:
-		return childEnd{err: fmt.Errorf("agent: child turn failed: %s", history.turn.Error)}
+		return childEnd{err: errors.New("agent: " + history.failure())}
 	case statusInterrupted:
 		return childEnd{err: errInterrupted}
 	default:
@@ -263,7 +263,7 @@ func finalText(ctx context.Context, child *Thread) (string, bool, error) {
 		case end.running:
 			err = waitTurnEnd(ctx, child)
 		case end.history.yield != nil:
-			return string(child.yieldResult(*end.history.yield).Output), true, nil
+			return string(child.yieldResult(*end.history.yield, end.history.label).Output), true, nil
 		default:
 			text, loadErr := child.host.loadText(end.history.last.Text, end.history.last.TextBlob)
 			return text, false, loadErr
