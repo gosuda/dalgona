@@ -631,6 +631,7 @@ Error codes MUST distinguish invalid input, forbidden resource, limit exceeded, 
 
 The parent MUST validate response length before allocation.
 It MUST validate the content key, job identifier, dimensions, finite coordinates, operation counts, and font identifiers before accepting a result.
+The display-list decoder MUST reject noncanonical encodings, including overlong variable-length integers and italic flags other than zero or one.
 A malformed result MUST terminate the child and become a visible rendering failure.
 
 | Resource | Required bound |

@@ -130,28 +130,33 @@ func plainPrefix(text string, bound int) string {
 	return text[:bound]
 }
 
-func (s *screenState) wrap(text string, n int) []string {
-	text = s.expand(text)
-	if strings.Contains(text, "<U+") {
-		return s.greedyWrap(text, n)
-	}
-	if n < 1 {
-		return strings.Split(s.method.Wrap(text, n, ""), "\n")
-	}
-	var rows []string
-	for line := range strings.SplitSeq(text, "\n") {
-		rows = append(rows, s.wrapLine(line, n)...)
-	}
-	return rows
+type breakSpace uint8
+
+const (
+	plainSpace breakSpace = iota
+	editorSpaceCluster
+)
+
+func (space breakSpace) drops(seq string) bool {
+	r, size := utf8.DecodeRuneInString(seq)
+	return unicode.IsSpace(r) && r != nbsp && (size == len(seq) || space == editorSpaceCluster)
 }
 
-func (s *screenState) greedyWrap(text string, n int) []string {
+func (s *screenState) wrap(text string, n int) []string {
+	return s.wrapExpanded(s.expand(text), n, plainSpace)
+}
+
+func (s *screenState) wrapExpanded(text string, n int, space breakSpace) []string {
 	if n < 1 {
 		return strings.Split(s.method.Wrap(text, n, ""), "\n")
 	}
+	wrap := s.wrapLine
+	if strings.Contains(text, "<U+") {
+		wrap = s.greedyRows
+	}
 	var rows []string
 	for line := range strings.SplitSeq(text, "\n") {
-		rows = append(rows, s.greedyRows(line, n)...)
+		rows = append(rows, wrap(line, n, space)...)
 	}
 	return rows
 }
@@ -176,7 +181,7 @@ func isDisplayHexDigit(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'A' && c <= 'F'
 }
 
-func (s *screenState) wrapLine(line string, n int) []string {
+func (s *screenState) wrapLine(line string, n int, space breakSpace) []string {
 	if fitsWhole(line, n) {
 		return []string{line}
 	}
@@ -184,7 +189,7 @@ func (s *screenState) wrapLine(line string, n int) []string {
 	if s.rowsFit(rows, n) && s.rowsKeep(line, rows) {
 		return rows
 	}
-	return s.greedyRows(line, n)
+	return s.greedyRows(line, n, space)
 }
 
 func fitsWhole(line string, n int) bool {
@@ -214,23 +219,13 @@ func (s *screenState) rowsFit(rows []string, n int) bool {
 func (s *screenState) rowsKeep(line string, rows []string) bool {
 	pos := 0
 	for _, row := range rows {
-		for !strings.HasPrefix(line[pos:], row) {
-			next := s.skipSpace(line, pos)
-			if next == pos {
-				return false
-			}
-			pos = next
-		}
-		pos += len(row)
-	}
-	for pos < len(line) {
-		next := s.skipSpace(line, pos)
-		if next == pos {
+		start := s.rowStart(line, pos, row)
+		if !strings.HasPrefix(line[start:], row) || strings.TrimSpace(line[pos:start]) != "" {
 			return false
 		}
-		pos = next
+		pos = start + len(row)
 	}
-	return true
+	return strings.TrimSpace(line[pos:]) == ""
 }
 
 func (s *screenState) startsInsideCluster(row string) bool {
@@ -288,12 +283,12 @@ func (b *rowBuilder) breakWord() {
 	b.wordW = 0
 }
 
-func (s *screenState) greedyRows(line string, n int) []string {
+func (s *screenState) greedyRows(line string, n int, space breakSpace) []string {
 	b := rowBuilder{limit: n}
 	for line != "" {
 		seq, width := s.step(line)
 		line = line[len(seq):]
-		if r, _ := utf8.DecodeRuneInString(seq); r != utf8.RuneError && unicode.IsSpace(r) && r != nbsp {
+		if space.drops(seq) {
 			b.place()
 			b.space.WriteString(seq)
 			b.spaceW += width
@@ -318,7 +313,7 @@ type byteRange struct {
 
 func (s *screenState) wrapRanges(text string, n int) []byteRange {
 	flat := s.expandDisplay(text)
-	parts := s.wrap(flat, n)
+	parts := s.wrapExpanded(flat, n, editorSpaceCluster)
 	ranges := make([]byteRange, len(parts))
 	walk := sourceWalk{screen: s, text: text}
 	pos := 0

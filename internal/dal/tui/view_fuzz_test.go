@@ -168,6 +168,7 @@ func (s *viewSession) assertWaitingKept(msg tea.Msg, waiting, chunks []string) {
 	}
 	before, after := s.content(waiting), s.content(chunks)+s.content(pending)
 	if !strings.HasPrefix(after, before) {
+		s.t.Logf("waiting: %q, printed: %q, pending: %q", waiting, chunks, pending)
 		s.t.Fatalf("rows that waited before %T were lost or repeated at %dx%d:\nbefore: %q\nafter:  %q", msg, s.width, s.height, before, after)
 	}
 }
@@ -610,8 +611,10 @@ var viewStorm = []tea.WindowSizeMsg{
 var viewStormAll = []byte{0, 1, 2, 3, 4, 5, 6, 7, 8}
 
 func viewSeeds() [][]byte {
+	const leadingNonJoinerAt2x2 = "\a\x00\a\x01\x02X20202070\x02078000000000000"
 	start := fuzzSeed(viewStep(viewOpNotify, true, 0), viewStep(viewOpNotify, true, 1))
 	return [][]byte{
+		[]byte(leadingNonJoinerAt2x2),
 		fuzzSeed(start, viewStep(viewOpStream, false, 0), viewSizes(0, 1, 2, 3), viewStep(viewOpStream, false, 8), viewSizes(4, 5, 6, 7, 8), viewStep(viewOpStream, true, 5), viewStep(viewOpNotify, true, 11)),
 		fuzzSeed(start, viewStep(viewOpRequest, true, 1), viewSizes(viewStormAll...), viewStep(viewOpKey, true, 6), viewStep(viewOpRequest, true, 4), viewSizes(viewStormAll...)),
 		fuzzSeed(start, viewStep(viewOpPanel, true, 1), viewSizes(viewStormAll...), viewStep(viewOpKey, true, 1), viewStep(viewOpPanel, true, 6), viewSizes(viewStormAll...), viewStep(viewOpPanel, true, 3)),
