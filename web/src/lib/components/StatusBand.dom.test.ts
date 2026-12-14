@@ -87,6 +87,22 @@ describe("StatusBand", () => {
 		cleanup();
 	});
 
+	test("keeps the model touch target at least 44px wide", () => {
+		const touch = vi
+			.spyOn(navigator, "maxTouchPoints", "get")
+			.mockReturnValue(1);
+		try {
+			const { container, getByRole } = render(StatusBand, { props: props() });
+			container.style.setProperty("--control-height-coarse", "44px");
+			const button = getByRole("button", { name: "gpt-test" });
+			expect(
+				Number.parseFloat(getComputedStyle(button).minWidth),
+			).toBeGreaterThanOrEqual(44);
+		} finally {
+			touch.mockRestore();
+		}
+	});
+
 	test("puts the items in three rows", () => {
 		const { container } = render(StatusBand, {
 			props: props({ queued: 1 }),

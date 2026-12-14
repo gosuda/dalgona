@@ -8,6 +8,36 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
+func TestNarrowPanelValues(t *testing.T) {
+	t.Parallel()
+	for _, size := range []tea.WindowSizeMsg{{Width: 36, Height: 11}, {Width: 40, Height: 12}, {Width: 44, Height: 13}} {
+		t.Run(fmt.Sprintf("%dx%d", size.Width, size.Height), func(t *testing.T) {
+			m := reviewModel(t, size.Width, 3)
+			m, _ = drive(t, m, size)
+			m.openList(&listPanel{
+				kind: "model", title: "Choose a model",
+				items: []listItem{{id: "model", label: "long-provider/reasoning-model", active: true}},
+				efforts: map[string]effortPick{
+					"model": {levels: []string{"medium", "high"}, base: "medium", current: "medium"},
+				},
+			})
+			m, _ = drive(t, m, press(tea.KeyTab, 0, ""))
+			assertContains(t, dockText(m), "effort high", "Enter select", "Esc cancel")
+		})
+		t.Run(fmt.Sprintf("settings-%dx%d", size.Width, size.Height), func(t *testing.T) {
+			m := reviewModel(t, size.Width, 3)
+			m, _ = drive(t, m, size)
+			m.openSettings()
+			m.settings.saved["sandbox.mode"] = "read-only"
+			m.settings.preview["sandbox.mode"] = "workspace-write"
+			m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+			assertContains(t, dockText(m), "Sandbox", "Enter save", "Esc close")
+			m, _ = drive(t, m, press('o', tea.ModCtrl, ""))
+			assertContains(t, stripANSI(m.View().Content), "Sandbox", "workspace-write")
+		})
+	}
+}
+
 func TestPanelValuesSurviveWidthCap(t *testing.T) {
 	t.Parallel()
 	for _, width := range []int{60, 100, 150} {

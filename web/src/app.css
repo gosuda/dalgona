@@ -369,7 +369,7 @@ dialog.panel[open]:not(.instant)::backdrop {
 	font-family: var(--face-title);
 	font-weight: var(--weight-title);
 	letter-spacing: var(--tracking-title);
-	line-height: 1.3;
+	line-height: var(--leading-card-title);
 	text-wrap-style: stable;
 }
 

@@ -25,9 +25,9 @@ const (
 	turnRailMaxMarkers    = 24
 	turnRailPreviewRunes  = 56
 	turnRailStripWidth    = theme.Dp(18)
-	turnRailMarkerHeight  = theme.Dp(16)
+	turnRailMarkerHeight  = theme.Space4
 	turnRailTickRestW     = theme.Dp(6)
-	turnRailTickActiveW   = theme.Dp(12)
+	turnRailTickActiveW   = theme.Space3
 	turnRailTickRestH     = theme.Dp(2)
 	turnRailTickActiveH   = theme.Dp(3)
 	turnRailEdgeMargin    = theme.Space1

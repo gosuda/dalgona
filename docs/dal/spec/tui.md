@@ -330,6 +330,7 @@ The input line MUST show the mode of the top panel, as the table below gives.
 
 The model picker MUST list every visible model.
 Tab and Shift+Tab MUST cycle the effort of the highlighted model.
+The model picker MUST cut the model label and details before cutting the selected effort.
 The model panel MUST offer `auto` exactly as `model/list` supplies it and MUST NOT add it.
 Enter MUST write `model` with `config/value/write`, and MUST write `model_reasoning_effort` after it when the effort changed.
 A failed write MUST keep the model picker open and MUST show `Could not save` in its hint row.
@@ -421,6 +422,7 @@ The client cannot see a failed write to the terminal. A write that fails is ther
 ## Review
 
 `ctrl+o` MUST open the review on the newest entry. The review MUST show the full text of an entry, not its cut form. When a confirm panel is open and no decision card waits, `ctrl+o` MUST show the full confirm body in the review instead of the transcript.
+In Settings, when no decision card waits, `ctrl+o` MUST show the focused label and full unsaved value instead of the transcript.
 The review MUST close only on `esc`, `q`, `ctrl+o`, a quit key, or a suspend key. The first Ctrl+C MUST close the review and then act as Ctrl+C at the prompt. Ctrl+Z MUST close the review before it suspends.
 Rows that finish while the review is open MUST wait, and they MUST print after the review closes.
 In a window of three rows or more, the review header MUST show the count of waiting rows. In a window of four rows or more, the footer MUST name the scroll keys and the entry keys. When room permits, the review footer MUST right-align a dim `i/n` line counter without cutting `Esc close`. On a diagram entry, the footer MUST also name `m` for mode cycling.

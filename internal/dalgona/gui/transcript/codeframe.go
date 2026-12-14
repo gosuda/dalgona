@@ -25,10 +25,10 @@ import (
 const (
 	copiedConfirmDuration = 1500 * time.Millisecond
 	codeHBarTrackHeight   = theme.Dp(10)
-	codeHBarRestHeight    = theme.Dp(4)
+	codeHBarRestHeight    = theme.Space1
 	codeHBarActiveHeight  = theme.Dp(6)
 	codeHBarPad           = theme.Dp(2)
-	codeHBarMinThumb      = theme.Dp(28)
+	codeHBarMinThumb      = theme.Space7
 )
 
 type cardSegmentEdges struct {

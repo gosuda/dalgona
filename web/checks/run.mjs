@@ -384,6 +384,17 @@ async function scenario(tab, url, plan) {
 	const results = [];
 	try {
 		await prepare(tab, url, plan);
+		if (plan.view === landscape) {
+			await act(tab, "show status band", () => {
+				const more = document.querySelector('[popovertarget="thread-actions"]');
+				if (!more) return { fail: "More button missing" };
+				more.click();
+				return document.querySelector("#thread-actions:popover-open .band")
+					? true
+					: { fail: "More did not reveal the status band" };
+			});
+			await act(tab, "settle", settle);
+		}
 		for (const name of plan.checks) {
 			results.push([name, await measure(tab, name)]);
 		}

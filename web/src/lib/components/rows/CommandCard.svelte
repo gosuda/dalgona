@@ -86,7 +86,7 @@ function copyCommand(event: ClipboardEvent) {
 		background: var(--tone);
 		padding: var(--space-3);
 		font-size: var(--size-small);
-		line-height: 1.5;
+		line-height: var(--leading-code);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
@@ -110,6 +110,6 @@ function copyCommand(event: ClipboardEvent) {
 		overscroll-behavior: contain;
 		color: var(--dim);
 		font-size: var(--size-caption);
-		line-height: 1.55;
+		line-height: var(--leading-code);
 	}
 </style>

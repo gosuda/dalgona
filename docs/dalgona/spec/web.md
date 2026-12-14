@@ -292,6 +292,7 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - Painting a streaming delta for the last item MUST read a bounded number of transcript items regardless of history length.
 - Exploration summaries MUST count completed calls as steps, including repeated calls to the same source.
 - Web and desktop MUST share exploration, edit and run aliases. Both MUST trim and lowercase names, then strip namespaces separated by `__`, `/`, `:` or `.`.
+- At `medium`, completed non-eval tool calls MUST show the first three output lines followed by `… N more lines` when at least two remain.
 - At `medium`, a command row MUST show its last 10 lines and the total line count, such as `Showing the last 10 of 40 lines`.
 - At `medium`, a diff card MUST show at most 24 lines of each file, then a line `… N more lines`.
 - At `low`, consecutive completed tool rows MUST form one expandable group ordered by `edit > run > tool > explore`. Declined and running calls MUST stay visible outside groups.
@@ -742,6 +743,7 @@ An empty search shows `No conversation mentions this text.`
 A failed search shows `Search failed: <cause>.` and a Try again button.
 
 The Settings panel MUST save only the settings whose values changed, in one `config/batchWrite` call.
+Each Approval option MUST explain who decides, and Yolo MUST say it skips approval prompts.
 Save MUST stay visible while the settings list scrolls. Hidden status items MUST start below their heading and each checkbox MUST be within 16 pixels of its accessible label.
 The Settings panel MUST use the wire names that `dalgona/settings/read` lists for the current product.
 The panel MUST compare edits with the settings shown when editing began.
@@ -773,6 +775,7 @@ Closing the login panel or opening another panel MUST cancel a pending transacti
 A start response that arrives after the cancel MUST be cancelled with the `transactionId` it returns.
 
 The model panel MUST list each visible model under `Models`, with its description.
+Cancel and Use model MUST stay in the panel footer while model and effort choices scroll.
 The model panel MUST list each preset under `Presets`, as the preset, the model, and its default effort.
 Choosing a preset MUST fill the model and its default effort.
 The model panel MUST save the model and its effort in one `config/batchWrite` call, with the key paths `model` and `model_reasoning_effort`.

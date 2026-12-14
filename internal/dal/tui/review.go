@@ -108,6 +108,15 @@ func (m *model) liveEntry() *entry {
 		snapshot := newEntry("approval:"+open.itemID, m.approvalLines(open, true))
 		return &snapshot
 	}
+	if m.settings != nil {
+		row := m.focusedRow()
+		value := m.settingValue(row)
+		if row.key == sandboxRootsKey {
+			value = strings.ReplaceAll(m.settings.preview[row.key], "\x00", "\n")
+		}
+		snapshot := newEntry("settings:"+row.key, []string{row.label, value})
+		return &snapshot
+	}
 	for i := len(m.live.items) - 1; i >= 0; i-- {
 		if isAdvisorItem(m.live.items[i].Item) {
 			continue

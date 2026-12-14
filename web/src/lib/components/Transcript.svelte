@@ -865,7 +865,7 @@ function jumpToLatest(): void {
 		max-width: 55ch;
 		margin: var(--space-4) 0 0;
 		color: var(--dim);
-		line-height: 1.6;
+		line-height: var(--leading-body);
 		text-wrap-style: stable;
 	}
 

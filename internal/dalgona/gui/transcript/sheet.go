@@ -424,12 +424,35 @@ func toolSheet(in sheetInput) sheet {
 	}
 	out := toolOutput(in)
 	s.need(out)
-	tailSheet(&s, tailored(out.text), in.pres, out)
+	text := tailored(out.text)
+	switch {
+	case in.pres.Mode != ModeHead:
+		tailSheet(&s, text, in.pres, out)
+	case out.large && !promotedComplete(out):
+		tailSheet(&s, text, Presentation{Mode: ModeTail, Tail: toolHeadLines}, out)
+	default:
+		s.source, s.note = toolPreview(text)
+	}
 	if s.args && in.expanded {
 		s.need(args)
 		s.projectArguments(args.text, in.read.loader)
 	}
 	return s
+}
+
+const toolHeadLines = 3
+
+func toolPreview(text string) (string, string) {
+	body := strings.TrimSuffix(text, "\n")
+	omitted := strings.Count(body, "\n") + 1 - toolHeadLines
+	if omitted < 2 {
+		return text, ""
+	}
+	end := -1
+	for range toolHeadLines {
+		end += 1 + strings.IndexByte(body[end+1:], '\n')
+	}
+	return body[:end], "… " + strconv.Itoa(omitted) + " more lines"
 }
 
 func (s *sheet) projectArguments(raw string, l *loader) {

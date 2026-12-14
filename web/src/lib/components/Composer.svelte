@@ -1602,7 +1602,7 @@ function onKeydown(event: KeyboardEvent): void {
 		color: var(--text);
 		caret-color: var(--accent-text);
 		padding: var(--space-3) var(--space-3) var(--space-2);
-		line-height: 1.5;
+		line-height: var(--leading-body);
 	}
 
 	.composer-card :global(.chips) {

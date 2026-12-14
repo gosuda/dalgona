@@ -152,6 +152,15 @@ function batchCalls(port: RecordingPort | undefined): readonly JsonValue[] {
 }
 
 describe("model panel", () => {
+	test("model actions stay in the fixed footer outside the scrolling choices", async () => {
+		await openModels({ modelList: models, effort: "medium" });
+		await screen.findByLabelText("GPT B");
+		for (const name of ["Cancel", "Use model"]) {
+			const action = screen.getByRole("button", { name });
+			expect.soft(action.closest("dialog > footer")).not.toBeNull();
+		}
+	});
+
 	test("writes model and effort in one batch", async () => {
 		const { session, ports } = await openModels({
 			modelList: models,

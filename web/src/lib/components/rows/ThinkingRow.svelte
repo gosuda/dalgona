@@ -137,7 +137,7 @@ const tailPreview = $derived(
 		border-inline-start: var(--border-width) solid var(--line);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-		line-height: 1.55;
+		line-height: var(--leading-body);
 		text-wrap-style: stable;
 	}
 </style>
