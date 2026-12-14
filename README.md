@@ -24,7 +24,7 @@ bin/dal --version
 bin/dal login | head -n 3
 # anthropic
 # antigravity
-# chatgpt
+# baseten
 just live-check-dal
 # live-up-dal: env /tmp/dg-dal/env
 # live-check-dal: ok
@@ -122,7 +122,7 @@ Press Esc twice to interrupt an active turn. Use `/resume` to open an earlier th
 
 Type `/` or `@` and part of a name to see ranked matches. Check the highlighted row before pressing Tab. Type `/clear` and `/exit` in full to run them.
 
-Use `@m:` to search only models. Tab or Enter inserts `@provider/model`. Add `:effort` if needed, for example `@provider/model:auto`. Ask explicitly to delegate work to that model. A mention alone neither starts a task nor switches your thread model. A matching workspace path wins.
+Type `@m:` to see active preset roles first, then available models. Press Tab or Enter to insert a role such as `@smol` or a model such as `@provider/model`. Add `:effort` if needed, for example `@provider/model:auto`. Ask explicitly to delegate work to that model. A mention alone neither starts a task nor switches your thread model. A matching workspace path wins.
 
 At the default verbosity, the terminal shows a short preview of tool output and a line count for reasoning. Press Ctrl+O for full output and diffs. Press Esc, q, or Ctrl+O to return.
 
@@ -216,7 +216,7 @@ Prefix these commands and flags with `dal` or `dalgona`:
 | `-C <dir>` | Change the working directory before starting. |
 | `--help`, `--version` | Print usage help or build version. |
 
-`dal failures [id]` and `dalgona failures [id]` list local failure records. `dalgona` also accepts `--remote <name>` and `--local` to pick a daemon endpoint.
+Run `dal failures` to list local failure records or `dal failures <id>` to write one report to a file. `dalgona` also accepts `--remote <name>` and `--local` to pick a daemon endpoint.
 
 ### Dalgona subcommands
 
