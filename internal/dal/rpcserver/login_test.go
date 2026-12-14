@@ -602,7 +602,7 @@ func TestAuthAnthropicClaudeSubSignInAndNegativeControl(t *testing.T) {
 
 func assertClaudeSubRejectedAuthFails(t *testing.T) {
 	t.Helper()
-	claudetest.InstallOnPath(t, claudetest.ModeAPIKeyStatus)
+	claudetest.InstallOnPath(t, claudetest.ModeRejectedAuth)
 	r := newRig(t, config.ApprovalAuto)
 	c := r.connectWith(ServeOptions{Auth: NewAuthService(AuthServiceOptions{Loopback: true})})
 	var started rpc.AuthStatus

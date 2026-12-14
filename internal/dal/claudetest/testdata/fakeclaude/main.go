@@ -89,7 +89,7 @@ func run(cfg fakeConfig, args []string) error {
 		return runStream(args)
 	case "slots":
 		return runSlots(args)
-	case "api-key-status":
+	case "rejected-auth":
 		return runAPIKeyStatus(args)
 	case "manual-code":
 		return runManualCode(args)

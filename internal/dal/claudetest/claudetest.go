@@ -20,7 +20,7 @@ const (
 	ModeInBandRead   = "inband-read"
 	ModeStream       = "stream"
 	ModeSlots        = "slots"
-	ModeAPIKeyStatus = "api-key-status"
+	ModeRejectedAuth = "rejected-auth"
 	ModeManualCode   = "manual-code"
 )
 
@@ -38,17 +38,12 @@ func Name() string {
 
 func Install(t testing.TB, mode, record string) string {
 	t.Helper()
-	binary, err := build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(binary)
+	source, err := build()
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	path := filepath.Join(dir, Name())
-	if err := os.WriteFile(path, raw, 0o700); err != nil {
+	if err = os.CopyFS(dir, os.DirFS(source)); err != nil {
 		t.Fatal(err)
 	}
 	config, err := json.Marshal(map[string]string{"mode": mode, "record": record})
@@ -58,7 +53,7 @@ func Install(t testing.TB, mode, record string) string {
 	if err := os.WriteFile(filepath.Join(dir, "fake-claude.json"), config, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return path
+	return filepath.Join(dir, Name())
 }
 
 func InstallOnPath(t testing.TB, mode string) {
@@ -90,5 +85,5 @@ func buildFake() (string, error) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("build fake claude: %w\n%s", err, out)
 	}
-	return binary, nil
+	return dir, nil
 }
