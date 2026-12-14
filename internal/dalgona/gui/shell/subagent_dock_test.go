@@ -70,7 +70,7 @@ func TestSubagentDockCoalescesAt150msPromotesWaitingAndIdlesAtZeroFPS(t *testing
 	h.moving = true
 	h.now = h.now.Add(subagentCoalesce)
 	h.frame(vDone)
-	if !h.has("Agents · 0 waiting · 0 working · 1 done") {
+	if !h.has("Agents · 0 waiting · 0 working") {
 		t.Fatalf("coalesced update did not flush after 150ms: %v", h.labels())
 	}
 	assertQuiescentFrames(t, h, vDone, "post-coalesce subagent capsule")
@@ -114,7 +114,7 @@ func TestSubagentCapsuleFixedHeightAcrossAgentCountsAndFailedStyling(t *testing.
 	})
 	h.now = h.now.Add(subagentCoalesce)
 	h.frame(vMany)
-	const wantMany = "Agents · 1 waiting · 2 working · 1 failed · 1 done"
+	const wantMany = "Agents · 1 waiting · 2 working · 1 failed"
 	if !h.has(wantMany) {
 		t.Fatalf("multi-agent capsule label missing %q in %v", wantMany, h.labels())
 	}
@@ -128,10 +128,10 @@ func assertCapsulePaletteTokens(t *testing.T) {
 	t.Helper()
 	p := theme.Night.Palette()
 	segs := capsuleSegments(p, subagentSnapshot{waiting: 1, working: 2, failed: 1, done: 1})
-	if len(segs) != 5 {
-		t.Fatalf("capsuleSegments len = %d, want 5", len(segs))
+	if len(segs) != 4 {
+		t.Fatalf("capsuleSegments len = %d, want 4", len(segs))
 	}
-	if segs[1].color != p.Dim || segs[2].color != p.Dim || segs[4].color != p.Dim {
+	if segs[1].color != p.Dim || segs[2].color != p.Dim {
 		t.Fatalf("non-failed segments must use dim color, got %+v", segs)
 	}
 	if segs[3].color != p.FailedText || segs[3].weight != theme.WeightStrong {
@@ -157,7 +157,7 @@ func TestSubagentCapsuleReflectsLiveFlatTopologyExcludingRoot(t *testing.T) {
 	v := snap.View()
 	h.shell.Adopt(parentKey)
 	h.settle(v)
-	if !h.has("Agents · 1 waiting · 1 working · 1 done") {
+	if !h.has("Agents · 1 waiting · 1 working") {
 		t.Fatalf("topology capsule missing expected counts: %v", h.labels())
 	}
 	assertQuiescentFrames(t, h, v, "topology subagent capsule")

@@ -275,6 +275,7 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - At `medium`, an `eval` row MUST show one line, such as `Eval · 2 lines of code · Done`.
 - At `medium`, a reasoning row MUST render an inline collapsible `Thinking` block with line count and duration. While text streams, it MUST preview its last line.
 - At `medium`, consecutive completed read-only exploration tool calls MUST collapse into a consequence-named `Explore` group that expands inline.
+- Painting a streaming delta for the last item MUST read a bounded number of transcript items regardless of history length.
 - At `medium`, a command row MUST show its last 10 lines and the total line count, such as `Showing the last 10 of 40 lines`.
 - At `medium`, a diff card MUST show at most 60 lines of each file, then a line `… N more lines`.
 - At `low`, consecutive tool rows MUST join one consequence-named tool group ordered by `edit > run > tool > explore` that expands inline.
@@ -282,6 +283,7 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - The `Open full text` control of a row MUST open the review, which MUST show the full text of the row or group.
 - `Ctrl+O` MUST open the review for the latest finished row when focus is in the transcript or the composer.
 - The review MUST close on Escape and MUST return focus to the control that opened it.
+- The review MUST close when another thread is shown.
 - The review MUST load spilled command output one page at a time from `dalgona/item/output/read`.
 - A spill descriptor with the wrong JSON type for path, bytes, or sha256 MUST fail validation without counting as no spill.
 - The levels, the default, the 10 and 60 line limits, the tool group line, and the `Thinking` line MUST match the Verbosity section of `docs/dal/spec/tui.md`. The command note, the diff note, and the end of a tool group follow this section.
@@ -289,6 +291,9 @@ Each file change MUST show its edit review as one line under its diff cards, for
 ### Markdown
 
 - The client MUST render model text with the renderer in `web/src/lib/markdown.ts`.
+- Both streaming and complete renderers MUST limit combined quote and list nesting to 32 levels per line before parsing. Each marker MUST count once, plus one level per two preceding indentation spaces. Each tab MUST count as four spaces.
+- The renderer MUST show over-limit blank-line-delimited blocks as escaped preformatted text and preserve their contents.
+- Parser failures MUST display the affected input as escaped preformatted text without interrupting the transcript.
 - The renderer MUST shift each heading down two levels, so `#` renders as `h3`.
 - The renderer MUST highlight code blocks in bash, css, diff, dockerfile, go, ini, javascript, json, markdown, python, rust, sql, typescript, xml and yaml.
 - The renderer MUST accept `sh` and `shell` as bash, `toml` as ini, `html` as xml, `ts` as typescript and `js` as javascript.
@@ -297,6 +302,10 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - Each kept link MUST open in a new tab with `rel="noopener noreferrer nofollow"`.
 - The renderer MUST NOT render images. An image MUST show its alternative text as `image: <text>`.
 - The sanitizer MUST drop every tag and attribute that the renderer does not produce.
+- Streaming Markdown MUST reuse completed blocks and sanitize each new fragment before display.
+- Plain paragraph continuations MUST reuse the rendered prefix when appending text cannot change earlier Markdown syntax.
+- Changed link definitions MUST invalidate only completed blocks that depend on those definitions.
+- The renderer MUST normalize only appended text on append and treat CRLF split across frames as one newline.
 - A fenced block with info `mermaid`, `d2`, `nomnoml` or `svg` MUST render to a sanitized SVG figure.
 - Rendered diagrams MUST reuse a bounded content-hash LRU cache in `web/src/lib/diagrams.ts`.
 - Each rendered diagram MUST open an interactive 2D pan-zoom modal viewer anchored to its trigger origin.
@@ -381,7 +390,7 @@ A `serverRequest/resolved` with `timedOut` closes the card and shows the notice 
 
 ### Empty states and errors
 
-- With no open thread the transcript says `Pick a thread or start a new one`. When connected, it says that earlier threads are in the list. When not connected, it says to connect to dalgona.
+- With no open thread the transcript says `Pick a thread or start a new one`. The connected empty workspace MUST say `Earlier threads appear in the list.` When not connected, it says to connect to dalgona.
 - On a fresh load the client MUST NOT open a thread by itself.
 - With no connection the thread list says `Threads unavailable` and does not claim that no threads exist. A thread without a title shows its preview. A thread with neither shows `Untitled thread`.
 - The `thread/list` request MUST carry `limit` and `cursor` only. It MUST NOT carry `sortKey` or `sortDirection`.
@@ -561,6 +570,7 @@ The composer MUST persist unsent drafts per thread under `dalgona.draft:<threadI
 While a turn runs, the first Escape MUST show `Esc again to interrupt` in the help line for two seconds.
 A second Escape within those two seconds MUST interrupt the turn.
 During a rate-limit wait, one Escape MUST interrupt the turn at once.
+Failed interrupts MUST show `Interrupt failed: <cause>`.
 Escape while no turn runs MUST do nothing.
 
 An `@` that starts a word MUST start a file search for the text after it, up to the next whitespace.

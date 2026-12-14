@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
 	changedFilesTotals,
 	collectChangedFiles,
@@ -306,5 +306,209 @@ describe("transcript search and changed files", () => {
 		expect(second).toHaveLength(2);
 		expect(second[0]).toBe(first[0]);
 		expect(second[1]).toBe(msg2);
+	});
+});
+
+function streamingMessage(text: string): TranscriptItem {
+	return {
+		id: "live",
+		turnId: "t1",
+		kind: "agentMessage",
+		text,
+		complete: false,
+	};
+}
+
+function liveCommand(
+	output: string,
+): Extract<TranscriptItem, { readonly kind: "commandExecution" }> {
+	return {
+		id: "run",
+		turnId: "t1",
+		kind: "commandExecution",
+		command: "make",
+		output,
+		status: "inProgress",
+		exitCode: null,
+		durationMs: null,
+	};
+}
+
+function countingItem(item: TranscriptItem): {
+	readonly item: TranscriptItem;
+	readonly reads: () => number;
+} {
+	let reads = 0;
+	const proxy = new Proxy(item, {
+		get(target, key, receiver) {
+			reads += 1;
+			return Reflect.get(target, key, receiver);
+		},
+	});
+	return { item: proxy, reads: () => reads };
+}
+
+test("reusing an entry key never rereads settled identity fields or conflates boundaries", () => {
+	const settled = countingItem({ ...readCall("c"), turnId: "a:b" });
+	const key = transcriptEntryKey(settled.item);
+	const before = settled.reads();
+	expect(transcriptEntryKey(settled.item)).toBe(key);
+	expect(settled.reads()).toBe(before);
+	expect(transcriptEntryKey({ ...readCall("b:c"), turnId: "a" })).not.toBe(key);
+});
+
+describe("incremental transcript grouping", () => {
+	const users: TranscriptItem[] = [
+		{ id: "u1", turnId: "t1", kind: "userMessage", text: "go", keywords: [] },
+	];
+
+	test("a delta after many settled rows leaves their entries and their data untouched", () => {
+		const grouper = createTranscriptGrouper();
+		const settled = Array.from({ length: 40 }, (_, index) =>
+			countingItem(index % 3 === 0 ? cmdCall : readCall(`r${index}`)),
+		);
+		const base = [...users, ...settled.map((entry) => entry.item)];
+		const first = grouper([...base, streamingMessage("a")], "medium");
+		const readsBefore = settled.map((entry) => entry.reads());
+
+		const grown = streamingMessage("ab");
+		const second = grouper([...base, grown], "medium");
+		const readsAfter = settled.map((entry) => entry.reads());
+
+		expect(readsAfter).toEqual(readsBefore);
+		expect(second.at(-1)).toBe(grown);
+		expect(second.slice(0, -1)).toEqual(first.slice(0, -1));
+	});
+
+	test("a delta inside a group rebuilds that group only and keeps the others", () => {
+		const grouper = createTranscriptGrouper();
+		const read1 = readCall("r1");
+		const read2 = readCall("r2");
+		const msg: TranscriptItem = {
+			id: "m1",
+			turnId: "t1",
+			kind: "agentMessage",
+			text: "between",
+			complete: true,
+		};
+		const read3 = readCall("r3");
+		const read4 = readCall("r4");
+		const first = grouper([read1, read2, msg, read3, read4], "medium");
+		expect(first).toHaveLength(3);
+
+		const grownRead4: TranscriptItem = { ...read4, output: "more output" };
+		const second = grouper([read1, read2, msg, read3, grownRead4], "medium");
+
+		expect(second).toEqual(
+			smartGroupTranscript([read1, read2, msg, read3, grownRead4], "medium"),
+		);
+		expect(second[0]).toBe(first[0]);
+		expect(second[1]).toBe(msg);
+		expect(second[2]).not.toBe(first[2]);
+		const rebuilt = second[2];
+		expect(rebuilt && "items" in rebuilt ? rebuilt.items[1] : null).toBe(
+			grownRead4,
+		);
+		const third = grouper([read1, read2, msg, read3, grownRead4], "medium");
+		expect(third).toBe(second);
+	});
+
+	test("a status change inside a group never leaves the old grouping in place", () => {
+		const grouper = createTranscriptGrouper();
+		const read1 = readCall("r1");
+		const read2 = readCall("r2");
+		const pending: TranscriptItem = {
+			...readCall("r3"),
+			status: "inProgress",
+		};
+		const before = [read1, read2, pending];
+		expect(grouper(before, "medium")).toEqual(
+			smartGroupTranscript(before, "medium"),
+		);
+
+		const settled: TranscriptItem = { ...pending, status: "completed" };
+		const after = [read1, read2, settled];
+		expect(grouper(after, "medium")).toEqual(
+			smartGroupTranscript(after, "medium"),
+		);
+	});
+
+	test("items that are appended or removed regroup from scratch", () => {
+		const grouper = createTranscriptGrouper();
+		const read1 = readCall("r1");
+		const read2 = readCall("r2");
+		grouper([read1, streamingMessage("a")], "medium");
+		const appended = [read1, read2, streamingMessage("ab")];
+		expect(grouper(appended, "medium")).toEqual(
+			smartGroupTranscript(appended, "medium"),
+		);
+		const trimmed = [read1, read2];
+		expect(grouper(trimmed, "medium")).toEqual(
+			smartGroupTranscript(trimmed, "medium"),
+		);
+		const removed = [read2];
+		expect(grouper(removed, "medium")).toEqual(
+			smartGroupTranscript(removed, "medium"),
+		);
+	});
+
+	test("changing verbosity regroups even when the items did not change", () => {
+		const grouper = createTranscriptGrouper();
+		const items = [readCall("r1"), readCall("r2"), cmdCall];
+		const medium = grouper(items, "medium");
+		const low = grouper(items, "low");
+		expect(low).toEqual(smartGroupTranscript(items, "low"));
+		expect(low).not.toEqual(medium);
+		const high = grouper(items, "high");
+		expect(high).toEqual(items);
+	});
+});
+
+describe("transcript search over a streaming transcript", () => {
+	test("a match follows the text of the item that streams", () => {
+		const grouper = createTranscriptGrouper();
+		const first = grouper(
+			[readCall("r1"), streamingMessage("deploy")],
+			"medium",
+		);
+		expect(findTranscriptMatches(first, "deployed")).toEqual([]);
+
+		const second = grouper(
+			[readCall("r1"), streamingMessage("deployed to Staging")],
+			"medium",
+		);
+		expect(findTranscriptMatches(second, "STAGING")).toEqual([
+			transcriptEntryKey(second[1] as TranscriptItem),
+		]);
+		expect(findTranscriptMatches(second, "deploy")).toHaveLength(1);
+	});
+
+	test("settled entries are lowercased once across repeated searches", () => {
+		const settled: TranscriptItem[] = Array.from(
+			{ length: 30 },
+			(_, index) => ({
+				id: `m${index}`,
+				kind: "agentMessage",
+				text: `Settled Reply Number ${index}`,
+				complete: true,
+			}),
+		);
+		findTranscriptMatches(settled, "warm");
+		const lower = vi.spyOn(String.prototype, "toLowerCase");
+		try {
+			findTranscriptMatches(settled, "number 7");
+			findTranscriptMatches(settled, "number 12");
+			expect(lower).toHaveBeenCalledTimes(2);
+		} finally {
+			lower.mockRestore();
+		}
+	});
+
+	test("a grouped entry matches on its summary and on the text of its members", () => {
+		const read1 = readCall("r1");
+		const read2 = { ...readCall("r2", "grep"), output: "Needle In Output" };
+		const entries = smartGroupTranscript([read1, read2], "medium");
+		expect(findTranscriptMatches(entries, "needle in")).toHaveLength(1);
+		expect(findTranscriptMatches(entries, "explore")).toHaveLength(1);
 	});
 });

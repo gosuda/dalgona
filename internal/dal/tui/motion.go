@@ -76,6 +76,7 @@ func (m *model) clearActiveTimers() {
 	m.live.retryUntil = time.Time{}
 	m.thread.turnStartedAt = time.Time{}
 	m.thread.turnSent = false
+	m.thread.interruptPending = false
 	if !m.turnLive() {
 		m.screen.ticking = false
 	}

@@ -113,6 +113,15 @@ func mutationView(mu state.MutationView, phase client.Phase) *state.View {
 	return snap.View()
 }
 
+func TestFailedInterruptNamesCauseAndOffersRetry(t *testing.T) {
+	mu := state.MutationView{OperationID: "interrupt", Key: state.DraftKey{Endpoint: local, Window: testWindow, Thread: "thread-0"}, Method: "turn/interrupt", State: state.MutationFailed, Err: errors.New("busy")}
+	h := newHarness(t)
+	h.settle(mutationView(mu, client.PhaseConnected))
+	if !h.has("Interrupt failed: busy") || !h.has("Retry") {
+		t.Fatalf("interrupt notice: %v", h.labels())
+	}
+}
+
 func TestFailedSendRetriesWhileConnectedAndReconnectsWhileOffline(t *testing.T) {
 	mu := state.MutationView{OperationID: "op-1", Key: state.DraftKey{Endpoint: local, Window: testWindow, Thread: "thread-0"}, Method: "turn/start", State: state.MutationFailed, Err: errors.New("provider refused"), Payload: state.Draft{Text: "hello"}}
 	h := newHarness(t)

@@ -194,69 +194,196 @@ function sameGroupItems(
 	return true;
 }
 
+interface GrouperMemo {
+	readonly items: readonly TranscriptItem[];
+	readonly verbosity: Verbosity;
+	readonly entries: readonly TranscriptEntry[];
+	readonly groups: Map<string, ToolGroupEntry>;
+}
+
+function groupingShape(item: TranscriptItem): string {
+	switch (item.kind) {
+		case "agentMessage":
+		case "reasoning":
+			return `${item.kind}:${item.complete}`;
+		case "toolCall":
+			return `toolCall:${item.status}:${item.name}`;
+		case "commandExecution":
+		case "fileChange":
+			return `${item.kind}:${item.status}`;
+		default:
+			return item.kind;
+	}
+}
+
+function sameGroupingSlot(
+	left: TranscriptItem,
+	right: TranscriptItem,
+): boolean {
+	return (
+		left.id === right.id &&
+		left.turnId === right.turnId &&
+		groupingShape(left) === groupingShape(right)
+	);
+}
+
+function changedSlots(
+	previous: readonly TranscriptItem[],
+	next: readonly TranscriptItem[],
+): readonly number[] | null {
+	if (previous.length !== next.length) return null;
+	const changed: number[] = [];
+	for (let index = 0; index < next.length; index += 1) {
+		const before = previous[index];
+		const after = next[index];
+		if (before === after) continue;
+		if (before === undefined || after === undefined) return null;
+		if (!sameGroupingSlot(before, after)) return null;
+		changed.push(index);
+	}
+	return changed;
+}
+
+function entrySize(entry: TranscriptEntry): number {
+	return isToolGroup(entry) ? entry.items.length : 1;
+}
+
+function skipTouched(
+	changed: readonly number[],
+	cursor: number,
+	end: number,
+): number {
+	let next = cursor;
+	while ((changed[next] ?? end) < end) next += 1;
+	return next;
+}
+
+function rebuiltEntry(
+	entry: TranscriptEntry,
+	items: readonly TranscriptItem[],
+	start: number,
+	end: number,
+): TranscriptEntry {
+	if (isToolGroup(entry)) return { items: items.slice(start, end) };
+	return items[start] ?? entry;
+}
+
+function patchedEntries(
+	memo: GrouperMemo,
+	items: readonly TranscriptItem[],
+	changed: readonly number[],
+): TranscriptEntry[] {
+	const entries = memo.entries.slice();
+	let start = 0;
+	let cursor = 0;
+	for (let slot = 0; slot < entries.length; slot += 1) {
+		const entry = entries[slot];
+		if (entry === undefined || cursor >= changed.length) break;
+		const end = start + entrySize(entry);
+		const touched = skipTouched(changed, cursor, end);
+		if (touched > cursor) {
+			const replacement = rebuiltEntry(entry, items, start, end);
+			entries[slot] = replacement;
+			if (isToolGroup(replacement)) {
+				memo.groups.set(transcriptEntryKey(replacement), replacement);
+			}
+			cursor = touched;
+		}
+		start = end;
+	}
+	return entries;
+}
+
+function patchMemo(
+	memo: GrouperMemo,
+	items: readonly TranscriptItem[],
+): GrouperMemo | null {
+	if (memo.verbosity === "high") return null;
+	const changed = changedSlots(memo.items, items);
+	if (changed === null) return null;
+	if (changed.length === 0) return { ...memo, items };
+	return {
+		items,
+		verbosity: memo.verbosity,
+		entries: patchedEntries(memo, items, changed),
+		groups: memo.groups,
+	};
+}
+
+function stabilizedEntries(
+	raw: readonly TranscriptEntry[],
+	previous: ReadonlyMap<string, ToolGroupEntry>,
+): { entries: TranscriptEntry[]; groups: Map<string, ToolGroupEntry> } {
+	const groups = new Map<string, ToolGroupEntry>();
+	const entries: TranscriptEntry[] = [];
+	for (const entry of raw) {
+		if (!isToolGroup(entry)) {
+			entries.push(entry);
+			continue;
+		}
+		const key = transcriptEntryKey(entry);
+		const existing = previous.get(key);
+		const picked =
+			existing !== undefined && sameGroupItems(existing.items, entry.items)
+				? existing
+				: entry;
+		groups.set(key, picked);
+		entries.push(picked);
+	}
+	return { entries, groups };
+}
+
+function buildMemo(
+	previous: GrouperMemo | null,
+	items: readonly TranscriptItem[],
+	verbosity: Verbosity,
+): GrouperMemo {
+	const raw = smartGroupTranscript(items, verbosity);
+	if (verbosity === "high") {
+		return { items, verbosity, entries: raw, groups: new Map() };
+	}
+	const reusable =
+		previous !== null &&
+		previous.verbosity === verbosity &&
+		previous.groups.size > 0;
+	const { entries, groups } = stabilizedEntries(
+		raw,
+		reusable ? previous.groups : new Map(),
+	);
+	return { items, verbosity, entries, groups };
+}
+
 export function createTranscriptGrouper(): (
 	items: readonly TranscriptItem[],
 	verbosity: Verbosity,
 ) => readonly TranscriptEntry[] {
-	let prevItems: readonly TranscriptItem[] | null = null;
-	let prevVerbosity: Verbosity | null = null;
-	let prevEntries: readonly TranscriptEntry[] = [];
-	let prevGroups = new Map<string, ToolGroupEntry>();
+	let memo: GrouperMemo | null = null;
 
 	return (items, verbosity) => {
-		if (items === prevItems && verbosity === prevVerbosity) {
-			return prevEntries;
-		}
-		const raw = smartGroupTranscript(items, verbosity);
-		if (verbosity === "high") {
-			prevItems = items;
-			prevVerbosity = verbosity;
-			prevEntries = raw;
-			prevGroups = new Map();
-			return raw;
-		}
-		const nextGroups = new Map<string, ToolGroupEntry>();
-		if (prevVerbosity !== verbosity || prevGroups.size === 0) {
-			for (const entry of raw) {
-				if (isToolGroup(entry)) {
-					nextGroups.set(transcriptEntryKey(entry), entry);
-				}
+		if (memo !== null && memo.verbosity === verbosity) {
+			if (memo.items === items) return memo.entries;
+			const patched = patchMemo(memo, items);
+			if (patched !== null) {
+				memo = patched;
+				return patched.entries;
 			}
-			prevItems = items;
-			prevVerbosity = verbosity;
-			prevEntries = raw;
-			prevGroups = nextGroups;
-			return raw;
 		}
-		const stabilized: TranscriptEntry[] = [];
-		for (const entry of raw) {
-			if (!isToolGroup(entry)) {
-				stabilized.push(entry);
-				continue;
-			}
-			const key = transcriptEntryKey(entry);
-			const existing = prevGroups.get(key);
-			const picked =
-				existing !== undefined && sameGroupItems(existing.items, entry.items)
-					? existing
-					: entry;
-			nextGroups.set(key, picked);
-			stabilized.push(picked);
-		}
-		prevItems = items;
-		prevVerbosity = verbosity;
-		prevEntries = stabilized;
-		prevGroups = nextGroups;
-		return stabilized;
+		memo = buildMemo(memo, items, verbosity);
+		return memo.entries;
 	};
 }
 
+const entryKeys = new WeakMap<TranscriptEntry, string>();
+
 export function transcriptEntryKey(entry: TranscriptEntry): string {
-	if (isToolGroup(entry)) {
-		const first = entry.items[0];
-		return JSON.stringify(["group", first?.turnId, first?.id]);
-	}
-	return JSON.stringify([entry.kind, entry.turnId, entry.id]);
+	const cached = entryKeys.get(entry);
+	if (cached !== undefined) return cached;
+	const group = isToolGroup(entry);
+	const first = group ? entry.items[0] : entry;
+	const turn = first?.turnId;
+	const key = `${group ? "group" : entry.kind}:${turn?.length ?? -1}:${turn ?? ""}${first?.id ?? ""}`;
+	entryKeys.set(entry, key);
+	return key;
 }
 
 function itemSearchText(item: TranscriptItem): string {
@@ -283,15 +410,30 @@ function itemSearchText(item: TranscriptItem): string {
 	}
 }
 
-export function searchableTextOf(entry: TranscriptEntry): string {
-	if (isToolGroup(entry)) {
-		return [
-			consequenceLabels[groupConsequence(entry)],
-			consequenceGroupSummary(entry),
-			...entry.items.map(itemSearchText),
-		].join("\n");
+const loweredItemText = new WeakMap<TranscriptItem, string>();
+const loweredEntryText = new WeakMap<ToolGroupEntry, string>();
+
+function lowerItemText(item: TranscriptItem): string {
+	let lowered = loweredItemText.get(item);
+	if (lowered === undefined) {
+		lowered = itemSearchText(item).toLowerCase();
+		loweredItemText.set(item, lowered);
 	}
-	return itemSearchText(entry);
+	return lowered;
+}
+
+function lowerEntryText(entry: TranscriptEntry): string {
+	if (!isToolGroup(entry)) return lowerItemText(entry);
+	let lowered = loweredEntryText.get(entry);
+	if (lowered === undefined) {
+		lowered = [
+			consequenceLabels[groupConsequence(entry)].toLowerCase(),
+			consequenceGroupSummary(entry).toLowerCase(),
+			...entry.items.map(lowerItemText),
+		].join("\n");
+		loweredEntryText.set(entry, lowered);
+	}
+	return lowered;
 }
 
 export function findTranscriptMatches(
@@ -302,7 +444,7 @@ export function findTranscriptMatches(
 	if (needle === "") return [];
 	const matched: string[] = [];
 	for (const entry of entries) {
-		if (searchableTextOf(entry).toLowerCase().includes(needle)) {
+		if (lowerEntryText(entry).includes(needle)) {
 			matched.push(transcriptEntryKey(entry));
 		}
 	}

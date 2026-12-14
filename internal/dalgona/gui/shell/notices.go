@@ -294,7 +294,11 @@ func mutationEntry(mu state.MutationView, ep state.EndpointView) (noticeEntry, b
 	e := noticeEntry{id: "op:" + mu.OperationID, op: mu.OperationID, endpoint: mu.Key.Endpoint, failure: true}
 	switch mu.State {
 	case state.MutationFailed:
-		e.text = fmt.Sprintf("Could not %s on %s: %v", action, label, mu.Err)
+		if mu.Method == "turn/interrupt" {
+			e.text = fmt.Sprintf("Interrupt failed: %v", mu.Err)
+		} else {
+			e.text = fmt.Sprintf("Could not %s on %s: %v", action, label, mu.Err)
+		}
 		e.actions = append(e.actions, choose(live, actRetry, actReconnect))
 	case state.MutationUnknown:
 		e.text, e.actions = unknownEntry(mu, action, label, live)

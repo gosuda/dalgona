@@ -1,0 +1,61 @@
+package tui
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestMarkdownStreamIsolatesOverLimitNeighbors(t *testing.T) {
+	t.Parallel()
+	for _, marker := range []string{">", "- ", "1) "} {
+		ordinary := marker + " **ordinary**"
+		deep := strings.Repeat(marker, 33) + " **literal**"
+		for _, pair := range [][2]string{{ordinary, deep}, {deep, ordinary}} {
+			for _, gap := range []string{"\n\n", "\n \t\n"} {
+				checkNestedNeighbors(t, pair, gap, deep)
+			}
+		}
+	}
+}
+
+func checkNestedNeighbors(t *testing.T, pair [2]string, gap, deep string) {
+	t.Helper()
+	m := newTestModel(nil, Options{})
+	m.screen.width = 160
+	parts := pair
+	for i, part := range parts {
+		if part != deep {
+			parts[i] = m.renderMarkdown(part)
+		}
+	}
+	body := strings.Join(pair[:], gap)
+	want := strings.Join(parts[:], "\n\n")
+	if got := m.renderMarkdown(body); got != want {
+		t.Fatalf("final %q rendered %q, want %q", body, got, want)
+	}
+	source := "**finished**\n\n" + body
+	rows := strings.Split(m.renderMarkdown("**finished**")+"\n\n"+want+"\n", "\n")
+	for cut := 0; cut <= len(source); cut++ {
+		checkNestedSplit(t, source, cut, rows)
+	}
+}
+
+func checkNestedSplit(t *testing.T, source string, cut int, want []string) {
+	t.Helper()
+	m := newTestModel(nil, Options{})
+	m.screen.width = 160
+	item := &liveItem{turnID: "turn-1"}
+	item.ID = "a1"
+	m.streamAnswer("t1", item, []byte(source[:cut]))
+	committed := slices.Clone(m.out.pending)
+	m.streamAnswer("t1", item, []byte(source[cut:]))
+	m.finishAnswer("t1", item, source)
+	got := m.out.pending
+	if len(committed) > len(got) {
+		t.Fatalf("split %d dropped committed rows %q", cut, committed)
+	}
+	if !slices.Equal(got, want) || !slices.Equal(got[:len(committed)], committed) {
+		t.Fatalf("split %d of %q committed %q, got %q, want %q", cut, source, committed, got, want)
+	}
+}

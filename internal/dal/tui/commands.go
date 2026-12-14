@@ -445,10 +445,14 @@ func (m *model) interrupt() tea.Cmd {
 		return nil
 	}
 	m.noticef(interruptNotice)
+	m.thread.interruptPending = m.thread.turnSent && m.thread.turnID == ""
 	return m.interruptTurn(m.thread.id, m.thread.turnID)
 }
 
 func (m *model) interruptTurn(threadID, turnID string) tea.Cmd {
+	if turnID == "" {
+		return nil
+	}
 	params := rpc.TurnInterruptParams{ThreadID: threadID, TurnID: turnID}
 	return m.callRPC("turn/interrupt", params, resultMsg{op: "interrupt", text: threadID, turnID: turnID})
 }
@@ -1132,16 +1136,20 @@ func (m *model) applyTurnAccepted(msg resultMsg) tea.Cmd {
 	if !ok {
 		return m.unexpectedResult("accepted turn")
 	}
+	var interrupt tea.Cmd
 	if !m.turnEnded(response.Turn.ID) {
 		m.trackTurn(m.thread.id, response.Turn.ID)
 		m.input.history.startTurn(response.Turn.ID)
 		m.setState(stateRunning)
+		if m.thread.interruptPending {
+			interrupt = m.interrupt()
+		}
 	}
 	if m.thread.sandboxMasked && msg.approval != "yolo" {
 		params := rpc.ThreadReadParams{ThreadID: m.thread.id}
-		return m.callSeq(m.pendingState().seq, "sandboxStatus", "thread/read", params, new(rpc.ThreadReadResponse))
+		return tea.Batch(interrupt, m.callSeq(m.pendingState().seq, "sandboxStatus", "thread/read", params, new(rpc.ThreadReadResponse)))
 	}
-	return nil
+	return interrupt
 }
 
 func (m *model) applyLogin(value any) tea.Cmd {

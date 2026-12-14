@@ -178,6 +178,8 @@ func (s *blockSplitter) join(text string) []block {
 	var final []block
 	if s.afterBlank && !belongs(s.kind, text) {
 		final = s.flush()
+	} else if s.afterBlank {
+		s.open = append(s.open, "")
 	}
 	s.afterBlank = false
 	if len(s.open) == 0 {

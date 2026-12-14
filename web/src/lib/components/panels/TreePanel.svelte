@@ -1,8 +1,8 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
 import TurnList from "#lib/components/panels/TurnList.svelte";
+import { TurnSelection } from "#lib/components/panels/turnSelection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
-import type { TreeTurn } from "#lib/types.ts";
 
 interface Props {
 	readonly session: Session;
@@ -10,35 +10,25 @@ interface Props {
 }
 
 let { session, open }: Props = $props();
-let turns = $state<readonly TreeTurn[]>([]);
-let selected = $state<string | null>(null);
-let error = $state("");
+const choice = new TurnSelection();
 let busy = $state(false);
 
 $effect(() => {
-	if (open) void load();
+	if (open) void choice.load(session, "tree");
 });
 
-async function load(): Promise<void> {
-	error = "";
-	try {
-		turns = await session.threadTurns();
-		selected = turns.find((turn) => turn.active)?.turnId ?? null;
-	} catch (failure) {
-		error = failure instanceof Error ? failure.message : String(failure);
-	}
-}
-
 async function move(): Promise<void> {
-	if (busy || selected === null) return;
+	if (busy || choice.selected === null) return;
 	busy = true;
-	error = "";
+	choice.error = "";
 	const opened = session.openedPanel;
 	try {
-		await session.setLeaf(selected);
+		await session.setLeaf(choice.selected);
 		session.closePanelIf(opened);
 	} catch (failure) {
-		error = failure instanceof Error ? failure.message : String(failure);
+		if (opened === session.openedPanel)
+			choice.error =
+				failure instanceof Error ? failure.message : String(failure);
 	} finally {
 		busy = false;
 	}
@@ -51,17 +41,17 @@ async function move(): Promise<void> {
 			<p>Choose the turn that the thread continues from.</p>
 			<TurnList
 				name="tree-turn"
-				{turns}
-				{selected}
+				turns={choice.turns}
+				selected={choice.selected}
 				emptyText="This thread has no branches yet."
-				onSelect={(turnId) => (selected = turnId)}
+				onSelect={(turnId) => (choice.selected = turnId)}
 			/>
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{choice.error}</p>
 	{/snippet}
 	{#snippet footer()}
 		{#if open}
-			<button type="button" class="point" disabled={selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void move()}>Switch branch</button>
+			<button type="button" class="point" disabled={choice.selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void move()}>Switch branch</button>
 			<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
 		{/if}
 	{/snippet}

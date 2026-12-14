@@ -1,8 +1,15 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, type Mock, test, vi } from "vitest";
 import Transcript from "#lib/components/Transcript.svelte";
-import type { TranscriptItem, TurnStatus } from "#lib/types.ts";
+import { emptyTranscript, itemKey, reduceNotification } from "#lib/reducer.ts";
+import type { OutputPage, TranscriptItem, TurnStatus } from "#lib/types.ts";
 
 function props(items: readonly TranscriptItem[]) {
 	return {
@@ -76,6 +83,143 @@ function recorder() {
 }
 
 afterEach(cleanup);
+
+test("connected empty workspace explains where earlier threads appear", () => {
+	render(Transcript, {
+		props: { ...props([]), threadId: null, turnStatus: null },
+	});
+	expect(screen.getByText("Earlier threads appear in the list.")).toBeDefined();
+});
+
+async function paintedDeltaReads(length: number): Promise<number> {
+	const history = Array.from(
+		{ length },
+		(_, i): TranscriptItem => ({
+			id: `old${i}`,
+			kind: "contextCompaction",
+		}),
+	);
+	history.push({ ...reply("live", "start", false), turnId: "turn" });
+	let reads = 0;
+	const items = new Proxy(history, {
+		get(target, key, receiver) {
+			if (typeof key === "string" && Number(key) < target.length) reads++;
+			return Reflect.get(target, key, receiver);
+		},
+	});
+	const state = {
+		...emptyTranscript("thread-1"),
+		items,
+		itemIndex: new Map([[itemKey("turn", "live"), length]]),
+	};
+	const view = render(Transcript, { props: props(items) });
+	const frames: FrameRequestCallback[] = [];
+	vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+		frames.push(callback),
+	);
+	try {
+		reads = 0;
+		const next = reduceNotification(state, {
+			type: "delta",
+			channel: "agent",
+			threadId: "thread-1",
+			turnId: "turn",
+			itemId: "live",
+			delta: "ed",
+		});
+		await view.rerender({ items: next.items });
+		for (const callback of frames.slice()) callback(0);
+		await tick();
+		expect(
+			view.container.querySelector(".items > li:last-child")?.textContent,
+		).toContain("started");
+		return reads;
+	} finally {
+		vi.unstubAllGlobals();
+		view.unmount();
+	}
+}
+
+test("painting one tail delta never copies or regroups a longer history", async () => {
+	const counts = [await paintedDeltaReads(200), await paintedDeltaReads(2000)];
+	expect(counts).toEqual([counts[0], counts[0]]);
+	expect(counts[0]).toBeLessThan(20);
+	expect(counts[0]).toBeGreaterThan(0);
+});
+
+test("stream bursts skip intermediate history scans and paint the newest delta", async () => {
+	const history = Array.from({ length: 64 }, (_, i) =>
+		reply(`old${i}`, `old ${i}`, true),
+	);
+	const { rerender } = render(Transcript, {
+		props: props([...history, reply("live", "start", false)]),
+	});
+	const frames = new Map<number, FrameRequestCallback>();
+	let id = 0;
+	vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+		frames.set(++id, callback);
+		return id;
+	});
+	vi.stubGlobal("cancelAnimationFrame", (handle: number) =>
+		frames.delete(handle),
+	);
+	try {
+		let reads = 0;
+		for (const text of ["middle", "newest"]) {
+			const snapshot = new Proxy([...history, reply("live", text, false)], {
+				get(target, key, receiver) {
+					if (typeof key === "string" && Number(key) < history.length) reads++;
+					return Reflect.get(target, key, receiver);
+				},
+			});
+			await rerender(props(snapshot));
+		}
+		expect(reads).toBeLessThan(history.length);
+		for (const callback of [...frames.values()]) callback(0);
+		await tick();
+		expect(screen.getByText("newest")).toBeTruthy();
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
+test("a stale spill cannot request the next page or replace a reopened command", async () => {
+	const command: TranscriptItem = {
+		id: "same",
+		kind: "commandExecution",
+		command: "ls",
+		output: "preview",
+		status: "completed",
+		exitCode: 0,
+		durationMs: null,
+		spill: { path: "blobs/same", bytes: 8, sha256: "0".repeat(64) },
+	};
+	const first = Promise.withResolvers<OutputPage>();
+	const next = Promise.withResolvers<OutputPage>();
+	const readOutput = vi
+		.fn()
+		.mockReturnValueOnce(first.promise)
+		.mockResolvedValueOnce({ text: "new ", offset: 0, next: 4, total: 8 })
+		.mockReturnValueOnce(next.promise)
+		.mockResolvedValue({ text: "leak", offset: 4, next: 8, total: 8 });
+	const { rerender } = render(Transcript, {
+		props: { ...props([command]), readOutput },
+	});
+	await fireEvent.click(screen.getByRole("button", { name: "Open full text" }));
+	expect(readOutput.mock.calls).toEqual([["same", 0]]);
+	await rerender({ ...props([command]), threadId: "other", readOutput });
+	await fireEvent.click(screen.getByRole("button", { name: "Open full text" }));
+	next.resolve({ text: "data", offset: 4, next: 8, total: 8 });
+	await screen.findByText("new data");
+	first.resolve({ text: "old ", offset: 0, next: 4, total: 8 });
+	await tick();
+	expect(readOutput.mock.calls).toEqual([
+		["same", 0],
+		["same", 0],
+		["same", 4],
+	]);
+	expect(document.querySelector("dialog")?.textContent).toContain("new data");
+});
 
 describe("transcript live regions", () => {
 	test("streamed text is outside every live region", () => {
@@ -899,5 +1043,31 @@ describe("transcript scannability, thinking blocks, turn actions, and search", (
 		expect(
 			screen.queryByRole("searchbox", { name: "Search transcript" }),
 		).toBeNull();
+	});
+});
+
+describe("review across threads", () => {
+	test("the open review closes when another thread is shown", async () => {
+		const command: TranscriptItem = {
+			id: "c1",
+			kind: "commandExecution",
+			command: "ls",
+			output: "a.txt",
+			status: "completed",
+			exitCode: 0,
+			durationMs: null,
+		};
+		const { rerender } = render(Transcript, { props: props([command]) });
+		const row = document.querySelector<HTMLElement>(".items > li");
+		if (row === null) throw new Error("no transcript row");
+		await fireEvent.click(
+			within(row).getByRole("button", { name: "Open full text" }),
+		);
+		const dialog = document.querySelector("dialog");
+		expect(dialog?.open).toBe(true);
+
+		await rerender({ ...props([command]), threadId: "thread-2" });
+		await tick();
+		expect(document.querySelector("dialog")?.open).toBe(false);
 	});
 });

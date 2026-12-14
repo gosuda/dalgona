@@ -188,9 +188,12 @@ func (d *Dock) runSandboxCommand(env frame, arg string) {
 	case "read-only", "workspace-write", "off":
 		target := env.Thread
 		if target.Endpoint == "" {
-			if ep, ok := activeEndpoint(env); ok {
-				target.Endpoint = ep.ID
+			ep, ok := activeEndpoint(env)
+			if !ok {
+				d.notice.fail("Open a thread on the intended endpoint, then run /sandbox again")
+				return
 			}
+			target.Endpoint = ep.ID
 		}
 		d.clearField(env)
 		d.notice.clear()

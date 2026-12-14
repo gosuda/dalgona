@@ -28,7 +28,7 @@ func TestQuiescentShellRequestsNoIdleFrames(t *testing.T) {
 		{name: "failed turn", moving: true, turn: state.TurnView{ID: "t1", Status: "failed"}, phase: client.PhaseConnected, open: true},
 		{name: "stopped turn", moving: true, turn: state.TurnView{ID: "t1", Status: "interrupted"}, phase: client.PhaseConnected, open: true},
 		{name: "offline turn", moving: true, turn: state.TurnView{ID: "t1", Status: "inProgress"}, phase: client.PhaseOffline, offline: true, open: true},
-		{name: "working reduced motion", moving: false, turn: state.TurnView{ID: "t1", Status: "inProgress", StartedAt: 1_799_999_990}, active: "t1", phase: client.PhaseConnected, open: true},
+		{name: "working reduced motion without clock", moving: false, turn: state.TurnView{ID: "t1", Status: "inProgress"}, active: "t1", phase: client.PhaseConnected, open: true},
 		{name: "inactive working without clock", moving: true, inactive: true, turn: state.TurnView{ID: "t1", Status: "inProgress"}, active: "t1", phase: client.PhaseConnected, open: true},
 	}
 	for _, tc := range cases {

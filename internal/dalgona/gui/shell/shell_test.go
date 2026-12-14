@@ -54,6 +54,19 @@ func TestWideSidebarIsAFullHeightColumnWithinItsWidths(t *testing.T) {
 	}
 }
 
+func TestCompactHeaderKeepsActionsInTwoRows(t *testing.T) {
+	h, regions := regionsAt(t, image.Pt(900, 600))
+	height := regions[transcriptLabel].Min.Y
+	if height > 96 {
+		t.Errorf("compact header takes %d dp, want at most 96", height)
+	}
+	actions, named := h.button(menuLabel)
+	inspect, found := h.button(drawerToggleLabel)
+	if !named || !found || actions.Desc.Bounds.Empty() || inspect.Desc.Bounds.Empty() || actions.Desc.Bounds.Min.Y != inspect.Desc.Bounds.Min.Y {
+		t.Errorf("expected named actions and inspect on the same row: %v, %v", actions.Desc.Bounds, inspect.Desc.Bounds)
+	}
+}
+
 func TestWideWorkspaceKeepsHeaderTranscriptDockOrder(t *testing.T) {
 	size := image.Pt(1280, 800)
 	_, r := regionsAt(t, size)

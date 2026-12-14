@@ -94,7 +94,7 @@ var settingSpecs = map[string]settingSpec{
 	keyEditReview:         {kind: kindBool, legend: "Review edits", description: "Sends each edit's masked diff to the decider model."},
 	keyMemoryEnabled:      {kind: kindBool, legend: "Memory", description: "Remembers facts and preferences across threads."},
 	keyLSPEnabled:         {kind: kindBool, legend: "LSP diagnostics", description: "Collects language server diagnostics for edited files."},
-	keyNotifications:      {kind: kindBool, legend: "Notifications", description: "Sends desktop notifications when a turn finishes or needs attention."},
+	keyNotifications:      {kind: kindBool, legend: "Notifications", description: "Controls alerts for this endpoint. Desktop permission is separate."},
 }
 
 type wireSetting struct {

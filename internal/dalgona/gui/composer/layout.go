@@ -152,10 +152,8 @@ func (d *Dock) cardBorder(gtx layout.Context, env frame, p theme.Palette) (color
 		return p.FailedText, w
 	case d.dragOver:
 		return p.AccentText, max(w*2, 2)
-	case gtx.Focused(d.editor.Tag()):
-		return p.Strong, w
 	}
-	return p.Line, w
+	return p.Strong, w
 }
 
 func (d *Dock) deferPopupAbove(gtx layout.Context, popup layout.Widget) {

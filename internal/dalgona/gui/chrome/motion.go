@@ -104,37 +104,33 @@ func ScaleAround(gtx layout.Context, size image.Point, scale float32, draw func(
 }
 
 type EnterMotion struct {
-	start   time.Time
-	pending bool
-	active  bool
+	progress Transition
 }
 
 func (m *EnterMotion) Trigger() {
-	m.start = time.Time{}
-	m.pending = true
-	m.active = true
+	if m.progress.target != 0 || !m.progress.initialized {
+		m.progress.Jump(0)
+	}
+	m.progress.Set(1, false)
+}
+
+func (m *EnterMotion) Exit(gtx layout.Context, still bool) float32 {
+	if !m.progress.initialized {
+		return 0
+	}
+	m.progress.Set(0, still)
+	return m.progress.Value(gtx, still)
+}
+
+func (m *EnterMotion) Opacity(gtx layout.Context, still bool) float32 {
+	if !m.progress.initialized {
+		return 1
+	}
+	return m.progress.Value(gtx, still)
 }
 
 func (m *EnterMotion) Scale(gtx layout.Context, still bool) float32 {
-	if !m.active {
-		return 1
-	}
-	if still {
-		m.active, m.pending = false, false
-		return 1
-	}
-	if m.pending {
-		m.start = gtx.Now
-		m.pending = false
-	}
-	elapsed := max(0, gtx.Now.Sub(m.start))
-	if elapsed >= theme.MotionEnter {
-		m.active = false
-		return 1
-	}
-	gtx.Execute(op.InvalidateCmd{})
-	u := float32(elapsed) / float32(theme.MotionEnter)
-	return theme.EnterScale + (1-theme.EnterScale)*EaseOut(u)
+	return theme.EnterScale + (1-theme.EnterScale)*m.Opacity(gtx, still)
 }
 
 type Transition struct {
@@ -143,6 +139,7 @@ type Transition struct {
 	target      float32
 	current     float32
 	start       time.Time
+	duration    time.Duration
 	pending     bool
 	active      bool
 }
@@ -166,6 +163,12 @@ func (t *Transition) Set(target float32, still bool) {
 	}
 	t.from = t.current
 	t.target = target
+	distance := max(target-t.from, t.from-target)
+	t.duration = time.Duration(float64(theme.MotionEnter) * float64(distance))
+	if t.duration == 0 {
+		t.Jump(target)
+		return
+	}
 	t.pending = true
 	t.active = true
 }
@@ -183,12 +186,12 @@ func (t *Transition) Value(gtx layout.Context, still bool) float32 {
 		t.pending = false
 	}
 	elapsed := max(0, gtx.Now.Sub(t.start))
-	if elapsed >= theme.MotionEnter {
+	if elapsed >= t.duration {
 		t.Jump(t.target)
 		return t.target
 	}
 	gtx.Execute(op.InvalidateCmd{})
-	u := EaseOut(float32(elapsed) / float32(theme.MotionEnter))
+	u := EaseOut(float32(elapsed) / float32(t.duration))
 	t.current = t.from + (t.target-t.from)*u
 	return t.current
 }

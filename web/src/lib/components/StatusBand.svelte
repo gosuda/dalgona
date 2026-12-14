@@ -253,6 +253,9 @@ const thirdRow = $derived(shown.context || shown.mark);
 		display: flex;
 		align-items: center;
 		gap: var(--space-1);
+	}
+
+	.item.model, [data-item="effort"] {
 		min-width: 0;
 	}
 

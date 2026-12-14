@@ -361,12 +361,8 @@ func (s *Shell) filterField(gtx layout.Context, p theme.Palette) layout.Dimensio
 	size := image.Pt(gtx.Constraints.Max.X, max(minH, edDims.Size.Y+2*padY))
 	box := image.Rectangle{Max: size}
 	radius := chrome.Dp(gtx, theme.RadiusControl)
-	edge := p.Line
-	if focused {
-		edge = p.Strong
-	}
 	chrome.FillRRect(gtx, p.Surface, box, radius)
-	chrome.StrokeRRect(gtx, edge, box, radius, chrome.Dp(gtx, theme.BorderWidth))
+	chrome.StrokeRRect(gtx, p.Strong, box, radius, chrome.Dp(gtx, theme.BorderWidth))
 	chrome.Place(gtx, image.Pt(padX, (size.Y-edDims.Size.Y)/2), call)
 	if focused {
 		chrome.FocusRing(gtx, p.Text, size, radius)
@@ -479,7 +475,9 @@ func (s *Shell) layoutNarrowDrawer(gtx layout.Context, f frame) {
 	}
 	size := gtx.Constraints.Max
 	scrim := image.Rectangle{Max: size}
-	chrome.Scrim(gtx, f.theme, false, scrim)
+	fill := chrome.ScrimFill(f.theme, false)
+	fill.A = uint8(math.Round(float64(fill.A) * float64(progress)))
+	chrome.FillRect(gtx, fill, scrim)
 	scrimStack := clip.Rect(scrim).Push(gtx.Ops)
 	s.sidebar.scrim.Add(gtx.Ops)
 	scrimStack.Pop()

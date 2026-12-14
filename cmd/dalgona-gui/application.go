@@ -28,14 +28,15 @@ import (
 )
 
 const (
-	windowPrefix    = "window-"
-	appearanceWait  = 2 * time.Second
-	settingTheme    = "theme"
-	atBusName       = "org.a11y.Bus"
-	atBusPath       = dbus.ObjectPath("/org/a11y/bus")
-	atStatusIface   = "org.a11y.Status"
-	dbusPropsIface  = "org.freedesktop.DBus.Properties"
-	dbusPropsChange = "PropertiesChanged"
+	windowPrefix         = "window-"
+	appearanceWait       = 2 * time.Second
+	settingTheme         = "theme"
+	settingNotifications = "notifications"
+	atBusName            = "org.a11y.Bus"
+	atBusPath            = dbus.ObjectPath("/org/a11y/bus")
+	atStatusIface        = "org.a11y.Status"
+	dbusPropsIface       = "org.freedesktop.DBus.Properties"
+	dbusPropsChange      = "PropertiesChanged"
 )
 
 var errNoWindow = errors.New("no dalgona window is open; open a window and try again")
@@ -139,7 +140,17 @@ func (a *application) announce() {
 }
 
 func (a *application) announceView(v *state.View) {
-	a.attention.Observe(v, a.visible)
+	a.attention.Observe(v, func(key state.ThreadKey) bool { return a.visible(key) || !notificationsOn(v, key.Endpoint) })
+}
+
+func notificationsOn(v *state.View, id client.EndpointID) bool {
+	endpoints := v.Endpoints()
+	i := slices.IndexFunc(endpoints, func(ep state.EndpointView) bool { return ep.ID == id })
+	if i < 0 {
+		return false
+	}
+	on, _ := endpointSetting(endpoints[i], settingNotifications).(bool)
+	return on
 }
 
 func (a *application) invalidate() {
@@ -563,13 +574,12 @@ func parseATSignal(sig *dbus.Signal) (bool, bool) {
 }
 
 func (a *application) themeFor(v *state.View, win *window, l look) theme.Name {
-	setting, ok := daemonTheme(v, win.frame.Open().Endpoint)
-	if ok {
-		if a.isRecent(win.id) {
-			a.theme.set(string(setting))
-		}
-	} else {
+	preferred := win.frame.Open().Endpoint
+	setting, source, ok := daemonTheme(v, preferred)
+	if !ok {
 		setting = theme.ParseSetting(a.theme.get())
+	} else if (preferred == "" || source == preferred) && a.isRecent(win.id) {
+		a.theme.set(string(setting))
 	}
 	name := setting.Resolve(l.dark)
 	if l.contrast {
@@ -584,26 +594,30 @@ func (a *application) isRecent(id state.WindowID) bool {
 	return a.recent == id
 }
 
-func daemonTheme(v *state.View, preferred client.EndpointID) (theme.Setting, bool) {
+func daemonTheme(v *state.View, preferred client.EndpointID) (theme.Setting, client.EndpointID, bool) {
 	endpoints := v.Endpoints()
 	if i := slices.IndexFunc(endpoints, func(ep state.EndpointView) bool { return ep.ID == preferred }); i >= 0 {
 		if s, ok := settingOf(endpoints[i]); ok {
-			return s, true
+			return s, preferred, true
 		}
 	}
 	for _, ep := range endpoints {
 		if s, ok := settingOf(ep); ok {
-			return s, true
+			return s, ep.ID, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 func settingOf(ep state.EndpointView) (theme.Setting, bool) {
-	i := slices.IndexFunc(ep.Settings, func(s rpc.Setting) bool { return s.Key == settingTheme })
-	if i < 0 {
-		return "", false
-	}
-	word, ok := ep.Settings[i].Value.(string)
+	word, ok := endpointSetting(ep, settingTheme).(string)
 	return theme.ParseSetting(word), ok
+}
+
+func endpointSetting(ep state.EndpointView, key string) any {
+	i := slices.IndexFunc(ep.Settings, func(s rpc.Setting) bool { return s.Key == key })
+	if i < 0 {
+		return nil
+	}
+	return ep.Settings[i].Value
 }

@@ -63,7 +63,9 @@ describe("diagram fences in a message", () => {
 			const block = container.querySelector<HTMLElement>("pre.diagram-error");
 			expect(block?.classList.contains(`language-${lang}`)).toBe(true);
 			expect(block?.textContent?.trim()).toBe("a --> b");
-			expect(block?.title).toBe("diagram render failed: boom");
+			expect(block?.title).toBe(
+				"Unable to render the diagram: boom. Open the source to read it.",
+			);
 			expect(container.querySelector(".diagram-rendered")).toBeNull();
 		},
 	);

@@ -36,6 +36,8 @@ The client MUST paint the product mark at the lower right of the screen when the
 
 The TUI MUST run inline, except for the review. The review is the only view that MUST use the alternate screen. A completed item MUST print once to scrollback with `tea.Println`. Completed assistant text MUST render as Markdown through Glamour.
 
+Before invoking Glamour, the terminal MUST limit combined quote and list nesting to 32 levels per line. Each marker MUST count once, plus one level per two preceding indentation spaces. Each tab MUST count as four spaces. The terminal MUST show over-limit blank-line-delimited blocks as sanitized literal text and render neighboring blocks normally.
+
 Streamed text MUST print each final block once, and the live row MUST show one tail row. The live tail MUST keep the newest 64 KiB of stream text, cut on a UTF-8 boundary. It MUST show the last line of that tail. An incomplete trailing terminal control sequence MUST stay in at most 4 KiB of pending state until its terminator, and MUST NOT reach visible text. Text after the terminator MUST show.
 
 The dock holds, from the top, an optional faint hairline, the composer, an open panel, the live row, and the status band. The live row MUST be one row. From the left, it shows the state tag, elapsed time, running calls, plan progress, and queued count, each in a fixed field. One space MUST separate each field after the elapsed time from the field before it. Free text MUST fit the cells left after the fixed fields, without cutting those fields. Its free text shows the hint, else the settings error. Otherwise it shows the rate-limit countdown while a retry wait runs, else the notice, else the activity.
@@ -746,6 +748,7 @@ Every error notice MUST name a recovery action.
 - A failed keyword list MUST NOT block prompting.
 - An interrupt result for an earlier turn MUST NOT change the current state, and it MUST show no notice.
 - A failed `turn/interrupt` shows `interrupt failed: <cause>; press Esc twice to try again`. The state stays as it was.
+- If the turn ID is unknown, the TUI MUST defer the interrupt until `turn/start` returns the ID, then send it once. If the start fails, the TUI MUST discard the deferred interrupt.
 - A lost connection MUST end a rate-limit wait and MUST clear a pending key hint. It MUST keep the follow-up queue and the composer draft.
 - A lost connection MUST close every open approval and question card. It MUST answer each open request with an error.
 - Esc in `disconnected` MUST show the `connection lost` notice again. It MUST NOT send `turn/interrupt`.

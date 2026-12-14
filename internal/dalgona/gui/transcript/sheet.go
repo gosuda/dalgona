@@ -27,9 +27,10 @@ type fieldText struct {
 }
 
 type reader struct {
-	loader *loader
-	thread state.ThreadKey
-	item   state.ItemView
+	loader  *loader
+	thread  state.ThreadKey
+	item    state.ItemView
+	touched *[]*body
 }
 
 func (r reader) text(field string) fieldText {
@@ -42,14 +43,20 @@ func (r reader) fullText(field string) fieldText {
 
 func (r reader) load(field string, full bool) fieldText {
 	tail := ""
-	if r.item.Field == field {
+	matches := r.item.Field == field
+	if matches && len(r.item.Tail) > 0 {
 		tail = string(r.item.Tail)
 	}
 	b, ok := r.loader.want(r.thread, r.item, field, full)
 	if !ok {
-		return fieldText{text: tail, ready: true, absent: tail == "" && r.item.Field != field}
+		return fieldText{text: tail, ready: true, absent: tail == "" && !matches}
 	}
-	ft := fieldText{text: b.text() + tail, ready: b.complete(), large: b.large(), total: b.total, content: b}
+	text := b.text()
+	if tail != "" {
+		text += tail
+	}
+	r.record(b)
+	ft := fieldText{text: text, ready: b.complete(), large: b.large(), total: b.total, content: b}
 	if b.err != nil {
 		ft.failed = b
 	}
@@ -61,6 +68,7 @@ func (r reader) load(field string, full bool) fieldText {
 
 func (r reader) count(ft *fieldText, ref rpc.ContentReference) {
 	c := r.loader.counter(r.thread, r.item.Key, ref)
+	r.record(c)
 	ft.lines, ft.counted, ft.capped = c.lineTotal(), c.complete(), c.total > countLimit
 	if c.err != nil && ft.failed == nil {
 		ft.failed = c
@@ -606,4 +614,10 @@ func fileCount(in sheetInput) int {
 		return 1
 	}
 	return len(parsed)
+}
+
+func (r reader) record(b *body) {
+	if r.touched != nil {
+		*r.touched = append(*r.touched, b)
+	}
 }

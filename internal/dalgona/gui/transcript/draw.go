@@ -138,7 +138,7 @@ func typography(scale float32) document.Typography {
 		Mono:              giofont.Font{Typeface: platform.CodeFace},
 		Size:              unit.Sp(theme.SizeBody),
 		CodeSize:          unit.Sp(theme.SizeSmall),
-		Headings:          [6]unit.Sp{unit.Sp(theme.SizeHeading), unit.Sp((theme.SizeHeading + theme.InputTextSize) / 2), unit.Sp(theme.InputTextSize), unit.Sp(theme.SizeBody), unit.Sp(theme.SizeLabel), unit.Sp(theme.SizeLabel)},
+		Headings:          [6]unit.Sp{unit.Sp(theme.SizeHeading), unit.Sp((theme.SizeHeading + theme.InputTextSize) / 2), unit.Sp(theme.InputTextSize), unit.Sp(theme.SizeBody), unit.Sp(theme.SizeBody), unit.Sp(theme.SizeBody)},
 		LineHeight:        theme.LeadingBody * scale,
 		HeadingLineHeight: theme.LeadingQuestion * scale,
 		TabSpaces:         4,

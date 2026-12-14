@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -44,37 +45,57 @@ func (n *attentionRecorder) Send(_ context.Context, note platform.Notification) 
 
 func (n *attentionRecorder) OpenSettings() error { return nil }
 
-func (n *attentionRecorder) titles() []string {
+func (n *attentionRecorder) field(pick func(platform.Notification) string) []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var out []string
 	for _, sent := range n.sent {
-		out = append(out, sent.Title)
+		out = append(out, pick(sent))
 	}
 	return out
+}
+
+func (n *attentionRecorder) titles() []string {
+	return n.field(func(note platform.Notification) string { return note.Title })
 }
 
 func (n *attentionRecorder) bodies() []string {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	var out []string
-	for _, sent := range n.sent {
-		out = append(out, sent.Body)
+	return n.field(func(note platform.Notification) string { return note.Body })
+}
+
+func (n *attentionRecorder) threads() []state.ThreadKey {
+	var out []state.ThreadKey
+	for _, tag := range n.field(func(note platform.Notification) string { return note.Tag }) {
+		key, _ := shell.ParseTag(tag)
+		out = append(out, key)
 	}
 	return out
 }
 
-func turnSnapshot(key state.ThreadKey, status string) *state.View {
-	tv := &state.ThreadView{
-		Key:    key,
-		Live:   true,
-		Thread: rpc.Thread{ID: key.Thread, Name: "Release"},
-		Turns:  []state.TurnView{{ID: "t1", Status: status}},
+func notifyingEndpoint(id client.EndpointID, settings ...rpc.Setting) state.EndpointView {
+	return state.EndpointView{ID: id, Label: "Lab box", Kind: client.EndpointDaemon, Phase: client.PhaseConnected, Settings: settings}
+}
+
+func notificationsSetting(on bool) rpc.Setting {
+	return rpc.Setting{Key: "notifications", Value: on, Default: true, Options: []any{true, false}}
+}
+
+func turnSnapshot(status string, endpoints []state.EndpointView, keys ...state.ThreadKey) *state.View {
+	var threads []*state.ThreadView
+	for _, key := range keys {
+		threads = append(threads, &state.ThreadView{
+			Key:    key,
+			Live:   true,
+			Thread: rpc.Thread{ID: key.Thread, Name: "Release"},
+			Turns:  []state.TurnView{{ID: "t1", Status: status}},
+		})
 	}
-	return state.Snapshot{
-		Endpoints: []state.EndpointView{{ID: key.Endpoint, Label: "Lab box", Kind: client.EndpointDaemon, Phase: client.PhaseConnected}},
-		Threads:   []*state.ThreadView{tv},
-	}.View()
+	return state.Snapshot{Endpoints: endpoints, Threads: threads}.View()
+}
+
+func announceTurn(a *application, endpoints []state.EndpointView, keys ...state.ThreadKey) {
+	a.announceView(turnSnapshot("inProgress", endpoints, keys...))
+	a.announceView(turnSnapshot("completed", endpoints, keys...))
 }
 
 func announcedApp(t *testing.T, n *attentionRecorder) *application {
@@ -100,12 +121,21 @@ func waitTitles(t *testing.T, n *attentionRecorder, want int) []string {
 	return n.titles()
 }
 
+func wantOnlySentinel(t *testing.T, a *application, n *attentionRecorder, endpoints []state.EndpointView) {
+	t.Helper()
+	sentinel := state.ThreadKey{Endpoint: "lab", Thread: "sentinel"}
+	announceTurn(a, endpoints, sentinel)
+	waitTitles(t, n, 1)
+	if got := n.threads(); !slices.Equal(got, []state.ThreadKey{sentinel}) {
+		t.Fatalf("notified threads %v, want only the sentinel %v", got, sentinel)
+	}
+}
+
 func TestAnnounceNotifiesWithoutDraw(t *testing.T) {
 	n := &attentionRecorder{}
 	a := announcedApp(t, n)
 	key := state.ThreadKey{Endpoint: "lab", Thread: "t-9"}
-	a.announceView(turnSnapshot(key, "inProgress"))
-	a.announceView(turnSnapshot(key, "completed"))
+	announceTurn(a, []state.EndpointView{notifyingEndpoint("lab", notificationsSetting(true))}, key)
 	if got := waitTitles(t, n, 1); len(got) != 1 || got[0] != "Done" {
 		t.Fatalf("announced %v, want one Done notification", got)
 	}
@@ -117,14 +147,23 @@ func TestAnnounceNotifiesWithoutDraw(t *testing.T) {
 func TestAnnounceSkipsVisibleThread(t *testing.T) {
 	n := &attentionRecorder{}
 	a := announcedApp(t, n)
+	endpoints := []state.EndpointView{notifyingEndpoint("lab", notificationsSetting(true))}
 	key := state.ThreadKey{Endpoint: "lab", Thread: "t-9"}
 	a.presence["window-1"] = presence{focused: true, open: key}
-	a.announceView(turnSnapshot(key, "inProgress"))
-	a.announceView(turnSnapshot(key, "completed"))
-	time.Sleep(200 * time.Millisecond)
-	if got := n.titles(); len(got) != 0 {
-		t.Fatalf("announced %v for a visible thread", got)
+	announceTurn(a, endpoints, key)
+	wantOnlySentinel(t, a, n, endpoints)
+}
+
+func TestAnnounceRequiresTheDaemonNotificationsSetting(t *testing.T) {
+	n := &attentionRecorder{}
+	a := announcedApp(t, n)
+	endpoints := []state.EndpointView{
+		notifyingEndpoint("lab", notificationsSetting(true)),
+		notifyingEndpoint("muted", notificationsSetting(false)),
+		notifyingEndpoint("unread"),
 	}
+	announceTurn(a, endpoints, state.ThreadKey{Endpoint: "muted", Thread: "t-1"}, state.ThreadKey{Endpoint: "unread", Thread: "t-2"})
+	wantOnlySentinel(t, a, n, endpoints)
 }
 
 func TestConfigureUpdatesPresenceWithoutDraw(t *testing.T) {
@@ -226,5 +265,28 @@ func TestV02UnknownDaemonThemeCachesOnlyARegisteredSetting(t *testing.T) {
 	a.theme.writes.Wait()
 	if got := readPreference(dir, themeFile); got != "auto" {
 		t.Fatalf("the cache holds %q, want the registered word auto and no daemon text", got)
+	}
+}
+
+func TestV02AnotherEndpointThemeDoesNotOverwriteTheCache(t *testing.T) {
+	a, win, dir := cachedThemeApp(t, "soft-day")
+	win.frame.Adopt(state.ThreadKey{Endpoint: "a", Thread: "t-1"})
+	early := state.Snapshot{Endpoints: []state.EndpointView{
+		{ID: "a", Label: "A"},
+		{ID: "b", Label: "B", Settings: []rpc.Setting{{Key: "theme", Value: "day"}}},
+	}}.View()
+	if got := a.themeFor(early, win, look{dark: true}); got != theme.Day {
+		t.Fatalf("before endpoint a reports, the window resolved %v, want the day theme of endpoint b", got)
+	}
+	a.theme.writes.Wait()
+	if got := readPreference(dir, themeFile); got != "soft-day" {
+		t.Fatalf("the theme of endpoint b replaced the cache of a window on endpoint a with %q", got)
+	}
+	if got := a.themeFor(themeSnapshot(), win, look{dark: false}); got != theme.Night {
+		t.Fatalf("the night theme of endpoint a resolved to %v", got)
+	}
+	a.theme.writes.Wait()
+	if got := readPreference(dir, themeFile); got != "night" {
+		t.Fatalf("the theme of the window endpoint left the cache at %q, want night", got)
 	}
 }

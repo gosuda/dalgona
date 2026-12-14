@@ -12,7 +12,12 @@ import App from "#lib/components/App.svelte";
 import ResumePanel from "#lib/components/panels/ResumePanel.svelte";
 import ThreadPanels from "#lib/components/panels/ThreadPanels.svelte";
 import { type RpcPort, Session } from "#lib/session.svelte.ts";
-import type { JsonValue, RpcHandlers, ThreadListResult } from "#lib/types.ts";
+import type {
+	JsonValue,
+	RpcHandlers,
+	ThreadListResult,
+	TreeTurn,
+} from "#lib/types.ts";
 
 afterEach(() => {
 	cleanup();
@@ -594,6 +599,69 @@ describe("thread command panels", () => {
 		]);
 	});
 
+	describe.each([
+		{ kind: "fork", action: "Fork here" },
+		{ kind: "rewind", action: "Rewind" },
+		{ kind: "tree", action: "Switch branch" },
+	] as const)("$kind turn choices", ({ kind, action }) => {
+		const oldTurn: TreeTurn = {
+			turnId: "old",
+			preview: "old prompt",
+			parentTurnId: null,
+			active: true,
+		};
+		const nextTurn = { ...oldTurn, turnId: "next", preview: "new prompt" };
+
+		test("a late list cannot replace a reopened panel on the same thread", async () => {
+			const { session } = activeSession({});
+			const old = Promise.withResolvers<readonly TreeTurn[]>();
+			vi.spyOn(session, "threadTurns")
+				.mockReturnValueOnce(old.promise)
+				.mockResolvedValueOnce([nextTurn]);
+			render(ThreadPanels, { props: { session } });
+			session.openPanel(kind, "old");
+			await tick();
+			session.closePanel();
+			await tick();
+			session.openPanel(kind, "next");
+			await screen.findByLabelText(/new prompt/);
+
+			old.resolve([oldTurn]);
+			await old.promise;
+			await tick();
+			expect(screen.queryByLabelText(/old prompt/)).toBeNull();
+			expect(screen.getByRole("radio", { checked: true })).toBe(
+				screen.getByLabelText(/new prompt/),
+			);
+		});
+
+		test("switching thread clears choices immediately and ignores late errors", async () => {
+			const { session } = activeSession({});
+			const pending = Promise.withResolvers<readonly TreeTurn[]>();
+			vi.spyOn(session, "threadTurns")
+				.mockResolvedValueOnce([oldTurn])
+				.mockReturnValueOnce(pending.promise)
+				.mockResolvedValueOnce([nextTurn]);
+			render(ThreadPanels, { props: { session } });
+			session.openPanel(kind, "old");
+			await screen.findByLabelText(/old prompt/);
+			const submit = screen.getByRole("button", { name: action });
+			expect(submit.hasAttribute("disabled")).toBe(false);
+
+			session.activeThreadId = "thread-2";
+			await tick();
+			expect(screen.queryByLabelText(/old prompt/)).toBeNull();
+			expect(submit.hasAttribute("disabled")).toBe(true);
+			session.activeThreadId = "thread-3";
+			await screen.findByLabelText(/new prompt/);
+			pending.reject(new Error("old thread failed"));
+			await expect(pending.promise).rejects.toThrow("old thread failed");
+			await tick();
+			expect(screen.queryByText("old thread failed")).toBeNull();
+			expect(screen.getByLabelText(/new prompt/)).toBeTruthy();
+		});
+	});
+
 	test("fork clears a stale turn selection when the panel reopens", async () => {
 		const answers: Record<string, Answer> = { "dalgona/thread/tree": tree };
 		const { session } = activeSession(answers);
@@ -1171,6 +1239,62 @@ const panelActions: readonly PanelAction[] = [
 ];
 
 describe("an action that ends after its panel closed MUST NOT close the panel that is open then", () => {
+	test.each(["handoff", "preset"] as const)(
+		"%s cannot dismiss a later opening of the same panel",
+		async (kind) => {
+			const { session } = activeSession({});
+			const pending = Promise.withResolvers<void>();
+			vi.spyOn(session, "listPresets").mockResolvedValue({
+				active: "fast",
+				presets: [
+					{
+						name: "fast",
+						default: "main",
+						slow: "large",
+						smol: "small",
+						active: true,
+						builtin: true,
+					},
+				],
+			});
+			const save = vi
+				.spyOn(session, "setPreset")
+				.mockImplementation(async () => {
+					await pending.promise;
+					return true;
+				});
+			const handoff = vi
+				.spyOn(session, "handoffThread")
+				.mockImplementation(async () => {
+					await pending.promise;
+					session.activeThreadId = "new-thread";
+					return { newThreadId: "new-thread", brief: "summary" };
+				});
+			render(ThreadPanels, { props: { session } });
+			session.openPanel(kind);
+			if (kind === "preset")
+				await screen.findByRole("button", { name: /fast/ });
+			const name = kind === "preset" ? "Apply preset" : "Create handoff thread";
+			const submit = await screen.findByRole("button", { name });
+			await fireEvent.click(submit);
+			expect(kind === "preset" ? save : handoff).toHaveBeenCalledOnce();
+			await fireEvent.keyDown(submit, { key: "Escape" });
+			expect(session.panel).toBeNull();
+			session.openPanel(kind);
+			await tick();
+			const opened = session.openedPanel;
+
+			pending.resolve();
+			await pending.promise;
+			await tick();
+			expect(session.panel).toBe(kind);
+			expect(session.openedPanel).toBe(opened);
+			await fireEvent.click(await screen.findByRole("button", { name }));
+			await tick();
+			expect(session.panel).toBeNull();
+		},
+	);
+
 	test.each(panelActions)(
 		"$kind leaves the next panel open",
 		async ({ kind, title, method, turnId, act }) => {

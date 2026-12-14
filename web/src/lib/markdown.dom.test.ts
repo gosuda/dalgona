@@ -1,4 +1,5 @@
 import hljs from "highlight.js/lib/core";
+import { Lexer } from "marked";
 import { describe, expect, test, vi } from "vitest";
 import {
 	createStreamingMarkdown,
@@ -107,6 +108,104 @@ describe("sanitiser seam", () => {
 	});
 });
 
+describe("streaming work", () => {
+	test.each([
+		[
+			"references",
+			"[guide]: https://example.com\n\n",
+			"See [guide] for more information.\n\n".repeat(6),
+		],
+		["paragraph", "", "one line of text\n".repeat(10)],
+		["prose", "", "A sentence. Another sentence, with a space. ".repeat(4)],
+		[
+			"split CRLF",
+			"first\r",
+			"\nmore text for this paragraph\r\n\r\nanother line\r",
+		],
+	])(
+		"bounds lexer, normalization and sanitizer bytes per frame for %s",
+		(_, prefix, delta) => {
+			const stream = createStreamingMarkdown();
+			let text = prefix;
+			for (let frame = 0; frame < 8; frame += 1) {
+				text += delta;
+				const expected = renderMarkdown(text);
+				const lex = vi.spyOn(Lexer.prototype, "lex");
+				const parse = vi.spyOn(DOMParser.prototype, "parseFromString");
+				const replace = vi.spyOn(RegExp.prototype, Symbol.replace);
+				try {
+					const actual = stream.render(text, true);
+					const normalized = replace.mock.calls
+						.filter(([input]) => input.includes("\r"))
+						.reduce((sum, [input]) => sum + input.length, 0);
+					const lexed = lex.mock.calls.reduce(
+						(sum, [input]) => sum + input.length,
+						0,
+					);
+					const sanitized = parse.mock.calls.reduce(
+						(sum, [input]) => sum + String(input).length,
+						0,
+					);
+					expect(actual).toBe(expected);
+					expect(normalized, "normalized bytes").toBeLessThanOrEqual(
+						prefix.length + delta.length,
+					);
+					expect(lexed, "lexed bytes").toBeLessThanOrEqual(
+						prefix.length + delta.length * 2,
+					);
+					expect(sanitized, "sanitized bytes").toBeLessThan(delta.length * 6);
+				} finally {
+					replace.mockRestore();
+					parse.mockRestore();
+					lex.mockRestore();
+				}
+			}
+		},
+	);
+
+	test.each([
+		["one ", "two ", "three", "  \n", "four", "\n---"],
+		["first\r", "\n", "next\r", "\n\r", "\n", "<script>alert(1)</script>"],
+		["a sentence.", " Text", "\n1", ". item", "\n2. item"],
+		["visit w", "ww.", "example.com", " now"],
+		[
+			"plain",
+			" more",
+			" *italic",
+			" text*",
+			"\n\n[link]",
+			"\n\n[link]: https://example.com",
+		],
+	])("matches a fresh render across changing syntax after %s", (...parts) => {
+		const stream = createStreamingMarkdown();
+		let text = "";
+		for (const part of parts) {
+			text += part;
+			expect(stream.render(text, true)).toBe(renderMarkdown(text));
+		}
+	});
+
+	test("a late definition leaves unrelated references and code committed", () => {
+		const prefix = "[guide]\n\n[other]\n\n```go\nfunc main() {}\n```\n\ntail";
+		const stream = createStreamingMarkdown();
+		stream.render(prefix, true);
+		const lex = vi.spyOn(Lexer.prototype, "lex");
+		const highlight = vi.spyOn(hljs, "highlight");
+		try {
+			const text = `${prefix}\n\n[guide]: https://example.com`;
+			const actual = stream.render(text, true);
+			expect(
+				lex.mock.calls.some(([source]) => source.includes("[other]")),
+			).toBe(false);
+			expect(highlight).not.toHaveBeenCalled();
+			expect(actual).toBe(renderMarkdown(text));
+		} finally {
+			lex.mockRestore();
+			highlight.mockRestore();
+		}
+	});
+});
+
 describe("diagram fences", () => {
 	test.each(["mermaid", "d2", "nomnoml", "svg"])(
 		"emits a sanitized placeholder for %s",
@@ -143,5 +242,46 @@ describe("diagram fences", () => {
 		} finally {
 			highlightSpy.mockRestore();
 		}
+	});
+
+	test("bounds sanitizer work while streaming text that carries a link definition", () => {
+		const parseSpy = vi.spyOn(DOMParser.prototype, "parseFromString");
+		try {
+			const stream = createStreamingMarkdown();
+			const body = Array.from(
+				{ length: 12 },
+				(_, i) => `line ${i} of the streaming message body`,
+			).join("\n\n");
+			for (let frame = 0; frame < 8; frame += 1) {
+				const text = `${body.slice(0, (body.length * (frame + 1)) / 8)}\n\n[guide]: https://example.com`;
+				expect(stream.render(text, true)).toBe(stream.render(text, false));
+			}
+			const bytes = parseSpy.mock.calls.reduce(
+				(total, call) => total + String(call[0]).length,
+				0,
+			);
+			expect(bytes).toBeLessThan(body.length * 4);
+		} finally {
+			parseSpy.mockRestore();
+		}
+	});
+
+	test("a changed reference target updates an unchanged committed paragraph", () => {
+		const stream = createStreamingMarkdown();
+		const prefix = "See [guide].\n\n";
+		expect(stream.render(prefix, true)).not.toContain("<a ");
+		for (const host of ["example.com", "other.example"]) {
+			const frame = `${prefix}[guide]: https://${host}`;
+			expect(stream.render(frame, true)).toBe(renderMarkdown(frame));
+		}
+	});
+
+	test("resolves a reference link committed before its definition arrives", () => {
+		const stream = createStreamingMarkdown();
+		const first = "Committed paragraph with [guide].\n\n";
+		expect(stream.render(first, true)).not.toContain("<a ");
+		const second = `${first}Tail text.\n\n[guide]: https://example.com`;
+		expect(stream.render(second, true)).toBe(renderMarkdown(second));
+		expect(stream.render(second, false)).toBe(renderMarkdown(second));
 	});
 });

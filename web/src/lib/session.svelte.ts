@@ -1347,22 +1347,26 @@ export class Session {
 		void this.steerMessage(text);
 	}
 
-	async interruptTurn(): Promise<void> {
-		if (this.activeThreadId === null || this.transcript.turnId === null) return;
+	async interruptTurn(
+		threadId: string | null = this.activeThreadId,
+		turnId: string | null = this.transcript.turnId,
+	): Promise<void> {
+		const current = () =>
+			this.running &&
+			this.activeThreadId === threadId &&
+			this.transcript.turnId === turnId;
+		if (threadId === null || turnId === null || !current()) return;
 		try {
 			await this.conn
 				.requireClient()
-				.call(
-					"turn/interrupt",
-					{ threadId: this.activeThreadId, turnId: this.transcript.turnId },
-					parseVoidResponse,
-				);
+				.call("turn/interrupt", { threadId, turnId }, parseVoidResponse);
 		} catch (error) {
-			this.reportFailure(
-				"Unable to interrupt turn",
-				error,
-				() => void this.interruptTurn(),
-			);
+			if (current())
+				this.reportFailure(
+					"Interrupt failed",
+					error,
+					() => void this.interruptTurn(threadId, turnId),
+				);
 		}
 	}
 

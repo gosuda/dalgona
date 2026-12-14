@@ -77,7 +77,7 @@ func (t *Tooltip) Paint(gtx layout.Context, spec TooltipSpec, anchor image.Point
 	inner.Constraints = layout.Constraints{Max: image.Pt(max(0, maxW-2*padX), gtx.Constraints.Max.Y)}
 	st := TextStyle{
 		Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeCaption,
-		Leading: theme.LeadingTight, Tracking: theme.TrackingCaption, Color: spec.Palette.Text, MaxLines: 2,
+		Leading: theme.LeadingBody, Tracking: theme.TrackingCaption, Color: spec.Palette.Text, MaxLines: 2,
 	}
 	call, textDims := Record(inner, func(gtx layout.Context) layout.Dimensions {
 		return PaintText(gtx, spec.Shaper, st, t.text)

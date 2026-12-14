@@ -292,6 +292,7 @@ Each notice MUST name only controls it actually offers.
 Dismiss MUST remove the notice and return focus to the composer or transcript.
 
 A failed operation MUST show its action and specific cause.
+A failed `turn/interrupt` MUST show `Interrupt failed: <cause>`.
 While connected, a safe retry MUST repeat the same operation parameters.
 While disconnected, the notice MUST offer Reconnect.
 An uncertain write MUST follow the explicit reconciliation path in [native protocol](native-protocol.md).
@@ -316,6 +317,9 @@ Transient confirmation banners MUST use bordered surface cards and auto-dismiss 
 ## C08: Desktop notifications
 
 Notifications MUST require explicit user opt-in and operating-system permission.
+The client MUST send a notification only while both the local desktop opt-in and the endpoint `notifications` setting are on.
+An endpoint that has not reported the `notifications` setting MUST count as off.
+The local opt-in MUST NOT write the daemon `notifications` setting, and saving that setting MUST NOT change the local opt-in.
 The client MUST NOT request permission during launch.
 It MUST notify only when no window showing that endpoint and thread is visible and active.
 Waiting requests MUST use `Waiting for your reply`.
@@ -339,6 +343,7 @@ Its primary control MUST retain focus identity while its label changes.
 The inline footer MUST expose quick selectors for model, effort, approval, and sandbox.
 The sandbox picker MUST retain the requested mode for each thread even when the server reports a different effective mode.
 A choice made before the thread starts MUST apply to its first turn.
+Without an identifiable endpoint, `/sandbox <mode>` MUST preserve the field and ask the user to open a thread on the intended endpoint.
 A start or fork request MUST use the selection that existed when the request was created.
 A selection changed while that request is pending MUST remain the draft for the next thread.
 A start result MUST NOT replace a selection or an effective report that the thread already has.
@@ -429,7 +434,7 @@ Escape MUST close the list and preserve the field.
 Recall and follow-up editing MUST reopen matching commands.
 
 Text after a space MUST hide command matches.
-Enter in that state MUST preserve the field and open no panel.
+Except for `/run` and `/sandbox`, Enter in that state MUST preserve the field and open no panel.
 A leading `//` MUST lose one slash on send, steer, and queue paths.
 A second slash inside the first word MUST make the input ordinary text.
 For example, `/etc/hosts` MUST remain message text.
@@ -476,6 +481,8 @@ The native client MUST add these compact panel commands.
 | `/handoff` | Create a fresh thread with a compact brief through `dalgona/handoff`. |
 | `/copy` | Copy the latest reply, diff, or exported thread through `dalgona/thread/export`. |
 | `/keywords` | Inspect active keywords and preview matches through `dalgona/keywords/list` and `dalgona/keywords/match`. |
+| `/sandbox` | The bare command MUST open the read-only sandbox panel. |
+| `/sandbox <mode>` | The command MUST select read-only, workspace-write, or off for the open thread or the sole endpoint's draft. |
 
 The same destinations MUST be available through a compact application menu and a top-anchored command palette on `Cmd/Ctrl+K` or `Cmd/Ctrl+Shift+P`.
 The global palette MUST unify commands, quick actions, and threads with fuzzy scoring, Hangul-to-QWERTY matching, matched-character highlights, recent ranking, and keycap hints.
@@ -803,6 +810,7 @@ Dismissing a command palette or command panel MUST restore composer focus on the
 Focus restoration MUST preserve scroll position.
 Each operation MUST declare whether closing cancels work or merely stops observing it.
 A closed panel's result MUST NOT mutate a newly opened panel.
+Closing a start or fork panel MUST stop observation without discarding the resulting thread's settings or redirecting another panel.
 Completed daemon work MUST remain discoverable after the panel closes.
 Field values MUST survive recoverable validation errors.
 Secret fields MUST clear on success, cancellation, and expiry of their authentication flow, and on panel close.
@@ -1457,6 +1465,7 @@ Failures MUST remain in the panel.
 - `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.
 - `/run <target> [prompt]` MUST parse inline space arguments, refuse busy threads, and dispatch `dalgona/recipe/run`.
 - The subagent dock MUST hold a fixed-slot `Agents · N waiting · M working` capsule with zero idle frames. Child threads MUST show a `Back to <parent>` bar.
+- The capsule MUST omit completed counts and append `N failed` only for nonzero failures.
 - `/agents` MUST render Wave-grouped cards and an opt-in 4-palette D2 `Graph` tab from flat `dalgona/topology/updated`.
 
 ## Completion

@@ -1034,6 +1034,25 @@ describe("paste chips and image paste", () => {
 		60000,
 	);
 
+	test("an unreadable pasted image reports the cause and how to retry", async () => {
+		const reads = vi
+			.spyOn(FileReader.prototype, "readAsDataURL")
+			.mockImplementationOnce(function (this: FileReader) {
+				this.dispatchEvent(new ProgressEvent("error"));
+			});
+		try {
+			render(Composer, { props: baseProps() });
+			await fireEvent.paste(screen.getByRole("textbox", { name: "Message" }), {
+				clipboardData: pastedFiles([pngFile("shot.png")]),
+			});
+			await screen.findByText(
+				"Unable to read the image: cannot read the file. Attach it again or choose another file.",
+			);
+		} finally {
+			reads.mockRestore();
+		}
+	});
+
 	test("pasting eleven images at once keeps ten chips and the limit notice", async () => {
 		const reads = vi.spyOn(FileReader.prototype, "readAsDataURL");
 		render(Composer, { props: baseProps() });
@@ -1623,6 +1642,27 @@ describe("exact message text", () => {
 		expect(onLocalShell).toHaveBeenCalledExactlyOnceWith("git status");
 		expect(onShell).not.toHaveBeenCalled();
 		expect(el.value).toBe("");
+	});
+
+	test("Enter and Use preserve a reverse search with no matching prompt", async () => {
+		render(Composer, { props: { ...baseProps(), history: ["build"] } });
+		await fireEvent.input(field(), { target: { value: "draft" } });
+		await fireEvent.keyDown(field(), { key: "r", ctrlKey: true });
+		const search = await screen.findByLabelText("Search prompt history");
+		await fireEvent.input(search, { target: { value: "absent" } });
+		const use = screen.getByRole("button", { name: "Use" });
+		expect(use.getAttribute("aria-disabled")).toBe("true");
+
+		await fireEvent.keyDown(search, { key: "Enter" });
+		expect(document.activeElement).toBe(search);
+		await fireEvent.click(use);
+		expect(screen.getByDisplayValue("absent")).toBe(search);
+		expect(field().value).toBe("draft");
+
+		await fireEvent.keyDown(search, { key: "Escape" });
+		expect(screen.queryByLabelText("Search prompt history")).toBeNull();
+		expect(document.activeElement).toBe(field());
+		expect(field().value).toBe("draft");
 	});
 
 	test("Shift+Tab invokes onCycleMode and Ctrl+R searches prompt history in reverse", async () => {

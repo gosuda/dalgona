@@ -16,16 +16,9 @@ interface InspectableDiagram {
 
 let { text, streaming }: Props = $props();
 const streamRenderer = createStreamingMarkdown();
-let frameHtml = $state<string | null>(null);
-let latest = "";
-let frame = 0;
 let host: HTMLDivElement | null = $state(null);
 let inspecting = $state<InspectableDiagram | null>(null);
-const html = $derived(
-	streaming
-		? (frameHtml ?? streamRenderer.render(text, true))
-		: streamRenderer.render(text, false),
-);
+const html = $derived(streamRenderer.render(text, streaming));
 
 function originForElement(element: Element): string {
 	const rect = element.getBoundingClientRect();
@@ -36,24 +29,6 @@ function originForElement(element: Element): string {
 	const cy = Math.round(rect.top + rect.height / 2);
 	return `${cx}px ${cy}px`;
 }
-
-$effect(() => {
-	latest = text;
-	if (!streaming) {
-		frameHtml = null;
-		return;
-	}
-	if (frame !== 0) return;
-	frame = requestAnimationFrame(() => {
-		frame = 0;
-		frameHtml = streamRenderer.render(latest, true);
-	});
-});
-
-$effect(() => () => {
-	cancelAnimationFrame(frame);
-	frame = 0;
-});
 
 $effect(() => {
 	void html;
@@ -97,7 +72,7 @@ $effect(() => {
 			.catch((error: unknown) => {
 				if (cancelled || !block.isConnected) return;
 				block.classList.add("diagram-error");
-				block.title = `diagram render failed: ${String(error instanceof Error ? error.message : error)}`;
+				block.title = `Unable to render the diagram: ${String(error instanceof Error ? error.message : error)}. Open the source to read it.`;
 			});
 	}
 	return () => {

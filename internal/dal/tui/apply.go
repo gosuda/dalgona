@@ -192,12 +192,26 @@ func (m *model) applyThreadStatus(params jsontext.Value) error {
 	}
 	m.thread.seq = max(m.thread.seq, event.Seq)
 	state := threadState(event.Status)
-	if state == stateIdle && endedTurnState(m.thread.state) {
-		m.clearActiveTimers()
-		return nil
+	if state == stateIdle {
+		m.applyIdleStatus()
+	} else {
+		m.setState(state)
 	}
-	m.setState(state)
 	return nil
+}
+
+func (m *model) applyIdleStatus() {
+	if m.thread.interruptPending || (m.thread.turnSent && m.thread.turnID == "") {
+		return
+	}
+	if m.noticeRetry {
+		m.noticef("")
+	}
+	if endedTurnState(m.thread.state) {
+		m.clearActiveTimers()
+		return
+	}
+	m.setState(stateIdle)
 }
 
 func (m *model) applyThreadName(params jsontext.Value) error {
@@ -335,16 +349,18 @@ func (m *model) applyTurnStarted(params jsontext.Value) error {
 	if !m.acceptThread(event.ThreadID) || m.turnEnded(event.Turn.ID) {
 		return nil
 	}
-	keep := !m.thread.turnStartedAt.IsZero() && (m.thread.turnSent || event.Turn.ID == m.thread.turnID)
+	continuing := m.thread.turnSent || event.Turn.ID == m.thread.turnID
 	m.trackTurn(event.ThreadID, event.Turn.ID)
 	m.thread.turnEffort = nil
 	m.thread.turnRevision++
-	if !keep {
+	if !continuing || m.thread.turnStartedAt.IsZero() {
 		m.thread.turnStartedAt = m.now()
 	}
 	m.thread.turnSent = false
 	m.resetCandyTurn()
-	m.noticef("")
+	if !continuing || m.notice != interruptNotice {
+		m.noticef("")
+	}
 	m.setState(stateRunning)
 	return nil
 }

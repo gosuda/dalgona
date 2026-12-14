@@ -169,13 +169,6 @@ func capsuleSegments(p theme.Palette, snap subagentSnapshot) []capsuleSegment {
 			weight: theme.WeightStrong,
 		})
 	}
-	if snap.done > 0 {
-		segs = append(segs, capsuleSegment{
-			text:   strconv.Itoa(snap.done) + " done",
-			color:  p.Dim,
-			weight: theme.WeightText,
-		})
-	}
 	return segs
 }
 
@@ -199,9 +192,6 @@ func subagentSummaryText(snap subagentSnapshot) string {
 	}
 	if snap.failed > 0 {
 		parts = append(parts, strconv.Itoa(snap.failed)+" failed")
-	}
-	if snap.done > 0 {
-		parts = append(parts, strconv.Itoa(snap.done)+" done")
 	}
 	return strings.Join(parts, " · ")
 }

@@ -339,7 +339,7 @@ func (t *Transcript) prepareSheets(p *pane, rows []*row) {
 			continue
 		}
 		r.sourceEvicted = false
-		r.sheet = t.sheetFor(p, r)
+		t.prepareRow(p, r)
 	}
 }
 
@@ -387,7 +387,9 @@ func (t *Transcript) releaseWindowSources() {
 	l := t.loader
 	l.releaseProjections()
 	for _, b := range l.bodies {
+		b.memo = weak.Pointer[string]{}
 		b.data = nil
+		b.generation++
 	}
 	clear(l.bodies)
 	l.wanted, l.resident = nil, 0
@@ -569,6 +571,7 @@ func (p *pane) discardSource(r *row, l *loader) {
 	r.stopParse()
 	r.doc, r.folds.doc = nil, nil
 	r.sheet.source, r.sourceEvicted = "", true
+	r.current = false
 	r.sheet.diffLines, r.sheet.diffPaths, r.sheet.diffFiles, r.sheet.diffHunks = nil, nil, nil, nil
 	if len(p.placed) > 0 {
 		p.placed = slices.DeleteFunc(p.placed, func(line placed) bool { return line.row == r })

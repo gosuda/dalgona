@@ -72,6 +72,7 @@ type Transcript struct {
 	figureClock      uint64
 	pendingCopy      *pendingCopy
 	find             finder
+	eligiblePrepares int
 }
 
 func New(deps Deps) *Transcript {
@@ -344,9 +345,13 @@ func (p *pane) reconcile(rows []*row) bool {
 	}
 	changed := rebuild
 	for _, r := range rows {
+		if r.current {
+			continue
+		}
 		fresh, updated := r.refresh(p.sel, p.wake)
 		rebuild = rebuild || fresh
 		changed = changed || updated
+		r.settle()
 	}
 	if rebuild {
 		p.rebuild(rows)

@@ -95,6 +95,20 @@ func FocusRing(gtx layout.Context, c color.NRGBA, size image.Point, radius int) 
 }
 
 func Clickable(gtx layout.Context, click *widget.Clickable, ring color.NRGBA, radius int, w layout.Widget) layout.Dimensions {
+	if gtx.Constraints.Min.X == gtx.Constraints.Max.X && gtx.Constraints.Min.Y == 0 {
+		gutter := unit.Dp(theme.FocusWidth + 2*theme.FocusOffset)
+		padding := layout.Inset{Left: gutter, Right: gutter + unit.Dp(scrollbarTrackWidth)}
+		dims := click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return padding.Layout(gtx, w)
+		})
+		if gtx.Focused(click) {
+			width := Dp(gtx, theme.FocusWidth)
+			inset := Dp(gtx, theme.FocusOffset) + width/2
+			bounds := image.Rectangle{Max: dims.Size.Sub(image.Pt(Dp(gtx, scrollbarTrackWidth), 0))}.Inset(inset)
+			StrokeRRect(gtx, ring, bounds, InnerRadius(radius, inset), width)
+		}
+		return dims
+	}
 	dims := click.Layout(gtx, w)
 	if gtx.Focused(click) {
 		FocusRing(gtx, ring, dims.Size, radius)

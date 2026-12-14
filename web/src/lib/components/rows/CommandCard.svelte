@@ -12,6 +12,13 @@ let {
 	presentation = fullPresentation,
 	onOpen,
 }: RowProps = $props();
+const output = $derived(item.kind === "commandExecution" ? item.output : "");
+const tailLines = $derived(
+	presentation.mode === "tail" ? presentation.tailLines : null,
+);
+const shown = $derived(
+	tailLines === null || !output ? null : lastLines(output, tailLines),
+);
 </script>
 
 {#if item.kind === "commandExecution"}
@@ -34,7 +41,6 @@ let {
 			</span>
 		</header>
 		{#if presentation.mode !== "line" && presentation.mode !== "hidden" && item.output}
-			{@const shown = presentation.mode === "tail" ? lastLines(item.output, presentation.tailLines) : null}
 			<pre class="output">{shown ? shown.text : item.output}</pre>
 			{#if shown && shown.total > presentation.tailLines}
 				<p class="cut">Showing the last {presentation.tailLines} of {shown.total} lines. <button type="button" onclick={onOpen}>Show all</button></p>
