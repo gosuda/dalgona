@@ -1,7 +1,7 @@
 import "../../app.css";
-import { cleanup, render } from "@testing-library/svelte";
+import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, assert, describe, expect, test } from "vitest";
 import DiffCard from "#lib/components/DiffCard.svelte";
 import type { FileChange } from "#lib/types.ts";
 
@@ -29,16 +29,60 @@ describe("diff card", () => {
 			diff: "@@ -2 +3 @@\n-old\n+new",
 			diffOmitted: false,
 		};
-		const { queryAllByRole, rerender } = render(DiffCard, {
+		const { container, rerender } = render(DiffCard, {
 			props: { change, open: true },
 		});
-		expect(queryAllByRole("button", { name: /^Quote/ })).toHaveLength(0);
+		const buttons = () => container.querySelectorAll("button[data-number]");
+		expect(buttons()).toHaveLength(0);
 		await rerender({ view: "split" });
-		expect(queryAllByRole("button", { name: /^Quote/ })).toHaveLength(0);
+		expect(buttons()).toHaveLength(0);
 		const quotes: string[] = [];
 		await rerender({ onQuote: (text: string) => quotes.push(text) });
-		expect(queryAllByRole("button", { name: /^Quote line / })).toHaveLength(2);
+		expect(buttons()).toHaveLength(2);
 	});
+
+	test.each(["unified", "split"] as const)(
+		"%s quotes follow the anchor column through edits but not across hunks",
+		async (view) => {
+			const change: FileChange = {
+				path: "a.ts",
+				kind: "update",
+				diff: "@@ -10,3 +21,3 @@\n keep\n-old\n+new\n tail\n@@ -13 +24 @@\n next",
+				diffOmitted: false,
+			};
+			const quotes: string[] = [];
+			const onQuote = (text: string) => quotes.push(text);
+			const { container } = render(DiffCard, {
+				props: { change, open: true, view, onQuote },
+			});
+			const insert = () => container.querySelector("button:not([data-number])");
+			function line(n: number) {
+				const button = container.querySelector(`button[data-number="${n}"]`);
+				assert.isNotNull(button);
+				return button;
+			}
+
+			for (const [anchor, end, range, body] of [
+				[10, null, "10-10 (old)", " keep"],
+				[21, null, "21-21 (new)", " keep"],
+				[12, 21, "10-12 (old)", " keep\n-old\n tail"],
+				[23, 10, "21-23 (new)", " keep\n+new\n tail"],
+			] as const) {
+				await fireEvent.click(line(anchor));
+				if (end !== null) await fireEvent.click(line(end), { shiftKey: true });
+				const button = insert();
+				assert.isNotNull(button);
+				await fireEvent.click(button);
+				const quote = quotes.pop();
+				expect(quote).toContain(`:${range}\n`);
+				expect(quote).toContain(`\n${body}\n`);
+			}
+
+			await fireEvent.click(line(12));
+			await fireEvent.click(line(13), { shiftKey: true });
+			expect(insert()).toBeNull();
+		},
+	);
 
 	test("shows counts as text and marks lines with ins and del", () => {
 		const change: FileChange = {

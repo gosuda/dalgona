@@ -26,7 +26,7 @@ it("quoteRange never spans two hunks", () => {
 		const from = draw(raw.length);
 		const to = draw(raw.length);
 		const span = raw.slice(Math.min(from, to), Math.max(from, to) + 1);
-		const quote = quoteRange(parseDiff(raw.join("\n")), from, to);
+		const quote = quoteRange(parseDiff(raw.join("\n")), from, to, "new");
 		expect(quote === null).toBe(span.some((text) => text.startsWith("@@")));
 	}
 });
@@ -34,34 +34,50 @@ it("quoteRange never spans two hunks", () => {
 it("quoted numbers are contiguous on one side", () => {
 	const body = [" a", "-b", "-c", "+d", "+e", " f", "-g", "+h"];
 	const lines = parseDiff(["@@ -11,5 +37,5 @@", ...body].join("\n"));
-	for (const [anchor, text] of body.entries()) {
-		const side = text.startsWith("-") ? "old" : "new";
+	for (const side of ["old", "new"] as const) {
 		let number = side === "old" ? 11 : 37;
 		const numbered = body.map((line) => {
 			if (line.startsWith(side === "old" ? "+" : "-")) return null;
 			return { text: line, number: number++ };
 		});
-		for (const end of body.keys()) {
-			const quote = quoteRange(lines, anchor + 1, end + 1);
-			const expected = numbered
-				.slice(Math.min(anchor, end), Math.max(anchor, end) + 1)
-				.filter(
-					(line) =>
-						line !== null && (side === "new" || line.text.startsWith("-")),
-				);
-			const contiguous = expected.every(
-				(line, i) => line?.number === (expected[0]?.number ?? 0) + i,
-			);
-			if (!contiguous) {
-				expect(quote).toBeNull();
-				continue;
+		for (const [anchor, start] of numbered.entries()) {
+			for (const end of body.keys()) {
+				const quote = quoteRange(lines, anchor + 1, end + 1, side);
+				if (start === null) {
+					expect(quote).toBeNull();
+					continue;
+				}
+				const expected = numbered
+					.slice(Math.min(anchor, end), Math.max(anchor, end) + 1)
+					.filter((line) => line !== null);
+				expect(quote?.side).toBe(side);
+				expect(
+					quote?.lines.map((line) => ({
+						text: line.text,
+						number: line[side],
+					})),
+				).toEqual(expected);
 			}
-			expect(quote?.side).toBe(side);
-			expect(
-				quote?.lines.map((line) => ({ text: line.text, number: line[side] })),
-			).toEqual(expected);
 		}
 	}
+});
+
+it("rejects a gap only in the selected column", () => {
+	const lines = [row("context", " a", 10, 21), row("context", " b", 12, 22)];
+	expect(quoteRange(lines, 1, 0, "old")).toBeNull();
+	expect(quoteRange(lines, 1, 0, "new")).toEqual({ side: "new", lines });
+});
+
+it("skips an unnumbered no-newline note between contiguous new lines", () => {
+	const lines = parseDiff(
+		"@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+c\n",
+	);
+	const quote = quoteRange(lines, 1, 4, "new");
+	expect(quote?.side).toBe("new");
+	expect(quote?.lines).toEqual([
+		{ text: " a", kind: "context", old: 1, new: 1 },
+		{ text: "+c", kind: "add", old: null, new: 2 },
+	]);
 });
 
 function row(

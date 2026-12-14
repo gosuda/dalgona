@@ -597,8 +597,12 @@ Text ending in a mention at the insertion caret MUST also become a chip.
 The chip MUST send the original text unchanged.
 Other insertions MUST append editable message text.
 
-In the review view, each numbered diff line MUST offer a button that starts or extends a quote range.
-A quote range MUST stay on one side of one hunk.
+In unified and split review views, each diff line number MUST offer a button that starts or extends a quote range.
+Button names MUST distinguish old and new lines with the same number.
+The first click MUST select the side and line number of the clicked button, even on unchanged lines.
+Shift-click MUST extend the range on the original side.
+A quote range MUST contain consecutive line numbers from one side of one hunk.
+It MUST include unchanged lines and skip lines without a number on that side.
 Quote lines MUST insert the path, side, range, and fenced lines into the open draft as plain text.
 The header MUST start with `File ` so every path enters an empty draft as message text.
 The path MUST appear in double quotes inside a code span longer than any backtick run in the path.
