@@ -51,7 +51,7 @@ async function toggle(): Promise<void> {
 		{#if open}
 			{#if status !== null}
 				<p>{status.runOnMail ? "Run-on-mail is on" : "Run-on-mail is off"}</p>
-				<p class="dim">
+				<p class="dim mail-counts">
 					{countLabel(status.pending, "message pending", "messages pending")} · {countLabel(status.autoTurns, "automatic turn", "automatic turns")}
 				</p>
 				{#if status.heldReason !== ""}

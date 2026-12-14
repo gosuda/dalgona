@@ -202,7 +202,8 @@ pre {
 	overflow-wrap: anywhere;
 }
 
-.prose {
+.prose,
+.markdown {
 	word-break: keep-all;
 	overflow-wrap: anywhere;
 	text-wrap-style: stable;
@@ -214,6 +215,20 @@ dd,
 .counts,
 .percent,
 .elapsed,
+.files-trigger,
+.jump,
+.tool-group,
+.cut,
+.request-card .kicker,
+.question-card .kicker,
+.chip .label,
+.provider-meta,
+.notice p,
+.full-item .meta,
+.tag,
+.band-more,
+.quota-meta,
+.mail-counts,
 .item-status {
 	font-variant-numeric: tabular-nums;
 }
@@ -374,11 +389,16 @@ dialog.panel[open]:not(.instant)::backdrop {
 .markdown h5,
 .markdown h6 {
 	margin: var(--space-4) 0 var(--space-2);
+	font-size: var(--size-body);
 	font-family: var(--face-title);
 	font-weight: var(--weight-title);
 	letter-spacing: var(--tracking-title);
 	line-height: var(--leading-card-title);
 	text-wrap-style: stable;
+}
+
+.markdown h3 {
+	font-size: var(--size-heading);
 }
 
 .markdown p {

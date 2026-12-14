@@ -50,6 +50,36 @@
 				`${label}: font-family ${computed} starts with ${first} (want ${family})`,
 			);
 	}
+	const markdown = document.createElement("div");
+	markdown.className = "markdown";
+	document.body.append(markdown);
+	markdown.style.width = "16ch";
+	const bodySize = Number.parseFloat(getComputedStyle(document.body).fontSize);
+	for (const level of ["h3", "h4", "h5", "h6"]) {
+		const headingProbe = document.createElement(level);
+		headingProbe.textContent = "한글 English";
+		markdown.append(headingProbe);
+		if (Number.parseFloat(getComputedStyle(headingProbe).fontSize) < bodySize)
+			failures.push(`Markdown ${level} smaller than body text`);
+	}
+	markdown.append(`한글 English /${"a".repeat(100)}`);
+	if (
+		markdown.scrollWidth > markdown.clientWidth ||
+		getComputedStyle(markdown).wordBreak !== "keep-all"
+	)
+		failures.push("Markdown outside a message breaks words or overflows");
+	markdown.remove();
+	for (const name of ["files-trigger", "jump"]) {
+		const counter = document.createElement("button");
+		counter.className = name;
+		document.body.append(counter);
+		counter.textContent = "1111";
+		const width = counter.getBoundingClientRect().width;
+		counter.textContent = "8888";
+		if (counter.getBoundingClientRect().width !== width)
+			failures.push(`${name}: changing digits moves the button`);
+		counter.remove();
+	}
 	text.remove();
 	title.remove();
 

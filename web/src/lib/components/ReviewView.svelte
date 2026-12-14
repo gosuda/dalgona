@@ -133,11 +133,11 @@ function argumentsText(value: JsonValue): string {
 						<DiffCard {change} {onQuote} open limit={Number.POSITIVE_INFINITY} view={diffView} />
 					{/each}
 				{:else if item.kind === "reasoning"}
-					<p class="reasoning">{item.text}</p>
+					<p class="prose reasoning">{item.text}</p>
 				{:else if item.kind === "agentMessage"}
 					<Markdown text={item.text} streaming={false} />
 				{:else if item.kind === "userMessage"}
-					<p>{item.text}</p>
+					<p class="prose">{item.text}</p>
 				{/if}
 			</section>
 		{/each}

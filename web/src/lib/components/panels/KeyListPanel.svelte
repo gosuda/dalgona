@@ -122,7 +122,7 @@ const groups: readonly KeyGroup[] = [
 		font-size: var(--size-caption);
 		font-weight: var(--weight-title);
 		text-transform: uppercase;
-		letter-spacing: 0.05em;
+		letter-spacing: var(--tracking-caption);
 	}
 
 	dl {

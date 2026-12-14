@@ -193,7 +193,9 @@ Pretendard MUST load only the subsets that a page uses.
 Prose MUST use `word-break: keep-all`, `overflow-wrap: anywhere`, and `text-wrap-style: stable`.
 Headings MUST use `text-wrap-style: stable` and optical tracking tokens from `DESIGN.md`.
 The document root MUST set `font-optical-sizing: auto` and `font-synthesis-weight: none` so Pretendard Variable never faux-bolds Hangul or CJK text.
-Elapsed time, timers, counts, and percentages MUST use tabular figures.
+Elapsed time, timers, costs, counts, and percentages MUST use tabular figures, including in buttons and notices.
+Uppercase captions MUST use the caption tracking token.
+Markdown MUST follow the prose wrapping rules in both the transcript and review. Markdown headings MUST be at least as large as body text.
 Nerd Font glyphs MUST come from the `Symbols Nerd Subset` font that `web/src/lib/theme/fonts.css` declares.
 The licence texts of the fonts and the icon subset MUST ship in `web/static/licenses`.
 
