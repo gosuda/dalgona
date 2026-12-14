@@ -410,7 +410,7 @@ func present(e Entry, level Level) Presentation {
 		return Presentation{Mode: ModeLine}
 	case !toolKind(e.Kind):
 		return Presentation{Mode: ModeFull}
-	case level == LevelLow:
+	case level == LevelLow && e.status() == rpc.StatusCompleted:
 		return Presentation{Mode: ModeHidden}
 	}
 	return mediumTool(e)
