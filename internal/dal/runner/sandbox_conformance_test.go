@@ -309,6 +309,72 @@ func TestConformance_networkDenyPairedControl(t *testing.T) {
 	}
 }
 
+func socketFloorFixture(t *testing.T) (*Local, conformanceRun) {
+	t.Helper()
+	if runtime.GOOS != "linux" || requireConformanceSandbox(t).NetworkEnforcement == "none" {
+		t.Skip("requires Linux network enforcement")
+	}
+	base := t.TempDir()
+	return newTestLocal(t, filepath.Join(base, "runs")), conformanceRun{
+		id: "socket-deny", dir: base, env: os.Environ(),
+		sandbox: Sandbox{Mode: SandboxWorkspaceWrite, Network: NetworkDeny},
+	}
+}
+
+func TestConformance_networkDenyRefusesLocalFamilies(t *testing.T) {
+	local, run := socketFloorFixture(t)
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 required for socket probe")
+	}
+	run.script = `python3 -c '
+import socket as s, errno, sys
+a,b = s.socketpair(s.AF_UNIX)
+a.send(b"x")
+if b.recv(1) != b"x": sys.exit("broken socketpair")
+try:
+    s.socket(s.AF_INET, s.SOCK_STREAM, 262).close()
+except OSError as e:
+    if sys.argv[1] == "allow" and e.errno in (errno.EPROTONOSUPPORT, errno.ENOPROTOOPT):
+        print("MPTCP: Not run, errno", e.errno)
+    elif sys.argv[1] != "deny" or e.errno != errno.EAFNOSUPPORT:
+        raise
+else:
+    if sys.argv[1] == "deny": sys.exit("allowed MPTCP")
+for family in (s.AF_INET, s.AF_NETLINK, s.AF_PACKET):
+    try:
+        s.socket(family, s.SOCK_DGRAM).close()
+    except OSError as e:
+        if sys.argv[1] == "deny" and e.errno == errno.EAFNOSUPPORT: continue
+        if sys.argv[1] == "allow" and family == s.AF_PACKET and e.errno == errno.EPERM: continue
+        raise
+    if sys.argv[1] == "deny": sys.exit("allowed family " + str(family))
+' `
+	for _, mode := range []NetworkMode{NetworkAllow, NetworkDeny} {
+		probe := run
+		probe.id = "socket-" + string(mode)
+		probe.sandbox.Network = mode
+		probe.script += string(mode)
+		out := runConformanceCommand(t, local, probe)
+		if len(out.Data) != 0 {
+			t.Logf("%s: %s", mode, out.Data)
+		}
+		if out.Exit.Code != 0 {
+			t.Fatalf("%s: %s", mode, out.Data)
+		}
+	}
+}
+
+func TestConformance_networkDenyAllowsTracing(t *testing.T) {
+	local, run := socketFloorFixture(t)
+	if _, err := exec.LookPath("strace"); err != nil {
+		t.Skip("requires strace")
+	}
+	run.script = "strace -f true"
+	if out := runConformanceCommand(t, local, run); out.Exit.Code != 0 {
+		t.Fatalf("strace: %s", out.Data)
+	}
+}
+
 func TestConformance_execServerFloorRootClampAndCapabilities(t *testing.T) {
 	base := t.TempDir()
 	rootDir := filepath.Join(base, "root")
