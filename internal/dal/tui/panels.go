@@ -234,8 +234,12 @@ func (s *screenState) panelBodyCapacity(p *panelView, rows int) int {
 	if p.layout == panelLogin && p.cursor < 0 {
 		actionRows -= max(0, len(p.body)-1)
 	}
+	original := p.actions
 	p.actions = s.panelActions(p.actions, actionRows)
 	p.actions = p.actions[max(0, len(p.actions)-max(rows-1, 0)):]
+	if p.decision && p.layout == panelApproval && len(p.actions) > 0 && !strings.Contains(p.actions[len(p.actions)-1], approvalReviewKey) {
+		p.actions[len(p.actions)-1] = s.compactApprovalHint(original[len(original)-1])
+	}
 	p.preview = p.preview[:min(len(p.preview), max(0, rows-len(p.actions)-2))]
 	return max(rows-1-len(p.actions)-len(p.preview), 0)
 }

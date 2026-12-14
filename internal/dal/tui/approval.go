@@ -348,6 +348,13 @@ func (m *model) answerApprovalKey(msg tea.KeyPressMsg) tea.Cmd {
 	if !ok || !m.decisionArmed(open.armedAt) {
 		return nil
 	}
+	return m.answerVisibleApproval(key, decision)
+}
+
+func (m *model) answerVisibleApproval(key, decision string) tea.Cmd {
+	if m.screen.height < decisionMinWindow || panelRowWidth(&m.screen) < len(approvalReviewKey) {
+		return nil
+	}
 	current := m.approvals[0]
 	current.answer <- requestAnswer{value: rpc.CommandExecutionRequestApprovalResponse{Decision: decision}}
 	m.dropApproval(0)
@@ -482,6 +489,23 @@ func (m *model) approvalChangeLinesMode(change rpc.FileChange, full bool) []stri
 		lines = append(lines, m.diffRowText(r, width))
 	}
 	return lines
+}
+
+const approvalReviewKey = "Ctrl+O"
+
+func (s *screenState) compactApprovalHint(action string) string {
+	if strings.HasPrefix(action, "Esc back to card") {
+		if panelRowWidth(s) >= len("Ctrl+O full view") {
+			return "Ctrl+O full view"
+		}
+		return approvalReviewKey
+	}
+	for _, hint := range [...]string{"n decline · Esc cancel · Ctrl+O full view", "n decline · Ctrl+O full view", "n decline Ctrl+O"} {
+		if s.cells(hint) <= panelRowWidth(s) {
+			return hint
+		}
+	}
+	return approvalReviewKey
 }
 
 func approvalChoices(screen *screenState, hue int, armed bool) []string {

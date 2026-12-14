@@ -73,6 +73,32 @@ func TestApprovalCardKeepsActionsAtHeights(t *testing.T) {
 	}
 }
 
+func TestShortApprovalReviewAccess(t *testing.T) {
+	t.Parallel()
+	for height := 4; height <= 7; height++ {
+		t.Run(fmt.Sprintf("40x%d", height), func(t *testing.T) {
+			t.Parallel()
+			m := armModel(shortApprovalModel(t, 40, height, longCommandApproval))
+			frame := stripANSI(m.View().Content)
+			assertFrame(t, strings.Split(frame, "\n"), 40, height)
+			assertContains(t, frame, "n decline", "Ctrl+O full view")
+			m, _ = drive(t, m, press('o', tea.ModCtrl, ""))
+			assertContains(t, stripANSI(m.View().Content), "$ go test")
+		})
+	}
+}
+
+func TestHiddenApprovalIgnoresDecisions(t *testing.T) {
+	t.Parallel()
+	for _, size := range []tea.WindowSizeMsg{{Width: 40, Height: 3}, {Width: 6, Height: 5}} {
+		m := armModel(shortApprovalModel(t, size.Width, size.Height, commandApprovalRequest))
+		m, _ = drive(t, m, press('y', 0, "y"))
+		if len(m.approvals) == 0 {
+			t.Errorf("accepted hidden approval at %dx%d", size.Width, size.Height)
+		}
+	}
+}
+
 func TestApprovalCardNeedsFourRows(t *testing.T) {
 	t.Parallel()
 	for _, height := range []int{2, 3} {

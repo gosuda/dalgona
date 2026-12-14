@@ -774,6 +774,8 @@ The first row MUST read `y accept · a accept for thread`. During the 500 ms arm
 
 A card with too few rows MUST drop body rows first, then the `y accept` row. The `n decline` row MUST be the last action row to drop. A window of four rows shows the title and the `n decline` row. A window of five or more rows MUST show both action rows.
 
+When approval hints overflow, the card MUST drop Tab steer before Esc cancel, then shorten Ctrl+O full view to Ctrl+O. If decline and review cannot fit together, the card MUST keep Ctrl+O. Decision keys MUST NOT answer when the card or Ctrl+O cannot fit.
+
 Ctrl+O opens the full review of the card, with the same lines and the full diff. Full review MUST preserve the complete working directory and reason.
 
 When another window settles a request, the TUI MUST remove the card. It MUST show `Approval answered in another window` for `answered`, `Approval dismissed in another window` for `cancelled`, and `Approval closed: the turn was interrupted` for `interrupted`. Any other resolution MUST show `Approval closed: the agent continues without an answer`.
