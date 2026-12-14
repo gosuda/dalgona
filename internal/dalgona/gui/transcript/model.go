@@ -307,7 +307,7 @@ func groupRoutineTools(entries []Entry, routine func(Entry) bool) []Entry {
 }
 
 func groupMatchingTools(entries []Entry, minSize int, match func(Entry) bool) []Entry {
-	out := make([]Entry, 0, len(entries))
+	out := entries[:0]
 	var group []Entry
 	flush := func() {
 		if len(group) >= minSize {
