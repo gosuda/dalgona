@@ -780,7 +780,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		font-size: var(--size-heading);
 		font-weight: var(--weight-control);
 		letter-spacing: var(--tracking-title);
-		line-height: 1.25;
+		line-height: var(--leading-card-title);
 		text-wrap-style: stable;
 	}
 

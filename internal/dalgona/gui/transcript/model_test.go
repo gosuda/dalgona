@@ -95,12 +95,12 @@ func TestVerbosityTableAndLowGrouping(t *testing.T) {
 		level Level
 		want  Presentation
 	}{
+		{"m1", LevelMedium, Presentation{Mode: ModeHead}},
 		{"c1", LevelHigh, Presentation{Mode: ModeFull}},
 		{"c2", LevelHigh, Presentation{Mode: ModeTail, Tail: 10}},
 		{"c1", LevelMedium, Presentation{Mode: ModeTail, Tail: 10}},
 		{"f1", LevelMedium, Presentation{Mode: ModeTail, Tail: 24}},
 		{"e1", LevelMedium, Presentation{Mode: ModeLine}},
-		{"m1", LevelMedium, Presentation{Mode: ModeFull}},
 		{"a1", LevelLow, Presentation{Mode: ModeFull}},
 		{"c2", LevelLow, Presentation{Mode: ModeTail, Tail: 10}},
 	}

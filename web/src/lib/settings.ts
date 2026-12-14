@@ -165,9 +165,9 @@ export const sandboxOnUnavailableOptions: readonly {
 ];
 
 export const approvalOptions: readonly ChoiceOption[] = [
-	{ value: "auto", label: "Auto" },
-	{ value: "yolo", label: "Yolo" },
-	{ value: "ask", label: "Ask" },
+	{ value: "auto", label: "Auto: Decide automatically" },
+	{ value: "yolo", label: "Yolo: Run without approval prompts" },
+	{ value: "ask", label: "Ask: Request your approval" },
 ];
 
 export const toolModeOptions: readonly ChoiceOption[] = [

@@ -10,6 +10,7 @@ import {
 	lastLines,
 	lineSummary,
 	tailoredOutput,
+	toolPreview,
 } from "#lib/verbosity.ts";
 
 let {
@@ -55,8 +56,11 @@ function argumentsText(value: JsonValue): string {
 			{#if item.output}
 				{@const body = tailoredOutput(item.output)}
 				{@const shown = presentation.mode === "tail" ? lastLines(body, presentation.tailLines) : null}
-				<pre class="output">{shown ? shown.text : body}</pre>
-				{#if shown && shown.total > presentation.tailLines}
+				{@const preview = presentation.mode === "head" ? toolPreview(body) : null}
+				<pre class="output">{preview?.text ?? shown?.text ?? body}</pre>
+				{#if preview?.omitted}
+					<p class="cut">… {preview.omitted} more lines <button type="button" onclick={onOpen}>Show all</button></p>
+				{:else if shown && shown.total > presentation.tailLines}
 					<p class="cut">Showing the last {presentation.tailLines} of {shown.total} lines. <button type="button" onclick={onOpen}>Show all</button></p>
 				{/if}
 			{/if}
@@ -125,6 +129,6 @@ function argumentsText(value: JsonValue): string {
 		overscroll-behavior: contain;
 		color: var(--dim);
 		font-size: var(--size-caption);
-		line-height: 1.55;
+		line-height: var(--leading-code);
 	}
 </style>

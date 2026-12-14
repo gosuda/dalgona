@@ -6,7 +6,7 @@ const verbosityLevels = ["low", "medium", "high"] as const;
 export type Verbosity = (typeof verbosityLevels)[number];
 
 export interface RowPresentation {
-	readonly mode: "full" | "line" | "tail" | "hidden";
+	readonly mode: "full" | "line" | "head" | "tail" | "hidden";
 	readonly tailLines: number;
 }
 
@@ -23,6 +23,7 @@ type ToolItem = Extract<
 
 export const fullPresentation: RowPresentation = { mode: "full", tailLines: 0 };
 const linePresentation: RowPresentation = { mode: "line", tailLines: 0 };
+const headPresentation: RowPresentation = { mode: "head", tailLines: 0 };
 const hiddenPresentation: RowPresentation = { mode: "hidden", tailLines: 0 };
 const commandTailLines = 10;
 export const diffLines = 24;
@@ -54,7 +55,8 @@ function mediumToolRow(item: ToolItem): RowPresentation {
 		case "fileChange":
 			return tailOf(diffLines);
 		case "toolCall":
-			return item.name === "eval" ? linePresentation : fullPresentation;
+			if (item.name === "eval") return linePresentation;
+			return item.status === "completed" ? headPresentation : fullPresentation;
 	}
 }
 
@@ -190,6 +192,21 @@ export function lastLines(
 		tailStart = previousLineStart(body, tailStart);
 	}
 	return { text: body.slice(tailStart), total: countNewlines(body) + 1 };
+}
+
+export function toolPreview(text: string): {
+	readonly text: string;
+	readonly omitted: number;
+} {
+	const limit = 3;
+	const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+	const omitted = countNewlines(body) + 1 - limit;
+	if (omitted < 2) return { text, omitted: 0 };
+	let end = -1;
+	for (let line = 0; line < limit; line += 1) {
+		end = body.indexOf("\n", end + 1);
+	}
+	return { text: body.slice(0, end), omitted };
 }
 
 const anchorLine =

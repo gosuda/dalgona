@@ -70,6 +70,7 @@ async function save(): Promise<void> {
 				</div>
 			{:else}
 				<form
+					id={groupName}
 					class="model"
 					onsubmit={(event) => {
 						event.preventDefault();
@@ -113,14 +114,16 @@ async function save(): Promise<void> {
 							{/each}
 						</fieldset>
 					{/if}
-					<div class="actions">
-						<button type="button" class="quiet" onclick={() => onClose()}>Cancel</button>
-						<button type="submit" class="point" aria-disabled={saving ? "true" : undefined}>Use model</button>
-					</div>
 				</form>
 			{/if}
 		{/if}
 		<p class="problem" role="alert">{problem ?? ""}</p>
+	{/snippet}
+	{#snippet footer()}
+		{#if visible.length > 0}
+			<button type="button" class="quiet" onclick={() => onClose()}>Cancel</button>
+			<button type="submit" form={groupName} class="point" aria-disabled={saving ? "true" : undefined}>Use model</button>
+		{/if}
 	{/snippet}
 </Panel>
 

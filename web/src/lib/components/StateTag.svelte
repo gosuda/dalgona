@@ -113,8 +113,8 @@ let retry = $derived(retryUntil === null ? "" : formatRetryWait(retryLeft));
 	}
 
 	.dot {
-		width: 6px;
-		height: 6px;
+		width: var(--dot-size);
+		height: var(--dot-size);
 		border-radius: 50%;
 		background: currentColor;
 	}

@@ -10,14 +10,16 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/text"
 	"gioui.org/unit"
+
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const (
 	tableMeasureRows   = 24
-	tableCellPadX      = unit.Dp(12)
+	tableCellPadX      = unit.Dp(theme.Space3)
 	tableCellPadY      = unit.Dp(6)
 	tableMinColWidth   = unit.Dp(48)
-	tableBorderDefault = unit.Dp(1)
+	tableBorderDefault = unit.Dp(theme.BorderWidth)
 )
 
 type tableRowLayout struct {

@@ -212,6 +212,7 @@ The transcript MUST apply these verbosity rules.
 
 Only completed tools MAY join a summary group. Declined tools MUST remain separate and end the preceding group.
 Medium eval summaries MUST include the code-line count and state.
+At `medium`, other completed tool calls MUST show the first three output lines followed by `… N more lines` when at least two remain. When only the end is cached, the preview MUST show the last three lines instead and identify the partial output.
 Medium command tails MUST show ten lines and the total line count.
 Medium diffs MUST show at most 24 lines per file and the omitted count.
 Consequence summaries MUST order edit, run, tool, and explore counts and expand inline on activation.

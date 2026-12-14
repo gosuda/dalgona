@@ -188,10 +188,10 @@ describe("verbosity", () => {
 		);
 		expect(fixture.map((item) => presentRow(item, "medium", false))).toEqual([
 			{ mode: "line", tailLines: 0 },
-			{ mode: "full", tailLines: 0 },
+			{ mode: "head", tailLines: 0 },
 			{ mode: "tail", tailLines: 10 },
 			{ mode: "tail", tailLines: 10 },
-			{ mode: "full", tailLines: 0 },
+			{ mode: "head", tailLines: 0 },
 		]);
 		expect(fixture.map((item) => presentRow(item, "low", false).mode)).toEqual([
 			"hidden",

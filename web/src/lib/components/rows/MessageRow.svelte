@@ -135,7 +135,7 @@ async function copyMessage(text: string): Promise<void> {
 		max-width: 70ch;
 		margin: 0;
 		letter-spacing: var(--tracking-body);
-		line-height: 1.6;
+		line-height: var(--leading-body);
 		white-space: pre-wrap;
 		text-wrap-style: stable;
 	}
@@ -147,7 +147,7 @@ async function copyMessage(text: string): Promise<void> {
 	.agent-message .prose {
 		max-width: 70ch;
 		letter-spacing: var(--tracking-body);
-		line-height: 1.6;
+		line-height: var(--leading-body);
 		text-wrap-style: stable;
 	}
 

@@ -256,7 +256,7 @@ const thirdRow = $derived(shown.context || shown.mark);
 		width: 100%;
 		min-width: 0;
 		overflow: hidden;
-		padding: 2px 4px;
+		padding: 2px var(--space-1);
 		gap: 2px;
 		margin: 0;
 		font-size: var(--size-caption);
@@ -332,10 +332,16 @@ const thirdRow = $derived(shown.context || shown.mark);
 		white-space: nowrap;
 	}
 
+	@media (pointer: coarse) {
+		.item.model .model-button {
+			min-width: var(--control-height-coarse);
+		}
+	}
+
 	.glyph {
 		font-family: "Symbols Nerd Subset", sans-serif;
 		font-size: var(--size-small);
-		line-height: 1;
+		line-height: var(--leading-tight);
 	}
 
 	[data-item="effort"] {
@@ -346,7 +352,7 @@ const thirdRow = $derived(shown.context || shown.mark);
 
 	.effort-auto {
 		font-size: var(--size-small);
-		line-height: 1;
+		line-height: var(--leading-tight);
 	}
 
 	.gauge .percent {

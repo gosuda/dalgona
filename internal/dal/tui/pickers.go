@@ -133,7 +133,9 @@ func (m *model) listLine(item listItem, selected bool, titleCells int) string {
 		line = m.screen.pad(m.screen.fit(line, titleCells), titleCells) + "  " + rowTheme.paint(roleDim, item.detail)
 	}
 	if pick, ok := m.list.efforts[item.id]; ok {
-		line += rowTheme.paint(roleDim, "  effort "+pick.current)
+		effort := "  effort " + pick.current
+		room := max(0, panelBodyWidth(&m.screen)-m.screen.cells(effort))
+		line = m.screen.fit(line, room) + rowTheme.paint(roleDim, effort)
 	}
 	return line
 }

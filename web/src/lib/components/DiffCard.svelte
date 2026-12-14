@@ -251,7 +251,7 @@ const counted = $derived(change.additions !== undefined);
 		color: var(--dim);
 		font-family: var(--face-mono);
 		font-size: var(--size-caption);
-		line-height: 1.55;
+		line-height: var(--leading-code);
 	}
 
 	.line {

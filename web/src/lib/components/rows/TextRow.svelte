@@ -35,7 +35,7 @@ let { item }: RowProps = $props();
 	.plan p {
 		max-width: 70ch;
 		margin: 0;
-		line-height: 1.6;
+		line-height: var(--leading-body);
 		white-space: pre-wrap;
 		text-wrap: pretty;
 	}

@@ -381,7 +381,7 @@ function onKeydown(event: KeyboardEvent): void {
 	}
 
 	.option {
-		min-height: 54px;
+		min-height: var(--option-height);
 		margin-block-end: var(--space-2);
 		border: var(--border-width) solid var(--line);
 		border-radius: var(--radius-tag);
@@ -398,7 +398,7 @@ function onKeydown(event: KeyboardEvent): void {
 		align-items: center;
 		gap: var(--space-2);
 		font-family: var(--face-title);
-		font-size: 14px;
+		font-size: var(--size-label);
 		font-weight: var(--weight-title);
 	}
 
@@ -416,7 +416,7 @@ function onKeydown(event: KeyboardEvent): void {
 		margin: var(--space-1) 0 0;
 		color: var(--dim);
 		font-size: var(--size-small);
-		line-height: 1.4;
+		line-height: var(--leading-description);
 		overflow-wrap: anywhere;
 	}
 
@@ -456,7 +456,7 @@ function onKeydown(event: KeyboardEvent): void {
 		padding: var(--space-3);
 		font-family: var(--face-mono);
 		font-size: var(--size-caption);
-		line-height: 1.4;
+		line-height: var(--leading-code);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}

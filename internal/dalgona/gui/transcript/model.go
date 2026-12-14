@@ -390,6 +390,7 @@ const (
 	ModeFull Mode = iota + 1
 	ModeLine
 	ModeTail
+	ModeHead
 	ModeHidden
 )
 
@@ -424,6 +425,8 @@ func mediumTool(e Entry) Presentation {
 		return Presentation{Mode: ModeTail, Tail: diffLimit}
 	case e.Facts.tool == toolEval:
 		return Presentation{Mode: ModeLine}
+	case e.status() == rpc.StatusCompleted:
+		return Presentation{Mode: ModeHead}
 	}
 	return Presentation{Mode: ModeFull}
 }

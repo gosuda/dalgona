@@ -288,6 +288,19 @@ describe("settings panel", () => {
 		expect(screen.queryAllByRole("combobox")).toHaveLength(1);
 	});
 
+	test("approval choices explain who decides before selection", async () => {
+		await openSettings({ approval: "auto" });
+		const approval = screen.getByRole("combobox", { name: "Approval" });
+		for (const [mode, consequence] of [
+			["auto", /automatic|decider/i],
+			["ask", /you|your/i],
+			["yolo", /(?:without|no|skip\w*) (?:approval )?prompts/i],
+		] as const) {
+			const option = approval.querySelector(`option[value="${mode}"]`);
+			expect.soft(option?.textContent).toMatch(consequence);
+		}
+	});
+
 	test("saving approval explains that open threads keep their policies", async () => {
 		const { session } = await openSettings({ approval: "auto" });
 		await fireEvent.change(screen.getByLabelText("Approval"), {

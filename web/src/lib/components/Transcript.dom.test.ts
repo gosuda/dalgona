@@ -850,6 +850,59 @@ describe("following the end", () => {
 });
 
 describe("transcript scannability, thinking blocks, turn actions, and search", () => {
+	test.each([2, 3, 4, 5, 6])("medium folds at five: %i lines", (count) => {
+		const output = ["one", "two", "three", "four", "five", "six"]
+			.slice(0, count)
+			.join("\n");
+		const { container } = render(Transcript, {
+			props: props([
+				{
+					id: "lookup",
+					kind: "toolCall",
+					name: "lookup",
+					arguments: {},
+					output,
+					status: "completed",
+					durationMs: 10,
+				},
+			]),
+		});
+		const visible = container.querySelector("article > pre")?.textContent;
+		if (count < 5) {
+			expect(visible).toBe(output);
+			expect(screen.queryByText(/more lines/u)).toBeNull();
+			return;
+		}
+		expect(visible).toBe("one\ntwo\nthree");
+		expect(screen.getByText(`… ${count - 3} more lines`)).toBeTruthy();
+	});
+
+	test("medium keeps three tool lines and opens all ten", async () => {
+		const output =
+			"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
+		const { container } = render(Transcript, {
+			props: props([
+				{
+					id: "lookup",
+					kind: "toolCall",
+					name: "lookup",
+					arguments: {},
+					output,
+					status: "completed",
+					durationMs: 10,
+				},
+			]),
+		});
+		expect(container.querySelector("article > pre")?.textContent).toBe(
+			"one\ntwo\nthree",
+		);
+		expect(screen.getByText(/… 7 more lines/u)).toBeTruthy();
+		await fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+		expect(
+			screen.getByText(/four five six seven eight nine ten/u),
+		).toBeTruthy();
+	});
+
 	test("collapses consecutive explore calls into a consequence-named collapsible group in default verbosity", () => {
 		const { container } = render(Transcript, {
 			props: {

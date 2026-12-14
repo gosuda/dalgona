@@ -293,7 +293,7 @@ function clearFilters(): void {
 		font-size: var(--size-title);
 		font-weight: var(--weight-control);
 		letter-spacing: var(--tracking-display);
-		line-height: 1.1;
+		line-height: var(--leading-card-title);
 	}
 
 	h1 span {
@@ -433,7 +433,7 @@ function clearFilters(): void {
 		border-inline-start: 0 solid var(--text);
 		background: transparent;
 		padding: var(--space-3);
-		padding-inline-start: calc(var(--space-3) + 2px);
+		padding-inline-start: calc(var(--space-3) + var(--selection-bar-width));
 		text-align: start;
 	}
 
@@ -499,7 +499,7 @@ function clearFilters(): void {
 		overflow-wrap: anywhere;
 		font-size: var(--size-small);
 		font-weight: var(--weight-control);
-		line-height: 1.4;
+		line-height: var(--leading-label);
 	}
 
 	time,
@@ -533,7 +533,7 @@ function clearFilters(): void {
 	}
 
 	.preview {
-		line-height: 1.45;
+		line-height: var(--leading-body);
 	}
 
 	.meta {
