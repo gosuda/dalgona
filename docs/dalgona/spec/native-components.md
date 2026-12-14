@@ -519,9 +519,9 @@ The native client MUST add these compact panel commands.
 | `/flow` | Inspect updated and untouched callers through `dalgona/flow/query`. |
 | `/agents` | Inspect subagent topology and status through `dalgona/topology/read` and C43. |
 | `/btw` | Ask a zero-journal side question through `chrome.FrostedBar` and `dalgona/btw/ask`. |
-| `/undo-files` | Preview and explicitly restore changed files through `dalgona/undo/files`. |
+| `/undo-files` | Preview and explicitly restore changed files through `dalgona/thread/undoFiles`. |
 | `/bug` | Create a local secret-masked bundle or submit with consent through `dalgona/bug/bundle`. |
-| `/handoff` | Create a fresh thread with a compact brief through `dalgona/handoff`. |
+| `/handoff` | Create a fresh thread with a compact brief through `dalgona/thread/handoff`. |
 | `/copy` | Copy the latest reply, diff, or exported thread through `dalgona/thread/export`. |
 | `/keywords` | Inspect active keywords and preview matches through `dalgona/keywords/list` and `dalgona/keywords/match`. |
 | `/sandbox` | The bare command MUST open the read-only sandbox panel. |
