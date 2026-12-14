@@ -336,13 +336,13 @@ The input line MUST show the mode of the top panel, as the table below gives.
 | help | 14 |
 
 The model picker MUST list every visible model.
-Up and Down MUST choose a model. Left and Right MUST step through its fixed efforts without wrapping.
+Up and Down MUST choose a model. With at least two fixed levels, Left and Right MUST step through them without wrapping. Otherwise, Left and Right MUST move the filter caret.
 Tab and Shift+Tab MUST leave the effort unchanged.
 The highlighted row MUST show the effort word and one stop per fixed level in provider order, marking the selected stop.
 With fewer than two fixed levels, the row MUST omit the bar. Narrow rows MAY replace it with angle brackets around the word.
 Ctrl+T MUST toggle between auto and the last fixed effort only when both exist. Only then MUST the hint name Ctrl+T.
 Without a previous fixed choice, use the fixed default or the first fixed level.
-Auto MUST dim the bar and show a separate mark beside the word auto. An arrow from auto MUST restore the fixed choice.
+Auto MUST dim the bar and show a separate mark beside the word auto. With at least two fixed levels, Left or Right from auto MUST restore the fixed choice.
 The bar MUST use narrow glyphs and fall back to ASCII outside the Nerd icon set.
 The model picker MUST cut the model label and details before cutting the selected effort.
 The model panel MUST offer `auto` exactly as `model/list` supplies it and MUST NOT add it.
@@ -695,7 +695,7 @@ Kitty and iTerm2 MUST receive PNG images with alpha. Kitty MUST delete the image
 | `/sandbox [mode]` | Shows sandbox status or sets the requested mode for this thread to `read-only`, `workspace-write`, or `off` |
 | `/run <target> [prompt]` | Calls `dalgona/recipe/run` on an idle, open thread. The target is `boost`, `teamwork`, `swarm`, or a workspace `.star` file. |
 | `/model [id]` | `model/list` list panel, or `config/value/write` key `model` |
-| Left, Right in the model picker | Step through fixed efforts |
+| Left, Right in the model picker | Step through two or more fixed levels, otherwise move the filter caret |
 | Ctrl+T in the model picker | Toggle auto and the last fixed effort when available |
 | `/resume [id]` | `thread/list` list panel, or `thread/resume` with turns included |
 | `/rename <title>` | `thread/name/set` with the title as `name`. The notice reads `thread renamed to <title>`. Without a title, the TUI MUST send nothing and MUST show `usage: /rename <title>` |

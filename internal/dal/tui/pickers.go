@@ -357,13 +357,14 @@ func (m *model) adjustEffort(key string) bool {
 	}
 	item, ok := m.highlighted()
 	if !ok {
-		return true
+		return false
 	}
 	pick, ok := m.list.efforts[item.id]
-	if ok {
-		pick.adjust(key)
-		m.list.efforts[item.id] = pick
+	if !ok || (key != "ctrl+t" && len(pick.levels) < 2) {
+		return false
 	}
+	pick.adjust(key)
+	m.list.efforts[item.id] = pick
 	return true
 }
 

@@ -45,6 +45,36 @@ func TestEffortBarRows(t *testing.T) {
 	}
 }
 
+func TestEffortBarFilterArrows(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ levels, filter string }{
+		{"", "pro"},
+		{"medium", "pro"},
+		{"medium auto", "pro"},
+		{"low medium", "zzz"},
+	} {
+		m := barPicker(t, 80, tc.levels)
+		m.input.field.text = []rune(tc.filter)
+		if tc.levels == "medium auto" {
+			m, _ = drive(t, m, press('t', tea.ModCtrl, ""))
+			if m.list.efforts["provider/model"].current != "auto" {
+				t.Fatal("Ctrl+T did not select auto")
+			}
+		}
+		for key, want := range map[rune]int{tea.KeyLeft: 0, tea.KeyRight: 2} {
+			m.input.field.cursor = 1
+			msg := press(key, 0, "")
+			m, _ = drive(t, m, msg)
+			if got := m.input.field.cursor; got != want {
+				t.Errorf("%q filter %q: %s moved caret to %d, want %d", tc.levels, tc.filter, msg.String(), got, want)
+			}
+		}
+		if tc.levels == "medium auto" && m.list.efforts["provider/model"].current != "auto" {
+			t.Error("filter arrows changed auto")
+		}
+	}
+}
+
 func TestEffortBarKeys(t *testing.T) {
 	t.Parallel()
 	m := barPicker(t, 80, "low auto medium high")
