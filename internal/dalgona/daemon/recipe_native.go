@@ -448,6 +448,11 @@ func starRelativePath(absRoot, realRoot, target string) (string, error) {
 	if rel, ok := relativeUnderRoot(absRoot, cleanTarget); ok {
 		return rel, nil
 	}
+	if parent, err := filepath.EvalSymlinks(filepath.Dir(cleanTarget)); err == nil {
+		if rel, ok := relativeUnderRoot(realRoot, filepath.Join(parent, filepath.Base(cleanTarget))); ok {
+			return rel, nil
+		}
+	}
 	return "", fmt.Errorf("recipe path %q escapes workspace", target)
 }
 
