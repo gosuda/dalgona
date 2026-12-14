@@ -404,6 +404,7 @@ The help MUST say `Enter runs the command in <cwd>. It is not sent to the agent.
 The displayed directory MUST be the granted runner workspace root.
 Enter MUST acquire or reuse workspace authority with the `terminal` right.
 The draft MUST remain intact while permission is pending or declined.
+A repeated command awaiting permission MUST direct the user to answer the pending request.
 Execution MUST call `dalgona/workspace/exec` with its workspace handle, exact command text, and operation identifier.
 The backend MUST select the bound runner's shell, directory, and sandbox.
 The GUI MUST NOT send a thread-runner path to host `command/exec`.
@@ -585,6 +586,7 @@ Remove MUST affect only its selected item.
 Queue order MUST remain stable.
 Each window's queue MUST contain at most 32 items and 256 KiB of UTF-8 text.
 Exceeding either bound MUST preserve the field and show a queue-full error.
+A full queue notice MUST tell the user to wait for the active turn to finish.
 
 The client MUST send the next item only after the shared reducer permits progression.
 It MUST remove that item from the queue before starting its send.
@@ -657,6 +659,7 @@ Only one decision MAY be submitted from that card while a response is pending.
 The header and actions MUST remain reachable outside the scrolling details region.
 The composer MUST yield height down to its label and one field row before shrinking request details.
 When necessary, the dock MUST scroll without losing any action.
+At 900 by 600 or larger, long approval commands MUST leave all decision actions visible before scrolling. The composer MAY scroll below the viewport to preserve those actions.
 The details region MUST NOT create its own Tab stop.
 Title or action focus MUST route arrows, PageUp, PageDown, Home, and End to details scrolling.
 The arrow step MUST be 48 dp.
@@ -761,7 +764,7 @@ Full rendering support MUST be verified before the feature counts as complete.
 
 ## C18: Diff card
 
-Every file change MUST show its path and Added, Changed, or Deleted.
+Every applied file change MUST show its path and Added, Changed, or Deleted. A declined file change MUST show each supplied proposed path and any decision reason without reporting an applied change.
 Reported addition and deletion counts MUST appear as text.
 Each added and removed line MUST retain its prefix and separate visual role.
 Each line of a hunk MUST show its old and new line numbers before its sign, in the diff line columns of [DESIGN.md](../../../DESIGN.md).
@@ -777,6 +780,7 @@ Full diffs MUST remain selectable and exportable under C19.
 
 The `/changes` inspection view MUST aggregate file changes across turns of the open thread from live items or paged `changes` content.
 It MUST offer inline file filtering, `Prev` and `Next` buttons, arrow-key file cycling with a tabular `i/n` index, and `Unified` or `Split` views.
+When no changed files match, the panel MUST tell the user to clear the filter.
 When `astSummary` arrives on a diff, the card MUST render a one-line structural summary header and a `Callers` button that opens `/flow`.
 Raw hunks MUST collapse only when `CollapseBody` is set, changed lines exceed 24, and a structural symbol delta exists.
 Edits of 24 lines or fewer and zero-symbol-delta edits MUST remain expanded verbatim.

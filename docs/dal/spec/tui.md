@@ -936,6 +936,7 @@ At `medium`, an `eval` item MUST print one line with its code line count and its
 At `high`, an `eval` item MUST print its first code line as its subject and its output as body lines.
 A file change MUST print one row for each file, with its added and removed counts.
 A declined file change MUST show each known proposed path as the row subject.
+The row MUST include the decision reason when supplied, even without a diff.
 When an AST diff summary is available for a file change, the TUI MUST render an `AST · <summary>` structural header above the diff.
 When `collapseBody` is false, the TUI MUST preserve the verbatim unified diff below the AST header.
 When `collapseBody` is true outside high verbosity, the TUI MAY collapse hunk lines to symbol deltas with a `ctrl+o` hint.

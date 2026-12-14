@@ -23,6 +23,19 @@ export function visible(cp: number): string {
 	return `<U+${cp.toString(16).toUpperCase().padStart(4, "0")}>`;
 }
 
+export function approvalText(source: string): string {
+	return source.replace(/<(?=U\+)|[^\x20-\x7E]/gu, (char) => {
+		const cp = char.codePointAt(0) ?? 0;
+		if (cp === 9 || cp === 10) return char;
+		return char === "<" ||
+			cp <= 0x9f ||
+			isLineBreak(cp) ||
+			isDefaultIgnorable(cp)
+			? visible(cp)
+			: char;
+	});
+}
+
 function project(text: string, block: boolean): string {
 	let out = "";
 	const source = text.replace(/\r\n/g, "\n");

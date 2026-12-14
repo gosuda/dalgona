@@ -110,6 +110,30 @@ describe("review view", () => {
 		expect(dialog().textContent).toContain("line 1\n");
 	});
 
+	test("shows a hidden direction control of a command in its escaped form", async () => {
+		render(Transcript, {
+			props: props([
+				{
+					id: "c1",
+					kind: "commandExecution",
+					command: "printf 'safe\u202eabc'",
+					output: "x",
+					status: "completed",
+					exitCode: 0,
+					durationMs: null,
+				},
+			]),
+		});
+		document.getElementById("transcript")?.focus();
+		await fireEvent.keyDown(document.activeElement ?? document.body, {
+			key: "o",
+			ctrlKey: true,
+		});
+		expect(dialog().querySelector(".command")?.textContent).toBe(
+			"$ printf 'safe<U+202E>abc'",
+		);
+	});
+
 	test("opens the full code and output of an eval row", async () => {
 		render(Transcript, { props: props([evalCall, ls]) });
 		const rows = Array.from(document.querySelectorAll(".items > li"));

@@ -422,7 +422,7 @@ func (m *model) approvalLines(current approval, full bool) []string {
 func approvalDetails(current approval) []string {
 	var lines []string
 	if current.command != "" {
-		cmdLines := strings.Split(textinput.Escaped(current.command), "\n")
+		cmdLines := strings.Split(textinput.ApprovalText(current.command), "\n")
 		cmdLines[0] = "$ " + cmdLines[0]
 		lines = append(lines, cmdLines...)
 	}

@@ -498,6 +498,7 @@ func shapeItems() []rpc.Item {
 		{Type: "dynamicToolCall", Tool: "search", Arguments: []byte(`{"pattern":"TODO"}`), Status: "completed", Output: "a.go\nb.go"},
 		{Type: "dynamicToolCall", Tool: "search", Arguments: []byte(`{"pattern":"TODO"}`), Status: "inProgress", Output: "a.go"},
 		{Type: "fileChange", Status: "completed", Changes: change},
+		{Type: "fileChange", Status: "declined", Arguments: []byte(`{"paths":["a.go"]}`), Output: "outside scope\nnot applied"},
 		{Type: "dynamicToolCall", Tool: "task", Arguments: []byte(`{"prompt":"read"}`), Status: "completed", Output: `{"data":"done"}`},
 		{Type: "mcpToolCall", Server: "github", Tool: "list_issues", Status: "completed", Output: "issue 1"},
 	}

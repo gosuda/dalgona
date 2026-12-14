@@ -151,7 +151,6 @@ type Shell struct {
 	still     bool
 
 	composerUsable bool
-	composerHeight int
 
 	close       closeFlow
 	keepOpen    widget.Clickable
@@ -599,7 +598,7 @@ func anyConnected(f frame) bool {
 
 func emptyExplanation(f frame) string {
 	if anyConnected(f) {
-		return "Earlier threads appear in the list."
+		return "Select a thread in the list to continue."
 	}
 	return "No endpoint has a live connection. Connect one to see its threads."
 }
@@ -645,11 +644,12 @@ func (s *Shell) connectButtons(f frame) []layout.Widget {
 func (s *Shell) dockRegion(gtx layout.Context, f frame, ground color.NRGBA) layout.Dimensions {
 	return landmark(gtx, dockLabel, ground, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return s.dock.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions { return s.dockContent(gtx, f) })
+		budget := gtx.Constraints.Max.Y
+		return s.dock.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions { return s.dockContent(gtx, f, budget) })
 	})
 }
 
-func (s *Shell) dockContent(gtx layout.Context, f frame) layout.Dimensions {
+func (s *Shell) dockContent(gtx layout.Context, f frame, budget int) layout.Dimensions {
 	width := gtx.Constraints.Max.X
 	padX := chrome.Dp(gtx, theme.Space6)
 	if s.sidebar.narrow {
@@ -664,22 +664,21 @@ func (s *Shell) dockContent(gtx layout.Context, f frame) layout.Dimensions {
 	laneGtx.Constraints = layout.Constraints{Min: image.Pt(laneW, 0), Max: image.Pt(laneW, laneMaxY)}
 	noticesCall, notices := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.notices.layout(gtx, s, f) })
 	subCall, sub := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.subagents.layout(gtx, s, f) })
-	requestGtx := laneGtx
-	requestGtx.Constraints.Max.Y = max(0, laneMaxY-notices.Size.Y-sub.Size.Y-s.composerHeight)
-	dockEnv := f.env
-	dockEnv.Modal = s.anyModal()
-	requestCall, request := chrome.Record(requestGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, dockEnv, s.parts.Request) })
-	composerCall, composer := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, dockEnv, s.parts.Composer) })
-	if s.parts.Composer != nil && !dockEnv.Modal {
-		s.focus.drawn(gtx, s.parts.Composer.FocusTag())
-	}
-	s.composerHeight = composer.Size.Y
 	y := padTop
 	chrome.Place(gtx, image.Pt(laneX, y), noticesCall)
 	y += notices.Size.Y
 	if sub.Size.Y > 0 {
 		chrome.Place(gtx, image.Pt(laneX, y), subCall)
 		y += sub.Size.Y + chrome.Dp(gtx, theme.Space2)
+	}
+	requestGtx := laneGtx
+	requestGtx.Constraints.Max.Y = max(0, budget-y-padBottom)
+	dockEnv := f.env
+	dockEnv.Modal = s.anyModal()
+	requestCall, request := chrome.Record(requestGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, dockEnv, s.parts.Request) })
+	composerCall, composer := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, dockEnv, s.parts.Composer) })
+	if s.parts.Composer != nil && !dockEnv.Modal {
+		s.focus.drawn(gtx, s.parts.Composer.FocusTag())
 	}
 	if request.Size.Y > 0 {
 		chrome.Place(gtx, image.Pt(laneX, y), requestCall)

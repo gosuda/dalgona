@@ -379,6 +379,10 @@ The effort notification MUST follow successful request resolution, not `turn/sta
 
 The tool class sets the item kind. Class `exec` gives `commandExecution`. Class `edit` gives `fileChange` with one change per file. Class `remote` gives `mcpToolCall` with the tool name `<server>__<tool>` after the MCP name rule. Any other tool gives `dynamicToolCall`. A call that completes without a start, with a `decline` or `cancel` decision, has status `declined` for `commandExecution` and `fileChange`. For other kinds, that call has status `failed`. Its output is the decline reason.
 
+A declined `fileChange` MUST report empty `changes` and the decision reason in `aggregatedOutput`. When the call identifies targets, `arguments.paths` MUST list only their masked paths in proposal order. The item MUST NOT include patch contents.
+
+The server MUST mask file change paths in replies, notifications, approval reasons, diff headers, undo results and errors.
+
 A tool spec carries a `Serial` flag. A call to a tool with `Serial` set MUST run alone, never in a batch with another call. The tools `todo`, `ask`, and `yield` set `Serial`. A tool that leaves `Serial` unset MAY run in a batch with adjacent read-class calls.
 
 A file change carries a unified diff of its journaled pre-image and post-image, with three lines of context. `additions` and `deletions` count the added and removed lines. A file without a pre-image is `add`. A file without a post-image is `delete`.

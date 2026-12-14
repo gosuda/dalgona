@@ -38,8 +38,13 @@ func (s *server) ask(ctx context.Context, w *watch, ch <-chan agent.Update, upda
 	if threadID != w.thread.ID() {
 		turnID = ""
 	}
+	note, err := w.tracker.approvalNotice(&prompt, threadID, turnID)
+	if err != nil {
+		s.log.Warn("rpc: mask edit approval", "error", err)
+		s.answer(approvalAsk{thread: w.thread, requestID: prompt.RequestID}, agent.ReplyDecline)
+		return
+	}
 	method, params := approvalParams(prompt, threadID, turnID, approvalCwd(prompt, w))
-	note := approvalNotice(prompt, threadID, turnID)
 	a := approvalAsk{thread: w.thread, requestID: prompt.RequestID, method: method, params: params, note: note, watch: w}
 	askCtx, cancel := context.WithCancel(ctx)
 	sent := make(chan struct{})
@@ -207,12 +212,20 @@ func replyFor(decision string) agent.Reply {
 	return agent.ReplyDecline
 }
 
-func approvalNotice(prompt agent.ApprovalPrompt, threadID, turnID string) *rpc.FileChangePatchUpdatedNotification {
+func (t *tracker) approvalNotice(prompt *agent.ApprovalPrompt, threadID, turnID string) (*rpc.FileChangePatchUpdatedNotification, error) {
 	if prompt.Class != tool.ClassEdit {
-		return nil
+		return nil, nil
 	}
-	note := rpc.FileChangePatchUpdatedNotification{ThreadID: threadID, TurnID: turnID, ItemID: prompt.CallID, Changes: approvalChanges(prompt.Files)}
-	return &note
+	summary, err := t.maskTarget(prompt.Summary)
+	if err != nil {
+		return nil, err
+	}
+	prompt.Summary = summary
+	changes, err := t.approvalChanges(prompt.Files)
+	if err != nil {
+		return nil, err
+	}
+	return &rpc.FileChangePatchUpdatedNotification{ThreadID: threadID, TurnID: turnID, ItemID: prompt.CallID, Changes: changes}, nil
 }
 
 func recordApprovalChanges(w *watch, threadID string, note rpc.FileChangePatchUpdatedNotification) {
@@ -221,17 +234,21 @@ func recordApprovalChanges(w *watch, threadID string, note rpc.FileChangePatchUp
 	}
 }
 
-func approvalChanges(files []agent.ApprovalFile) []rpc.FileChange {
+func (t *tracker) approvalChanges(files []agent.ApprovalFile) ([]rpc.FileChange, error) {
 	changes := make([]rpc.FileChange, 0, len(files))
 	for _, file := range files {
+		path, err := t.maskTarget(file.Path)
+		if err != nil {
+			return nil, err
+		}
 		kind := approvalKind(file)
 		if file.TooLarge {
-			changes = append(changes, omittedChange(file.Path, kind))
+			changes = append(changes, omittedChange(path, kind))
 			continue
 		}
-		changes = append(changes, diffChange(file.Path, kind, file.Pre, file.Post))
+		changes = append(changes, diffChange(path, kind, file.Pre, file.Post))
 	}
-	return changes
+	return changes, nil
 }
 
 func approvalKind(file agent.ApprovalFile) string {

@@ -568,7 +568,7 @@ func (t *Transcript) headerLead(env shell.Env, r *row, title string) []layout.Fl
 		e := r.entry
 		command := reader{loader: t.loader, thread: e.Thread, item: e.Item}.text("command")
 		return []layout.FlexChild{layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return chrome.DrawText(gtx, env.Shaper, mono(t.palette.Text), "$ "+command.text)
+			return chrome.DrawText(gtx, env.Shaper, mono(t.palette.Text), "$ "+textinput.ApprovalText(command.text))
 		})}
 	}
 	if title == "" {

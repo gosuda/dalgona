@@ -1126,6 +1126,18 @@ describe("point of regard and tab stops", () => {
 	describe("refused composer actions", () => {
 		afterEach(() => localStorage.removeItem("dalgona.draft:thread-1"));
 
+		test("a refused follow-up keeps the message and recovery copy", async () => {
+			const { session } = runningSession();
+			for (let i = 0; i < 32; i++) session.queueFollowup(`queued ${i}`);
+			render(App, { props: { session } });
+			const field = screen.getByRole("textbox", { name: "Message" });
+			await fireEvent.input(field, { target: { value: "keep this" } });
+			await fireEvent.keyDown(field, { key: "Enter", altKey: true });
+			expect(screen.getByText(/Follow-up queue is full/)).toBeTruthy();
+			expect(field).toHaveProperty("value", "keep this");
+			expect(localStorage.getItem("dalgona.draft:thread-1")).toBe("keep this");
+		});
+
 		test.each(["Enter", "Tab", "option", "Steer"])(
 			"busy clear via %s offers refusal actions and retains the draft",
 			async (activation) => {

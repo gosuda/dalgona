@@ -129,7 +129,7 @@ func TestLaunchShowsEmptyWorkspaceWithoutOpeningAThread(t *testing.T) {
 	if opens := submitted[state.OpenView](h.take()); len(opens) != 0 {
 		t.Fatalf("launch opened %v without a saved reference", opens)
 	}
-	for _, want := range []string{"Pick a thread or start a new one", "Earlier threads appear in the list."} {
+	for _, want := range []string{"Pick a thread or start a new one", "Select a thread in the list to continue."} {
 		if !h.has(want) {
 			t.Errorf("empty workspace lacks %q: %v", want, h.labels())
 		}
@@ -144,8 +144,8 @@ func TestEmptyWorkspaceOffersRecoveryWhenNoEndpointIsLive(t *testing.T) {
 	snap := state.Snapshot{Endpoints: []state.EndpointView{endpoint(local, "local", client.PhaseOffline), endpoint(remote, "lab", client.PhaseIdle)}}
 	v := snap.View()
 	h.settle(v)
-	if h.has("Earlier threads appear in the list.") {
-		t.Error("an all-offline window still claims earlier threads appear")
+	if h.has("Select a thread in the list to continue.") {
+		t.Error("an offline window directs users to select a thread")
 	}
 	h.take()
 	h.click(v, "Connect lab")

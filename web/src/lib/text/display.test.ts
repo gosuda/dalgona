@@ -1,10 +1,28 @@
 import { describe, expect, test } from "vitest";
 import {
+	approvalText,
 	distinctLines,
 	exposed,
 	projectBlock,
 	projectLine,
 } from "#lib/text/display.ts";
+
+for (const hex of [
+	"001B",
+	"007F",
+	"0085",
+	"200B",
+	"200E",
+	"202E",
+	"2066",
+	"2069",
+	"FEFF",
+]) {
+	test(`approval exposes U+${hex} in the command`, () => {
+		const control = String.fromCodePoint(Number.parseInt(hex, 16));
+		expect(approvalText(`echo ${control}tail`)).toBe(`echo <U+${hex}>tail`);
+	});
+}
 
 describe("text display", () => {
 	test("a line turns breaks and tabs into spaces and keeps controls for the marks", () => {

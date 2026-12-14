@@ -2,6 +2,7 @@
 import DiffCard from "#lib/components/DiffCard.svelte";
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
+import { approvalText } from "#lib/text/display.ts";
 import type {
 	ApprovalDecision,
 	ApprovalRequest,
@@ -110,7 +111,7 @@ function onKeydown(event: KeyboardEvent): void {
 		bind:this={details}
 	>
 		{#if request.detail}
-			<pre class="command">{request.detail}</pre>
+			<pre class="command">{approvalText(request.detail)}</pre>
 		{/if}
 		{#if request.escalated}
 			<p class="escalated" role="status">
@@ -118,13 +119,13 @@ function onKeydown(event: KeyboardEvent): void {
 			</p>
 		{/if}
 		{#if request.reason}
-			<p class="reason">{request.reason}</p>
+			<p class="reason">{approvalText(request.reason)}</p>
 		{/if}
 		{#if subagent !== null}
 			<p class="subagent">From subagent {subagent}</p>
 		{/if}
 		{#each changes as change, index (`${index}:${change.path}`)}
-			<DiffCard {change} open={true} />
+			<DiffCard change={{ ...change, path: approvalText(change.path) }} open={true} />
 		{/each}
 	</div>
 	<div class="request-actions">

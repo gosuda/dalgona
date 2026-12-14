@@ -142,6 +142,16 @@ const (
 	pathStateEntrySize = len(`{"path":"","state":""},`) + len("unknown")
 )
 
+func Targets(args jsontext.Value) []string {
+	for _, style := range [...]Style{ApplyPatch, Anchor, HashlineLight, Hashline, Magic, Replace} {
+		edits, err := (Editor{style: style}).prepareEdits(args, nil)
+		if err == nil {
+			return editPaths(edits)
+		}
+	}
+	return nil
+}
+
 func editPaths(edits []edit) []string {
 	var paths []string
 	for _, item := range edits {

@@ -121,7 +121,7 @@ interface Props {
 	onSymbolSearch?: (query: string) => Promise<readonly SymbolMatch[]>;
 	onSend: (text: string, attachments: Attachments) => void;
 	onSteer: (text: string, attachments: Attachments) => void;
-	onFollowup: (text: string) => void;
+	onFollowup: (text: string) => boolean;
 	onInterrupt: () => void;
 	threadOpen?: boolean;
 	retrying?: boolean;
@@ -919,8 +919,7 @@ function queueFollowup(): void {
 	if (parsed.kind === "command") return;
 	const value = validText();
 	if (value === null) return;
-	onFollowup(value);
-	clearDraft();
+	if (onFollowup(value)) clearDraft();
 }
 
 function editFollowup(index: number): void {

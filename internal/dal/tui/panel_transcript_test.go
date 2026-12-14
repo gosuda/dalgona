@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -29,6 +31,32 @@ func TestPanelErrorsExplainRecoveryWithoutWireCodes(t *testing.T) {
 				m, _ = drive(t, m, resultMsg{op: op, err: err})
 				assertShown(t, m, want)
 			})
+		}
+	}
+}
+
+func TestDeclinedEditKeepsTargetAndDecisionWithoutDiff(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{60, 120} {
+		m := newTestModel(nil, Options{})
+		m.screen.width = width
+		item := rpc.Item{Type: rpc.KindFileChange, Status: rpc.StatusDeclined, Arguments: jsontext.Value(`{"path":"notes.md"}`), Output: "outside the requested scope"}
+		for _, level := range []string{verbosityMedium, verbosityHigh, verbosityFull} {
+			view := stripANSI(strings.Join(m.renderItem(item, level), "\n"))
+			if !strings.Contains(view, "Declined notes.md: outside the requested scope") {
+				t.Errorf("%d columns, %s: missing declined target or reason: %q", width, level, view)
+			}
+		}
+		live := liveItem{Item: rpc.Item{Type: rpc.KindFileChange, Arguments: jsontext.Value(`{"input":"*** Begin Patch\n*** Update File: notes.md\n@@\n-old line\n+new line\n*** End Patch\n"}`)}}
+		item.Arguments = jsontext.Value(`{"paths":["[masked].md"]}`)
+		settled := live.settle(item)
+		assertContains(t, stripANSI(settledText(&m, settled)), "Declined [masked].md: outside the requested scope")
+		item.Arguments = nil
+		settled = live.settle(item)
+		text := stripANSI(settledText(&m, settled))
+		assertContains(t, text, "Declined", "outside the requested scope")
+		if len(settled.Arguments) != 0 || strings.Contains(text, "notes.md") || strings.Contains(text, "+new line") {
+			t.Errorf("decline without targets restored preview: %q", text)
 		}
 	}
 }

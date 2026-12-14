@@ -55,6 +55,25 @@ const sampleFiles: readonly ChangedFileEntry[] = [
 describe("ChangedFilesDrawer", () => {
 	afterEach(cleanup);
 
+	test("invisible path characters distinguish visible and accessible file labels", async () => {
+		const files = sampleFiles.map((entry, index) => {
+			const path = index === 0 ? "a.go" : "a\u200b.go";
+			return { ...entry, path, change: { ...entry.change, path } };
+		});
+		render(ChangedFilesDrawer, {
+			props: { open: true, files, onClose: vi.fn() },
+		});
+		const plain = screen.getByRole("button", { name: "a.go +1−1" });
+		const label = "a<U+200B>.go";
+		const marked = screen.getByRole("button", { name: `${label} +2−0` });
+		expect(plain.title).toBe("a.go");
+		expect(marked.title).toBe(label);
+		expect(marked.textContent).toContain(label);
+		await fireEvent.click(marked);
+		expect(marked.getAttribute("aria-pressed")).toBe("true");
+		expect(plain.getAttribute("aria-pressed")).toBe("false");
+	});
+
 	test("renders non-modal drawer on wide viewports with filter, file selection, and unified/split toggle", async () => {
 		const restore = stubNarrowSheet(false);
 		try {
@@ -95,6 +114,10 @@ describe("ChangedFilesDrawer", () => {
 			expect(drawer.textContent).toContain("web/src/lib/transcript.ts");
 			expect(drawer.textContent).not.toContain("web/src/app.css");
 
+			await fireEvent.input(filter, { target: { value: "unmatched" } });
+			expect(drawer.textContent).toContain(
+				"Clear the filter to see all changed files: none match.",
+			);
 			await fireEvent.input(filter, { target: { value: "" } });
 			expect(container.querySelectorAll(".drawer-diff-item")).toHaveLength(2);
 

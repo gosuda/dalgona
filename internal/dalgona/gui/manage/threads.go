@@ -265,7 +265,7 @@ func (a *Archive) body(env scene, b binding, running bool) []layout.Widget {
 		body = append(body, a.pull.widgets(env, b, threadCwd(env.View, a.target))...)
 	}
 	if running {
-		body = append(body, sayer(env, toneWarning, "A turn is running. Stop it and wait for it to finish before archiving."))
+		body = append(body, sayer(env, toneWarning, "Archive is unavailable while a turn is working; wait for it to finish or interrupt it first."))
 	}
 	return append(body, sayer(env, toneDim, a.blocked(b, running)), a.op.line(env))
 }
@@ -273,7 +273,7 @@ func (a *Archive) body(env scene, b binding, running bool) []layout.Widget {
 func (a *Archive) footer(b binding, running bool) []action {
 	actions := []action{}
 	if running {
-		actions = append(actions, action{click: &a.stop, label: "Stop turn", variant: secondary})
+		actions = append(actions, action{click: &a.stop, label: "Interrupt turn", variant: secondary})
 	}
 	return append(actions, action{click: &a.archive, label: "Archive", variant: pointed, off: a.blocked(b, running) != ""})
 }

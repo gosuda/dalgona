@@ -130,6 +130,10 @@ export type TranscriptItem = { readonly turnId?: string } & (
 	| {
 			readonly id: string;
 			readonly kind: "fileChange";
+			readonly decline?: {
+				readonly paths: readonly string[];
+				readonly reason: string;
+			};
 			readonly changes: readonly FileChange[];
 			readonly status: string;
 			readonly review: EditReview | null;

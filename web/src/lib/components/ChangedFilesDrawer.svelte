@@ -14,6 +14,7 @@ import {
 } from "#lib/fluid.ts";
 import { isImeKey } from "#lib/ime.ts";
 import { countLabel } from "#lib/labels.ts";
+import { approvalText } from "#lib/text/display.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import {
 	type ChangedFileEntry,
@@ -370,7 +371,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 		</div>
 
 		{#if filtered.length === 0}
-			<p class="empty">No changed files match the filter.</p>
+			<p class="empty">Clear the filter to see all changed files: none match.</p>
 		{:else}
 			<div class="file-strip" role="group" aria-label="Changed file list">
 				{#if selectedPath !== null}
@@ -381,14 +382,15 @@ function onSheetPointerdown(event: PointerEvent): void {
 					>All files</button>
 				{/if}
 				{#each filtered as entry (entry.path)}
+					{@const label = approvalText(entry.path)}
 					<button
 						type="button"
 						class={selectedPath === entry.path ? undefined : "quiet"}
 						aria-pressed={selectedPath === entry.path}
-						title={entry.path}
+						title={label}
 						onclick={() => toggleFile(entry.path)}
 					>
-						<span class="pill-name">{basename(entry.path)}</span>
+						<span class="pill-name">{basename(label)}</span>
 						{#if entry.change.additions !== undefined}
 							<span class="pill-count">
 								+{entry.change.additions}{#if entry.change.deletions !== undefined} −{entry.change.deletions}{/if}
