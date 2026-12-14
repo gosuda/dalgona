@@ -155,7 +155,10 @@ An expired attempt is normalized to its context cause. A typed HTTP error keeps 
 
 A successful primary result returns its answering model and an empty `Fallback` string. A parent cancellation or deadline returns the parent cause without fallback.
 
-A primary availability, credential, provider resolution, HTTP, transport or timeout failure records a cooldown of `max(60 s, Retry-After)`. `ErrAnswer` and `ErrRequest` record no cooldown. Parent cancellation records no cooldown.
+Sign-in failures (`ErrSignIn`, HTTP 401 or HTTP 403) MUST NOT start a cooldown.
+The next decision MUST try the primary with the current credentials.
+Other primary availability, provider resolution, HTTP, transport or timeout failures record a cooldown of `max(60 s, Retry-After)`.
+`ErrAnswer` and `ErrRequest` record no cooldown. Parent cancellation records no cooldown.
 
 The cooldown map is host owned, mutex protected and memory only. It is keyed by the primary model identity. An update keeps the later expiry. Expired entries are removed on lookup and insertion.
 
