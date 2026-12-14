@@ -20,7 +20,7 @@ require (
 	codeberg.org/readeck/go-readability/v2 v2.1.3
 	gioui.org v0.10.3
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
-	github.com/alecthomas/chroma/v3 v3.1.0
+	github.com/alecthomas/chroma/v3 v3.1.1
 	github.com/aymanbagabas/go-udiff v0.4.2
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/charmbracelet/x/ansi v0.12.0
@@ -36,14 +36,14 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/codesearch v1.2.0
 	github.com/landlock-lsm/go-landlock v0.11.2
-	github.com/moby/moby/api v1.57.0
-	github.com/moby/moby/client v0.6.3
+	github.com/moby/moby/api v1.57.1
+	github.com/moby/moby/client v0.6.4
 	github.com/modal-labs/modal-client/go v0.12.0
 	github.com/odvcencio/gotreesitter v0.59.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/sandbox0-ai/sdk-go v0.10.6
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/superfly/sprites-go v0.2.4
+	github.com/superfly/sprites-go v0.3.3
 	github.com/yuin/goldmark/v2 v2.1.17
 	github.com/zkrebbekx/go-mermaid v0.1.6
 	go.starlark.net v0.0.0-20261204002516-d911e04ae551
@@ -358,11 +358,11 @@ require (
 	golang.org/x/exp v0.0.0-20261120182113-8801fbdfac81 // indirect
 	golang.org/x/exp/shiny v0.0.0-20250408133849-7e4ce0ab07d0 // indirect
 	golang.org/x/exp/typeparams v0.0.0-20260811152304-ee035b5b010f // indirect
-	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/telemetry v0.0.0-20261116191925-e77a43154acb // indirect
+	golang.org/x/mod v0.44.0 // indirect
+	golang.org/x/telemetry v0.0.0-20261209163622-71384a4e5764 // indirect
 	golang.org/x/term v0.49.0 // indirect
-	golang.org/x/tools v0.53.0 // indirect
-	golang.org/x/vuln v1.10.0 // indirect
+	golang.org/x/tools v0.54.0 // indirect
+	golang.org/x/vuln v1.11.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261012220534-4341edf3f941 // indirect
 	google.golang.org/grpc v1.84.0 // indirect

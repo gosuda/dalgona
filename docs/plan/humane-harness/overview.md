@@ -51,7 +51,7 @@ Values below match inspected manifests ([go.mod](../../../go.mod), [web/package.
 |---|---|---|---|
 | Go language / toolchain | `go 1.27.4` / `toolchain go1.27.5` | `go1.27.5` | [go.mod](../../../go.mod) lines 3 to 5, [dependencies.md](../../dal/decisions/dependencies.md) line 25 |
 | Node.js CI runtime | `24` (CI) / `26.13.1` (doc) | `26.15.0` Active LTS | [.github/workflows/ci.yml](../../../.github/workflows/ci.yml) line 340, fixes `CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, `CVE-2026-143948` (`2026-12-09`) |
-| `pnpm` | `12.28.0` | `12.28.0` | [web/package.json](../../../web/package.json) line 6 |
+| `pnpm` | `12.29.0` | `12.29.0` | [web/package.json](../../../web/package.json) line 6 |
 | `goldmark` | `github.com/yuin/goldmark v1.8.7` | `github.com/yuin/goldmark/v2 v2.1.17` | Commit `e4751ed822365890f0ebbbd646dab2101254e9c1` |
 | `bubbletea/v2`, `bubbles/v2`, `lipgloss/v2`, `cvt` | `v2.3.0`, `v2.2.2`, `v2.1.1`, `v1.0.0` | Keep pinned | [go.mod](../../../go.mod) lines 15 to 19 |
 | `chroma/v3`, `d2`, `go-mermaid`, `gioui.org` | `v3.1.0`, `v0.11.0`, `v0.1.6`, `v0.10.3` | Keep pinned | [go.mod](../../../go.mod) lines 21 to 48 |
