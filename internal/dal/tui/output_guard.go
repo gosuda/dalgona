@@ -3,24 +3,30 @@ package tui
 import "strings"
 
 func guardInlineOutput(text string) string {
-	if !strings.ContainsRune(text, '\x1b') {
+	var out strings.Builder
+	start := 0
+	for pos := 0; pos < len(text); {
+		offset := strings.IndexByte(text[pos:], '\x1b')
+		if offset < 0 {
+			break
+		}
+		pos += offset
+		skip, forbidden := forbiddenInlineEscape(text[pos:])
+		if !forbidden {
+			pos++
+			continue
+		}
+		if start == 0 {
+			out.Grow(len(text) - skip)
+		}
+		out.WriteString(text[start:pos])
+		pos += skip
+		start = pos
+	}
+	if start == 0 {
 		return text
 	}
-	var out strings.Builder
-	out.Grow(len(text))
-	for i := 0; i < len(text); {
-		if text[i] != '\x1b' {
-			out.WriteByte(text[i])
-			i++
-			continue
-		}
-		if skip, ok := forbiddenInlineEscape(text[i:]); ok {
-			i += skip
-			continue
-		}
-		out.WriteByte(text[i])
-		i++
-	}
+	out.WriteString(text[start:])
 	return out.String()
 }
 
