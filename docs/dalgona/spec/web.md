@@ -156,6 +156,9 @@ No real browser or IME evidence is recorded.
 - At 52rem or narrower the transcript MUST NOT be a scroll container. Wheel input MUST scroll the document.
 - The open thread has an inline-start bar, a strong title, and a fill so it stays distinct under forced colours.
 - At 320px nothing MUST clip or scroll sideways. Long tokens wrap anywhere.
+- The thread drawer MUST slide from the leading edge. The actions menu MUST align to the trailing edge.
+- Project names and settings actions MUST wrap. The settings body MUST fit without horizontal scrolling.
+- The header and expanded composer controls MUST follow document order. The page MUST reserve the sticky header height when scrolling to targets.
 - The viewport meta tag MUST include `viewport-fit=cover` and `interactive-widget=resizes-content`. The client MUST sync `--vvh` and `--vv-offset` from `window.visualViewport`. The header, dock, sidebar drawer, and overlay sheets MUST pad all four `env(safe-area-inset-*)` edges.
 - The transcript follows new output only while the reader is within 32px of its end. Opening a thread follows its end. While no thread is open the client MUST NOT scroll to follow the transcript. While following, a `ResizeObserver` on `.transcript-inner` MUST keep streaming updates anchored to the end. Output that arrived after the client's last scroll or scroll event MUST NOT count as the reader leaving the end.
 - Transcript rows MUST have distinct keys even when a provider repeats a call id within one turn or across turns. Appending rows MUST preserve settled row keys for rendering, grouping and search. A render failure MUST show `Failed` and a `Reload` button.

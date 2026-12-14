@@ -92,6 +92,29 @@
 				`transcript: header and dock leave ${available}px (want >= 96px)`,
 			);
 	}
+	const sidebar = document.querySelector(".sidebar");
+	if (sidebar && getComputedStyle(sidebar).visibility === "hidden") {
+		const transition = sidebar.style.transition;
+		sidebar.style.transition = "none";
+		const dir = root.dir;
+		root.dir = "rtl";
+		const edge = sidebar.getBoundingClientRect().left;
+		const boundary = root.clientWidth;
+		root.dir = dir;
+		sidebar.getBoundingClientRect();
+		sidebar.style.transition = transition;
+		if (edge < boundary - 0.5)
+			failures.push(`closed RTL sidebar starts at ${edge} inside ${boundary}`);
+	}
+	const project = document.querySelector(".project-name");
+	if (project?.firstChild?.nodeType === Node.TEXT_NODE) {
+		const label = project.firstChild;
+		const original = label.nodeValue;
+		label.nodeValue = `/${"p".repeat(199)}`;
+		if (project.scrollWidth > project.clientWidth + 1)
+			failures.push("project name clipped");
+		label.nodeValue = original;
+	}
 	checkOverlaps(failures);
 	checkModelButton(failures);
 	return { ok: failures.length === 0, failures: failures.slice(0, 50) };

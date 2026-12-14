@@ -46,6 +46,7 @@ interface Props {
 
 let { session }: Props = $props();
 const narrowViewport = new MediaQuery("(max-width: 52rem)");
+const stackedHeader = new MediaQuery("(max-width: 28rem)");
 const shortViewport = new MediaQuery(
 	"(max-width: 52rem) and (max-height: 28rem)",
 );
@@ -56,11 +57,20 @@ let filesDrawerOpen = $state(false);
 let sidebarTrigger = $state<HTMLButtonElement>();
 let filesTrigger = $state<HTMLButtonElement>();
 let transcriptView = $state<{ openSearch: () => void }>();
+let headerHeight = $state(0);
 let dockHeight = $state(0);
 let vvh = $state("100dvh");
 let vvOffset = $state("0px");
 let announcement = $state("");
 const changedFiles = $derived(session.changedFiles);
+
+$effect(() => {
+	const root = document.documentElement;
+	root.style.setProperty("--thread-header-height", `${headerHeight}px`);
+	return () => {
+		root.style.removeProperty("--thread-header-height");
+	};
+});
 
 $effect(() => {
 	const syncViewport = (): void => {
@@ -426,7 +436,20 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	/>
 
 	<main id="main-content" class="workspace">
-		<header class="thread-head frosted-chrome">
+		<header class="thread-head frosted-chrome" bind:offsetHeight={headerHeight}>
+			{#snippet heading()}
+				<div class="thread-title">
+					<h2 title={session.activeTitle}>{session.activeTitle}</h2>
+					<StateTag
+						state={headerState}
+						startedAtMs={session.transcript.turnStartedAtMs}
+						retryRemainingMs={session.retryRemainingMs}
+						tick={session.transcriptRevision}
+						point={session.running && session.currentRequest === null && session.panel === null && !paletteOpen}
+					/>
+				</div>
+			{/snippet}
+			{#if stackedHeader.current}{@render heading()}{/if}
 			<button
 				bind:this={sidebarTrigger}
 				type="button"
@@ -443,16 +466,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			>
 				{narrowViewport.current ? "Threads" : sidebarOpen ? "Hide sidebar" : "Show sidebar"}
 			</button>
-			<div class="thread-title">
-				<h2 title={session.activeTitle}>{session.activeTitle}</h2>
-				<StateTag
-					state={headerState}
-					startedAtMs={session.transcript.turnStartedAtMs}
-					retryRemainingMs={session.retryRemainingMs}
-					tick={session.transcriptRevision}
-					point={session.running && session.currentRequest === null && session.panel === null && !paletteOpen}
-				/>
-			</div>
+			{#if !stackedHeader.current}{@render heading()}{/if}
 			{#snippet actions()}
 				<button
 					type="button"
@@ -813,6 +827,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	}
 
 	.parent-back-label {
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -834,8 +849,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		max-height: var(--vvh, 100dvh);
 		min-width: 0;
 		flex-direction: column;
-		padding-inline-start: env(safe-area-inset-left, 0px);
-		padding-inline-end: env(safe-area-inset-right, 0px);
+		padding-left: env(safe-area-inset-left, 0px);
+		padding-right: env(safe-area-inset-right, 0px);
 		padding-block-end: env(safe-area-inset-bottom, 0px);
 	}
 
@@ -863,6 +878,10 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	}
 
 	@media (max-width: 52rem) {
+		:global(html) {
+			scroll-padding-block-start: var(--thread-header-height, 0px);
+		}
+
 		.shell {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: minmax(0, 1fr);
@@ -885,15 +904,24 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			inset-block: 0;
 			inset-inline-start: 0;
 			z-index: 20;
-			width: min(20rem, calc(100vw - var(--space-8)));
-			max-width: 100vw;
+			width: min(20rem, calc(100% - var(--space-8)));
+			max-width: 100%;
 			height: var(--vvh, 100dvh);
 			padding-block-start: env(safe-area-inset-top, 0px);
 			padding-block-end: env(safe-area-inset-bottom, 0px);
-			padding-inline-start: env(safe-area-inset-left, 0px);
+			padding-left: env(safe-area-inset-left, 0px);
 			transform: translateX(-100%);
 			visibility: hidden;
 			pointer-events: none;
+		}
+
+		:global(html[dir="rtl"]) .shell :global(.sidebar) {
+			padding-left: 0;
+			padding-right: env(safe-area-inset-right, 0px);
+		}
+
+		:global(html[dir="rtl"]) .shell:not(.drawer-open) :global(.sidebar) {
+			transform: translateX(100%);
 		}
 
 		.shell.drawer-open :global(.sidebar) {
@@ -945,9 +973,6 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			-webkit-backdrop-filter: blur(var(--chrome-blur));
 			backdrop-filter: blur(var(--chrome-blur));
 			border-block-start: var(--border-width) solid var(--line);
-			padding-inline-start: env(safe-area-inset-left, 0px);
-			padding-inline-end: env(safe-area-inset-right, 0px);
-			padding-block-end: env(safe-area-inset-bottom, 0px);
 		}
 
 		.dock.deciding {
@@ -968,7 +993,9 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 	#thread-actions {
 		margin: 0;
-		inset: calc(env(safe-area-inset-top, 0px) + var(--control-height-coarse)) var(--space-2) auto auto;
+		inset: auto;
+		inset-block-start: calc(env(safe-area-inset-top, 0px) + var(--control-height-coarse));
+		inset-inline-end: var(--space-2);
 		max-width: calc(100% - var(--space-4));
 		max-height: 75dvh;
 		padding: var(--space-2);
@@ -1005,7 +1032,6 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	@media (max-width: 28rem) {
 		.thread-title {
 			flex-basis: 100%;
-			order: -1;
 		}
 
 		.sidebar-toggle {

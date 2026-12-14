@@ -1790,7 +1790,6 @@ function onKeydown(event: KeyboardEvent): void {
 		}
 
 		.composer-pickers.expanded {
-			order: 1;
 			flex-basis: 100%;
 		}
 

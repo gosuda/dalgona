@@ -397,9 +397,7 @@ function clearFilters(): void {
 	.project-name {
 		margin: 0;
 		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 		color: var(--dim);
 		font-family: var(--face-mono);
 		font-size: var(--size-caption);
