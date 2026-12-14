@@ -94,36 +94,50 @@ func smokeWindow() *app.Window {
 }
 
 type generationProbe struct {
-	lifetime   *Lifetime
 	generation Generation
 	pending    context.Context
 	released   int
 	early      bool
 }
 
-func (p *generationProbe) view(ctx context.Context, valid bool) {
+type windowProbe struct {
+	lifetime    *Lifetime
+	generations []*generationProbe
+}
+
+func (p *windowProbe) view(ctx context.Context, valid bool) {
 	if !valid {
 		p.lifetime.End()
 		return
 	}
 	g, pending := p.lifetime.Begin(ctx)
-	p.generation, p.pending = g, pending
+	probe := &generationProbe{generation: g, pending: pending}
+	p.generations = append(p.generations, probe)
 	p.lifetime.Attach(g, func() {
-		p.early = p.early || pending.Err() == nil
-		p.released++
+		probe.early = probe.early || pending.Err() == nil
+		probe.released++
 	})
 }
 
-func (p *generationProbe) check(t *testing.T, round int) {
+func (p *windowProbe) check(t *testing.T, round int, previous Generation) Generation {
 	t.Helper()
-	switch {
-	case p.generation == 0:
+	if len(p.generations) == 0 {
 		t.Fatalf("round %d: the backend sent no valid view event", round)
-	case p.released != 1 || p.early:
-		t.Fatalf("round %d: adapter released %d times, before cancellation %v", round, p.released, p.early)
-	case p.lifetime.Current(p.generation) || p.pending.Err() == nil:
-		t.Fatalf("round %d: the closed window generation stayed live", round)
 	}
+	for _, probe := range p.generations {
+		g := probe.generation
+		if g <= previous {
+			t.Fatalf("round %d reused generation %d", round, g)
+		}
+		if probe.released != 1 || probe.early {
+			t.Fatalf("round %d generation %d: adapter released %d times, before cancellation %v", round, g, probe.released, probe.early)
+		}
+		if p.lifetime.Current(g) || probe.pending.Err() == nil {
+			t.Fatalf("round %d: generation %d stayed live", round, g)
+		}
+		previous = g
+	}
+	return previous
 }
 
 func TestHandleLifecycleReleasesEveryGeneration(t *testing.T) {
@@ -131,7 +145,7 @@ func TestHandleLifecycleReleasesEveryGeneration(t *testing.T) {
 	lifetime := new(Lifetime)
 	var previous Generation
 	for round := range 3 {
-		probe := &generationProbe{lifetime: lifetime}
+		probe := &windowProbe{lifetime: lifetime}
 		w := smokeWindow()
 		for destroyed := false; !destroyed; {
 			switch e := w.Event().(type) {
@@ -148,11 +162,7 @@ func TestHandleLifecycleReleasesEveryGeneration(t *testing.T) {
 				destroyed = true
 			}
 		}
-		probe.check(t, round)
-		if probe.generation <= previous {
-			t.Fatalf("round %d reused generation %d", round, probe.generation)
-		}
-		previous = probe.generation
+		previous = probe.check(t, round, previous)
 	}
 }
 
