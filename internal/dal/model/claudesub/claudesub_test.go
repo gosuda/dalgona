@@ -3,11 +3,8 @@ package claudesub_test
 import (
 	"context"
 	"encoding/json/v2"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -15,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/claudetest"
 	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
 )
 
@@ -49,52 +47,10 @@ func drainStream(t *testing.T, stream model.Stream) streamResult {
 	return out
 }
 
-var fakeClaudeBinary string
-
 func TestMain(m *testing.M) {
-	os.Exit(runWithFakeClaude(m))
-}
-
-func runWithFakeClaude(m *testing.M) int {
-	dir, err := os.MkdirTemp("", "claudesub-fake-*")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	name := "fake-claude"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	fakeClaudeBinary = filepath.Join(dir, name)
-	build := exec.Command("go", "build", "-o", fakeClaudeBinary, "./testdata/fakeclaude")
-	build.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
-	if out, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "build fake claude: %v\n%s", err, out)
-		return 1
-	}
-	return m.Run()
-}
-
-func writeFakeClaude(t *testing.T, mode, record string) string {
-	t.Helper()
-	dir := t.TempDir()
-	binary, err := os.ReadFile(fakeClaudeBinary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, filepath.Base(fakeClaudeBinary))
-	if err = os.WriteFile(path, binary, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	config, err := json.Marshal(map[string]string{"mode": mode, "record": record})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "fake-claude.json"), config, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	code := m.Run()
+	claudetest.Cleanup()
+	os.Exit(code)
 }
 
 func TestIsolatedConfigDirAndEnvSanitization(t *testing.T) {
@@ -209,7 +165,7 @@ func TestAuthStatusNegativeControlsAndLogin(t *testing.T) {
 	assertRejectedAuthStatuses(t)
 
 	recordPath := filepath.Join(t.TempDir(), "login-record.txt")
-	fake := writeFakeClaude(t, "login", recordPath)
+	fake := claudetest.Install(t, claudetest.ModeLogin, recordPath)
 	runAndAssertLogin(t, fake, recordPath)
 }
 
@@ -263,7 +219,7 @@ func runAndAssertLogin(t *testing.T, fake, recordPath string) {
 }
 
 func TestLoopbackMCPBridgeRejectsBadNonceAndEnforcesApprovalGate(t *testing.T) {
-	fake := writeFakeClaude(t, "bridge-gate", "")
+	fake := claudetest.Install(t, claudetest.ModeBridgeGate, "")
 	configDir := filepath.Join(t.TempDir(), "acct")
 	provider := claudesub.New(claudesub.Config{
 		Binary:    fake,
@@ -337,7 +293,7 @@ func failureErr(f *model.Error) error {
 }
 
 func TestStreamErrorClassificationAndModels(t *testing.T) {
-	fake := writeFakeClaude(t, "error", "")
+	fake := claudetest.Install(t, claudetest.ModeError, "")
 	configDir := filepath.Join(t.TempDir(), "acct")
 	provider := claudesub.New(claudesub.Config{
 		Binary:         fake,
@@ -375,7 +331,7 @@ func assertModelsOverride(t *testing.T, provider *claudesub.Provider) {
 }
 
 func TestStreamUsesContextInBandExecutor(t *testing.T) {
-	fake := writeFakeClaude(t, "inband-read", "")
+	fake := claudetest.Install(t, claudetest.ModeInBandRead, "")
 	provider := claudesub.New(claudesub.Config{
 		Binary:    fake,
 		ConfigDir: filepath.Join(t.TempDir(), "acct"),
@@ -403,7 +359,7 @@ func TestStreamUsesContextInBandExecutor(t *testing.T) {
 }
 
 func TestLoginDrainsStdoutBeforeWaitAcrossFastExits(t *testing.T) {
-	fake := writeFakeClaude(t, "fast-login", "")
+	fake := claudetest.Install(t, claudetest.ModeFastLogin, "")
 	configDir := filepath.Join(t.TempDir(), "fast-login")
 	for i := range 25 {
 		status, err := claudesub.Login(t.Context(), claudesub.LoginOptions{
@@ -418,7 +374,7 @@ func TestLoginDrainsStdoutBeforeWaitAcrossFastExits(t *testing.T) {
 }
 
 func TestStreamGeneratesUniqueCallIDsAcrossInvocations(t *testing.T) {
-	fake := writeFakeClaude(t, "inband-read", "")
+	fake := claudetest.Install(t, claudetest.ModeInBandRead, "")
 	provider := claudesub.New(claudesub.Config{
 		Binary:    fake,
 		ConfigDir: filepath.Join(t.TempDir(), "acct-unique"),

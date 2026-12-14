@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -20,6 +18,7 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
+	"github.com/gosuda/dalgona/internal/dal/claudetest"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
@@ -548,35 +547,9 @@ func assertStoredSlotKeys(t *testing.T, home, provider string, want ...string) {
 	}
 }
 
-func writeFakeClaudeCLI(t *testing.T) {
-	t.Helper()
-	binDir := t.TempDir()
-	fakeClaude := `#!/usr/bin/env bash
-set -euo pipefail
-if [[ "${1:-}" == "auth" && "${2:-}" == "login" ]]; then
-  echo "Login successful."
-  exit 0
-fi
-if [[ "${1:-}" == "auth" && "${2:-}" == "status" ]]; then
-  echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"sub@example.com","orgId":"org-sub","orgName":"SubOrg","subscriptionType":"max"}'
-  exit 0
-fi
-if [[ "${1:-}" == "auth" && "${2:-}" == "logout" ]]; then
-  exit 0
-fi
-cat >/dev/null
-echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"claudesub-ok"}}}'
-echo '{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":5,"output_tokens":3}}'
-`
-	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(fakeClaude), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
-}
-
 func TestClaudeSubSignInAndDispatchSymmetric(t *testing.T) {
 	clearProviderKeys(t)
-	writeFakeClaudeCLI(t)
+	claudetest.InstallOnPath(t, claudetest.ModeStream)
 
 	home := t.TempDir()
 	var stdout, stderr bytes.Buffer
@@ -648,64 +621,9 @@ func assertRemoteDevicePlans(t *testing.T, env CLIEnv, providers []string) {
 	}
 }
 
-func writeSlotAwareFakeClaudeCLI(t *testing.T) {
-	t.Helper()
-	binDir := t.TempDir()
-	fakeClaude := `#!/usr/bin/env bash
-set -euo pipefail
-acct="${FAKE_CLAUDE_ACCOUNT:-default@example.com}"
-if [[ "${1:-}" == "auth" && "${2:-}" == "login" ]]; then
-  printf '%s' "$acct" > "${CLAUDE_CONFIG_DIR}/account.txt"
-  echo "Login successful."
-  exit 0
-fi
-if [[ "${1:-}" == "auth" && "${2:-}" == "status" ]]; then
-  stored="$(cat "${CLAUDE_CONFIG_DIR}/account.txt" 2>/dev/null || printf '%s' "$acct")"
-  printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"%s","orgId":"org-%s","orgName":"Org","subscriptionType":"max"}\n' "$stored" "$stored"
-  exit 0
-fi
-if [[ "${1:-}" == "auth" && "${2:-}" == "logout" ]]; then
-  rm -f "${CLAUDE_CONFIG_DIR}/account.txt"
-  exit 0
-fi
-mcp_cfg=""
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --mcp-config) mcp_cfg="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-cat >/dev/null
-stored="$(cat "${CLAUDE_CONFIG_DIR}/account.txt" 2>/dev/null || echo missing)"
-if [[ -n "$mcp_cfg" ]]; then
-  tool_out="$(python3 - "$mcp_cfg" <<'PY'
-import json, sys, urllib.request
-with open(sys.argv[1]) as f:
-    srv = json.load(f)["mcpServers"]["dalgona"]
-req = urllib.request.Request(
-    srv["url"],
-    data=json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"path":"a.go"}}}).encode(),
-    headers={"Content-Type":"application/json","Authorization":srv["headers"]["Authorization"]},
-    method="POST",
-)
-with urllib.request.urlopen(req, timeout=5) as resp:
-    print(json.loads(resp.read().decode())["result"]["content"][0]["text"], end="")
-PY
-)"
-  stored="${stored}|${tool_out}"
-fi
-printf '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"%s"}}}\n' "$stored"
-echo '{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":5,"output_tokens":3}}'
-`
-	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(fakeClaude), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
-}
-
 func TestClaudeSubMultiSlotIsolationAndInBandDispatch(t *testing.T) {
 	clearProviderKeys(t)
-	writeSlotAwareFakeClaudeCLI(t)
+	claudetest.InstallOnPath(t, claudetest.ModeSlots)
 
 	home := t.TempDir()
 	env := CLIEnv{Product: config.ProductDal, Home: home, Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard}

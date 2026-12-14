@@ -2,9 +2,12 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -82,6 +85,14 @@ func run(cfg fakeConfig, args []string) error {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		emit(`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["OAuth session expired and could not be refreshed"],"api_error_status":401}`)
 		return nil
+	case "stream":
+		return runStream(args)
+	case "slots":
+		return runSlots(args)
+	case "api-key-status":
+		return runAPIKeyStatus(args)
+	case "manual-code":
+		return runManualCode(args)
 	case "bridge-gate":
 		return runBridgeGate(args)
 	case "inband-read":
@@ -99,6 +110,144 @@ func runAuth(args []string, login func() error) error {
 		return nil
 	}
 	return fmt.Errorf("unexpected arguments %q", args)
+}
+
+type account struct {
+	login  func() error
+	logout func() error
+	status func() statusLine
+	turn   func() error
+}
+
+type statusLine struct {
+	method  string
+	email   string
+	orgID   string
+	orgName string
+}
+
+func runStream(args []string) error {
+	return account{
+		login:  func() error { return nil },
+		logout: func() error { return nil },
+		status: func() statusLine { return statusLine{email: "sub@example.com", orgID: "org-sub", orgName: "SubOrg"} },
+		turn: func() error {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			emitText("claudesub-ok")
+			emitResult()
+			return nil
+		},
+	}.run(args)
+}
+
+func runSlots(args []string) error {
+	accountFile := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "account.txt")
+	fallback := cmp.Or(os.Getenv("FAKE_CLAUDE_ACCOUNT"), "default@example.com")
+	return account{
+		login: func() error { return os.WriteFile(accountFile, []byte(fallback), 0o600) },
+		logout: func() error {
+			if err := os.Remove(accountFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			return nil
+		},
+		status: func() statusLine {
+			email := storedAccount(accountFile, fallback)
+			return statusLine{email: email, orgID: "org-" + email, orgName: "Org"}
+		},
+		turn: func() error { return slotTurn(args, accountFile) },
+	}.run(args)
+}
+
+func runAPIKeyStatus(args []string) error {
+	return account{
+		login:  func() error { return nil },
+		logout: unexpected(args),
+		status: func() statusLine { return statusLine{method: "api_key", email: "bad@example.com"} },
+		turn:   unexpected(args),
+	}.run(args)
+}
+
+func runManualCode(args []string) error {
+	return account{
+		login: func() error {
+			emit("If the browser didn't open, visit: https://claude.ai/oauth/authorize?client_id=test")
+			code, err := bufio.NewReader(os.Stdin).ReadString('\n')
+			if err != nil {
+				return err
+			}
+			if strings.TrimRight(code, "\r\n") != "claudesub-code-99" {
+				return errors.New("OAuth login failed")
+			}
+			return nil
+		},
+		logout: func() error { return nil },
+		status: func() statusLine { return statusLine{email: "sub@example.com", orgID: "org-1", orgName: "Claude Org"} },
+		turn:   unexpected(args),
+	}.run(args)
+}
+
+func unexpected(args []string) func() error {
+	return func() error { return fmt.Errorf("unexpected arguments %q", args) }
+}
+
+func storedAccount(path, fallback string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fallback
+	}
+	return string(raw)
+}
+
+func (a account) run(args []string) error {
+	if len(args) < 2 || args[0] != "auth" {
+		return a.turn()
+	}
+	switch args[1] {
+	case "login":
+		if err := a.login(); err != nil {
+			return err
+		}
+		emit("Login successful.")
+		return nil
+	case "logout":
+		return a.logout()
+	case "status":
+		return emitStatus(a.status())
+	}
+	return a.turn()
+}
+
+func emitStatus(line statusLine) error {
+	raw, err := json.Marshal(map[string]any{"loggedIn": true, "authMethod": cmp.Or(line.method, "claude.ai"), "apiProvider": "firstParty", "email": line.email, "orgId": line.orgID, "orgName": line.orgName, "subscriptionType": "max"})
+	if err != nil {
+		return err
+	}
+	emit(string(raw))
+	return nil
+}
+
+func slotTurn(args []string, accountFile string) error {
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	text := storedAccount(accountFile, "missing")
+	if flagValue(args, "--mcp-config") != "" {
+		b, err := loadBridge(args)
+		if err != nil {
+			return err
+		}
+		read, err := callRead(b, "a.go")
+		if err != nil {
+			return err
+		}
+		text += "|" + read
+	}
+	emitText(text)
+	emitResult()
+	return nil
+}
+
+func emitResult() {
+	emit(`{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":5,"output_tokens":3}}`)
 }
 
 func recordedLogin(record string, args []string) error {
