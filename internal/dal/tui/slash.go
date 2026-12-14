@@ -405,7 +405,7 @@ var commands = []command{
 	{name: "handoff", args: "[goal]", summary: "Hand off this thread to a new linked thread"},
 	{name: "mcp", summary: "Inspect, toggle, or reconnect MCP servers"},
 	{name: "keywords", summary: "Inspect active magic keywords"},
-	{name: "sandbox", args: "[read-only|workspace-write|off]", summary: "Inspect or switch thread sandbox mode"},
+	{name: "sandbox", args: "[mode]", summary: "Show sandbox status or set read-only, workspace-write, or off"},
 	{name: "settings", summary: "Show settings"},
 	{name: "help", summary: "Show keys"},
 	{name: "exit", summary: "Exit the terminal interface"},

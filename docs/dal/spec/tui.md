@@ -692,7 +692,7 @@ Kitty and iTerm2 MUST receive PNG images with alpha. Kitty MUST delete the image
 | Ctrl+R | Opens the history panel of sent prompts. Enter loads the highlighted prompt into the editor. Delete removes it. Shell mode ignores Ctrl+R |
 | `/machines [action]` | Opens the [Machines](#machines) panel in Dalgona, even offline. Actions are `status`, `add`, `connect`, `disconnect`, and `select`. Dal runs locally without machine management. |
 | `/settings` | Opens the settings panel for the connected machine |
-| `/sandbox [mode]` | Shows sandbox status or sets the requested mode for this thread to `read-only`, `workspace-write`, or `off` |
+| `/sandbox [mode]` | Shows sandbox status or sets the requested mode for this thread. The command summary MUST list `read-only`, `workspace-write`, and `off`. |
 | `/run <target> [prompt]` | Calls `dalgona/recipe/run` on an idle, open thread. The target is `boost`, `teamwork`, `swarm`, or a workspace `.star` file. |
 | `/model [id]` | `model/list` list panel, or `config/value/write` key `model` |
 | Left, Right in the model picker | Step through two or more fixed levels, otherwise move the filter caret |
