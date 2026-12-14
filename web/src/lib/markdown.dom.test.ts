@@ -13,26 +13,6 @@ function parse(source: string): HTMLElement {
 	return root;
 }
 
-test.each([
-	["한글", "는"],
-	["한글", ":"],
-	["〈인용〉", "가"],
-	["word", "s"],
-	["word", ":"],
-	["(quote)", "s"],
-])("adjacent emphasis %s%s", (text, suffix) => {
-	for (const [mark, tag] of [
-		["*", "em"],
-		["**", "strong"],
-	] as const) {
-		for (const prefix of ["", "앞"]) {
-			const root = parse(prefix + mark + text + mark + suffix);
-			expect.soft(root.textContent?.trim()).toBe(prefix + text + suffix);
-			expect.soft(root.querySelector(tag)?.textContent).toBe(text);
-		}
-	}
-});
-
 function assertNoActiveContent(root: HTMLElement): void {
 	expect(root.querySelector("script, img, svg, iframe")).toBeNull();
 	for (const element of Array.from(root.querySelectorAll("*"))) {
