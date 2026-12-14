@@ -6,7 +6,7 @@ The harness sandbox applies only to the local runner and to an `exec-server` con
 
 ## Modes and profiles
 
-`workspace-write` MUST be the default mode. `read-only` MUST block all filesystem writes outside safe devices. `off` MUST disable harness confinement. Unknown sandbox modes MUST fail closed. Approval mode `yolo` disables confinement only after mandatory checks and sandbox choice.
+`workspace-write` MUST be the default mode. `read-only` MUST block all filesystem writes outside safe devices. `off` MUST disable harness confinement. Unknown sandbox modes MUST fail closed. The shim MUST read an unset `DALGONA_SANDBOX_MODE` as `workspace-write` on every system. Approval mode `yolo` disables confinement only after mandatory checks and sandbox choice.
 
 Network mode `allow` MUST be the default. Network mode `deny` MUST fail closed when the host backend cannot enforce network denial.
 

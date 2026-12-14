@@ -56,7 +56,9 @@ func (t *Thread) askTypedWithID(ctx context.Context, callID string, questions []
 	if !offered {
 		return prompt.RequestID, asktool.Reply{Outcome: asktool.OutcomeNoClient}, nil
 	}
-	return prompt.RequestID, t.awaitQuestion(ctx, prompt.RequestID, replies), nil
+	reply := t.awaitQuestion(ctx, prompt.RequestID, replies)
+	reply.Offered = maskedAsk
+	return prompt.RequestID, reply, nil
 }
 
 func (t *Thread) AnswerQuestion(requestID string, reply asktool.Reply) error {
@@ -91,13 +93,15 @@ func typedFromAskQuestions(questions []asktool.Question) []Question {
 			Text:        question.Text,
 			MultiSelect: question.MultiSelect,
 			NoOther:     question.NoOther,
-			Options:     make([]QuestionOption, len(question.Options)),
+			ModelAsk:    question.ModelAsk, Editor: question.Editor,
+			Options: make([]QuestionOption, len(question.Options)),
 		}
 		for j, option := range question.Options {
 			item.Options[j] = QuestionOption{
 				Label:       option.Label,
 				Description: option.Description,
 				Preview:     option.Preview,
+				Recommended: option.Recommended,
 			}
 		}
 		out[i] = item
@@ -120,10 +124,19 @@ func (h *Host) maskTypedQuestions(questions []Question) ([]Question, []asktool.Q
 		header, text := mask(question.Header), mask(question.Text)
 		typed := Question{Kind: question.Kind, Header: header, Text: text, MultiSelect: question.MultiSelect, NoOther: question.NoOther}
 		asked := asktool.Question{Header: header, Text: text, MultiSelect: question.MultiSelect, NoOther: question.NoOther}
+		editor := question.Editor
+		editor.Context, editor.Placeholder, editor.Value = mask(editor.Context), mask(editor.Placeholder), mask(editor.Value)
+		typed.Editor, asked.Editor = editor, editor
+		typed.ModelAsk, asked.ModelAsk = question.ModelAsk, question.ModelAsk
 		for _, option := range question.Options {
 			label, desc, preview := mask(option.Label), mask(option.Description), mask(option.Preview)
-			typed.Options = append(typed.Options, QuestionOption{ID: option.ID, Label: label, Description: desc, Preview: preview})
-			asked.Options = append(asked.Options, asktool.Option{Label: label, Description: desc, Preview: preview})
+			typed.Options = append(typed.Options, QuestionOption{ID: option.ID, Label: label, Description: desc, Preview: preview, Recommended: option.Recommended})
+			asked.Options = append(asked.Options, asktool.Option{Label: label, Description: desc, Preview: preview, Recommended: option.Recommended})
+		}
+		if question.ModelAsk {
+			if err := asked.CheckOffer(); err != nil {
+				return nil, nil, err
+			}
 		}
 		typedOut[i], askOut[i] = typed, asked
 	}
@@ -135,10 +148,11 @@ func (a *actor) offerQuestion(prompt QuestionPrompt, replies chan asktool.Reply)
 		return false
 	}
 	a.questionSeq++
+	prompt.ExpiresAt = time.Now().Add(asktool.Timeout)
 	pending := &pendingQuestion{prompt: prompt, replies: replies, opened: a.questionSeq, refused: map[<-chan Update]struct{}{}}
 	a.questions[prompt.RequestID] = pending
 	a.publish(Update{Kind: UpdateQuestion, Thread: a.t.id, Question: prompt})
-	pending.timer = time.AfterFunc(asktool.Timeout, func() { a.t.expireQuestion(prompt.RequestID) })
+	pending.timer = time.AfterFunc(time.Until(prompt.ExpiresAt), func() { a.t.expireQuestion(prompt.RequestID) })
 	return true
 }
 
@@ -168,6 +182,10 @@ func (a *actor) resolveQuestion(requestID string, reply asktool.Reply) bool {
 	if !ok {
 		return false
 	}
+	expired := reply.Outcome != asktool.OutcomeTimedOut && !time.Now().Before(pending.prompt.ExpiresAt)
+	if expired {
+		reply = asktool.Reply{Outcome: asktool.OutcomeTimedOut}
+	}
 	if pending.timer != nil {
 		pending.timer.Stop()
 	}
@@ -177,7 +195,7 @@ func (a *actor) resolveQuestion(requestID string, reply asktool.Reply) bool {
 	prompt.Resolved = true
 	prompt.Resolution = reply.Outcome
 	a.publish(Update{Kind: UpdateQuestion, Thread: a.t.id, Question: prompt})
-	return true
+	return !expired
 }
 
 func (a *actor) settleQuestions() {

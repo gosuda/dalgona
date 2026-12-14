@@ -36,6 +36,12 @@
 }
 @end
 
+bool dalgona_preferences_reduce_transparency(void) {
+	@autoreleasepool {
+		return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+	}
+}
+
 bool dalgona_preferences_reduce_motion(void) {
 	@autoreleasepool {
 		return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;

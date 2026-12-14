@@ -62,7 +62,7 @@ func TestQueuedRowKeepsItsThreadRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := url.URL{Scheme: "file", Host: host, Path: filepath.Join(a.thread.cwd, "a.txt")}
+	want := url.URL{Scheme: "file", Host: host, Path: filepath.ToSlash(filepath.Join(a.thread.cwd, "a.txt"))}
 	a.queueRows([]string{"./a.txt"})
 	a.out.held = []heldCommit{{key: "wait", waiting: true}}
 	a.queueRows([]string{"./a.txt"})
@@ -174,5 +174,37 @@ func TestModelTextCannotOpenLink(t *testing.T) {
 	got := strings.Join(drainLinks(&m), "")
 	if !strings.Contains(got, "visible") || strings.Contains(got, linkPrefix+"evil") {
 		t.Fatalf("unsafe reply: %q", got)
+	}
+}
+
+func TestLinkCandidatesReadNativePathForms(t *testing.T) {
+	cases := []struct {
+		line, want string
+		web        bool
+	}{
+		{`see C:\dir\file.go now`, `C:\dir\file.go`, false},
+		{`see c:/dir/file.go`, `c:/dir/file.go`, false},
+		{`.\dir\file.go`, `.\dir\file.go`, false},
+		{`..\file.go`, `..\file.go`, false},
+		{`open ./a/b`, `./a/b`, false},
+		{`https://example.com/C:/x.`, `https://example.com/C:/x`, true},
+		{`C:\dir\file.go:12`, ``, false},
+		{`\\server\share\file.go`, ``, false},
+		{`//server/share/file.go`, ``, false},
+		{`x://host/path`, ``, false},
+		{`file:///C:/dir/file.go`, ``, false},
+		{`AB:\dir\file.go`, ``, false},
+	}
+	for _, c := range cases {
+		found := linkCandidates(c.line)
+		if c.want == "" {
+			if len(found) != 0 {
+				t.Errorf("%q linked %q", c.line, c.line[found[0].start:found[0].end])
+			}
+			continue
+		}
+		if len(found) != 1 || c.line[found[0].start:found[0].end] != c.want || found[0].web != c.web {
+			t.Errorf("%q = %+v, want %q web=%v", c.line, found, c.want, c.web)
+		}
 	}
 }

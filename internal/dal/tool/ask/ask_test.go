@@ -160,13 +160,13 @@ func TestFormatTexts(t *testing.T) {
 		{
 			name:   "answered",
 			reply:  Reply{Outcome: OutcomeAnswered, Answers: [][]string{{"Postgres"}, {"Search", "Export"}, {"ledger-svc"}}},
-			output: "User answers:\n- Database (Which database should the service use?): Postgres\n- Features (Which features ship first?): Search; Export\n- Name (What should the service be called?): \"ledger-svc\"",
+			output: `{"outcome":"answered","answers":{"q1":{"selected":["Postgres"]},"q2":{"selected":["Search","Export"]},"q3":{"text":"ledger-svc"}}}`,
 			ok:     true,
 		},
 		{
 			name:   "typed other text",
 			reply:  Reply{Outcome: OutcomeAnswered, Answers: [][]string{{"Mongo"}, nil, nil}},
-			output: "User answers:\n- Database (Which database should the service use?): Other: \"Mongo\"\n- Features (Which features ship first?): no answer\n- Name (What should the service be called?): no answer",
+			output: `{"outcome":"answered","answers":{"q1":{"other":"Mongo"},"q2":{"status":"skipped"},"q3":{"status":"skipped"}}}`,
 			ok:     true,
 		},
 		{
@@ -243,7 +243,7 @@ func TestFormatQuotesTypedTextAndProjectsLabels(t *testing.T) {
 	}
 	reply := Reply{Outcome: OutcomeAnswered, Answers: [][]string{{"\x1b[1mSQLite\u202e"}, {"  two\r\nlines \u2028\"x\"  "}}}
 	got := Format(questions, reply)
-	want := "User answers:\n- Data base (Which one?): SQLite<U+202E>\n- Name (Name?): \"  two\\u000d\\u000alines \\u2028\\\"x\\\"  \""
+	want := `{"outcome":"answered","answers":{"q1":{"selected":["\u001b[1mSQLite\u202e"]},"q2":{"text":"  two\u000d\u000alines \u2028\"x\"  "}}}`
 	if string(got.Output) != want || !got.OK {
 		t.Fatalf("Format = %q ok=%v, want %q ok=true", got.Output, got.OK, want)
 	}
@@ -256,7 +256,7 @@ func TestFormatKeepsLookAlikeLabelsApart(t *testing.T) {
 	}
 	reply := Reply{Outcome: OutcomeAnswered, Answers: [][]string{{"Bold", "\x1b[1mBold", "a\tb", "a b"}, {"\x1b[1mBold"}}}
 	got := Format(questions, reply)
-	want := "User answers:\n- Pick (Which?): Bold; <U+001B>[1mBold; a<U+0009>b; a<U+0020>b\n- Again (Which?): Bold"
+	want := `{"outcome":"answered","answers":{"q1":{"selected":["Bold","\u001b[1mBold","a\u0009b","a b"]},"q2":{"selected":["\u001b[1mBold"]}}}`
 	if string(got.Output) != want {
 		t.Fatalf("Format = %q, want %q", got.Output, want)
 	}
@@ -266,40 +266,23 @@ func TestFormatOneAnswerForSingleSelect(t *testing.T) {
 	questions := []Question{{Header: "Database", Text: "Which database should the service use?", Options: []Option{{Label: "SQLite"}, {Label: "Postgres"}}}}
 	reply := Reply{Outcome: OutcomeAnswered, Answers: [][]string{{"Postgres", "SQLite"}}}
 	got := Format(questions, reply)
-	want := "User answers:\n- Database (Which database should the service use?): SQLite"
+	want := `{"outcome":"answered","answers":{"q1":{"selected":["SQLite"]}}}`
 	if string(got.Output) != want {
 		t.Fatalf("Format = %q, want %q", got.Output, want)
 	}
 }
 
-func TestFormatTimedOut(t *testing.T) {
+func TestFormatTimedOutMixedDefaults(t *testing.T) {
 	questions := []Question{
-		{Header: "Database", Text: "Which database should the service use?", Options: []Option{{Label: "SQLite"}, {Label: "Postgres"}}},
-		{Header: "Features", Text: "Which features ship first?", MultiSelect: true, Options: []Option{{Label: "Search"}, {Label: "Export"}}},
-		{Header: "Name", Text: "What should the service be called?"},
+		{Options: []Option{{Label: "SQLite"}, {Label: "Postgres"}}},
+		{MultiSelect: true, Options: []Option{{Label: "A"}, {Label: "B", Recommended: true}, {Label: "C", Recommended: true}}},
+		{Editor: Editor{Input: "number", Value: "7.0"}},
+		{},
 	}
-	if TextTimedOut != "No answer before the timeout. The recommended options were used instead of the user's answers:" {
-		t.Fatalf("TextTimedOut = %q", TextTimedOut)
-	}
-	if TextTimedOutNoAnswer != "No answer before the timeout. The user has not chosen. Choose for yourself and say which choice you made." {
-		t.Fatalf("TextTimedOutNoAnswer = %q", TextTimedOutNoAnswer)
-	}
-	got := Format(questions, Reply{Outcome: OutcomeTimedOut, Answers: [][]string{{"Postgres"}, {"Export"}, nil}})
-	want := TextTimedOut + "\n" +
-		"- Database (Which database should the service use?): SQLite\n" +
-		"- Features (Which features ship first?): Search\n" +
-		"- Name (What should the service be called?): no answer"
-	if string(got.Output) != want || !got.OK {
-		t.Fatalf("Format = %q ok=%v, want %q ok=true", got.Output, got.OK, want)
-	}
-	freeText := Format(questions[2:], Reply{Outcome: OutcomeTimedOut})
-	if string(freeText.Output) != TextTimedOutNoAnswer || !freeText.OK {
-		t.Fatalf("Format free text = %q ok=%v, want %q ok=true", freeText.Output, freeText.OK, TextTimedOutNoAnswer)
-	}
-	answered := Format(questions, Reply{Outcome: OutcomeAnswered, Answers: [][]string{{"Postgres"}, {"Export"}, nil}})
-	wantAnswered := "User answers:\n- Database (Which database should the service use?): Postgres\n- Features (Which features ship first?): Export\n- Name (What should the service be called?): no answer"
-	if string(answered.Output) != wantAnswered || !answered.OK {
-		t.Fatalf("Format answered = %q ok=%v, want %q ok=true", answered.Output, answered.OK, wantAnswered)
+	got := Format(questions, Reply{Outcome: OutcomeTimedOut, Answers: [][]string{{"Postgres"}}})
+	want := `{"outcome":"timed_out","defaults":{"q1":{"status":"no answer"},"q2":{"selected":["B","C"]},"q3":{"text":"7.0"},"q4":{"status":"no answer"}}}`
+	if !got.OK || string(got.Output) != want {
+		t.Fatalf("timeout: %s", got.Output)
 	}
 }
 

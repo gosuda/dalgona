@@ -40,7 +40,7 @@ func (h *Host) exportContext(v view, images *verifiedImages) ([]byte, uint64, er
 	if v.state.CurrentBaseGeneration == 0 {
 		return nil, 0, errors.New("export: thread has no context yet")
 	}
-	messages, err := h.projectMessages(v, images)
+	messages, err := h.projectMessages(v, images, nil)
 	if err != nil {
 		return nil, 0, err
 	}

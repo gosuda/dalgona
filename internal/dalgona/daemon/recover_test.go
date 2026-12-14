@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 )
@@ -94,7 +96,7 @@ func TestDaemonRecoversTurnAfterKill(t *testing.T) {
 
 func recoverAfterKill(t *testing.T, want recovery, afterDaemonKill func(t *testing.T, runDir string)) {
 	t.Helper()
-	home, work := shortHome(t), t.TempDir()
+	home, work := testdir.Short(t), t.TempDir()
 	model := &execModel{command: want.command}
 	server := httptest.NewServer(model.handler())
 	t.Cleanup(server.Close)

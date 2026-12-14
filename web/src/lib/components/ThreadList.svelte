@@ -575,7 +575,19 @@ function clearFilters(): void {
 
 	@media (max-width: 52rem) {
 		.sidebar {
-			padding: var(--space-4);
+			--safe-start: env(safe-area-inset-left, 0px);
+			padding-block-start: calc(var(--space-4) + env(safe-area-inset-top, 0px));
+			padding-block-end: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+			padding-inline: calc(var(--space-4) + var(--safe-start)) var(--space-4);
+		}
+
+		:global(html[dir="rtl"]) .sidebar {
+			--safe-start: env(safe-area-inset-right, 0px);
+		}
+
+		.brand {
+			flex-direction: column;
+			align-items: start;
 		}
 
 		.drawer-close {

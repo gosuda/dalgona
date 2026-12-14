@@ -425,12 +425,31 @@ func (m *model) approvalLines(current approval, full bool) []string {
 	return lines
 }
 
+func (m *model) wrappedApprovalCommandRows(text string) []string {
+	width := max(1, panelBodyWidth(&m.screen)-2)
+	var rows []string
+	for line := range strings.SplitSeq(text, "\n") {
+		wrapped := m.screen.method.Hardwrap(m.screen.expand(line), width, true)
+		first, rest, more := strings.Cut(wrapped, "\n")
+		rows = append(rows, first)
+		for more {
+			first, rest, more = strings.Cut(rest, "\n")
+			rows = append(rows, "  "+first)
+		}
+	}
+	rows[0] = "$ " + rows[0]
+	return rows
+}
+
 func (m *model) approvalDetails(current approval, full bool) []string {
 	var lines []string
 	if current.command != "" {
-		cmdLines := strings.Split(textinput.ApprovalText(current.command), "\n")
-		cmdLines[0] = "$ " + cmdLines[0]
-		lines = append(lines, cmdLines...)
+		text := textinput.ApprovalText(current.command)
+		if full {
+			lines = strings.Split("$ "+text, "\n")
+		} else {
+			lines = m.wrappedApprovalCommandRows(text)
+		}
 	}
 	if current.cwd != "" {
 		path := textinput.Escaped(current.cwd)

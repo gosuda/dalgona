@@ -170,6 +170,10 @@ func (p ToolRequestUserInputParams) Encode(o *Writer) {
 	o.Str("turnId", p.TurnID)
 	o.Str("itemId", p.ItemID)
 	o.Bool("isBlocking", p.IsBlocking)
+	if p.ExpiresAt != 0 {
+		o.Int("expiresAt", p.ExpiresAt)
+		o.Int("serverTime", p.ServerTime)
+	}
 	o.Key("questions")
 	o.OpenArray()
 	for _, question := range p.Questions {
@@ -188,6 +192,9 @@ func (q ToolRequestUserInputQuestion) Encode(o *Writer) {
 	o.Bool("isOther", q.IsOther)
 	o.Bool("isSecret", q.IsSecret)
 	o.Bool("multiSelect", q.MultiSelect)
+	if q.Default != nil {
+		q.encodeDecision(o)
+	}
 	o.Key("options")
 	if q.Options == nil {
 		o.Null()
@@ -195,6 +202,32 @@ func (q ToolRequestUserInputQuestion) Encode(o *Writer) {
 		o.OpenArray()
 		for _, option := range q.Options {
 			option.Encode(o)
+		}
+		o.CloseArray()
+	}
+	o.Close()
+}
+
+func (q ToolRequestUserInputQuestion) encodeDecision(o *Writer) {
+	o.OptStr("input", q.Input)
+	o.OptStr("context", q.Context)
+	o.OptStr("placeholder", q.Placeholder)
+	if q.Min != nil {
+		o.Key("min")
+		o.Token(jsontext.Float(*q.Min))
+	}
+	if q.Max != nil {
+		o.Key("max")
+		o.Token(jsontext.Float(*q.Max))
+	}
+	o.Key("default")
+	o.Open()
+	o.OptStr("text", q.Default.Text)
+	if len(q.Default.Picks) > 0 {
+		o.Key("picks")
+		o.OpenArray()
+		for _, pick := range q.Default.Picks {
+			o.Text(pick)
 		}
 		o.CloseArray()
 	}

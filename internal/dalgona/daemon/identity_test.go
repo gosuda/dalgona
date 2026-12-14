@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
@@ -60,7 +62,7 @@ func startServe(t *testing.T, parent context.Context, home string, serve ServeFu
 }
 
 func TestCheckBuildTreatsMethodNotFoundAsUnknownBuild(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	cancel, done := startServe(t, t.Context(), home, func(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host) error {
 		return rpcserver.ServeWith(ctx, conn, host, rpcserver.ServeOptions{})
 	})
@@ -76,7 +78,7 @@ func TestCheckBuildTreatsMethodNotFoundAsUnknownBuild(t *testing.T) {
 }
 
 func TestCheckBuildAcceptsAnEmptyDaemonIdentity(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	cancel, done := startServe(t, t.Context(), home, identityServe("", os.Getpid(), func() {}))
 	defer stopRun(t, cancel, done)
 	info, err := client.CheckBuild(t.Context(), home, "0123456789abcdef")
@@ -89,7 +91,7 @@ func TestCheckBuildAcceptsAnEmptyDaemonIdentity(t *testing.T) {
 }
 
 func TestRetireCancelsDaemonContext(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	retired := make(chan struct{})
 	ctx, cancelDaemon := context.WithCancel(t.Context())
 	defer cancelDaemon()

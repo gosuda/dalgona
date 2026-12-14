@@ -65,6 +65,33 @@ func TestRemovedPinnedRootRefusesMetadata(t *testing.T) {
 	}
 }
 
+func TestPinnedRootSurvivesMissingOriginalPath(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	writePinnedFile(t, root, "marker.txt", "original")
+	handle, err := openWorkspaceHandle(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = handle.Close() }()
+	if err = os.Rename(root, filepath.Join(parent, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = handle.Workspace(t.Context(), WorkspaceRequest{Op: WorkspaceStat}); err != nil {
+		t.Fatalf("stat renamed root = %v, want success", err)
+	}
+	listed, err := handle.Workspace(t.Context(), WorkspaceRequest{Op: WorkspaceList})
+	if err != nil {
+		t.Fatalf("list renamed root = %v, want success", err)
+	}
+	if len(listed.Entries) != 1 || listed.Entries[0].Name != "marker.txt" {
+		t.Fatalf("list renamed root = %+v, want one marker.txt entry", listed.Entries)
+	}
+	if err = handle.VerifyExec(t.Context()); !errors.Is(err, ErrWorkspaceChanged) {
+		t.Fatalf("VerifyExec after rename = %v, want ErrWorkspaceChanged", err)
+	}
+}
+
 func TestDirectoryReplacementChangesRevision(t *testing.T) {
 	local, root := workspaceLocal(t)
 	target := filepath.Join(root, "target")

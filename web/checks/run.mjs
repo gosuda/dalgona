@@ -62,13 +62,24 @@ const scenarios = [
 		view: tablet,
 		forced: false,
 		settings: false,
-		checks: ["layout-320.js", "band-rows.js", "target-size.js"],
+		checks: [
+			"layout-320.js",
+			"band-rows.js",
+			"target-size.js",
+			"sidebar width cap",
+		],
 	},
 	{
 		view: landscape,
 		forced: false,
 		settings: false,
 		checks: ["layout-320.js", "band-rows.js", "sidebar width cap"],
+	},
+	{
+		view: { ...landscape, rtl: true },
+		forced: false,
+		settings: false,
+		checks: ["sidebar width cap"],
 	},
 	{
 		view: phone,
@@ -384,6 +395,8 @@ async function scenario(tab, url, plan) {
 	const results = [];
 	try {
 		await prepare(tab, url, plan);
+		if (plan.view.rtl)
+			await evaluate(tab, 'document.documentElement.dir = "rtl"');
 		if (plan.view === landscape) {
 			await act(tab, "show status band", () => {
 				const more = document.querySelector('[popovertarget="thread-actions"]');
@@ -423,12 +436,19 @@ async function measure(tab, name) {
 	}
 	if (name !== "state-tags.js" && name !== "sidebar width cap")
 		return check(tab, name);
+	if (name === "sidebar width cap") {
+		await tab.send("Emulation.setSafeAreaInsetsOverride", {
+			insets: { left: 12, right: 24 },
+		});
+	}
 	await act(tab, "show threads", showThreads);
 	await act(tab, "settle", settle);
 	const failures =
 		name === "sidebar width cap"
 			? await evaluate(tab, `(${sidebarWidth})()`)
 			: await check(tab, name);
+	if (name === "sidebar width cap")
+		await tab.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
 	await act(tab, "dismiss drawer", () => {
 		const scrim = document.querySelector(".drawer-scrim");
 		if (!scrim) return true;
@@ -449,9 +469,34 @@ function sidebarWidth() {
 	const cap = drawer ? Math.min(20 * rem, innerWidth - 2 * rem) : 19 * rem;
 	if (!box || box.width <= 0 || box.left < 0 || box.right > innerWidth)
 		return ["sidebar is not fully visible"];
-	return box.width <= cap + 0.5
-		? []
-		: [`sidebar width ${box.width} exceeds ${cap}`];
+	const failures = [];
+	if (box.width > cap + 0.5)
+		failures.push(`sidebar width ${box.width} exceeds ${cap}`);
+	if (!drawer) return failures;
+	const style = getComputedStyle(sidebar);
+	const outer = rem + (style.direction === "rtl" ? 24 : 12);
+	if (Number.parseFloat(style.paddingInlineStart) !== outer)
+		failures.push(
+			`outer drawer padding ${style.paddingInlineStart}, want ${outer}px`,
+		);
+	if (Number.parseFloat(style.paddingInlineEnd) !== rem)
+		failures.push(
+			`inner drawer padding ${style.paddingInlineEnd}, want ${rem}px`,
+		);
+	const wordmark = document.createRange();
+	wordmark.selectNodeContents(sidebar.querySelector(".brand h1"));
+	const title = wordmark.getBoundingClientRect();
+	const start = sidebar
+		.querySelector(".brand-actions button")
+		.getBoundingClientRect();
+	if (
+		title.left < start.right &&
+		start.left < title.right &&
+		title.top < start.bottom &&
+		start.top < title.bottom
+	)
+		failures.push("Start thread overlaps the wordmark");
+	return failures;
 }
 
 async function check(tab, name) {
@@ -496,6 +541,7 @@ function mismatches(page, view, forced) {
 function describe({ view, forced }) {
 	let label = `${view.width}x${view.height}`;
 	if (view.touch) label += " coarse";
+	if (view.rtl) label += " rtl";
 	if (forced) label += " forced-colors";
 	return label;
 }

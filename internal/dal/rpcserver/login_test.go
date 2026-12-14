@@ -22,6 +22,7 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
+	"github.com/gosuda/dalgona/internal/dal/claudetest"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -594,15 +595,6 @@ func assertInvalidSlotLogoutsRefused(t *testing.T, c *wireClient, slotID string)
 	}
 }
 
-func writeFakeClaudeAuthBinary(t *testing.T, script string) {
-	t.Helper()
-	binDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
-}
-
 func TestAuthAnthropicClaudeSubSignInAndNegativeControl(t *testing.T) {
 	assertClaudeSubRejectedAuthFails(t)
 	assertClaudeSubManualCodeSignInAndLogout(t)
@@ -610,18 +602,7 @@ func TestAuthAnthropicClaudeSubSignInAndNegativeControl(t *testing.T) {
 
 func assertClaudeSubRejectedAuthFails(t *testing.T) {
 	t.Helper()
-	writeFakeClaudeAuthBinary(t, `#!/usr/bin/env bash
-set -euo pipefail
-if [[ "${1:-}" == "auth" && "${2:-}" == "login" ]]; then
-  echo "Login successful."
-  exit 0
-fi
-if [[ "${1:-}" == "auth" && "${2:-}" == "status" ]]; then
-  echo '{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty","email":"bad@example.com"}'
-  exit 0
-fi
-exit 1
-`)
+	claudetest.InstallOnPath(t, claudetest.ModeRejectedAuth)
 	r := newRig(t, config.ApprovalAuto)
 	c := r.connectWith(ServeOptions{Auth: NewAuthService(AuthServiceOptions{Loopback: true})})
 	var started rpc.AuthStatus
@@ -644,27 +625,7 @@ exit 1
 
 func assertClaudeSubManualCodeSignInAndLogout(t *testing.T) {
 	t.Helper()
-	writeFakeClaudeAuthBinary(t, `#!/usr/bin/env bash
-set -euo pipefail
-if [[ "${1:-}" == "auth" && "${2:-}" == "login" ]]; then
-  printf "If the browser didn't open, visit: https://claude.ai/oauth/authorize?client_id=test\n"
-  read -r code
-  if [[ "$code" != "claudesub-code-99" ]]; then
-    echo "OAuth login failed" >&2
-    exit 1
-  fi
-  echo "Login successful."
-  exit 0
-fi
-if [[ "${1:-}" == "auth" && "${2:-}" == "status" ]]; then
-  echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"sub@example.com","orgId":"org-1","orgName":"Claude Org","subscriptionType":"max"}'
-  exit 0
-fi
-if [[ "${1:-}" == "auth" && "${2:-}" == "logout" ]]; then
-  exit 0
-fi
-exit 1
-`)
+	claudetest.InstallOnPath(t, claudetest.ModeManualCode)
 	r := newRig(t, config.ApprovalAuto)
 	c := r.connectWith(ServeOptions{Auth: NewAuthService(AuthServiceOptions{Loopback: false})})
 	var started rpc.AuthStatus

@@ -300,7 +300,12 @@ Decisions `accept`, `acceptForSession`, `decline`, and `cancel` map to the host 
 
 The server sends `item/tool/requestUserInput` for an `ask` call. The request `id` is a question request id that the host generates, and the host does not journal it. `itemId` is the call id. Question ids are `q1` to `q4` by position. Each question MAY carry the extensions `multiSelect` and `preview`. A client that ignores them still works. The server MUST replay an open question to a window that subscribes later, under the same request id. The server MUST count a resubscribed window as refused when that window refused the question before the host closed it as slow.
 
-A client MUST answer with `answers` that maps each question id to an object containing an `answers` list of strings.
+A client requests structured asks with `initialize.capabilities.structuredAsk: true`, independently of native delivery.
+Each successful `initialize` replaces this choice. Omitting the capability disables structured asks.
+For model asks on that connection, use the [structured offer and reply](ask.md#offer-and-reply).
+The server MUST NOT send unsupported questions to basic clients. It counts those clients as unable to answer.
+
+For basic requests, a client MUST answer with `answers` that maps each question id to an object containing an `answers` list of strings.
 For example, `{"answers":{"q1":{"answers":["chosen value"]}}}` answers the first question.
 An answer equal to an exact offered option label is that option. Any other string is typed text.
 
@@ -309,18 +314,19 @@ The transport MUST validate a typed answer response before removing its pending 
 A structurally valid response with invalid answer text MUST leave that waiter and the host question pending.
 The original request id, deadline, and subscriber set MUST remain unchanged.
 The server MUST NOT send a JSON-RPC error response to an answer response.
-A JSON result with the wrong answer shape retains the existing unreadable-answer failure outcome.
-The new correction path MUST NOT change that failure or the existing handling of client error responses.
+A basic request retains the unreadable-answer failure for a wrong answer shape.
+For a malformed structured answer, the server MUST warn only the sender and keep the waiter open.
+Client error responses retain their existing handling.
 
-Instead, it MUST send `warning` with `threadId`, `message`, `requestId`, `reason`, and `field` to the answering connection.
+For an answer correction, the server MUST send `warning` with `threadId`, `message`, `requestId`, `reason`, and `field` only to the answering connection.
 The last three members are optional extensions for other warning uses.
-The message and reason MUST follow the text error contract above.
-The `requestId` MUST name the same pending question.
-The field MUST identify the invalid answer, such as `answers.q1.answers[0]`, without exposing its text.
-The field has the form `answers.<questionId>.answers[<index>]`. The index counts from zero.
-All five members are strings. The `reason` is an input-text reason such as `disallowed_control` or `text_too_large`.
-The `message` is `invalid text: <field>: <reason>`. The `requestId` is the string id of the original `item/tool/requestUserInput` request.
-An exact offered option label skips text validation.
+All five members are strings. The `requestId` MUST name the same pending `item/tool/requestUserInput` request.
+The field MUST identify the invalid answer without exposing its text.
+For basic requests the field has the form `answers.<questionId>.answers[<index>]`, such as `answers.q1.answers[0]`. The index counts from zero.
+An exact offered option label skips text validation only on a basic request.
+A structured correction uses the invalid field path, such as `answers.q1.text`, `answers.q1.optionNotes.o2` or `answers`.
+For text errors, the `reason` MUST follow the input-text contract above and the `message` MUST be `invalid text: <field>: <reason>`.
+For invalid structured answer combinations, use `reason: "invalid_answer"` with a correction message instead of the text error format.
 This warning MUST NOT carry `serverRequest/resolved` or create a journal event.
 
 First-party clients MUST retain the draft and question card until `serverRequest/resolved`, including after sending an answer.
@@ -353,7 +359,12 @@ When the server closes the connection, a pending call with a buffered response r
 
 A client MUST answer `{"answers": {}}` to dismiss the questions. Any other error response MUST mean that the window cannot answer.
 
-The server MUST decline a question with the no-client result when every attached window cannot answer. The first valid answer MUST decide the question. Every subscriber receives `serverRequest/resolved` with a `resolution` of `answered`, `cancelled`, `interrupted`, `timedOut` or `declined`. A question that no window answers within 5 minutes MUST report `timedOut`.
+The server MUST decline a question with the no-client result when every attached window cannot answer. The first valid answer to an open question before its deadline MUST decide it. Every subscriber receives `serverRequest/resolved` with a `resolution` of `answered`, `cancelled`, `interrupted`, `timedOut` or `declined`. A question still open at the five-minute deadline MUST report `timedOut`, even if the timer callback has not run.
+
+On timeout, only the model's `ask` tool MAY use the original offer's [explicit recommendations](ask.md#results).
+An unmarked choice or boolean question yields no answer. Neither the first option nor Yes is an implicit default.
+A timeout MUST NOT approve an action, grant permission or select a sandbox policy.
+The server MUST NOT include private questions, answers, notes or defaults in `serverRequest/resolved`, tool disclosure or the journal.
 
 The sandbox choice uses `item/tool/requestUserInput` with the header `Sandbox`, the options `Accept` and `Dangerously accept`, and no Other row. The server sends a `warning` notification before the question. A cancelled question MUST decline the command, and the next command MUST ask again. After a choice is journaled, the server MUST send `dalgona/sandbox/chosen` with `threadId`, `cause`, and `choice`. `choice` is `accept` or `dangerouslyAccept`. For `Accept`, the notification MUST follow the answer to the approval request of the same call. For `Dangerously accept`, the notification MUST follow the answer to the sandbox question.
 

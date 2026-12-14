@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,11 +11,11 @@ import (
 
 func TestWelcomeKeepsProjectOnOneRow(t *testing.T) {
 	t.Parallel()
-	m := newTestModel(nil, Options{Cwd: strings.Repeat("/長い", 40) + "/project"})
+	m := newTestModel(nil, Options{Cwd: filepath.FromSlash(strings.Repeat("/長い", 40) + "/project")})
 	m.conn.product, m.conn.version = "dal", "v1"
 	m.screen.width = 60
 	row := stripANSI(strings.Join(m.welcomeLines(""), "\n"))
-	if m.screen.cells(row) >= 60 || !strings.HasPrefix(row, "dal v1 · ...") || !strings.HasSuffix(row, "/project") || strings.Contains(row, "\n") {
+	if m.screen.cells(row) >= 60 || !strings.HasPrefix(row, "dal v1 · ...") || !strings.HasSuffix(row, filepath.FromSlash("/project")) || strings.Contains(row, "\n") {
 		t.Fatalf("wrapped or lost project: %q", row)
 	}
 	m.conn.opts.Cwd = "/work/line\nbreak"

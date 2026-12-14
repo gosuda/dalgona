@@ -917,17 +917,9 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			width: min(20rem, calc(100% - var(--space-8)));
 			max-width: 100%;
 			height: var(--vvh, 100dvh);
-			padding-block-start: env(safe-area-inset-top, 0px);
-			padding-block-end: env(safe-area-inset-bottom, 0px);
-			padding-left: env(safe-area-inset-left, 0px);
 			transform: translateX(-100%);
 			visibility: hidden;
 			pointer-events: none;
-		}
-
-		:global(html[dir="rtl"]) .shell :global(.sidebar) {
-			padding-left: 0;
-			padding-right: env(safe-area-inset-right, 0px);
 		}
 
 		:global(html[dir="rtl"]) .shell:not(.drawer-open) :global(.sidebar) {

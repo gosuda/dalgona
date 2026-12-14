@@ -19,16 +19,22 @@ func (e invalid) Error() string { return string(e) }
 
 type rawOption struct {
 	label, description, preview string
+	recommended                 bool
 }
 
 type rawQuestion struct {
-	header, text string
-	options      []rawOption
-	hasOptions   bool
-	multiSelect  bool
+	Editor
+	header, text      string
+	options           []rawOption
+	hasOptions        bool
+	multiSelect       bool
+	hasHint, hasValue bool
 }
 
 func Parse(raw jsontext.Value) ([]Question, error) {
+	if len(raw) > 1<<20 {
+		return nil, invalid("ask: reduce the arguments to at most 1 MiB")
+	}
 	questions, err := readArguments(raw)
 	if err != nil {
 		if bad, ok := errors.AsType[invalid](err); ok {
@@ -95,9 +101,15 @@ func readQuestion(decoder *jsontext.Decoder, question *rawQuestion) error {
 	if err := rejectNull(decoder, "question"); err != nil {
 		return err
 	}
-	texts := map[string]*string{"header": &question.header, "question": &question.text}
+	texts := map[string]*string{"header": &question.header, "question": &question.text, "input": &question.Input, "context": &question.Context, "value": &question.Value, "placeholder": &question.Placeholder}
 	return model.ReadObjectFields(decoder, func(name string) error {
 		switch name {
+		case "min", "max":
+			return readBound(decoder, map[string]**float64{"min": &question.Min, "max": &question.Max}[name])
+		case "value":
+			question.hasValue = true
+		case "placeholder":
+			question.hasHint = true
 		case "options":
 			question.hasOptions = true
 			var err error
@@ -109,6 +121,9 @@ func readQuestion(decoder *jsontext.Decoder, question *rawQuestion) error {
 		target, ok := texts[name]
 		if !ok {
 			return unknownField(name)
+		}
+		if name == "input" {
+			return readInput(decoder, target)
 		}
 		return readText(decoder, name, target)
 	})
@@ -124,6 +139,9 @@ func readOption(decoder *jsontext.Decoder, option *rawOption) error {
 	}
 	texts := map[string]*string{"label": &option.label, "description": &option.description, "preview": &option.preview}
 	return model.ReadObjectFields(decoder, func(name string) error {
+		if name == "recommended" {
+			return readFlag(decoder, &option.recommended)
+		}
 		target, ok := texts[name]
 		if !ok {
 			return unknownField(name)
@@ -142,7 +160,7 @@ func readText(decoder *jsontext.Decoder, name string, target *string) error {
 }
 
 func readFlag(decoder *jsontext.Decoder, target *bool) error {
-	if err := rejectNull(decoder, "multi_select"); err != nil {
+	if err := rejectNull(decoder, "boolean"); err != nil {
 		return err
 	}
 	var err error
@@ -159,6 +177,9 @@ func validate(raw []rawQuestion) ([]Question, error) {
 		question, err := validateQuestion(i+1, item)
 		if err != nil {
 			return nil, err
+		}
+		if i > 0 && (question.Input == "boolean") != (questions[0].Input == "boolean") {
+			return nil, invalid(fmt.Sprintf("ask: question %d: keep boolean questions in a separate batch", i+1))
 		}
 		for j, earlier := range questions {
 			if strings.EqualFold(earlier.Text, question.Text) {
@@ -181,14 +202,15 @@ func validateQuestion(index int, raw rawQuestion) (Question, error) {
 	if raw.hasOptions && (len(raw.options) < MinOptions || len(raw.options) > MaxOptions) {
 		return Question{}, invalid(fmt.Sprintf("%s: options needs %d to %d items, or none for a free-text question, got %d", prefix, MinOptions, MaxOptions, len(raw.options)))
 	}
-	if raw.multiSelect && len(raw.options) == 0 {
-		return Question{}, invalid(prefix + ": multi_select needs options")
-	}
 	options, err := validateOptions(index, raw.options)
 	if err != nil {
 		return Question{}, err
 	}
-	return Question{Header: raw.header, Text: raw.text, Options: options, MultiSelect: raw.multiSelect}, nil
+	q := Question{Editor: raw.Editor, Header: raw.header, Text: raw.text, Options: options, MultiSelect: raw.multiSelect, NoOther: raw.Input == "boolean"}
+	if err := q.checkFields(raw); err != nil {
+		return Question{}, invalid(prefix + ": " + err.Error())
+	}
+	return q, nil
 }
 
 func validateOptions(index int, raw []rawOption) ([]Option, error) {
@@ -232,7 +254,7 @@ func validateOption(index, j int, raw rawOption) (Option, error) {
 	if utf8.RuneCountInString(raw.preview) > MaxPreview || lineCount(raw.preview) > MaxPreviewLines {
 		return Option{}, invalid(fmt.Sprintf("%s: preview is longer than %d characters or %d lines", where, MaxPreview, MaxPreviewLines))
 	}
-	return Option{Label: raw.label, Description: raw.description, Preview: raw.preview}, nil
+	return Option{Label: raw.label, Description: raw.description, Preview: raw.preview, Recommended: raw.recommended}, nil
 }
 
 func checkRequired(prefix, field, value string, limit int) error {

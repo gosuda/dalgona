@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func shortApprovalModel(t *testing.T, width, height int, request func(chan requestAnswer) serverRequestMsg) model {
@@ -23,6 +24,74 @@ func shortApprovalModel(t *testing.T, width, height int, request func(chan reque
 func longCommandApproval(answer chan requestAnswer) serverRequestMsg {
 	command := strings.Repeat("go test ./internal/tui/... -run TestFrame -count=1\\n", 12)
 	return serverRequestMsg{method: "item/commandExecution/requestApproval", requestID: "r2", answer: answer, params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"cmd2","startedAtMs":1,"command":"` + command + `","cwd":"/work","reason":"reason"}`)}
+}
+
+func TestApprovalCommandUsesBodyRows(t *testing.T) {
+	t.Parallel()
+	for _, size := range []struct{ width, height int }{{120, 40}, {80, 24}, {60, 15}} {
+		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
+			t.Parallel()
+			m := shortApprovalModel(t, size.width, size.height, commandApprovalRequest)
+			m.approvals[0].command = strings.Repeat("x", 293) + " && end"
+			m.approvals[0].cwd = ""
+			m.approvals[0].reason = ""
+			frame := stripANSI(m.View().Content)
+			assertFrame(t, strings.Split(frame, "\n"), size.width, size.height)
+			if strings.Count(frame, "x") != 293 || !strings.Contains(frame, "&& end") {
+				t.Fatalf("command clipped before filling the body:\n%s", frame)
+			}
+			m.approvals[0].command += strings.Repeat("y", 200)
+			assertContains(t, stripANSI(m.View().Content), "more lines", "Ctrl+O full view")
+		})
+	}
+}
+
+func TestApprovalCommandWrapsWideCells(t *testing.T) {
+	t.Parallel()
+	for _, size := range []struct{ width, height int }{{120, 40}, {80, 24}, {60, 15}} {
+		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
+			t.Parallel()
+			m := shortApprovalModel(t, size.width, size.height, commandApprovalRequest)
+			command := strings.Repeat("한글🚀abcD", 30)
+			m.approvals[0].command = command
+			m.approvals[0].cwd = ""
+			m.approvals[0].reason = ""
+			lines := strings.Split(stripANSI(m.View().Content), "\n")
+			assertFrame(t, lines, size.width, size.height)
+			checkWideCommandRows(t, lines, command, min(78, size.width-1))
+		})
+	}
+}
+
+func checkWideCommandRows(t *testing.T, lines []string, command string, cardWidth int) {
+	t.Helper()
+	prefix := "│   $ "
+	for _, line := range lines {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		if ansi.StringWidth(line) > cardWidth {
+			t.Fatalf("command row exceeds %d cells: %q", cardWidth, line)
+		}
+		end := 0
+		cells := ansi.StringWidth(prefix)
+		for _, glyph := range command {
+			cells += ansi.StringWidth(string(glyph))
+			if cells > cardWidth {
+				break
+			}
+			end += len(string(glyph))
+		}
+		if got := strings.TrimSpace(strings.TrimPrefix(line, prefix)); got != command[:end] {
+			t.Fatalf("command row %q, want %q:\n%s", got, command[:end], strings.Join(lines, "\n"))
+		}
+		command = command[end:]
+		if command == "" {
+			return
+		}
+		prefix = "│     "
+	}
+	t.Fatalf("command tail missing %q:\n%s", command, strings.Join(lines, "\n"))
 }
 
 type shortCard struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,9 @@ func TestBoxRun_signalsProcessOnCancel(t *testing.T) {
 	_, _, err := boxRun(ctx, rec, "sh", "-c", "sleep 60")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("boxRun error = %v, want context.Canceled", err)
+	}
+	if !strings.Contains(err.Error(), "running") {
+		t.Fatalf("boxRun error = %v, want the process output read before the interrupt", err)
 	}
 	if len(rec.signals) < 2 || rec.signals[0] != runner.SignalTerm || rec.signals[len(rec.signals)-1] != runner.SignalKill {
 		t.Fatalf("signals = %v, want TERM then KILL", rec.signals)

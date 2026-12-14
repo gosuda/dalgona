@@ -185,7 +185,20 @@ func (s *Shell) updateDrawerScrim(gtx layout.Context) {
 	}
 }
 
+func (s *Shell) sidebarLimit(gtx layout.Context) int {
+	if !s.drawerDocked() {
+		return int(sidebarMaxResize)
+	}
+	room := gtx.Constraints.Max.X - chrome.Dp(gtx, theme.WorkspaceMinWidth) - chrome.Dp(gtx, theme.DrawerMinWidth)
+	return min(int(sidebarMaxResize), int(float32(room)/max(gtx.Metric.PxPerDp, 0.01)))
+}
+
 func (s *Shell) updateSidebarResize(gtx layout.Context) {
+	limits := dividerRange{int(sidebarMinResize), s.sidebarLimit(gtx), 1}
+	current := min(s.sidebar.width, limits.upper)
+	if next := limits.width(gtx, &s.sidebar.resize, current); next != current {
+		s.setSidebarWidth(gtx, next)
+	}
 	pxPerDp := max(gtx.Metric.PxPerDp, 0.01)
 	for {
 		ev, ok := s.sidebar.resize.Update(gtx.Metric, gtx.Source, gesture.Horizontal)
@@ -195,21 +208,16 @@ func (s *Shell) updateSidebarResize(gtx layout.Context) {
 		switch ev.Kind {
 		case pointer.Press:
 			s.sidebar.resizing = true
-			s.sidebar.resizeBase = s.sidebar.width
+			s.sidebar.resizeBase = current
 			s.sidebar.resizeStart = ev.Position.X
 		case pointer.Drag:
 			if !s.sidebar.resizing {
 				s.sidebar.resizing = true
-				s.sidebar.resizeBase = s.sidebar.width
+				s.sidebar.resizeBase = current
 				s.sidebar.resizeStart = ev.Position.X
 			}
 			deltaDp := int(math.Round(float64((ev.Position.X - s.sidebar.resizeStart) / pxPerDp)))
-			next := clampSidebarWidth(s.sidebar.resizeBase + deltaDp)
-			if next != s.sidebar.width {
-				s.sidebar.width = next
-				s.notifySidebar()
-				gtx.Execute(op.InvalidateCmd{})
-			}
+			s.setSidebarWidth(gtx, min(limits.upper, s.sidebar.resizeBase+deltaDp))
 		case pointer.Release, pointer.Cancel:
 			s.sidebar.resizing = false
 		case pointer.Move, pointer.Enter, pointer.Leave, pointer.Scroll:
@@ -217,13 +225,20 @@ func (s *Shell) updateSidebarResize(gtx layout.Context) {
 	}
 }
 
+func (s *Shell) setSidebarWidth(gtx layout.Context, width int) {
+	if next := clampSidebarWidth(width); next != s.sidebar.width {
+		s.sidebar.width = next
+		s.notifySidebar()
+		gtx.Execute(op.InvalidateCmd{})
+	}
+}
+
 func (s *Shell) paintResizeEdge(gtx layout.Context, p theme.Palette, x, height int) {
 	edgeW := chrome.Dp(gtx, sidebarResizeEdge)
 	left := max(0, x-edgeW/2)
 	rect := image.Rect(left, 0, left+edgeW, height)
+	s.divider(gtx, p, rect, &s.sidebar.resize, "Sidebar width")
 	defer clip.Rect(rect).Push(gtx.Ops).Pop()
-	pointer.CursorColResize.Add(gtx.Ops)
-	s.sidebar.resize.Add(gtx.Ops)
 	if s.sidebar.resizing {
 		chrome.FillRect(gtx, p.Strong, image.Rect(x-chrome.Dp(gtx, theme.BorderWidth), 0, x+chrome.Dp(gtx, theme.BorderWidth), height))
 	}
@@ -294,7 +309,7 @@ func (s *Shell) sidebarStartRow(gtx layout.Context, p theme.Palette) layout.Dime
 func (s *Shell) collapseButton(gtx layout.Context, p theme.Palette) layout.Dimensions {
 	tip := sidebarCollapseLabel + " (" + shortcutText("Mod+B") + ")"
 	return s.sidebar.collapseTip.Layout(gtx, chrome.TooltipSpec{
-		Shaper: s.shaper, Palette: p, Text: tip, Hovered: s.sidebar.collapse.Hovered(), AlignRight: true,
+		Shaper: s.shaper, Palette: p, Text: tip, Hovered: s.sidebar.collapse.Hovered(), Focused: gtx.Focused(&s.sidebar.collapse), AlignRight: true,
 	}, func(gtx layout.Context) layout.Dimensions {
 		return s.control(gtx, p, button{
 			click:   &s.sidebar.collapse,
@@ -308,7 +323,7 @@ func (s *Shell) collapseButton(gtx layout.Context, p theme.Palette) layout.Dimen
 func (s *Shell) sidebarToggleButton(gtx layout.Context, p theme.Palette) layout.Dimensions {
 	tip := sidebarToggleLabel + " (" + shortcutText("Mod+B") + ")"
 	return s.sidebar.toggleTip.Layout(gtx, chrome.TooltipSpec{
-		Shaper: s.shaper, Palette: p, Text: tip, Hovered: s.sidebar.toggle.Hovered(),
+		Shaper: s.shaper, Palette: p, Text: tip, Hovered: s.sidebar.toggle.Hovered(), Focused: gtx.Focused(&s.sidebar.toggle),
 	}, func(gtx layout.Context) layout.Dimensions {
 		return s.control(gtx, p, button{
 			click:   &s.sidebar.toggle,
@@ -475,8 +490,10 @@ func (s *Shell) layoutNarrowDrawer(gtx layout.Context, f frame) {
 	}
 	size := gtx.Constraints.Max
 	scrim := image.Rectangle{Max: size}
-	fill := chrome.ScrimFill(f.theme, false)
-	fill.A = uint8(math.Round(float64(fill.A) * float64(progress)))
+	fill := chrome.ScrimFill(f.theme, f.opaque)
+	if !chrome.OpaqueChrome(f.theme, f.opaque) {
+		fill.A = uint8(math.Round(float64(fill.A) * float64(progress)))
+	}
 	chrome.FillRect(gtx, fill, scrim)
 	scrimStack := clip.Rect(scrim).Push(gtx.Ops)
 	s.sidebar.scrim.Add(gtx.Ops)

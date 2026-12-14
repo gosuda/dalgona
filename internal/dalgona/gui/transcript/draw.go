@@ -96,6 +96,7 @@ func (c control) quietButton(gtx layout.Context, spec quietButtonSpec) layout.Di
 		Palette:    c.palette,
 		Text:       spec.tooltip,
 		Hovered:    !spec.disabled && spec.click.Hovered(),
+		Focused:    !spec.disabled && gtx.Focused(spec.click),
 		Above:      spec.above,
 		AlignRight: spec.alignRight,
 	}, draw)

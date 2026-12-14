@@ -14,6 +14,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
 )
@@ -83,8 +84,7 @@ func newOutsideRootFixture(t *testing.T, name, filename string, opts ...func(*ha
 			t.Fatal(mkErr)
 		}
 	}
-	t.Setenv("TMPDIR", scopedTmp)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(base, "cache"))
+	hosttest.SetDirs(t, hosttest.Dirs{Temp: scopedTmp, Cache: filepath.Join(base, "cache")})
 	scripted := &denialScriptRunner{
 		blockedDir: outside,
 		denialText: "touch: cannot touch '" + filepath.Join(outside, filename) + "': Permission denied\n",

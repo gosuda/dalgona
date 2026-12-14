@@ -238,6 +238,7 @@ type QuestionOption struct {
 	Label       string
 	Description string
 	Preview     string
+	Recommended bool
 }
 
 type Question struct {
@@ -247,6 +248,8 @@ type Question struct {
 	Options     []QuestionOption
 	MultiSelect bool
 	NoOther     bool
+	Editor      asktool.Editor
+	ModelAsk    bool
 }
 
 type QuestionPrompt struct {
@@ -256,6 +259,7 @@ type QuestionPrompt struct {
 	TypedQuestions []Question
 	Resolved       bool
 	Resolution     asktool.Outcome
+	ExpiresAt      time.Time
 }
 
 type Update struct {

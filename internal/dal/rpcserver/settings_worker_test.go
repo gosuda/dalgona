@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/decide"
@@ -94,7 +96,7 @@ func checkSandboxDefault(t *testing.T) {
 func checkWritableRoots(t *testing.T) {
 	r, c := sandboxWorker(t)
 	thread := workerThread(t, r, c)
-	root := t.TempDir()
+	root := testdir.Canonical(t)
 	c.ok("config/value/write", batchEdit("sandbox.writable_roots", []string{root}), nil)
 	policy, err := thread.ExecSandbox()
 	if err != nil || !slices.Contains(policy.WritableRoots, root) {

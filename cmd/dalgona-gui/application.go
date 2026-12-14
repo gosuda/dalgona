@@ -63,6 +63,7 @@ type look struct {
 	dark     bool
 	contrast bool
 	still    bool
+	opaque   bool
 }
 
 type presence struct {
@@ -384,12 +385,13 @@ func (a *application) readAppearance(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, appearanceWait)
 	defer cancel()
 	var next look
-	var darkErr, contrastErr, motionErr error
+	var darkErr, contrastErr, motionErr, transparencyErr error
 	next.dark, darkErr = platform.PrefersDark(ctx)
 	next.contrast, contrastErr = platform.HighContrast(ctx)
 	next.still, motionErr = platform.ReducedMotion(ctx)
+	next.opaque, transparencyErr = platform.ReducedTransparency(ctx)
 	a.looks.Store(&next)
-	a.reportAppearance(errors.Join(darkErr, contrastErr, motionErr))
+	a.reportAppearance(errors.Join(darkErr, contrastErr, motionErr, transparencyErr))
 }
 
 func (a *application) reportAppearance(err error) {

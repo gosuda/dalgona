@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 )
 
 func makeTestJWT(claimsJSON string) string {
@@ -564,13 +565,7 @@ func assertKimiHeaders(t *testing.T, r *http.Request) {
 func assertKimiPersistedDeviceID(t *testing.T, home string, headerID any) string {
 	t.Helper()
 	deviceIDPath := filepath.Join(home, "kimi-device-id")
-	info, statErr := os.Stat(deviceIDPath)
-	if statErr != nil {
-		t.Fatalf("stat kimi-device-id: %v", statErr)
-	}
-	if mode := info.Mode().Perm(); mode != 0o600 {
-		t.Fatalf("kimi-device-id mode = %o, want 0600", mode)
-	}
+	hosttest.RequirePrivateFile(t, deviceIDPath)
 	rawID, readErr := os.ReadFile(deviceIDPath)
 	if readErr != nil {
 		t.Fatalf("read kimi-device-id: %v", readErr)

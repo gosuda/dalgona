@@ -36,6 +36,7 @@ const (
 	appKitTable
 	appKitCell
 	appKitImage
+	appKitSplitter
 )
 
 type appKitSubrole uint8
@@ -134,6 +135,7 @@ var appKitRoles = [...]appKitTraits{
 	RoleDialog:       {appKitGroup, appKitDialog, 0},
 	RoleMenu:         {appKitMenu, appKitNoSubrole, 0},
 	RoleStatus:       {appKitStaticText, appKitNoSubrole, appKitText},
+	RoleSeparator:    {appKitSplitter, appKitNoSubrole, 0},
 	RoleError:        {appKitStaticText, appKitNoSubrole, appKitText},
 }
 

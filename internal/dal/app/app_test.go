@@ -713,6 +713,9 @@ func TestBackgroundJobSurvivesModelSwitchOnSameThread(t *testing.T) {
 	body := `
 tool_mode = "normal"
 
+[sandbox]
+mode = "off"
+
 [providers.primary]
 wire = "openai-responses"
 base_url = "` + srv.URL + `"

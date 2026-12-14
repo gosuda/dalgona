@@ -16,6 +16,7 @@ import (
 
 const (
 	TooltipDelay         = 700 * time.Millisecond
+	TooltipsKey          = "dalgona.tooltips"
 	tooltipMaxWidth      = theme.Dp(320)
 	tooltipAnchorSpacing = theme.Space1
 )
@@ -25,15 +26,16 @@ type TooltipSpec struct {
 	Palette    theme.Palette
 	Text       string
 	Hovered    bool
+	Focused    bool
 	Above      bool
 	AlignRight bool
 }
 
 type Tooltip struct {
-	hovered bool
-	visible bool
-	since   time.Time
-	text    string
+	visible   bool
+	since     time.Time
+	text      string
+	dismissed bool
 }
 
 func (t *Tooltip) Visible() bool {
@@ -44,27 +46,35 @@ func (t *Tooltip) Reset() {
 	*t = Tooltip{}
 }
 
-func (t *Tooltip) Update(gtx layout.Context, hovered bool, tip string) bool {
-	if !hovered || tip == "" {
+func (t *Tooltip) update(gtx layout.Context, spec TooltipSpec) bool {
+	tip := spec.Text
+	if (!spec.Hovered && !spec.Focused) || tip == "" {
 		t.Reset()
 		return false
 	}
-	if !t.hovered || t.text != tip {
-		t.hovered = true
+	if t.text != tip {
 		t.visible = false
 		t.since = gtx.Now
 		t.text = tip
+		t.dismissed = false
 	}
-	if t.visible {
-		return true
+	if t.dismissed {
+		return false
 	}
-	due := t.since.Add(TooltipDelay)
-	if !gtx.Now.Before(due) {
-		t.visible = true
-		return true
+	if !t.visible && !spec.Focused {
+		due := t.since.Add(TooltipDelay)
+		if gtx.Now.Before(due) {
+			gtx.Execute(op.InvalidateCmd{At: due})
+			return false
+		}
 	}
-	gtx.Execute(op.InvalidateCmd{At: due})
-	return false
+	t.visible = true
+	return true
+}
+
+func (t *Tooltip) Dismiss() {
+	t.dismissed = true
+	t.visible = false
 }
 
 func (t *Tooltip) Paint(gtx layout.Context, spec TooltipSpec, anchor image.Point) {
@@ -97,7 +107,10 @@ func (t *Tooltip) Paint(gtx layout.Context, spec TooltipSpec, anchor image.Point
 
 func (t *Tooltip) Layout(gtx layout.Context, spec TooltipSpec, w layout.Widget) layout.Dimensions {
 	dims := w(gtx)
-	if t.Update(gtx, spec.Hovered, spec.Text) {
+	if t.update(gtx, spec) {
+		if tips, ok := gtx.Values[TooltipsKey].(*[]*Tooltip); ok {
+			*tips = append(*tips, t)
+		}
 		t.Paint(gtx, spec, dims.Size)
 	}
 	return dims

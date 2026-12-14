@@ -289,7 +289,7 @@ func (w *worker) context(ctx context.Context) (view, []model.Message, error) {
 	if err = w.use(ctx, v); err != nil {
 		return v, nil, err
 	}
-	messages, err := w.t.messages(v)
+	messages, err := w.t.host.projectMessages(v, &w.t.images, &w.t.privateDecisions)
 	return v, messages, err
 }
 
@@ -416,6 +416,7 @@ func (a *actor) settleTurn(turnID string, o outcome, head uint64) bool {
 	if _, err := a.append(context.Background(), completed); err != nil {
 		a.t.host.log.Error("agent: journal turn.completed", "thread", a.t.id, "turn", turnID, "error", err)
 	}
+	a.t.privateDecisions.Clear()
 	clear(a.approvals)
 	a.cancelQuestions()
 	a.idle()

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/tool"
@@ -39,9 +40,25 @@ func TestAskToolAnswerReachesModel(t *testing.T) {
 		t.Fatalf("AnswerQuestion: %v", err)
 	}
 	h.waitIdle(thread)
-	want := "User answers:\n- Database (Which database should the service use?): Postgres\n- Features (Which features ship first?): Search; Export\n- Name (What should the service be called?): \"ledger-svc\""
+	want := `{"outcome":"answered","answers":{"q1":{"selected":["Postgres"]},"q2":{"selected":["Search","Export"]},"q3":{"text":"ledger-svc"}}}`
+	raw := h.journalBytes(thread.ID())
+	if strings.Contains(raw, "ledger-svc") || strings.Contains(raw, "Postgres") || strings.Contains(raw, "Which database") {
+		t.Fatal("private ask payload reached the journal")
+	}
 	if got := callOutputs(h.model.request(1))["q1"]; got != want {
 		t.Fatalf("ask output = %q, want %q", got, want)
+	}
+	thread.privateDecisions.Range(func(_, _ any) bool {
+		t.Error("private payload retained after turn completion")
+		return false
+	})
+	closeThread(t, thread)
+	resumed := resumeOrFail(t, h.host, thread.ID())
+	h.model.push(text("done"))
+	h.submit(resumed, "continue")
+	h.waitIdle(resumed)
+	if got := callOutputs(h.model.request(2))["q1"]; got != "Private question closed." {
+		t.Errorf("replayed answer: %q", got)
 	}
 }
 
@@ -186,4 +203,62 @@ func TestAskQuestionTextIsMasked(t *testing.T) {
 		t.Fatalf("AnswerQuestion: %v", err)
 	}
 	waitQuestionResult(t, results)
+}
+
+func TestAskBatchVisibility(t *testing.T) {
+	h := newHarness(t)
+	thread := h.start()
+	err := askErr(t.Context(), thread, func(a *actor) error {
+		_, err := a.append(t.Context(),
+			event.TurnStarted{TurnID: "t"},
+			event.UserMessage{ItemID: "u", TurnID: "t", Kind: "prompt", Text: "ask"},
+			event.AssistantMessage{ItemID: "a", TurnID: "t", StopReason: "tool_calls", ToolCalls: []event.ToolCall{{ID: "q", Name: "ask", Args: []byte(askFeatureArgs)}}},
+			event.ToolStarted{CallID: "q", TurnID: "t", Tool: "ask", Class: "read", Args: []byte(`{}`)},
+			event.ToolCompleted{CallID: "q", OK: true, Output: "private answer", Recovered: "none"})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := thread.view(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := v.records[len(v.records)-1]
+	if last.Event.(event.ToolCompleted).Output != "Private question closed." || strings.Contains(h.journalBytes(thread.ID()), "private answer") {
+		t.Error("public batch disclosed the answer")
+	}
+	if item, ok := thread.privateDecisions.Load(last.Seq); !ok || item.(event.ToolCompleted).Output != "private answer" {
+		t.Error("active model lost private answer")
+	}
+	closeThread(t, thread)
+	thread.privateDecisions.Range(func(_, _ any) bool {
+		t.Error("closed thread retained private payload")
+		return false
+	})
+}
+
+func TestAskMaximumDeckProjection(t *testing.T) {
+	h := newHarness(t)
+	w := worker{t: h.start()}
+	full := strings.Repeat("界", asktool.MaxAnswer)
+	var questions []asktool.Question
+	reply := asktool.Reply{Outcome: asktool.OutcomeAnswered}
+	for range asktool.MaxQuestions {
+		q := asktool.Question{MultiSelect: true, Header: "H", Text: "Which?"}
+		d := asktool.Decision{Note: full, Other: full, OptionNotes: map[string]string{}}
+		for i := range asktool.MaxOptions {
+			id := asktool.OptionID(i)
+			q.Options = append(q.Options, asktool.Option{Label: id, Description: "choice"})
+			d.Picks = append(d.Picks, id)
+			d.OptionNotes[id] = full
+		}
+		questions = append(questions, q)
+		reply.Decisions = append(reply.Decisions, d)
+	}
+	p := prepared{call: event.ToolCall{Name: "ask"}}
+	got, spill, err := w.projectResult(t.Context(), &p, asktool.Format(questions, reply), nil)
+	if err != nil || spill != nil || len(got) > event.MaxInlineBytes || !strings.Contains(got, "64 KiB") {
+		t.Fatalf("oversize projection: %d bytes, spill %v, error %v", len(got), spill, err)
+	}
 }

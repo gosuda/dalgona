@@ -601,6 +601,9 @@ func (h *Host) maskedBlob(data []byte) (*event.BlobRef, error) {
 }
 
 func (w *worker) maskStartedArgs(p *prepared) (jsontext.Value, error) {
+	if p.call.Name == "ask" {
+		return jsontext.Value("{}"), nil
+	}
 	if p.call.Name != "post" {
 		return p.args, nil
 	}
@@ -1006,6 +1009,12 @@ func (w *worker) projectResult(ctx context.Context, p *prepared, result tool.Res
 	masked, err := w.t.host.mask(output)
 	if err != nil {
 		return "", nil, err
+	}
+	if p.call.Name == "ask" {
+		if len(masked) > event.MaxInlineBytes {
+			return "The private answer exceeded 64 KiB. Ask for a shorter answer.", nil, nil
+		}
+		return masked, nil, nil
 	}
 	return w.project(p.tool.Spec().Keep, masked)
 }

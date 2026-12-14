@@ -110,16 +110,16 @@ func TestIdleAltEnterRunsPaletteCompletion(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
 	m := idleFollowupModel(caller, "")
-	m = typeKeys(t, m, "/mo")
+	m = typeKeys(t, m, "/rena")
 	if m.input.popup == nil || len(m.input.popup.items) == 0 {
-		t.Fatalf("palette did not open for /mo: %+v", m.input.popup)
+		t.Fatalf("palette did not open for /rena: %+v", m.input.popup)
 	}
 	m, command := drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
 	if command != nil {
 		m, _ = drive(t, m, command())
 	}
-	if got := m.input.composer.Value(); got != "/model " {
-		t.Fatalf("idle alt+enter on /mo gave %q, want %q", got, "/model ")
+	if got := m.input.composer.Value(); got != "/rename " {
+		t.Fatalf("idle alt+enter on /rena gave %q, want %q", got, "/rename ")
 	}
 	if len(caller.calls) != 0 || len(m.queue) != 0 {
 		t.Fatalf("calls %#v and queue %q, want neither", caller.calls, queuedTexts(m.queue))

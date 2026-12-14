@@ -50,7 +50,7 @@ func TestBackupCopyFailureDoesNotBlockJournalRebuild(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "state.db")
 			writeFile(t, path, []byte("damaged"))
-			before, err := os.Stat(path)
+			before, err := statIdentity(path)
 			if err != nil {
 				t.Fatal(err)
 			}

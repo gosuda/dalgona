@@ -48,7 +48,7 @@ func (c *stageTempObserverContext) recordEntry(name string) error {
 	if _, seen := c.staged[target]; seen {
 		return nil
 	}
-	info, err := os.Lstat(filepath.Join(c.dir, name))
+	info, err := statIdentity(filepath.Join(c.dir, name))
 	if err != nil {
 		return err
 	}
@@ -196,4 +196,13 @@ func TestSingleTempWriteRollsBackOnFailure(t *testing.T) {
 			}
 		}
 	})
+}
+
+func statIdentity(path string) (os.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return f.Stat()
 }

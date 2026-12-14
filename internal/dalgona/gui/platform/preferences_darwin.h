@@ -1,6 +1,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+bool dalgona_preferences_reduce_transparency(void);
 bool dalgona_preferences_reduce_motion(void);
 bool dalgona_preferences_increase_contrast(void);
 bool dalgona_preferences_dark(void);

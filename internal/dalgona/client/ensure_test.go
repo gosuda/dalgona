@@ -6,9 +6,14 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "__shim" {
+		os.Exit(runner.ShimMain(os.Args[2:]))
+	}
 	if os.Getenv("DALGONA_TEST_NEVER_LISTEN") != "" {
 		os.Exit(0)
 	}

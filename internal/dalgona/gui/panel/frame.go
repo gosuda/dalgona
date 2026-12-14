@@ -268,7 +268,7 @@ func (f *Frame) scrimClicked(gtx layout.Context) bool {
 
 func (f *Frame) paintScrim(gtx layout.Context, env shell.Env, size image.Point) {
 	bounds := image.Rectangle{Max: size}
-	chrome.Scrim(gtx, env.Theme, false, bounds)
+	chrome.Scrim(gtx, env.Theme, env.Opaque, bounds)
 	stack := clip.Rect(bounds).Push(gtx.Ops)
 	f.scrim.Add(gtx.Ops)
 	stack.Pop()

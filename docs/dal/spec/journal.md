@@ -48,6 +48,8 @@ On Linux, when `DALGONA_SYNCFS` is set, the journal `fsync` MUST be followed by 
 
 The store MUST treat a missing active manifest, malformed `CURRENT`, or an unknown or malformed format major version as mirror damage. For open errors unrelated to damage, including permission failures, the store MUST return the error without quarantining the mirror.
 
+Before it moves a damaged mirror, the store MUST close every handle that its failed open left inside `state.db`. On Windows the move MUST retry a sharing violation for at most one second.
+
 When the mirror lock wait expires, open MUST return a typed ownership error stating `another dalgona process owns <home>`. A busy or locked mirror MUST NOT cause any file to be moved, renamed, or truncated.
 
 `Replay` MUST return every valid prefix event before it returns a damage error. A damaged thread MUST remain read-only across later opens. The store MUST NOT silently discard a committed event.
