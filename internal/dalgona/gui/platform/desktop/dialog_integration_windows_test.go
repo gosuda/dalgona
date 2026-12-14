@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"gioui.org/app"
+	"gioui.org/io/system"
 	"golang.org/x/sys/windows"
 )
 
@@ -28,6 +29,10 @@ var (
 	procTestGetWindow       = dialogUser32.NewProc("GetWindow")
 	procTestSetDlgItemTextW = dialogUser32.NewProc("SetDlgItemTextW")
 )
+
+func (h *dialogWindow) closeOwner() {
+	h.window.Perform(system.ActionClose)
+}
 
 func ownedFileDialog(t *testing.T, h *dialogWindow) uintptr {
 	t.Helper()
