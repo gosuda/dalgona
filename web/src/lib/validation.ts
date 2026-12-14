@@ -940,14 +940,22 @@ export function parseCapabilitiesReadResponse(
 	return { sandbox: parseSandboxCapabilities(sandbox) };
 }
 
-export function parseSettingsReadResponse(
-	value: unknown,
-): readonly SettingValue[] {
-	const body = object(value, "dalgona/settings/read");
-	if (!hasMembers(body, ["settings"])) fail("dalgona/settings/read");
-	const settings = body["settings"];
-	if (!Array.isArray(settings)) fail("dalgona/settings/read");
-	return settings.map((entry) => {
+export function parseSettingsReadResponse(value: unknown): {
+	readonly settings: readonly SettingValue[];
+	readonly version: string;
+} {
+	const label = "dalgona/settings/read";
+	const body = object(value, label);
+	const version = body["version"];
+	if (
+		version !== undefined &&
+		(typeof version !== "string" || !/^[0-9a-f]{64}$/.test(version))
+	) {
+		fail(label);
+	}
+	const entries = body["settings"];
+	if (!Array.isArray(entries)) fail(label);
+	const settings = entries.map((entry) => {
 		const row = object(entry, "setting");
 		if (!hasMembers(row, ["key", "value", "defaultValue", "options"])) {
 			fail("setting");
@@ -956,6 +964,7 @@ export function parseSettingsReadResponse(
 		if (parsed === undefined) fail("setting");
 		return { key: requiredString(row, "key", "setting"), value: parsed };
 	});
+	return { settings, version: version ?? "" };
 }
 
 export function parseOutputReadResponse(value: unknown): {

@@ -30,8 +30,8 @@ func openSettingsPanel(t *testing.T, m model, approval string) model {
 	t.Helper()
 	m, _ = drive(t, m, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "approval", Value: approval}}}})
 	m.input.composer.SetValue("/settings")
-	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	return m
+	m, cmd := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	return runPickCommand(t, m, cmd)
 }
 
 func pressKeys(t *testing.T, m model, keys ...tea.KeyPressMsg) model {
@@ -729,13 +729,30 @@ func TestSettingsUsageReservePctValidation(t *testing.T) {
 	}
 }
 
+func TestSettingsUsageReserveAcceptsEndpointsAndNonPresetIntegers(t *testing.T) {
+	t.Parallel()
+	for _, want := range []int{0, 37, 100} {
+		caller := new(fakeCaller)
+		m := openSettingsPanel(t, newTestModel(caller, Options{}), "auto")
+		m = focusSettingRow(t, m, "usage_reserve_pct")
+		for _, digit := range fmt.Sprint(want) {
+			m = pressKeys(t, m, press(digit, 0, string(digit)))
+		}
+		m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		runPickCommand(t, m, command)
+		edits := batchEdits(caller)
+		if len(edits) != 1 || edits[0].KeyPath != "usage_reserve_pct" || edits[0].Value != want {
+			t.Fatalf("usage_reserve_pct batch edits = %#v, want exactly one usage_reserve_pct edit with value %d", edits, want)
+		}
+	}
+}
+
 func TestSettingsUsageReservePctSteppingAndEditing(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
 	m := newTestModel(caller, Options{})
 	m, _ = drive(t, m, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "usage_reserve_pct", Value: int64(1)}}}})
-	m.input.composer.SetValue("/settings")
-	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = openSettingsPanel(t, m, "auto")
 	m = focusSettingRow(t, m, "usage_reserve_pct")
 	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyLeft}, tea.KeyPressMsg{Code: tea.KeyLeft})
 	if got := m.settings.preview["usage_reserve_pct"]; got != "0" {
@@ -759,7 +776,7 @@ func TestSettingsUsageReservePctSteppingAndEditing(t *testing.T) {
 		t.Fatalf("after backspace usage_reserve_pct = %q, want 10", got)
 	}
 	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = runPickCommand(t, m, command)
+	runPickCommand(t, m, command)
 	edits := batchEdits(caller)
 	if !reflect.DeepEqual(edits, []settingEdit{{KeyPath: "usage_reserve_pct", Value: 10, MergeStrategy: "replace"}}) {
 		t.Fatalf("usage_reserve_pct batch edits = %#v, want int 10", edits)

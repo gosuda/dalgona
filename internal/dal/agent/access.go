@@ -21,6 +21,17 @@ func (h *Host) Config() config.Config {
 	return h.live
 }
 
+func (h *Host) SettingsSnapshot() (config.Config, string, error) {
+	h.settingsStateMu.Lock()
+	defer h.settingsStateMu.Unlock()
+	fresh, err := h.live.ReloadSettings()
+	if err != nil {
+		return config.Config{}, "", err
+	}
+	h.live = fresh
+	return fresh, fresh.AppliedSettingsVersion(), nil
+}
+
 func (h *Host) PriceOf(modelID string) (model.Price, bool) {
 	h.settingsStateMu.Lock()
 	spec := h.live.Models[modelID]
@@ -33,23 +44,14 @@ func (h *Host) PriceOf(modelID string) (model.Price, bool) {
 }
 
 func (h *Host) WriteSettings(edits ...config.SettingEdit) error {
-	_, err := h.WriteSettingsIf("", edits...)
+	_, err := h.WriteCheckedSettings("", nil, edits...)
 	return err
 }
 
-func (h *Host) WriteSettingsIf(expectedVersion string, edits ...config.SettingEdit) (string, error) {
+func (h *Host) WriteCheckedSettings(expectedVersion string, checkModel func(string) error, edits ...config.SettingEdit) (string, error) {
 	h.settingsStateMu.Lock()
 	defer h.settingsStateMu.Unlock()
-	next, err := h.live.With(edits...)
-	if err != nil {
-		return "", err
-	}
-	version, err := config.WriteSettingsIf(h.live.Home, expectedVersion, edits...)
-	if err != nil {
-		return "", err
-	}
-	h.live = next
-	return version, nil
+	return h.live.CommitSettings(expectedVersion, checkModel, edits...)
 }
 
 func (h *Host) Auth() *auth.Store { return h.cfg.Auth }

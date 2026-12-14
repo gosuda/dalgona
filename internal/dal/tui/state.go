@@ -83,6 +83,7 @@ type model struct {
 	saving        *settingsPanel
 	prefs         map[string]string
 	pending       *pendingResume
+	prefsSeq      uint64
 }
 
 const pendingResumeLimit = 4096
@@ -308,6 +309,7 @@ func newModel(client caller, opts Options, done <-chan struct{}) model {
 	return model{
 		conn:    connInfo{client: client, opts: opts, done: done, clock: time.Now, resumeSlot: make(chan struct{}, 1)},
 		input:   inputState{composer: newEditor()},
+		prefs:   map[string]string{"approval": "auto"},
 		screen:  screenState{width: 80, focused: true, color: true, profile: colorprofile.ASCII, motion: true, spin: newSpinner(true), notifications: true},
 		out:     outState{markdown: make(map[mdKey]*glamour.TermRenderer), printed: make(map[string]struct{})},
 		live:    liveState{deltas: new(deltaDecoder)},

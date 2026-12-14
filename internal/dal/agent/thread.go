@@ -238,6 +238,7 @@ type toolset struct {
 	model      string
 	generation uint64
 	toolMode   config.ToolMode
+	editStyle  string
 	byName     map[string]tool.Tool
 	specs      []model.Tool
 	names      []string
@@ -297,16 +298,23 @@ func (t *Thread) ensureTools(ctx context.Context) error {
 }
 
 func (t *Thread) toolsFor(ctx context.Context, modelID string) (*toolset, error) {
+	return t.toolsForStyle(ctx, modelID, t.host.Config().EditStyle.EditStyle(modelID))
+}
+
+func (t *Thread) toolsForStyle(ctx context.Context, modelID, style string) (*toolset, error) {
+	if t.created.Profile != "" || t.fixedTools != nil {
+		style = t.created.Profile
+	}
 	for {
 		current := t.currentTools()
 		generation := t.toolsGeneration()
-		if t.reuses(current, modelID, generation) {
+		if t.reuses(current, modelID, style, generation) {
 			return current, nil
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		built, err := t.buildToolset(ctx, modelID, generation)
+		built, err := t.buildToolset(ctx, modelID, style, generation)
 		if err != nil {
 			if t.toolsGeneration() != generation {
 				continue
@@ -319,13 +327,14 @@ func (t *Thread) toolsFor(ctx context.Context, modelID string) (*toolset, error)
 	}
 }
 
-func (t *Thread) buildToolset(ctx context.Context, modelID string, generation uint64) (*toolset, error) {
-	tools, err := t.buildTools(ctx, modelID)
+func (t *Thread) buildToolset(ctx context.Context, modelID, style string, generation uint64) (*toolset, error) {
+	tools, err := t.buildTools(ctx, modelID, style)
 	if err != nil {
 		return nil, err
 	}
 	built := t.newToolset(modelID, tools)
 	built.generation = generation
+	built.editStyle = style
 	if built.duplicate != "" {
 		return nil, fmt.Errorf("agent: duplicate tool name %q", built.duplicate)
 	}
@@ -344,7 +353,7 @@ func (t *Thread) publishToolset(built *toolset) *toolset {
 	if generation := t.toolsGeneration(); generation != built.generation {
 		return nil
 	}
-	if t.reuses(t.toolset, built.model, built.generation) {
+	if t.reuses(t.toolset, built.model, built.editStyle, built.generation) {
 		return t.toolset
 	}
 	t.toolset = built
@@ -361,8 +370,8 @@ func (t *Thread) trackClosers(set *toolset) {
 	}
 }
 
-func (t *Thread) reuses(set *toolset, modelID string, generation uint64) bool {
-	return set != nil && set.generation == generation && set.toolMode == t.host.Config().ToolMode && (t.fixedTools != nil || set.model == modelID)
+func (t *Thread) reuses(set *toolset, modelID, style string, generation uint64) bool {
+	return set != nil && set.editStyle == style && set.generation == generation && set.toolMode == t.host.Config().ToolMode && (t.fixedTools != nil || set.model == modelID)
 }
 
 func (t *Thread) toolsGeneration() uint64 {
@@ -372,32 +381,37 @@ func (t *Thread) toolsGeneration() uint64 {
 	return t.host.cfg.ToolsGeneration()
 }
 
-func (t *Thread) buildTools(ctx context.Context, modelID string) ([]tool.Tool, error) {
+func (t *Thread) buildTools(ctx context.Context, modelID, style string) ([]tool.Tool, error) {
 	if t.fixedTools != nil {
-		return t.confine(ctx, t.withProfile(t.fixedTools))
+		return t.confine(ctx, withProfile(t.fixedTools, style))
 	}
 	built, err := t.host.cfg.Tools(ContextWithThread(ctx, t), modelID, t.created.Cwd)
 	if err != nil {
 		return nil, fmt.Errorf("agent: build tools: %w", err)
 	}
-	return t.confine(ctx, t.ext.Tools(t.withThreadTools(t.withProfile(built))))
+	return t.confine(ctx, t.ext.Tools(t.withThreadTools(withProfile(built, style))))
 }
 
-func (t *Thread) withProfile(tools []tool.Tool) []tool.Tool {
-	if t.created.Profile == "" {
+func withProfile(tools []tool.Tool, style string) []tool.Tool {
+	if style == "" {
 		return tools
 	}
-	out := make([]tool.Tool, len(tools))
+	var out []tool.Tool
 	for i, item := range tools {
-		if name := item.Spec().Name; name == "patch" || name == "apply_patch" {
-			if ed, ok := item.(patch.Editor); ok {
-				out[i] = ed.WithStyle(t.created.Profile)
-				continue
-			}
-			out[i] = patch.New(t.created.Profile)
+		if name := item.Spec().Name; name != "patch" && name != "apply_patch" {
 			continue
 		}
-		out[i] = item
+		if out == nil {
+			out = slices.Clone(tools)
+		}
+		if ed, ok := item.(patch.Editor); ok {
+			out[i] = ed.WithStyle(style)
+		} else {
+			out[i] = patch.New(style)
+		}
+	}
+	if out == nil {
+		return tools
 	}
 	return out
 }

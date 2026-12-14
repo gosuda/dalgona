@@ -895,6 +895,7 @@ Changing models MUST replace an invalid effort with that model's declared defaul
 Saving MUST use one `config/batchWrite` for `model` and `model_reasoning_effort`.
 It MUST NOT modify the open thread's approval or sandbox.
 A failed save MUST retain the selections and show a save notice.
+A model save failure MUST show `Could not save: <cause>`.
 A model list without entries MUST explain authentication and offer Log in.
 Model changes MUST revalidate attached images under C12.
 The `/preset` panel MUST list and activate named presets through `dalgona/preset/list` and `dalgona/preset/set`.
@@ -905,17 +906,18 @@ The `/usage` panel MUST display thread spend, total spend, reserve percentage, a
 Status: `internal/dalgona/gui/panel` implements the panel per endpoint. The C08 row is the shell's notification widget.
 
 Settings MUST load from `dalgona/settings/read`.
-The panel MUST expose approval, verbosity, theme, status visibility, and edit review.
+The panel MUST offer controls for settings in reply order.
 It MUST use the server's allowed values rather than accepting arbitrary strings.
 Empty or unknown choices MUST identify the invalid field and block saving.
 Save MUST send only changed paths in one `config/batchWrite`.
-The paths MUST be `approval`, `verbosity`, `theme`, `statusHide`, and `editReview`.
+Each edit MUST preserve the setting's wire type. The batch MUST include the version read with the settings.
 
 Successful saves MUST reload settings and apply the theme immediately.
 Changing approval MUST explain that open threads keep their existing approval and sandbox.
 Model MUST remain unavailable as a hidden status item.
 Edit review MUST explain that each edit's masked diff is sent to the decider model.
 Failed saves MUST retain values and show a notice.
+Settings save failures other than version conflicts MUST show `Could not save settings: <cause>`.
 
 The final row MUST show native notification permission and user preference under C08.
 Notification permission MUST remain separate from daemon configuration.

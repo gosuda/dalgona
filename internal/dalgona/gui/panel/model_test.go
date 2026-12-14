@@ -80,7 +80,7 @@ func TestModelSaveRefreshesAndFailureKeepsTheChoice(t *testing.T) {
 		t.Fatal("model save is not an operation")
 	}
 	h.fail(call, "settings changed")
-	h.want("Unable to save the model selection: settings changed")
+	h.want("Could not save: settings changed")
 	if got := h.selected(); got != "Slowpoke" {
 		t.Fatalf("failure changed the selection to %q", got)
 	}

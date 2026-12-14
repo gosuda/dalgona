@@ -294,7 +294,8 @@ func (r *rig) connectWith(opts ServeOptions) *wireClient {
 		seqs:  map[string]uint64{},
 		notes: make(chan message, 100000), requests: make(chan message, 64), served: make(chan error, 1),
 	}
-	go func() { c.served <- ServeWith(r.t.Context(), left, r.host, opts) }()
+	host := r.host
+	go func() { c.served <- ServeWith(r.t.Context(), left, host, opts) }()
 	go c.read()
 	r.t.Cleanup(c.close)
 	return c

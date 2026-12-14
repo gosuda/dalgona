@@ -184,7 +184,7 @@ func effortMode(value string) (config.Reasoning, error) {
 		return "", nil
 	case config.ReasoningLow, config.ReasoningMedium, config.ReasoningHigh, config.ReasoningXHigh, config.ReasoningMax:
 		return config.Reasoning(value), nil
-	case config.ReasoningDefault:
+	case config.ReasoningDefault, config.ReasoningAuto:
 		return "", invalidParams("unsupported model_reasoning_effort " + value)
 	}
 	return "", invalidParams("unsupported model_reasoning_effort " + value)

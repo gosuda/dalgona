@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -50,11 +51,14 @@ var settingRows = []settingRow{
 	{key: "notifications", label: "Notifications", options: []string{"on", "off"}},
 }
 
-var prefSettingKeys = []string{
-	"approval", "sandbox.mode", sandboxRootsKey, "sandbox.network", "sandbox.on_unavailable",
-	"tool_mode", "edit_style", "shell_env",
-	"usage_reserve_pct", "editReview", "memory.enabled", "lsp.enabled", "notifications",
-}
+type settingsLoad uint8
+
+const (
+	settingsReady settingsLoad = iota
+	settingsQueued
+	settingsReading
+	settingsReadFailed
+)
 
 var statusItemIDs = []string{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark"}
 
@@ -65,7 +69,12 @@ type settingsPanel struct {
 	roots          textField
 	reserveEditing bool
 	saved          map[string]string
+	startup        map[string]string
 	preview        map[string]string
+	submitted      map[string]string
+	version        string
+	load           settingsLoad
+	conflict       bool
 	saveErr        string
 	saveErrPrinted bool
 }
@@ -77,11 +86,8 @@ type settingEdit struct {
 }
 
 type settingsBatch struct {
-	Edits []settingEdit `json:"edits"`
-}
-
-func (p *settingsPanel) clone() *settingsPanel {
-	return &settingsPanel{rows: p.rows, saved: maps.Clone(p.saved), preview: maps.Clone(p.preview)}
+	Edits           []settingEdit `json:"edits"`
+	ExpectedVersion string        `json:"expectedVersion,omitzero"`
 }
 
 func (p *settingsPanel) edits() []settingEdit {
@@ -243,8 +249,69 @@ func (m *model) openSettings() {
 	roots := []rune(values[sandboxRootsKey])
 	m.settings = &settingsPanel{
 		rows: rows, saved: values, preview: maps.Clone(values),
-		roots: textField{text: roots, cursor: len(roots)},
+		roots: textField{text: roots, cursor: len(roots)}, load: settingsQueued,
 	}
+}
+
+type panelSettingsReply struct {
+	Settings []settingValue `json:"settings"`
+	Version  string         `json:"version"`
+	panel    *settingsPanel
+}
+
+func (m *model) syncSettings() tea.Cmd {
+	p := m.settings
+	if p != nil && m.conn.link.Endpoint != "" && m.conn.client == nil {
+		p.load, p.version = settingsQueued, ""
+		return nil
+	}
+	if p == nil || p.load != settingsQueued || m.saving != nil {
+		return nil
+	}
+	p.load = settingsReading
+	return m.call("settings", "dalgona/settings/read", struct{}{}, &panelSettingsReply{panel: p}, "")
+}
+
+func (m *model) applySettingValues(settings []settingValue) {
+	for _, setting := range settings {
+		m.applySetting(setting)
+		m.applyNotifications(setting)
+	}
+}
+
+func (m *model) refreshSettings(reply *panelSettingsReply) {
+	m.applySettingValues(reply.Settings)
+	p := reply.panel
+	values := m.savedSettings()
+	for _, setting := range reply.Settings {
+		if text, ok := values[setting.Key]; ok {
+			p.rebase(setting.Key, text)
+			delete(p.startup, setting.Key)
+		}
+	}
+	for key, text := range p.startup {
+		p.rebase(key, text)
+	}
+	p.startup = nil
+	m.showPreview(p)
+	p.load, p.version = settingsReady, reply.Version
+	if p.conflict {
+		p.conflict = false
+		m.settingsError("Settings changed elsewhere. Review your edits and save again.")
+		return
+	}
+	p.saveErr, p.saveErrPrinted = "", false
+}
+
+func (p *settingsPanel) rebase(key, text string) {
+	if p.preview[key] == p.saved[key] && p.preview[key] != text {
+		p.preview[key] = text
+		if key == sandboxRootsKey {
+			p.roots.text = []rune(text)
+			p.roots.cursor = len(p.roots.text)
+		}
+	}
+	p.saved[key] = text
 }
 
 func (m *model) showSetting(key, text string) {
@@ -263,14 +330,26 @@ func (m *model) showSetting(key, text string) {
 }
 
 func (m *model) showSettings(values map[string]string) {
-	for _, key := range []string{"theme", "verbosity", "icons", "statusHide"} {
-		m.showSetting(key, values[key])
+	for key, text := range values {
+		m.showSetting(key, text)
+	}
+}
+
+func (m *model) showPreview(p *settingsPanel) {
+	for key, text := range p.preview {
+		if text != p.saved[key] {
+			m.showSetting(key, text)
+		}
 	}
 }
 
 func (m *model) closeSettings() {
 	if m.settings != nil {
-		m.showSettings(m.settings.saved)
+		values := m.settings.saved
+		if m.settings.startup != nil {
+			values = m.settings.startup
+		}
+		m.showSettings(values)
 	}
 	m.settings = nil
 }
@@ -291,7 +370,7 @@ func (m *model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
 
 func (m *model) editSetting(msg tea.KeyPressMsg) {
 	if m.focusedRow().key == sandboxRootsKey {
-		m.editWritableRoots(msg.String(), msg.Text)
+		m.editSettingField(msg.String(), msg.Text)
 		return
 	}
 	switch key := msg.String(); key {
@@ -308,49 +387,49 @@ func (m *model) editSetting(msg tea.KeyPressMsg) {
 	}
 }
 
-func (m *model) pasteWritableRoots(text string) bool {
+func (m *model) pasteSettingField(text string) bool {
 	if m.settings == nil || m.focusedRow().key != sandboxRootsKey || m.review != nil || m.confirm != nil || len(m.approvals) != 0 {
 		return false
 	}
-	m.editWritableRoots("", text)
+	m.editSettingField("", text)
 	return true
 }
 
-func (m *model) editWritableRoots(key, text string) {
-	p := m.settings
+func (m *model) editSettingField(key, text string) {
+	field := &m.settings.roots
 	switch key {
 	case "tab":
 		text = "\n"
 	case "space":
 		text = " "
 	case "ctrl+u":
-		p.roots = textField{}
+		*field = textField{}
 		text = ""
 	default:
-		if text == "" && !p.roots.edit(key) {
+		if text == "" && !field.edit(key) {
 			return
 		}
 	}
 	if text != "" {
-		if err := p.insertRootPaths(text); err != nil {
+		if err := insertSettingText(field, text); err != nil {
 			m.noticef("%s", pasteRefusal(err))
 			return
 		}
 	}
-	p.preview[sandboxRootsKey] = strings.Trim(p.roots.value(), "\x00")
+	m.settings.preview[sandboxRootsKey] = strings.Trim(field.value(), "\x00")
 }
 
-func (p *settingsPanel) insertRootPaths(text string) error {
+func insertSettingText(field *textField, text string) error {
 	policy := textinput.Policy{Lines: textinput.MultiLine, Limit: fieldPolicy.Limit}
-	draft, err := p.roots.draft().Replace(policy, text)
+	draft, err := field.draft().Replace(policy, text)
 	if err != nil {
 		return err
 	}
-	start := p.roots.cursor
-	p.roots.apply(draft)
-	for i := start; i < p.roots.cursor; i++ {
-		if p.roots.text[i] == '\n' {
-			p.roots.text[i] = 0
+	start := field.cursor
+	field.apply(draft)
+	for i := start; i < field.cursor; i++ {
+		if field.text[i] == '\n' {
+			field.text[i] = 0
 		}
 	}
 	return nil
@@ -448,64 +527,148 @@ func (m *model) toggleSetting() {
 }
 
 func (m *model) saveSettings() tea.Cmd {
-	if m.saving != nil {
+	p := m.settings
+	if p.load == settingsReadFailed {
+		p.load = settingsQueued
 		return nil
 	}
-	edits := m.settings.edits()
+	if m.saving != nil || p.load != settingsReady {
+		return nil
+	}
+	edits := p.edits()
 	if len(edits) == 0 {
 		m.closeSettings()
 		return nil
 	}
-	m.saving = m.settings.clone()
-	return m.call("settingsSave", "config/batchWrite", settingsBatch{Edits: edits}, new(rpc.ConfigWriteResponse), "")
+	p.submitted = make(map[string]string, len(edits))
+	for _, edit := range edits {
+		p.submitted[edit.KeyPath] = p.preview[edit.KeyPath]
+	}
+	m.saving = p
+	batch := settingsBatch{Edits: edits, ExpectedVersion: p.version}
+	return m.call("settingsSave", "config/batchWrite", batch, new(rpc.ConfigWriteResponse), "")
 }
 
 func (m *model) applySettingsSaved(msg resultMsg) tea.Cmd {
 	saved := m.saving
 	m.saving = nil
-	m.settings = nil
 	if saved == nil {
 		return nil
 	}
-	m.showSettings(saved.preview)
-	threadPolicyChanged := false
-	for _, key := range prefSettingKeys {
-		if saved.preview[key] != saved.saved[key] && (key == "approval" || strings.HasPrefix(key, "sandbox.")) {
-			threadPolicyChanged = true
-		}
-		m.setPref(key, saved.preview[key])
+	response, ok := msg.value.(*rpc.ConfigWriteResponse)
+	if !ok {
+		return m.unexpectedResult("settingsSave")
 	}
-	m.applyNotifications(settingValue{Key: "notifications", Value: saved.preview["notifications"] == "on"})
-	if threadPolicyChanged {
-		m.noticef("saved; open threads keep their approval and sandbox")
-		return nil
+	m.prefsSeq++
+	for key, text := range saved.submitted {
+		m.commitSetting(saved, key, text)
 	}
-	path := ""
-	if response, ok := msg.value.(*rpc.ConfigWriteResponse); ok {
-		path = response.FilePath
+	m.reportSettingsSave(saved.submitted, response.FilePath)
+	saved.submitted = nil
+	saved.saveErr, saved.saveErrPrinted = "", false
+	if saved.version != "" {
+		saved.version = response.Version
 	}
-	m.noticef("Saved to %s", path)
+	if m.settings == saved && maps.Equal(saved.preview, saved.saved) {
+		m.settings = nil
+	}
 	return nil
 }
 
+func (m *model) reportSettingsSave(submitted map[string]string, path string) {
+	for key := range submitted {
+		if key == "approval" || strings.HasPrefix(key, "sandbox.") {
+			m.noticef("saved; open threads keep their approval and sandbox")
+			return
+		}
+	}
+	if path == "" {
+		m.noticef("Settings saved")
+		return
+	}
+	m.noticef("Saved to %s", path)
+}
+
+func (m *model) commitSetting(saved *settingsPanel, key, text string) {
+	p := m.settings
+	if p == saved {
+		p.saved[key] = text
+	} else if p != nil {
+		p.rebase(key, text)
+	}
+	switch key {
+	case "theme", "verbosity", "icons", "statusHide":
+		if p != nil {
+			text = p.preview[key]
+		}
+		m.showSetting(key, text)
+	default:
+		m.setPref(key, text)
+		if key == "notifications" {
+			m.screen.notifications = text == "on"
+		}
+	}
+}
+
 func (m *model) settingsFailed(msg resultMsg) bool {
-	if msg.op != "settingsSave" {
+	switch msg.op {
+	case "settings":
+		m.settingsReadError(msg)
+	case "settingsSave":
+		m.settingsSaveError(msg.err)
+	default:
 		return false
 	}
+	return true
+}
+
+func (m *model) settingsReadError(msg resultMsg) {
+	reply, ok := msg.value.(*panelSettingsReply)
+	text := sanitizeText(fmt.Sprintf("Could not load settings: %v", msg.err))
+	if !ok {
+		m.errorf("%s; run /settings to try again", text)
+		return
+	}
+	if reply.panel == m.settings {
+		m.settings.load = settingsReadFailed
+		m.settingsError(text + "; press Enter to reload")
+	}
+}
+
+func (m *model) settingsSaveError(err error) {
+	saved := m.saving
 	m.saving = nil
-	text := sanitizeText(fmt.Sprintf("Could not save settings: %v", msg.err))
+	text := sanitizeText(fmt.Sprintf("Could not save settings: %v", err))
 	if m.settings == nil {
 		m.errorf("%s; run /settings and save again", text)
-		return true
+		return
 	}
-	saveErr := text + "; press Enter to try again"
-	if saveErr != m.settings.saveErr {
-		m.settings.saveErr, m.settings.saveErrPrinted = saveErr, false
+	if saved != m.settings {
+		m.errorf("%s; re-enter the previous edits", text)
+		return
 	}
-	if !m.settings.saveErrPrinted {
-		m.settings.saveErrPrinted = m.commitOverflow(saveErr, saveErr, true)
+	saved.submitted = nil
+	if rejection, ok := errors.AsType[*rpc.RPCError](err); ok {
+		switch rejection.Code {
+		case rpc.CodeInvalidRequest:
+			saved.conflict, saved.load = true, settingsQueued
+			return
+		case rpc.CodeInvalidParams:
+			m.settingsError(text + "; check your edits before saving again")
+			return
+		}
 	}
-	return true
+	m.settingsError(text + "; press Enter to try again")
+}
+
+func (m *model) settingsError(text string) {
+	p := m.settings
+	if text != p.saveErr {
+		p.saveErr, p.saveErrPrinted = text, false
+	}
+	if !p.saveErrPrinted {
+		p.saveErrPrinted = m.commitOverflow(text, text, true)
+	}
 }
 
 func (m *model) settingsView() panelView {

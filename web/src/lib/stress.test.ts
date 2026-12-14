@@ -206,7 +206,7 @@ function baseAnswers(): Record<string, (params: JsonValue) => unknown> {
 			origins: {},
 		}),
 		"dalgona/keywords/list": () => [],
-		"dalgona/settings/read": () => ({ settings: [] }),
+		"dalgona/settings/read": () => ({ version: "a".repeat(64), settings: [] }),
 		"dalgona/advisor/status": () => [],
 		"thread/resume": (params) => {
 			const id =

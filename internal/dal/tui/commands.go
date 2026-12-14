@@ -102,21 +102,41 @@ type settingValue struct {
 
 type settingsReply struct {
 	Settings []settingValue `json:"settings"`
+	revision uint64
 }
 
 func (m *model) readSettings() tea.Cmd {
-	var reply settingsReply
+	if p := m.settings; p != nil {
+		p.load, p.version = settingsQueued, ""
+		return m.syncSettings()
+	}
+	m.prefsSeq++
+	reply := settingsReply{revision: m.prefsSeq}
 	return m.call("settings", "dalgona/settings/read", struct{}{}, &reply, "")
 }
 
 func (m *model) applySettings(value any) tea.Cmd {
-	reply, ok := value.(*settingsReply)
-	if !ok {
+	switch reply := value.(type) {
+	case *settingsReply:
+		if reply.revision != 0 && reply.revision != m.prefsSeq {
+			return nil
+		}
+		if p := m.settings; p != nil {
+			m.showSettings(p.saved)
+		}
+		m.applySettingValues(reply.Settings)
+		if p := m.settings; p != nil {
+			p.startup = m.savedSettings()
+			m.showPreview(p)
+		}
+	case *panelSettingsReply:
+		if reply.panel != m.settings {
+			return nil
+		}
+		m.prefsSeq++
+		m.refreshSettings(reply)
+	default:
 		return m.unexpectedResult("settings")
-	}
-	for _, setting := range reply.Settings {
-		m.applySetting(setting)
-		m.applyNotifications(setting)
 	}
 	m.screen.setTheme()
 	return m.requestKittyFont()
@@ -573,19 +593,62 @@ func (m *model) applyInitialize(value any) tea.Cmd {
 	if !ok {
 		return m.unexpectedResult("initialize")
 	}
+	m.setServerInfo(result)
+	m.commit("welcome", m.welcomeLines(m.thread.modelName))
+	return nil
+}
+
+func (m *model) setServerInfo(result *rpc.InitializeResult) {
 	product, version, _ := strings.Cut(result.UserAgent, "/")
 	m.conn.product = sanitizeText(product)
 	m.conn.version = sanitizeText(version)
 	m.conn.platformFamily = sanitizeText(result.PlatformFamily)
-	m.commit("welcome", m.welcomeLines())
-	return nil
 }
 
-func (m *model) welcomeLines() []string {
-	dim := lipgloss.NewStyle().Faint(true)
-	details := slices.DeleteFunc([]string{m.conn.version, cmp.Or(m.thread.modelName, "default"), displayCwd(m.workDir())}, func(s string) bool { return s == "" })
-	name := lipgloss.NewStyle().Bold(true).Render(m.conn.product)
-	return []string{name + dim.Render(" "+sanitizeText(strings.Join(details, " · ")))}
+func (m *model) welcomeLines(modelName string) []string {
+	const directoryReserve = 12
+	s := &m.screen
+	width := terminalWidth(s.width)
+	name := s.fit(singleLine(m.conn.product), width)
+	room := width - s.cells(name)
+	cwd := s.expand(strings.ReplaceAll(sanitizeText(displayCwd(m.workDir())), "\n", `\n`))
+	limit := max(0, room-1)
+	if cwd != "" {
+		limit = max(0, room-min(directoryReserve, s.cells(cwd)+4))
+	}
+	details := s.fit(strings.Join(nonEmpty(singleLine(m.conn.version), singleLine(modelName)), " · "), limit)
+	sep := " "
+	if details != "" {
+		details = " " + details
+		sep = " · "
+	}
+	if tail := s.welcomeDirectory(cwd, room-s.cells(details+sep)); tail != "" {
+		details += sep + tail
+	}
+	return []string{lipgloss.NewStyle().Bold(true).Render(name) + lipgloss.NewStyle().Faint(true).Render(details)}
+}
+
+func (s *screenState) welcomeDirectory(path string, room int) string {
+	if s.cells(path) <= room {
+		return path
+	}
+	if room < 3 {
+		return ""
+	}
+	room -= 3
+	start := len(path)
+	for start > 0 {
+		i := strings.LastIndexByte(path[:start], filepath.Separator)
+		if i < 0 {
+			break
+		}
+		room -= s.cells(path[i:start])
+		if room < 0 {
+			break
+		}
+		start = i
+	}
+	return "..." + path[start:]
 }
 
 func (m *model) workDir() string {
@@ -608,9 +671,10 @@ func displayCwd(cwd string) string {
 
 func (m *model) applyLevels(msg resultMsg) {
 	response, ok := msg.value.(*rpc.ModelListResponse)
-	if ok && msg.err == nil {
-		m.rememberLevels(response.Data)
+	if !ok || msg.err != nil {
+		return
 	}
+	m.rememberLevels(response.Data)
 }
 
 type resumedThread struct {
@@ -897,6 +961,7 @@ func (m *model) claimPendingResume(response *resumedThread) ([]notificationMsg, 
 }
 
 func (m *model) adoptResumed(response *resumedThread) {
+	reconnecting := !m.conn.threadOpen && m.thread.id == response.Thread.ID && m.conn.link.Endpoint != ""
 	m.setThread(response.Thread.ID)
 	m.conn.threadOpen = true
 	m.thread.cwd = response.cwd
@@ -908,7 +973,11 @@ func (m *model) adoptResumed(response *resumedThread) {
 	m.rememberThreadTitle(response.Thread.ID, m.thread.title)
 	m.setThreadParent(response.Thread.ParentThreadID)
 	m.noticeMoved(m.thread.title)
-	m.setState(threadState(response.Thread.Status))
+	state := threadState(response.Thread.Status)
+	if turns := response.Thread.Turns; reconnecting && state == stateIdle && len(turns) != 0 {
+		state = turnState(turns[len(turns)-1].Status)
+	}
+	m.setState(state)
 	m.live.items = nil
 	m.live.byID = nil
 	m.restoreWorkspaceDraft()

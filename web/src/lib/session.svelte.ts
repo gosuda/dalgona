@@ -191,6 +191,7 @@ export class Session {
 	private shellCount = 0;
 	private threadPageNoticeId = 0;
 	private selectionGeneration = 0;
+	private settingsReadSeq = 0;
 	private submittedTurnSeq = 0;
 	private acceptedTurnSeq = 0;
 	private panelGeneration = 0;
@@ -255,11 +256,19 @@ export class Session {
 	loadingTranscript: boolean = $state(false);
 	startingThread: boolean = $state(false);
 	notices: readonly Notice[] = $state.raw([]);
+	private pendingResume: string | null = null;
+	private settingsNoticeId: number = $state(0);
+	settingsConflict: boolean = $state(false);
+	settingsFailure: Notice | undefined = $derived(
+		this.notices.find((notice) => notice.id === this.settingsNoticeId),
+	);
 	statusSeq: Readonly<Record<string, number>> = $state.raw({});
 	retryWaits: Readonly<Record<string, RetryWait>> = $state.raw({});
 	reviewNote: string | null = $state(null);
 	completedThreadIds: ReadonlySet<string> = $state.raw(new Set());
 	verbosity: Verbosity = $state("medium");
+	notificationsEnabled: boolean = $state(false);
+	settingsVersion: string = $state("");
 	settingValues: readonly SettingValue[] = $state.raw([]);
 	panel: PanelKind | null = $state(null);
 	openedPanels: Partial<Record<PanelKind, true>> = $state({});
@@ -395,16 +404,17 @@ export class Session {
 			dismiss: (id) => this.dismiss(id),
 			clearErrors: () => this.clearErrors(),
 			resetOnConnect: () => {
+				this.pendingResume = null;
+				this.clearSettingsFailure();
 				this.nextThreadCursor = null;
 				this.loadingThreads = false;
 				this.requests = [];
 				this.shownRequestId = null;
 				this.questionSubmissions = new Map();
 				this.sandboxCapabilities = null;
+				this.notificationsEnabled = false;
 			},
-			bumpSelection: () => {
-				this.selectionGeneration += 1;
-			},
+			bumpSelection: () => this.beginSelection("idle"),
 			onInitialized: (generation) => this.loadInitialData(generation),
 			onNotification: (notification) => this.handleNotification(notification),
 			onRequest: (request) => {
@@ -558,6 +568,7 @@ export class Session {
 			return;
 		}
 		if (this.panel === "login" && kind !== "login") this.cancelLogin();
+		this.clearSettingsFailure();
 		this.panelGeneration += 1;
 		this.panel = kind;
 		if (this.openedPanels[kind] !== true) {
@@ -575,6 +586,7 @@ export class Session {
 
 	closePanel(): void {
 		if (this.panel === "login") this.cancelLogin();
+		this.clearSettingsFailure();
 		this.panelGeneration += 1;
 		this.panel = null;
 		this.panelTurnId = null;
@@ -813,6 +825,7 @@ export class Session {
 			.call("dalgona/preset/set", params, parseVoidResponse);
 		await this.loadConfig(generation).catch(() => undefined);
 		await this.loadModels(generation).catch(() => undefined);
+		if (scope === "global") await this.loadSettings(generation);
 		return true;
 	}
 
@@ -846,6 +859,7 @@ export class Session {
 			.call("dalgona/role/set", params, parseRoleSetResponse);
 		await this.loadConfig(generation).catch(() => undefined);
 		await this.loadModels(generation).catch(() => undefined);
+		if (scope === "global") await this.loadSettings(generation);
 	}
 
 	async readUsage(refresh: boolean = false): Promise<UsageReadResult> {
@@ -1095,14 +1109,32 @@ export class Session {
 		await this.saveSettings([{ keyPath: "approval", value: nextApproval }]);
 	}
 
-	async selectThread(threadId: string): Promise<void> {
-		const selection = ++this.selectionGeneration;
-		this.loadingTranscript = true;
+	private beginSelection(kind: "idle" | "resume" | "start"): number {
+		this.loadingTranscript = kind === "resume";
+		this.startingThread = kind === "start";
+		return ++this.selectionGeneration;
+	}
+
+	private async resumePendingThread(): Promise<void> {
+		const threadId = this.pendingResume;
+		if (threadId === null || this.startingThread || this.loadingTranscript)
+			return;
+		this.pendingResume = null;
+		if (threadId === this.activeThreadId)
+			await this.selectThread(threadId, "reconnect");
+	}
+
+	async selectThread(
+		threadId: string,
+		source: "user" | "reconnect" = "user",
+	): Promise<void> {
+		const selection = this.beginSelection("resume");
 		try {
 			const result = await this.conn
 				.requireClient()
 				.call("thread/resume", { threadId }, parseThreadStartResponse);
 			if (selection !== this.selectionGeneration) return;
+			this.pendingResume = null;
 			this.upsertThread(result.thread);
 			if (threadId !== this.activeThreadId) {
 				this.queuedFollowups = [];
@@ -1116,7 +1148,7 @@ export class Session {
 			this.transcript = transcriptForThread(result.thread, this.knownChildren);
 			this.syncShownRequest();
 			this.advisor = { kind: "unknown" };
-			this.clearErrors();
+			if (source === "user") this.clearErrors();
 			this.threadStatus = result.status;
 			if (result.usage !== null) {
 				this.usage = { ...this.usage, [threadId]: result.usage };
@@ -1125,6 +1157,7 @@ export class Session {
 			void this.loadAdvisor(threadId);
 			if (result.thread.turns.length === 0) {
 				await this.readThread(threadId, selection);
+				if (selection !== this.selectionGeneration) return;
 			}
 		} catch (error) {
 			if (selection === this.selectionGeneration) {
@@ -1143,13 +1176,14 @@ export class Session {
 		} finally {
 			if (selection === this.selectionGeneration) {
 				this.loadingTranscript = false;
+				await this.resumePendingThread();
 			}
 		}
 	}
 
 	async createThread(): Promise<void> {
-		const selection = ++this.selectionGeneration;
-		this.startingThread = true;
+		if (this.startingThread) return;
+		const selection = this.beginSelection("start");
 		try {
 			const result = await this.conn
 				.requireClient()
@@ -1159,7 +1193,7 @@ export class Session {
 					parseThreadStartResponse,
 				);
 			if (selection !== this.selectionGeneration) return;
-			this.loadingTranscript = false;
+			this.pendingResume = null;
 			this.upsertThread(result.thread);
 			const threadId = result.thread.summary.id;
 			this.activeThreadId = threadId;
@@ -1188,7 +1222,10 @@ export class Session {
 				() => void this.createThread(),
 			);
 		} finally {
-			this.startingThread = false;
+			if (selection === this.selectionGeneration) {
+				this.startingThread = false;
+				await this.resumePendingThread();
+			}
 		}
 	}
 
@@ -1383,7 +1420,7 @@ export class Session {
 				);
 		} catch (error) {
 			this.reportFailure(
-				"Unable to save model selection",
+				"Could not save",
 				error,
 				() => void this.saveModel(model, effort),
 			);
@@ -1403,38 +1440,70 @@ export class Session {
 		return true;
 	}
 
-	async saveSettings(edits: readonly SettingEdit[]): Promise<boolean> {
+	private clearSettingsFailure(): void {
+		if (this.settingsNoticeId !== 0) this.dismiss(this.settingsNoticeId);
+		this.settingsNoticeId = 0;
+		this.settingsConflict = false;
+	}
+
+	async saveSettings(
+		edits: readonly SettingEdit[],
+		retry?: () => void,
+		expectedVersion?: string,
+	): Promise<boolean> {
 		const opened = this.panelGeneration;
 		const generation = this.conn.generation;
+		if (retry !== undefined) this.clearSettingsFailure();
 		try {
-			await this.conn
-				.requireClient()
-				.call(
-					"config/batchWrite",
-					{ edits: settingsBatchEdits(edits) },
-					parseVoidResponse,
-				);
-		} catch (error) {
-			this.reportFailure(
-				"Unable to save settings",
-				error,
-				() => void this.saveSettings(edits),
+			await this.conn.requireClient().call(
+				"config/batchWrite",
+				{
+					edits: settingsBatchEdits(edits),
+					...(expectedVersion ? { expectedVersion } : {}),
+				},
+				parseVoidResponse,
 			);
+		} catch (error) {
+			if (generation !== this.conn.generation) return false;
+			const conflict = error instanceof RpcError && error.code === -32600;
+			if (conflict) await this.loadSettings(generation);
+			if (generation !== this.conn.generation) return false;
+			const draftRetry = opened === this.panelGeneration ? retry : undefined;
+			const noticeId = this.reportFailure(
+				"Could not save settings",
+				conflict
+					? "Settings changed elsewhere. Review your edits and save again."
+					: error,
+				() => {
+					if (generation !== this.conn.generation) return;
+					if (draftRetry !== undefined) {
+						if (opened === this.panelGeneration) draftRetry();
+					} else if (conflict) {
+						this.openPanel("settings");
+					} else {
+						void this.saveSettings(edits, undefined, expectedVersion);
+					}
+				},
+			);
+			if (draftRetry !== undefined) {
+				this.settingsNoticeId = noticeId;
+				this.settingsConflict = conflict;
+			}
 			return false;
 		}
+		if (generation !== this.conn.generation) return true;
 		const theme = edits.find((edit) => edit.keyPath === "theme");
 		if (typeof theme?.value === "string") {
 			this.applyThemeSetting(parseThemeSetting(theme.value));
 		}
-		try {
-			await this.loadSettings(generation);
-		} catch (error) {
-			this.reportFailure(
-				"Unable to load settings",
-				error,
-				() => void this.loadSettings(generation),
-			);
+		const notifications = edits.find(
+			(edit) => edit.keyPath === "notifications",
+		);
+		if (typeof notifications?.value === "boolean") {
+			this.notificationsEnabled = notifications.value;
 		}
+		await this.loadSettings(generation);
+		if (generation !== this.conn.generation) return true;
 		const approvalEdit = edits.find((edit) => edit.keyPath === "approval");
 		const sandboxEdit = edits.find((edit) => edit.keyPath === "sandbox.mode");
 		if (approvalEdit !== undefined || sandboxEdit !== undefined) {
@@ -1449,7 +1518,7 @@ export class Session {
 			};
 			this.notify(
 				"info",
-				"saved; open threads keep their approval and sandbox",
+				"Settings saved. Open threads keep their approval and sandbox.",
 			);
 		}
 		this.closePanelIf(opened);
@@ -1742,6 +1811,7 @@ export class Session {
 			kind,
 			threadId,
 			this.threads,
+			this.notificationsEnabled,
 		);
 	}
 
@@ -1790,7 +1860,7 @@ export class Session {
 				this.loadConfig(generation),
 			),
 			safeLoad("Unable to load keywords", () => this.loadKeywords(generation)),
-			safeLoad("Unable to load settings", () => this.loadSettings(generation)),
+			this.loadSettings(generation),
 			this.loadCapabilities(generation),
 		]);
 	}
@@ -1812,6 +1882,8 @@ export class Session {
 		generation: number,
 		cursor: string | null = null,
 	): Promise<void> {
+		const openThread = this.activeThreadId;
+		if (cursor === null) this.pendingResume = openThread;
 		this.loadingThreads = true;
 		try {
 			const result =
@@ -1820,13 +1892,19 @@ export class Session {
 					: await this.listOlderThreads(cursor, this.threads);
 			if (generation !== this.conn.generation) return;
 			this.nextThreadCursor = result.nextCursor;
-			this.threads =
-				cursor === null
-					? result.threads
-					: appendThreadPage(this.threads, result.threads);
-			if (cursor === null && this.activeThreadId !== null) {
-				await this.selectThread(this.activeThreadId);
+			if (cursor !== null) {
+				this.threads = appendThreadPage(this.threads, result.threads);
+				return;
 			}
+			const active =
+				openThread === this.activeThreadId && this.pendingResume !== null
+					? undefined
+					: this.threads.find((thread) => thread.id === this.activeThreadId);
+			this.threads =
+				active === undefined
+					? result.threads
+					: appendThreadPage([active], result.threads);
+			await this.resumePendingThread();
 		} finally {
 			if (generation === this.conn.generation) this.loadingThreads = false;
 		}
@@ -1858,14 +1936,32 @@ export class Session {
 	}
 
 	private async loadSettings(generation: number): Promise<void> {
-		const settings = await this.conn
-			.requireClient()
-			.call("dalgona/settings/read", {}, parseSettingsReadResponse);
 		if (generation !== this.conn.generation) return;
-		this.settingValues = settings;
-		const applied = applySettingsValues(settings, this.applyThemeSetting);
-		if (applied.verbosity !== undefined) this.verbosity = applied.verbosity;
-		if (applied.statusHide !== undefined) this.statusHide = applied.statusHide;
+		const read = ++this.settingsReadSeq;
+		const current = () =>
+			generation === this.conn.generation && read === this.settingsReadSeq;
+		try {
+			const { settings, version } = await this.conn
+				.requireClient()
+				.call("dalgona/settings/read", {}, parseSettingsReadResponse);
+			if (!current()) return;
+			this.settingValues = settings;
+			this.settingsVersion = version;
+			this.notificationsEnabled = settings.some(
+				(entry) => entry.key === "notifications" && entry.value === true,
+			);
+			const applied = applySettingsValues(settings, this.applyThemeSetting);
+			if (applied.verbosity !== undefined) this.verbosity = applied.verbosity;
+			if (applied.statusHide !== undefined)
+				this.statusHide = applied.statusHide;
+		} catch (error) {
+			if (!current()) return;
+			this.reportFailure(
+				"Unable to load settings",
+				error,
+				() => void this.loadSettings(generation),
+			);
+		}
 	}
 
 	private async loadKeywords(generation: number): Promise<void> {
@@ -1913,15 +2009,14 @@ export class Session {
 				{ threadId, includeTurns: true },
 				parseThreadReadResponse,
 			);
+		if (selection !== this.selectionGeneration) return;
 		this.completedThreadIds = recordThreadTurn(
 			this.completedThreadIds,
 			thread.summary.id,
 			lastTurnStatus(thread),
 		);
-		if (selection === this.selectionGeneration) {
-			this.transcript = transcriptForThread(thread, this.knownChildren);
-			this.syncShownRequest();
-		}
+		this.transcript = transcriptForThread(thread, this.knownChildren);
+		this.syncShownRequest();
 	}
 
 	private async loadAdvisor(threadId: string): Promise<void> {

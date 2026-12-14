@@ -71,28 +71,20 @@ type memoryRead struct {
 	absent    bool
 }
 
-func FileMemorySource(maxBytes int) MemorySource {
-	return func(_ context.Context, cwd string) (string, error) {
-		content, _, err := prompt.ReadProjectMemory(cwd, maxBytes)
-		return content, err
+func (h *Host) memoryReadLimit() int {
+	memory := h.Config().Memory
+	if h.cfg.Product == config.ProductDal || !memory.Enabled {
+		return 0
 	}
-}
-
-func (h *Host) memoryEnabled() bool {
-	return h.cfg.Product != config.ProductDal && h.Config().Memory.Enabled
-}
-
-func (h *Host) memoryMaxBytes() int {
 	ceiling := min(event.MaxMemoryBytes, maxMemoryInjectionTokens*4) - len(prompt.MemoryHeading)
-	configured := h.cfg.Config.Memory.MaxBytes
-	if configured <= 0 {
-		configured = prompt.DefaultProjectMemoryMaxBytes
+	if memory.MaxBytes <= 0 {
+		return min(prompt.DefaultProjectMemoryMaxBytes, ceiling)
 	}
-	return min(configured, ceiling)
+	return min(memory.MaxBytes, ceiling)
 }
 
 func (h *Host) RefreshPrompts(cwd string) {
-	if !h.memoryEnabled() {
+	if h.memoryReadLimit() == 0 {
 		return
 	}
 	want, err := canonicalDir(cwd)
@@ -147,7 +139,7 @@ func (h *Host) promptWindow(modelID string) int {
 	return model.ContextWindow(modelID, preset.Context, h.contextOverrides())
 }
 
-func (w *worker) readMemory(ctx context.Context) memoryRead {
+func (w *worker) readMemory(ctx context.Context, maxBytes int) memoryRead {
 	host := w.t.host
 	read := memoryRead{requested: host.refreshes.requested(w.t.id)}
 	if !host.refreshes.beginRead(w.t.id) {
@@ -171,7 +163,7 @@ func (w *worker) readMemory(ctx context.Context) memoryRead {
 			done <- memoryRead{content: content, err: failure, requested: read.requested}
 			return
 		}
-		content, exists, failure := prompt.ReadProjectMemory(cwd, host.memoryMaxBytes())
+		content, exists, failure := prompt.ReadProjectMemory(cwd, maxBytes)
 		done <- memoryRead{content: content, err: failure, requested: read.requested, absent: !exists}
 	})
 	select {

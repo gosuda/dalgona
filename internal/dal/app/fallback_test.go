@@ -549,7 +549,7 @@ func TestHostLivePresetUpdatesNextTurnAndLogsNotice(t *testing.T) {
 	if got := lastAssistantText(rec1); got != "fb-one" {
 		t.Fatalf("initial preset text = %q, want fb-one", got)
 	}
-	if _, err := host.WriteSettingsIf("", config.SettingEdit{Key: "preset", Value: "two"}, config.SettingEdit{Key: "usage_reserve_pct", Value: 15}); err != nil {
+	if _, err := host.WriteCheckedSettings("", nil, config.SettingEdit{Key: "preset", Value: "two"}, config.SettingEdit{Key: "usage_reserve_pct", Value: 15}); err != nil {
 		t.Fatal(err)
 	}
 	rec2 := runSingleTurn(t, host, cwd, "primary/m1", "second")

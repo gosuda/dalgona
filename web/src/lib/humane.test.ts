@@ -593,7 +593,9 @@ describe("Session humane-harness RPC integration", () => {
 						return Promise.resolve(parse([]));
 					}
 					if (method === "dalgona/settings/read") {
-						return Promise.resolve(parse({ settings: [] }));
+						return Promise.resolve(
+							parse({ version: "a".repeat(64), settings: [] }),
+						);
 					}
 					if (method === "dalgona/advisor/status") {
 						return Promise.resolve(parse([]));
@@ -769,7 +771,9 @@ describe("Session humane-harness RPC integration", () => {
 						case "dalgona/keywords/list":
 							return Promise.resolve(parse([]));
 						case "dalgona/settings/read":
-							return Promise.resolve(parse({ settings: [] }));
+							return Promise.resolve(
+								parse({ version: "a".repeat(64), settings: [] }),
+							);
 						case "dalgona/advisor/status":
 							return Promise.resolve(parse([]));
 						case "dalgona/preset/list":

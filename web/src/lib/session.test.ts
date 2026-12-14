@@ -93,6 +93,13 @@ function resumeAnswer(
 	};
 }
 
+const notificationSetting = {
+	key: "notifications",
+	value: true,
+	defaultValue: true,
+	options: [true, false],
+};
+
 function answers(runningThread: string): Record<string, Answer> {
 	return {
 		initialize: () => ({
@@ -112,6 +119,7 @@ function answers(runningThread: string): Record<string, Answer> {
 		"thread/read": (params) => ({ thread: thread(threadIdOf(params), []) }),
 		"dalgona/advisor/status": () => [],
 		"dalgona/settings/read": () => ({
+			version: "a".repeat(64),
 			settings: [
 				{
 					key: "theme",
@@ -126,12 +134,13 @@ function answers(runningThread: string): Record<string, Answer> {
 						"soft-day",
 					],
 				},
+				notificationSetting,
 			],
 		}),
 	};
 }
 
-type OpenMode = "open" | "refuse" | "hang";
+type OpenMode = "open" | "refuse" | Promise<void>;
 
 class FakePort implements RpcPort {
 	private readonly log: string[] = [];
@@ -153,16 +162,15 @@ class FakePort implements RpcPort {
 		return this.log;
 	}
 
-	open(): Promise<void> {
-		if (this.mode === "hang") return Promise.withResolvers<void>().promise;
+	async open(): Promise<void> {
 		if (this.mode === "refuse") {
 			this.handlers.onStateChange("connecting");
 			this.handlers.onError("websocket error");
 			this.handlers.onStateChange("disconnected");
-			return Promise.reject(new Error("connection closed"));
+			throw new Error("connection closed");
 		}
+		if (this.mode !== "open") await this.mode;
 		this.handlers.onStateChange("connected");
-		return Promise.resolve();
 	}
 
 	call<T>(
@@ -485,6 +493,162 @@ describe("session", () => {
 		session.stop();
 	});
 
+	test("duplicate starts issue only one thread/start until it settles", async () => {
+		const start = vi.fn(() => resumeAnswer("none")({ threadId: "new" }));
+		const { dial, ports } = fakeDial("none", { "thread/start": start });
+		const session = new Session(dial);
+		session.start(location);
+		await vi.waitFor(() => expect(session.threads).toHaveLength(2));
+		const gate = Promise.withResolvers<void>();
+		holdMethod(portAt(ports, 0), "thread/start", gate.promise);
+		const first = session.createThread();
+		const duplicate = session.createThread();
+		gate.resolve();
+		await Promise.all([first, duplicate]);
+		session.stop();
+		expect(start).toHaveBeenCalledOnce();
+	});
+
+	test("a pending start cannot hide the refreshed row of the previous thread", async () => {
+		const { dial, ports } = fakeDial("none", {
+			"thread/list": () => ({ data: [{ ...thread("t1", []), cwd: "/fresh" }] }),
+			"thread/start": () => resumeAnswer("none")({ threadId: "new" }),
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const list = Promise.withResolvers<void>();
+		const start = Promise.withResolvers<void>();
+		const connecting = session.connect();
+		const port = portAt(ports, 1);
+		holdMethod(port, "thread/list", list.promise);
+		holdMethod(port, "thread/start", start.promise);
+		await vi.waitFor(() => expect(session.loadingThreads).toBe(true));
+		const starting = session.createThread();
+		list.resolve();
+		await connecting;
+		start.resolve();
+		await starting;
+		expect(session.threads.find((row) => row.id === "t1")?.cwd).toBe("/fresh");
+		expect(session.activeThreadId).toBe("new");
+		session.stop();
+	});
+
+	test("a late reconnect page does not repeat a successful manual resume", async () => {
+		let first = true;
+		const { dial, ports } = fakeDial("t1", {
+			"thread/list": () => {
+				const data = [thread(first ? "t1" : "t2", [])];
+				first = false;
+				return { data, nextCursor: "older" };
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const list = Promise.withResolvers<void>();
+		const connecting = session.connect();
+		const port = portAt(ports, 1);
+		holdMethod(port, "thread/list", list.promise);
+		await vi.waitFor(() => expect(session.loadingThreads).toBe(true));
+		await session.selectThread("t1");
+		list.resolve();
+		await connecting;
+		expect(session.threads.map((row) => row.id)).toContain("t1");
+		expect(port.calls.filter((call) => call === "thread/resume")).toHaveLength(
+			1,
+		);
+		session.stop();
+	});
+
+	test("a failed start during reconnect still resumes the open thread", async () => {
+		const { dial, ports } = fakeDial("none", {
+			"thread/start": () => {
+				throw new Error("start failed");
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const list = Promise.withResolvers<void>();
+		const start = Promise.withResolvers<void>();
+		const connecting = session.connect();
+		const port = portAt(ports, 1);
+		holdMethod(port, "thread/list", list.promise);
+		holdMethod(port, "thread/start", start.promise);
+		await vi.waitFor(() => expect(session.loadingThreads).toBe(true));
+		const starting = session.createThread();
+		list.resolve();
+		await connecting;
+		start.resolve();
+		await starting;
+		expect(port.calls).toContain("thread/resume");
+		expect(noticeTexts(session)).toContain(
+			"Unable to start thread: start failed.",
+		);
+		expect(session.activeThreadId).toBe("t1");
+		session.stop();
+	});
+
+	test("a late first page keeps the newly started thread and cursor", async () => {
+		const { dial, ports } = fakeDial("none", {
+			"thread/list": () => ({ data: [thread("t1", [])], nextCursor: "older" }),
+			"thread/start": () => resumeAnswer("none")({ threadId: "new" }),
+		});
+		const session = new Session(dial);
+		const list = Promise.withResolvers<void>();
+		session.start(location);
+		const port = portAt(ports, 0);
+		holdMethod(port, "thread/list", list.promise);
+		await vi.waitFor(() => expect(session.loadingThreads).toBe(true));
+		await session.createThread();
+		list.resolve();
+		await vi.waitFor(() => expect(session.loadingThreads).toBe(false));
+		expect(session.threads.map((entry) => entry.id)).toEqual(["new", "t1"]);
+		expect(session.nextThreadCursor).toBe("older");
+		expect(port.calls).not.toContain("thread/resume");
+		session.stop();
+	});
+
+	test.each(["selection", "reconnect"])(
+		"%s releases a pending start and its late reply cannot finish a newer start",
+		async (replacement) => {
+			const { dial, ports } = fakeDial("none", {
+				"thread/start": () => resumeAnswer("none")({ threadId: "new" }),
+			});
+			const session = new Session(dial);
+			session.start(location);
+			await vi.waitFor(() => expect(session.threads).toHaveLength(2));
+			const first = Promise.withResolvers<void>();
+			holdMethod(portAt(ports, 0), "thread/start", first.promise);
+			const stale = session.createThread();
+			expect(session.startingThread).toBe(true);
+
+			const replacing =
+				replacement === "selection"
+					? session.selectThread("t2")
+					: session.connect();
+			expect(session.startingThread).toBe(false);
+			await replacing;
+			const second = Promise.withResolvers<void>();
+			const port = portAt(ports, ports.length - 1);
+			holdMethod(port, "thread/start", second.promise);
+			const current = session.createThread();
+			first.resolve();
+			await stale;
+			expect(session.startingThread).toBe(true);
+			expect(session.activeThreadId).toBe(
+				replacement === "selection" ? "t2" : null,
+			);
+
+			second.resolve();
+			await current;
+			expect(session.startingThread).toBe(false);
+			expect(session.activeThreadId).toBe("new");
+			session.stop();
+		},
+	);
+
 	test("reopens the stored active thread", async () => {
 		const resumed: string[] = [];
 		const { dial, ports } = fakeDial("none", {
@@ -698,6 +862,7 @@ describe("session", () => {
 			);
 			const resuming = session.selectThread("t2");
 			await session.connect();
+			expect(session.loadingTranscript).toBe(false);
 			await vi.waitFor(() => {
 				expect(ports).toHaveLength(2);
 				expect(ports[1]?.calls).toContain("dalgona/settings/read");
@@ -1301,6 +1466,96 @@ describe("recovery actions", () => {
 		vi.unstubAllGlobals();
 	});
 
+	test("a rejected write after dismissal reports a retry without the old draft", async () => {
+		const { dial, ports } = fakeDial("none", {
+			"config/batchWrite": () => {
+				throw new RpcError(-32602, "invalid value");
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const port = portAt(ports, 0);
+		const write = Promise.withResolvers<void>();
+		holdMethod(port, "config/batchWrite", write.promise);
+		session.openPanel("settings");
+		const retry = vi.fn();
+		const saving = session.saveSettings(
+			[{ keyPath: "notifications", value: true }],
+			retry,
+		);
+		session.closePanel();
+		write.resolve();
+		await saving;
+		const notice = session.notices.at(-1);
+		expect(notice?.text).toBe(
+			"Could not save settings: rpc error -32602: invalid value.",
+		);
+		notice?.actions.find((action) => action.label === "Try again")?.run();
+		await vi.waitFor(() =>
+			expect(
+				port.calls.filter((name) => name === "config/batchWrite"),
+			).toHaveLength(2),
+		);
+		expect(retry).not.toHaveBeenCalled();
+		expect(session.panel).toBeNull();
+		session.stop();
+	});
+
+	test("a version conflict reloads settings and retries only through the same open panel", async () => {
+		let version = "a".repeat(64);
+		const writes: JsonValue[] = [];
+		const { dial } = fakeDial("none", {
+			"dalgona/settings/read": () => ({
+				settings: [{ ...notificationSetting, value: false }],
+				version,
+			}),
+			"config/batchWrite": (params) => {
+				writes.push(params);
+				version = "b".repeat(64);
+				throw new RpcError(-32600, "version mismatch");
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await vi.waitFor(() => expect(session.settingsVersion).toBe(version));
+		session.openPanel("settings");
+		const retry = vi.fn();
+		const edits = [{ keyPath: "notifications", value: true }];
+		const saved = await session.saveSettings(
+			edits,
+			retry,
+			session.settingsVersion,
+		);
+		expect(saved).toBe(false);
+		expect(writes).toEqual([
+			{
+				expectedVersion: "a".repeat(64),
+				edits: [
+					{ keyPath: "notifications", value: true, mergeStrategy: "replace" },
+				],
+			},
+		]);
+		expect(session.settingsVersion).toBe("b".repeat(64));
+		expect(session.notificationsEnabled).toBe(false);
+		expect(session.panel).toBe("settings");
+		const notice = session.notices.at(-1);
+		expect(notice?.text).toBe(
+			"Could not save settings: Settings changed elsewhere. Review your edits and save again.",
+		);
+		const again = notice?.actions.find(
+			(action) => action.label === "Try again",
+		);
+		again?.run();
+		expect(retry).toHaveBeenCalledOnce();
+		session.closePanel();
+		expect(session.notices).not.toContain(notice);
+		session.openPanel("settings");
+		again?.run();
+		expect(retry).toHaveBeenCalledOnce();
+		session.stop();
+	});
+
 	test("offers Try again for a failed request while connected", async () => {
 		const { dial, ports } = fakeDial("t1");
 		const session = new Session(dial);
@@ -1309,11 +1564,11 @@ describe("recovery actions", () => {
 		void session.saveModel("gpt-next", null);
 		await vi.waitFor(() => {
 			expect(session.notices.map((notice) => notice.text)).toContain(
-				"Unable to save model selection: no answer for config/batchWrite.",
+				"Could not save: no answer for config/batchWrite.",
 			);
 		});
 		const notice = session.notices.find((item) =>
-			item.text.startsWith("Unable to save model selection"),
+			item.text.startsWith("Could not save"),
 		);
 		const again = notice?.actions.find(
 			(action) => action.label === "Try again",
@@ -1420,8 +1675,9 @@ describe("automatic reconnect", () => {
 	});
 
 	test("an attempt that never opens fails at the 30 second deadline", async () => {
+		const opening = Promise.withResolvers<void>();
 		const { dial, ports } = fakeDial("none", {}, (index) =>
-			index === 1 ? "hang" : "open",
+			index === 1 ? opening.promise : "open",
 		);
 		const session = new Session(dial);
 		await startConnected(session);
@@ -1433,6 +1689,10 @@ describe("automatic reconnect", () => {
 		expect(noticeTexts(session)).toEqual([reconnecting(1)]);
 		await vi.advanceTimersByTimeAsync(1);
 		expect(noticeTexts(session)).toEqual([reconnecting(2)]);
+		opening.resolve();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(session.connection).toBe("disconnected");
+		expect(portAt(ports, 1).calls).not.toContain("initialize");
 		await vi.advanceTimersByTimeAsync(1999);
 		expect(ports).toHaveLength(2);
 		await vi.advanceTimersByTimeAsync(1);
@@ -1442,6 +1702,59 @@ describe("automatic reconnect", () => {
 		expect(noticeTexts(session)).toEqual([]);
 		session.stop();
 	});
+
+	test.each([
+		["manual", "open"],
+		["manual", "initialize"],
+		["automatic", "initialize"],
+	])(
+		"a timed-out %s connect ignores a late %s and keeps its retry budget",
+		async (mode, phase) => {
+			const pending = Promise.withResolvers<void>();
+			const { dial, ports } = fakeDial("none", {}, (index) =>
+				index === 1 && phase === "open" ? pending.promise : "open",
+			);
+			const session = new Session((url, handlers) => {
+				const port = dial(url, handlers);
+				if (ports.length === 2 && phase === "initialize") {
+					holdMethod(portAt(ports, 1), "initialize", pending.promise);
+				}
+				return port;
+			});
+			await startConnected(session);
+			portAt(ports, 0).drop();
+			const manual = mode === "manual" ? session.connect() : undefined;
+			if (mode === "automatic") await vi.advanceTimersByTimeAsync(1000);
+			const expired = portAt(ports, 1);
+			const notify = vi.spyOn(expired, "notify");
+			await vi.advanceTimersByTimeAsync(29999);
+			expect(session.connection).toBe("disconnected");
+			expect(noticeTexts(session)).toEqual(
+				mode === "manual" ? [] : [reconnecting(1)],
+			);
+			await vi.advanceTimersByTimeAsync(1);
+			await manual;
+			expect(noticeTexts(session)).toEqual(
+				mode === "manual"
+					? [
+							"Unable to connect to dalgona: connection timed out. Check that dalgona web is still running.",
+						]
+					: [reconnecting(2)],
+			);
+
+			pending.resolve();
+			await vi.advanceTimersByTimeAsync(0);
+			expired.request(approval("late"));
+			expect(session.requests).toEqual([]);
+			expect(session.connection).toBe("disconnected");
+			expect(notify).not.toHaveBeenCalled();
+			if (phase === "open") expect(expired.calls).not.toContain("initialize");
+			expect(expired.calls).not.toContain("thread/list");
+			await vi.advanceTimersByTimeAsync(60000);
+			expect(ports).toHaveLength(mode === "manual" ? 2 : 3);
+			session.stop();
+		},
+	);
 
 	test("resets the budget after 20 seconds", async () => {
 		const { dial, ports } = fakeDial("none");
@@ -2299,6 +2612,82 @@ describe("desktop notifications", () => {
 		vi.unstubAllGlobals();
 	});
 
+	test("uses persisted notifications before the panel opens and never applies a rejected write", async () => {
+		let enabled = false;
+		let reject = true;
+		const { dial, ports } = fakeDial("none", {
+			"dalgona/settings/read": () => ({
+				version: (enabled ? "b" : "a").repeat(64),
+				settings: [{ ...notificationSetting, value: enabled }],
+			}),
+			"config/batchWrite": () => {
+				if (reject) throw new RpcError(-32602, "rejected edit");
+				enabled = true;
+				return {
+					filePath: "/home/settings.toml",
+					status: "ok",
+					version: "b".repeat(64),
+				};
+			},
+		});
+		const session = new Session(dial, () => {});
+		session.start(location);
+		const port = portAt(ports, 0);
+		const loading = Promise.withResolvers<void>();
+		holdMethod(port, "dalgona/settings/read", loading.promise);
+		await vi.waitFor(() => expect(session.threads).toHaveLength(2));
+		port.request(approval("before-settings"));
+		expect(shown).toEqual([]);
+		loading.resolve();
+		await vi.waitFor(() => expect(session.settingValues).toHaveLength(1));
+		port.deliver(turnNotice("turn/completed", "t2", "completed"));
+		expect(shown).toEqual([]);
+
+		const edits = [{ keyPath: "notifications", value: true }];
+		expect(await session.saveSettings(edits)).toBe(false);
+		port.question(question("rejected"));
+		expect(shown).toEqual([]);
+		reject = false;
+		expect(await session.saveSettings(edits)).toBe(true);
+		port.request(approval("saved"));
+		expect(shown.map((entry) => entry.text)).toEqual([
+			"Waiting for your reply",
+		]);
+		enabled = false;
+		await session.connect();
+		portAt(ports, 1).question(question("after-reconnect"));
+		expect(shown).toHaveLength(1);
+		session.stop();
+	});
+
+	test("a late settings write from a previous connection cannot re-enable notifications", async () => {
+		const { dial, ports } = fakeDial("none", {
+			"dalgona/settings/read": () => ({
+				version: "a".repeat(64),
+				settings: [{ ...notificationSetting, value: false }],
+			}),
+			"config/batchWrite": () => ({
+				filePath: "/home/settings.toml",
+				status: "ok",
+				version: "b".repeat(64),
+			}),
+		});
+		const session = new Session(dial, () => {});
+		session.start(location);
+		await vi.waitFor(() => expect(session.settingValues).toHaveLength(1));
+		const pending = Promise.withResolvers<void>();
+		holdMethod(portAt(ports, 0), "config/batchWrite", pending.promise);
+		const saving = session.saveSettings([
+			{ keyPath: "notifications", value: true },
+		]);
+		await session.connect();
+		pending.resolve();
+		await saving;
+		portAt(ports, 1).request(approval("current"));
+		expect(shown).toEqual([]);
+		session.stop();
+	});
+
 	test("notifies on a waiting approval only when hidden and granted", async () => {
 		const { dial, ports } = fakeDial("none");
 		const session = new Session(dial, () => {});
@@ -2434,7 +2823,10 @@ describe("desktop notifications", () => {
 		const session = new Session(dial, () => {});
 		session.start(location);
 		await vi.waitFor(() => {
-			expect(session.connection).toBe("connected");
+			expect(session.settingValues).toContainEqual({
+				key: "notifications",
+				value: true,
+			});
 		});
 		const port = ports[0];
 		if (port === undefined) throw new Error("no port was dialled");
@@ -2884,7 +3276,12 @@ describe("Stage 2B session RPCs and live topology", () => {
 
 	test("setPreset and setRole send scoped params and reset payloads", async () => {
 		const sent: { method: string; params: JsonValue }[] = [];
+		let version = "a".repeat(64);
 		const { dial } = fakeDial("none", {
+			"dalgona/settings/read": () => ({
+				settings: [notificationSetting],
+				version,
+			}),
 			"dalgona/preset/set": (params) => {
 				sent.push({ method: "dalgona/preset/set", params });
 				return {};
@@ -2907,10 +3304,14 @@ describe("Stage 2B session RPCs and live topology", () => {
 		await startConnected(session);
 		await session.selectThread("t2");
 
+		version = "b".repeat(64);
 		await session.setPreset("fast", "global");
+		expect(session.settingsVersion).toBe(version);
 		await session.setPreset("", "thread", true);
 		await session.setRole("advisor", "gpt-5-pro", "high", "thread");
+		version = "c".repeat(64);
 		await session.setRole("advisor", "", "", "global", true);
+		expect(session.settingsVersion).toBe(version);
 
 		expect(sent).toEqual([
 			{

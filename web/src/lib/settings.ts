@@ -473,25 +473,25 @@ export function parseUsageReservePct(raw: string): number | null {
 	return parsed;
 }
 
-export function draftProblem(
+interface SettingProblem {
+	readonly key: SettingKey;
+	readonly message: string;
+}
+
+function draftProblem(
+	spec: SettingSpec,
 	draft: SettingsDraft,
-	presentKeys?: ReadonlySet<string>,
-	saved?: SettingsDraft,
+	saved: SettingsDraft,
 ): string | null {
-	for (const spec of settingSpecs) {
-		if (presentKeys !== undefined && !presentKeys.has(spec.key)) continue;
-		if (spec.kind === "enum") {
-			const unchangedConfigured =
-				saved !== undefined &&
-				draft[spec.key] === saved[spec.key] &&
-				draft[spec.key] !== "";
-			if (!unchangedConfigured && !spec.validValues.includes(draft[spec.key])) {
-				return `Choose a ${spec.emptyLabel}.`;
-			}
-		} else if (spec.kind === "integer") {
-			if (parseUsageReservePct(draft.usage_reserve_pct) === null) {
-				return "Enter a whole number from 0 to 100 for usage reserve.";
-			}
+	if (spec.kind === "enum") {
+		const value = draft[spec.key];
+		if (value !== "" && value === saved[spec.key]) return null;
+		if (!spec.validValues.includes(value)) {
+			return `Choose a ${spec.emptyLabel}.`;
+		}
+	} else if (spec.kind === "integer") {
+		if (parseUsageReservePct(draft[spec.key]) === null) {
+			return "Enter a whole number from 0 to 100 for usage reserve.";
 		}
 	}
 	return null;
@@ -501,50 +501,85 @@ function sortedItems(items: readonly string[]): string {
 	return [...items].sort((a, b) => a.localeCompare(b)).join("\n");
 }
 
-export function settingEdits(
+function changedValue(
+	spec: SettingSpec,
 	saved: SettingsDraft,
 	draft: SettingsDraft,
-	presentKeys?: ReadonlySet<string>,
-): readonly SettingEdit[] {
+): JsonValue | undefined {
+	if (draft[spec.key] === saved[spec.key]) return undefined;
+	switch (spec.kind) {
+		case "integer": {
+			const next = parseUsageReservePct(draft[spec.key]);
+			return next === parseUsageReservePct(saved[spec.key]) ? undefined : next;
+		}
+		case "paths": {
+			const paths = draft[spec.key]
+				.split(/\r?\n/)
+				.map((entry) => entry.trim())
+				.filter((entry) => entry !== "");
+			return paths.join("\n") === saved[spec.key] ? undefined : paths;
+		}
+		case "multi":
+			return sortedItems(saved.statusHide) === sortedItems(draft.statusHide)
+				? undefined
+				: [...draft.statusHide];
+		default:
+			return draft[spec.key];
+	}
+}
+
+export function rebaseSettingsDraft(
+	opened: readonly SettingValue[],
+	draft: SettingsDraft,
+	current: readonly SettingValue[],
+): SettingsDraft {
+	const saved = draftFromSettings(opened);
+	const rebased = draftFromSettings(current);
+	for (const spec of settingSpecs) {
+		if (changedValue(spec, saved, draft) === undefined) continue;
+		if (!current.some((entry) => entry.key === spec.key)) continue;
+		Object.assign(rebased, { [spec.key]: draft[spec.key] });
+	}
+	return rebased;
+}
+
+export function prepareSettingsSave(
+	opened: readonly SettingValue[],
+	draft: SettingsDraft,
+	current: readonly SettingValue[],
+):
+	| { readonly edits: readonly SettingEdit[] }
+	| { readonly problem: SettingProblem } {
+	const saved = draftFromSettings(opened);
+	const latest = current === opened ? saved : draftFromSettings(current);
+	function editStatus(spec: SettingSpec): "write" | "current" | "conflict" {
+		if (latest === saved) return "write";
+		if (!current.some((entry) => entry.key === spec.key)) return "conflict";
+		if (changedValue(spec, latest, draft) === undefined) return "current";
+		return changedValue(spec, saved, latest) === undefined
+			? "write"
+			: "conflict";
+	}
+
 	const edits: SettingEdit[] = [];
 	for (const spec of settingSpecs) {
-		if (presentKeys !== undefined && !presentKeys.has(spec.key)) continue;
-		switch (spec.kind) {
-			case "enum":
-				if (draft[spec.key] !== saved[spec.key]) {
-					edits.push({ keyPath: spec.key, value: draft[spec.key] });
-				}
-				break;
-			case "integer": {
-				const next = parseUsageReservePct(draft.usage_reserve_pct);
-				const prev = parseUsageReservePct(saved.usage_reserve_pct);
-				if (next !== null && next !== prev) {
-					edits.push({ keyPath: spec.key, value: next });
-				}
-				break;
-			}
-			case "paths": {
-				if (draft[spec.key] === saved[spec.key]) break;
-				const paths = draft[spec.key]
-					.split(/\r?\n/)
-					.map((entry) => entry.trim())
-					.filter((entry) => entry !== "");
-				if (paths.join("\n") !== saved[spec.key]) {
-					edits.push({ keyPath: spec.key, value: paths });
-				}
-				break;
-			}
-			case "multi":
-				if (sortedItems(saved.statusHide) !== sortedItems(draft.statusHide)) {
-					edits.push({ keyPath: spec.key, value: [...draft.statusHide] });
-				}
-				break;
-			case "boolean":
-				if (draft[spec.key] !== saved[spec.key]) {
-					edits.push({ keyPath: spec.key, value: draft[spec.key] });
-				}
-				break;
+		const { key } = spec;
+		if (!opened.some((entry) => entry.key === key)) continue;
+		const message = draftProblem(spec, draft, saved);
+		if (message !== null) return { problem: { key, message } };
+		const value = changedValue(spec, saved, draft);
+		if (value === undefined) continue;
+		const status = editStatus(spec);
+		if (status === "current") continue;
+		if (status === "conflict") {
+			return {
+				problem: {
+					key,
+					message: `${spec.title} changed elsewhere. Review your edits and save again.`,
+				},
+			};
 		}
+		edits.push({ keyPath: key, value });
 	}
-	return edits;
+	return { edits };
 }

@@ -84,17 +84,17 @@ func TestHostShellEnvChangesApplyToExistingRunners(t *testing.T) {
 		assertHostShellEnv(t, host, id, cwd, want)
 	}
 	check("initial", "daemon")
-	version, err := host.WriteSettingsIf("", config.SettingEdit{Key: "shell_env", Value: "snapshot"})
+	version, err := host.WriteCheckedSettings("", nil, config.SettingEdit{Key: "shell_env", Value: "snapshot"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	check("enabled", "from_shell")
 	inherit := config.SettingEdit{Key: "shell_env", Value: "inherit"}
-	if _, staleErr := host.WriteSettingsIf("stale", inherit); !errors.Is(staleErr, config.ErrSettingsChanged) {
+	if _, staleErr := host.WriteCheckedSettings("stale", nil, inherit); !errors.Is(staleErr, config.ErrSettingsChanged) {
 		t.Fatalf("stale write = %v, want ErrSettingsChanged", staleErr)
 	}
 	check("rejected", "from_shell")
-	if _, writeErr := host.WriteSettingsIf(version, inherit); writeErr != nil {
+	if _, writeErr := host.WriteCheckedSettings(version, nil, inherit); writeErr != nil {
 		t.Fatal(writeErr)
 	}
 	t.Setenv("RC_VAR", "current")

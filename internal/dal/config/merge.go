@@ -888,14 +888,7 @@ func WriteSettingsIf(home, expectedVersion string, edits ...SettingEdit) (string
 	if expectedVersion != "" && digestSettings(raw) != expectedVersion {
 		return "", fmt.Errorf("%w; expected version %s", ErrSettingsChanged, expectedVersion)
 	}
-	original, doc, err := decodeSettingsDocument(path, raw)
-	if err != nil {
-		return "", err
-	}
-	if err := applySettingEdits(doc, edits); err != nil {
-		return "", err
-	}
-	return persistSettingsDocument(home, path, doc, original)
+	return writeSettingsEdits(home, raw, edits)
 }
 
 func applySettingEdits(doc map[string]any, edits []SettingEdit) error {

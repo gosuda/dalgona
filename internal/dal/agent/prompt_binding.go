@@ -89,8 +89,8 @@ func (a *actor) memoryNotice(text string) {
 }
 
 func (w *worker) initializeContext(ctx context.Context) error {
-	if !w.recovering && !w.continuation && w.t.host.memoryEnabled() && w.t.host.refreshes.due(w.t.id) {
-		read := w.readMemory(ctx)
+	if limit := w.t.host.memoryReadLimit(); !w.recovering && !w.continuation && limit > 0 && w.t.host.refreshes.due(w.t.id) {
+		read := w.readMemory(ctx, limit)
 		if err := askErr(ctx, w.t, func(a *actor) error {
 			if ctx.Err() != nil {
 				return ctx.Err()

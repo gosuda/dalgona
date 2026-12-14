@@ -83,7 +83,13 @@ func (w *worker) use(ctx context.Context, v view) error {
 		w.turnPinned = true
 	}
 	w.settings = effectiveSettingsWith(w.t.created, v.records, w.turnOverlay)
-	tools, err := w.t.toolsFor(ctx, w.settings.Model)
+	style := w.settings.EditStyle
+	if w.tools != nil && w.tools.model == w.settings.Model {
+		style = w.tools.editStyle
+	} else if style == "" {
+		style = w.turnOverlay.cfg.EditStyle.EditStyle(w.settings.Model)
+	}
+	tools, err := w.t.toolsForStyle(ctx, w.settings.Model, style)
 	if err != nil {
 		return err
 	}

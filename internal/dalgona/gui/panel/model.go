@@ -21,7 +21,18 @@ type settingEdit struct {
 }
 
 type batchWrite struct {
-	Edits []settingEdit `json:"edits"`
+	Edits           []settingEdit `json:"edits"`
+	ExpectedVersion string        `json:"expectedVersion,omitzero"`
+}
+
+func (b batchWrite) SelectorSetting() string {
+	for _, edit := range b.Edits {
+		switch edit.KeyPath {
+		case "model", "model_reasoning_effort", "approval":
+			return edit.KeyPath
+		}
+	}
+	return ""
 }
 
 func replaceEdit(path string, value any) settingEdit {
@@ -156,7 +167,7 @@ func (m *modelPanel) save(s *scene) {
 	if len(efforts(model)) > 0 {
 		edits = append(edits, replaceEdit("model_reasoning_effort", m.effort))
 	}
-	m.op.failed = "Unable to save the model selection: "
+	m.op.failed = "Could not save: "
 	m.op.start(s, request{endpoint: m.endpoint, method: "config/batchWrite", params: batchWrite{Edits: edits}})
 }
 
@@ -242,6 +253,9 @@ func (m *modelPanel) effortWidgets(s *scene) []layout.Widget {
 	out := []layout.Widget{s.legend("Effort")}
 	for i, e := range model.SupportedReasoningEfforts {
 		o := Option{Label: e.ReasoningEffort, Description: e.Description, Selected: e.ReasoningEffort == m.effort}
+		if o.Label == o.Description {
+			o.Description = ""
+		}
 		out = append(out, func(gtx layout.Context) layout.Dimensions { return m.efforts[i].Layout(gtx, s.frame, s.env, o) })
 	}
 	return out

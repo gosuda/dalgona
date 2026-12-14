@@ -13,12 +13,12 @@ import (
 
 	"gioui.org/layout"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const (
@@ -40,9 +40,6 @@ const (
 	keyLSPEnabled         = "lsp.enabled"
 	keyNotifications      = "notifications"
 	hiddenModel           = "model"
-	reserveStep           = 5
-	reserveMin            = 0
-	reserveMax            = 100
 )
 
 type settingKind uint8
@@ -50,13 +47,14 @@ type settingKind uint8
 const (
 	kindEnum settingKind = iota
 	kindRoots
-	kindPercent
 	kindStatusHide
 	kindBool
 )
 
 type settingSpec struct {
+	key         string
 	kind        settingKind
+	numeric     bool
 	legend      string
 	description string
 	problem     string
@@ -86,7 +84,7 @@ var settingSpecs = map[string]settingSpec{
 	keyToolMode:           {kind: kindEnum, legend: "Tool mode", problem: "Choose a tool mode."},
 	keyEditStyle:          {kind: kindEnum, legend: "Edit style", problem: "Choose an edit style."},
 	keyShellEnv:           {kind: kindEnum, legend: "Shell environment", problem: "Choose a shell environment mode."},
-	keyUsageReservePct:    {kind: kindPercent, legend: "Usage reserve (%)", description: "Percentage of quota reserved before fallback (0 to 100).", problem: "Usage reserve must be an integer between 0 and 100."},
+	keyUsageReservePct:    {kind: kindEnum, numeric: true, legend: "Usage reserve (%)", problem: "Choose a usage reserve."},
 	keyVerbosity:          {kind: kindEnum, legend: "Verbosity", problem: "Choose a level of detail."},
 	keyTheme:              {kind: kindEnum, legend: "Theme", problem: "Choose a theme."},
 	keyIcons:              {kind: kindEnum, legend: "Icons", problem: "Choose an icon style."},
@@ -104,13 +102,13 @@ type wireSetting struct {
 }
 
 type settingsReply struct {
+	Version  string        `json:"version"`
 	Settings []wireSetting `json:"settings"`
 }
 
 type settingsDraft struct {
 	enums         map[string]string
 	writableRoots []string
-	reservePct    int
 	statusHide    []string
 	bools         map[string]bool
 }
@@ -122,16 +120,15 @@ type settingsPanel struct {
 	read          pending
 	loaded        bool
 	readErr       string
+	conflict      string
+	version       string
 	retry         Button
-	order         []string
+	order         []settingSpec
 	options       map[string][]string
 	saved         settingsDraft
 	draft         settingsDraft
 	enumChoices   map[string][]Choice
 	roots         field
-	reserveField  field
-	reserveDec    Button
-	reserveInc    Button
 	hide          []Check
 	bools         map[string]*Check
 	links         [3]Button
@@ -143,7 +140,6 @@ func (p *settingsPanel) open(r shell.Route) {
 		notifications: p.notifications,
 		picker:        p.picker,
 		endpoint:      r.Thread.Endpoint,
-		reserveField:  newField(settingSpecs[keyUsageReservePct].legend, linePolicy),
 	}
 }
 
@@ -153,7 +149,7 @@ func (p *settingsPanel) release(out *[]state.Intent) {
 }
 
 func (p *settingsPanel) textInputFocused(gtx layout.Context) bool {
-	return p.roots.focused(gtx) || p.reserveField.focused(gtx)
+	return p.roots.focused(gtx)
 }
 
 func wordFor(value string) string {
@@ -163,72 +159,77 @@ func wordFor(value string) string {
 	return value
 }
 
-func parseReservePct(text string) (int, error) {
-	pct, err := strconv.Atoi(strings.TrimSpace(text))
-	if err != nil || pct < reserveMin || pct > reserveMax {
-		return 0, errors.New(settingSpecs[keyUsageReservePct].problem)
-	}
-	return pct, nil
-}
-
 type parsedSettings struct {
-	draft       settingsDraft
-	options     map[string][]string
-	order       []string
-	reserveText string
+	draft   settingsDraft
+	options map[string][]string
+	order   []settingSpec
 }
 
 func parseSettings(reply settingsReply) parsedSettings {
-	draft := settingsDraft{enums: map[string]string{}, reservePct: -1, bools: map[string]bool{}}
+	draft := settingsDraft{enums: map[string]string{}, bools: map[string]bool{}}
 	options := map[string][]string{}
-	order := make([]string, 0, len(reply.Settings))
-	var reserveText string
+	order := make([]settingSpec, 0, len(reply.Settings))
 	for _, s := range reply.Settings {
-		spec, ok := settingSpecs[s.Key]
-		if !ok {
-			continue
+		spec, known := settingSpecs[s.Key]
+		spec.key = s.Key
+		if !known {
+			spec.legend = s.Key
+			spec.problem = "Choose a value for " + s.Key + "."
+			k := s.Value.Kind()
+			spec.numeric = k == jsontext.KindNumber
+			if k == jsontext.KindTrue || k == jsontext.KindFalse {
+				spec.kind = kindBool
+			}
 		}
-		order = append(order, s.Key)
-		if text, hasReserve := parseSetting(s, spec.kind, &draft, options); hasReserve {
-			reserveText = text
+		order = append(order, spec)
+		if spec.numeric {
+			s.Options = slices.DeleteFunc(s.Options, func(v jsontext.Value) bool { return v.Kind() != jsontext.KindNumber })
 		}
+		parseSetting(s, spec.kind, &draft, options)
 	}
-	return parsedSettings{draft: draft, options: options, order: order, reserveText: reserveText}
+	return parsedSettings{draft: draft, options: options, order: order}
 }
 
-func parseSetting(s wireSetting, kind settingKind, draft *settingsDraft, options map[string][]string) (string, bool) {
+func parseSetting(s wireSetting, kind settingKind, draft *settingsDraft, options map[string][]string) {
 	switch kind {
 	case kindEnum:
-		var text string
-		_ = json.Unmarshal(s.Value, &text)
-		draft.enums[s.Key] = text
-		options[s.Key] = stringOptions(s.Options)
+		draft.enums[s.Key] = settingOptionText(s.Key, s.Value)
+		options[s.Key] = stringOptions(s.Key, s.Options)
 	case kindRoots:
 		_ = json.Unmarshal(s.Value, &draft.writableRoots)
-	case kindPercent:
-		var pct int
-		if json.Unmarshal(s.Value, &pct) == nil && pct >= reserveMin && pct <= reserveMax {
-			draft.reservePct = pct
-		}
-		return strings.TrimSpace(string(s.Value)), true
 	case kindStatusHide:
 		var list []string
 		_ = json.Unmarshal(s.Value, &list)
 		draft.statusHide = slices.DeleteFunc(list, func(v string) bool { return v == hiddenModel })
-		options[s.Key] = stringOptions(s.Options)
+		options[s.Key] = stringOptions(s.Key, s.Options)
 	case kindBool:
 		var flag bool
 		_ = json.Unmarshal(s.Value, &flag)
 		draft.bools[s.Key] = flag
 	}
-	return "", false
 }
 
-func stringOptions(raw []jsontext.Value) []string {
+func settingOptionText(key string, raw jsontext.Value) string {
+	if key == keyUsageReservePct {
+		pct, err := strconv.Atoi(string(raw))
+		if err != nil || pct < 0 || pct > 100 {
+			return ""
+		}
+		return strconv.Itoa(pct)
+	}
+	if raw.Kind() == jsontext.KindNumber {
+		return string(raw)
+	}
+	var text string
+	_ = json.Unmarshal(raw, &text)
+	return text
+}
+
+func stringOptions(key string, raw []jsontext.Value) []string {
 	out := make([]string, 0, len(raw))
 	for _, r := range raw {
-		var v string
-		if json.Unmarshal(r, &v) == nil && v != hiddenModel {
+		v := settingOptionText(key, r)
+		if v != "" && (key != keyStatusHide || v != hiddenModel) {
 			out = append(out, v)
 		}
 	}
@@ -239,7 +240,6 @@ func (d settingsDraft) clone() settingsDraft {
 	return settingsDraft{
 		enums:         maps.Clone(d.enums),
 		writableRoots: slices.Clone(d.writableRoots),
-		reservePct:    d.reservePct,
 		statusHide:    slices.Clone(d.statusHide),
 		bools:         maps.Clone(d.bools),
 	}
@@ -255,35 +255,61 @@ func (p *settingsPanel) settleRead(s *scene) {
 		p.readErr = err.Error()
 		return
 	}
+	if len(reply.Version) != 64 || strings.Trim(reply.Version, "0123456789abcdef") != "" {
+		p.readErr = "Incompatible settings response: missing or invalid version."
+		return
+	}
 	parsed := parseSettings(reply)
-	p.saved, p.options, p.order = parsed.draft, parsed.options, parsed.order
-	p.draft, p.loaded = p.saved.clone(), true
-	if slices.Contains(p.order, keySandboxRoots) {
-		p.roots = newField(settingSpecs[keySandboxRoots].legend, linePolicy)
-		if e := p.roots.ensure(); e != nil && len(p.draft.writableRoots) > 0 {
-			_ = e.SetDraft(textinput.Draft{Text: strings.Join(p.draft.writableRoots, ", ")})
+	draft := parsed.draft.clone()
+	for _, spec := range parsed.order {
+		key, kind := spec.key, spec.kind
+		if _, changed := p.editFor(spec); changed {
+			draft.keepEdit(key, kind, p.draft)
+			continue
+		}
+		if key == keySandboxRoots {
+			p.roots = settingInput(spec.legend, strings.Join(draft.writableRoots, ", "))
 		}
 	}
-	if e := p.reserveField.ensure(); e != nil {
-		_ = e.SetDraft(textinput.Draft{Text: parsed.reserveText})
+	p.saved, p.options, p.order = parsed.draft, parsed.options, parsed.order
+	p.version, p.draft, p.loaded = reply.Version, draft, true
+}
+
+func settingInput(legend, text string) field {
+	f := newField(legend, linePolicy)
+	if e := f.ensure(); e != nil && text != "" {
+		if err := e.SetDraft(textinput.Draft{Text: text}); err != nil {
+			f.fault = faultNotice(err, linePolicy)
+		}
 	}
-	p.reserveField.fault = ""
+	return f
+}
+
+func (d *settingsDraft) keepEdit(key string, kind settingKind, prior settingsDraft) {
+	switch kind {
+	case kindEnum:
+		d.enums[key] = prior.enums[key]
+	case kindRoots:
+		d.writableRoots = prior.writableRoots
+	case kindStatusHide:
+		d.statusHide = prior.statusHide
+	case kindBool:
+		d.bools[key] = prior.bools[key]
+	}
 }
 
 func (p *settingsPanel) problem() string {
-	for _, key := range p.order {
-		spec := settingSpecs[key]
-		switch spec.kind {
-		case kindEnum:
-			if !slices.Contains(p.options[key], p.draft.enums[key]) {
-				return spec.problem
-			}
-		case kindPercent:
-			if _, err := parseReservePct(p.reserveField.text()); err != nil {
-				p.reserveField.fault = spec.problem
-				return spec.problem
-			}
-		case kindRoots, kindStatusHide, kindBool:
+	for _, spec := range p.order {
+		key := spec.key
+		if spec.kind != kindEnum {
+			continue
+		}
+		value := p.draft.enums[key]
+		if key == keyUsageReservePct && value != "" && value == p.saved.enums[key] {
+			continue
+		}
+		if !slices.Contains(p.options[key], value) {
+			return spec.problem
 		}
 	}
 	return ""
@@ -305,8 +331,8 @@ func splitRoots(raw string) []string {
 
 func (p *settingsPanel) edits() []settingEdit {
 	var out []settingEdit
-	for _, key := range p.order {
-		if edit, changed := p.editFor(key, settingSpecs[key].kind); changed {
+	for _, spec := range p.order {
+		if edit, changed := p.editFor(spec); changed {
 			out = append(out, edit)
 		}
 	}
@@ -320,20 +346,19 @@ func scalarEdit[T comparable](key string, saved, draft T) (settingEdit, bool) {
 	return replaceEdit(key, draft), true
 }
 
-func (p *settingsPanel) editFor(key string, kind settingKind) (settingEdit, bool) {
-	switch kind {
+func (p *settingsPanel) editFor(spec settingSpec) (settingEdit, bool) {
+	key := spec.key
+	switch spec.kind {
 	case kindEnum:
+		if spec.numeric && p.saved.enums[key] != p.draft.enums[key] {
+			return replaceEdit(key, jsontext.Value(p.draft.enums[key])), true
+		}
 		return scalarEdit(key, p.saved.enums[key], p.draft.enums[key])
 	case kindRoots:
 		if !slices.Equal(p.draft.writableRoots, p.saved.writableRoots) {
-			roots := slices.Clone(p.draft.writableRoots)
-			if roots == nil {
-				roots = []string{}
-			}
+			roots := append([]string{}, p.draft.writableRoots...)
 			return replaceEdit(key, roots), true
 		}
-	case kindPercent:
-		return scalarEdit(key, p.saved.reservePct, p.draft.reservePct)
 	case kindStatusHide:
 		if !sameItems(p.draft.statusHide, p.saved.statusHide) {
 			return replaceEdit(key, slices.Clone(p.draft.statusHide)), true
@@ -354,8 +379,9 @@ func (p *settingsPanel) save(s *scene) {
 		s.close()
 		return
 	}
-	p.op.failed = "Unable to save the settings: "
-	p.op.start(s, request{endpoint: p.endpoint, method: "config/batchWrite", params: batchWrite{Edits: edits}})
+	params := batchWrite{Edits: edits, ExpectedVersion: p.version}
+	p.conflict = ""
+	p.op.start(s, request{endpoint: p.endpoint, method: "config/batchWrite", params: params})
 }
 
 func (p *settingsPanel) chooseEnum(gtx layout.Context, key string) {
@@ -377,16 +403,15 @@ func (p *settingsPanel) chooseStatusHide(gtx layout.Context) {
 }
 
 func (p *settingsPanel) choose(gtx layout.Context, s *scene) {
-	for _, key := range p.order {
-		switch settingSpecs[key].kind {
+	for _, spec := range p.order {
+		key := spec.key
+		switch spec.kind {
 		case kindEnum:
 			p.chooseEnum(gtx, key)
 		case kindRoots:
 			if ev := p.roots.update(gtx, s.frame); ev.changed {
 				p.draft.writableRoots, p.op.err = splitRoots(p.roots.text()), ""
 			}
-		case kindPercent:
-			p.chooseReserve(gtx, s)
 		case kindStatusHide:
 			p.chooseStatusHide(gtx)
 		case kindBool:
@@ -394,36 +419,6 @@ func (p *settingsPanel) choose(gtx layout.Context, s *scene) {
 		}
 	}
 	p.follow(gtx, s)
-}
-
-func (p *settingsPanel) chooseReserve(gtx layout.Context, s *scene) {
-	ev := p.reserveField.update(gtx, s.frame)
-	if ev.changed {
-		p.op.err = ""
-		if pct, err := parseReservePct(p.reserveField.text()); err == nil {
-			p.draft.reservePct = pct
-		}
-	}
-	if p.reserveDec.Clicked(gtx) {
-		p.stepReserve(-reserveStep)
-	}
-	if p.reserveInc.Clicked(gtx) {
-		p.stepReserve(reserveStep)
-	}
-}
-
-func (p *settingsPanel) stepReserve(delta int) {
-	base, err := parseReservePct(p.reserveField.text())
-	if err != nil {
-		base = max(reserveMin, p.saved.reservePct)
-	}
-	next := max(reserveMin, min(reserveMax, base+delta))
-	p.draft.reservePct = next
-	p.reserveField.fault = ""
-	p.op.err = ""
-	if e := p.reserveField.ensure(); e != nil {
-		_ = e.SetDraft(textinput.Draft{Text: strconv.Itoa(next)})
-	}
 }
 
 func (p *settingsPanel) chooseBool(gtx layout.Context, key string) {
@@ -466,7 +461,6 @@ func (p *settingsPanel) update(gtx layout.Context, s *scene) {
 			notifications: p.notifications,
 			picker:        p.picker,
 			endpoint:      id,
-			reserveField:  newField(settingSpecs[keyUsageReservePct].legend, linePolicy),
 		}
 	}
 	p.load(gtx, s)
@@ -476,17 +470,38 @@ func (p *settingsPanel) update(gtx layout.Context, s *scene) {
 	if p.op.run.Clicked(gtx) && p.loaded && !p.op.call.running() {
 		p.save(s)
 	}
-	if _, ok := p.op.settle(s); ok {
+	p.settleSave(s)
+}
+
+func (p *settingsPanel) settleSave(s *scene) {
+	v, done := p.op.call.settle(s)
+	if !done {
+		return
+	}
+	if v.State == state.CallSucceeded {
 		s.env.Submit(state.RefreshEndpoint{Endpoint: p.endpoint})
 		s.announce(platform.AnnounceCompletion, "Settings saved")
 		s.close()
+		return
 	}
+	if coded, ok := errors.AsType[*rpc.RPCError](v.Err); ok && coded.Code == rpc.CodeInvalidRequest {
+		p.startRead(s)
+		p.conflict = "Settings changed elsewhere. Review your edits and save again."
+		s.announce(platform.AnnounceFailure, p.conflict)
+		return
+	}
+	p.op.err = "Could not save settings: " + failure(v)
+	s.announce(platform.AnnounceFailure, p.op.err)
+}
+
+func (p *settingsPanel) startRead(s *scene) {
+	p.loaded, p.readErr = false, ""
+	p.read.start(s, request{endpoint: p.endpoint, method: "dalgona/settings/read", params: struct{}{}})
 }
 
 func (p *settingsPanel) load(gtx layout.Context, s *scene) {
 	if p.retry.Clicked(gtx) || !p.loaded && !p.read.running() && p.readErr == "" {
-		p.readErr = ""
-		p.read.start(s, request{endpoint: p.endpoint, method: "dalgona/settings/read", params: struct{}{}})
+		p.startRead(s)
 	}
 	p.settleRead(s)
 }
@@ -494,6 +509,9 @@ func (p *settingsPanel) load(gtx layout.Context, s *scene) {
 func (p *settingsPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	p.update(gtx, s)
 	content := p.picker.rows(s, "Endpoint", p.endpoint)
+	if p.conflict != "" {
+		content = append(content, s.alert(p.conflict))
+	}
 	content = append(content, p.body(s)...)
 	content = append(content, p.op.status(s, "Saving the settings")...)
 	content = append(content, p.linkRows(s)...)
@@ -523,8 +541,8 @@ func (p *settingsPanel) body(s *scene) []layout.Widget {
 	var out []layout.Widget
 	featuresLegend := false
 	policyNoted := false
-	for _, key := range p.order {
-		spec := settingSpecs[key]
+	for _, spec := range p.order {
+		key := spec.key
 		if spec.kind == kindBool && !featuresLegend {
 			out = append(out, s.legend("Features"))
 			featuresLegend = true
@@ -554,8 +572,6 @@ func (p *settingsPanel) settingRows(s *scene, key string, spec settingSpec) []la
 		return p.enumRows(s, key, spec.legend)
 	case kindRoots:
 		return []layout.Widget{func(gtx layout.Context) layout.Dimensions { return p.roots.layout(gtx, s) }}
-	case kindPercent:
-		return p.reserveRows(s, spec)
 	case kindStatusHide:
 		return p.hideRows(s)
 	case kindBool:
@@ -564,25 +580,6 @@ func (p *settingsPanel) settingRows(s *scene, key string, spec settingSpec) []la
 		return []layout.Widget{func(gtx layout.Context) layout.Dimensions { return check.Layout(gtx, s.frame, s.env, opt) }}
 	}
 	return nil
-}
-
-func (p *settingsPanel) reserveRows(s *scene, spec settingSpec) []layout.Widget {
-	return []layout.Widget{
-		func(gtx layout.Context) layout.Dimensions { return p.reserveField.layout(gtx, s) },
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.reserveDec.Layout(gtx, s.frame, s.env, "-", Secondary)
-				}),
-				layout.Rigid(layout.Spacer{Width: dpUnit(theme.Space2)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.reserveInc.Layout(gtx, s.frame, s.env, "+", Secondary)
-				}),
-				layout.Rigid(layout.Spacer{Width: dpUnit(theme.Space3)}.Layout),
-				layout.Flexed(1, s.note(spec.description)),
-			)
-		},
-	}
 }
 
 func (p *settingsPanel) enumRows(s *scene, key, legend string) []layout.Widget {

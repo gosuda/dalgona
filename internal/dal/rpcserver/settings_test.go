@@ -25,6 +25,7 @@ type settingRead struct {
 }
 
 type settingsReadResult struct {
+	Version  string        `json:"version"`
 	Settings []settingRead `json:"settings"`
 }
 
@@ -116,19 +117,32 @@ func TestBatchWriteIsAllOrNothing(t *testing.T) {
 		t.Fatalf("a failed batch wrote %s: %v", path, err)
 	}
 	expectVerbosityAndTheme(t, c, "medium", "auto")
+	other := r.connect()
+	var initial settingsReadResult
+	other.ok("dalgona/settings/read", map[string]any{}, &initial)
+	empty := sha256.Sum256(nil)
+	if initial.Version != hex.EncodeToString(empty[:]) {
+		t.Fatalf("version before first write = %q, want SHA-256 of empty file", initial.Version)
+	}
 	var written batchWriteResult
-	c.ok("config/batchWrite", map[string]any{"edits": []any{
+	c.ok("config/batchWrite", map[string]any{"expectedVersion": initial.Version, "edits": []any{
 		batchEdit("verbosity", "low"),
 		batchEdit("theme", "night"),
 	}}, &written)
 	if written.Status != "ok" || written.FilePath != path || written.Version != fileVersion(t, path) {
 		t.Fatalf("batch result = %+v, file sha %s", written, fileVersion(t, path))
 	}
+	var saved settingsReadResult
+	c.ok("dalgona/settings/read", map[string]any{}, &saved)
+	if saved.Version != written.Version {
+		t.Fatalf("read version = %q, want write version %q", saved.Version, written.Version)
+	}
 	expectVerbosityAndTheme(t, c, "low", "night")
-	c.fails("config/batchWrite", map[string]any{
+	other.fails("config/batchWrite", map[string]any{
 		"edits":           []any{batchEdit("verbosity", "high")},
-		"expectedVersion": "stale",
-	}, rpc.CodeInvalidRequest, "settings.toml changed; expected version stale")
+		"expectedVersion": initial.Version,
+	}, rpc.CodeInvalidRequest, "settings.toml changed; expected version "+initial.Version)
+	expectVerbosityAndTheme(t, other, "low", "night")
 	c.fails("config/batchWrite", map[string]any{
 		"edits":    []any{batchEdit("verbosity", "high")},
 		"filePath": filepath.Join(r.home, "other.toml"),
@@ -172,6 +186,59 @@ func TestModelWriteRejectsMalformedID(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("a valid model write missed %s: %v", path, err)
 	}
+}
+
+func TestSettingsReadReloadsAnotherHostsVersion(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	loaded, err := config.LoadWithHome(config.ProductDalgona, r.home, r.cwd, config.Flags{Approval: "ask"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.Config = loaded
+	r.openHost()
+	first := r.host
+	reader := r.connect()
+	var initial settingsReadResult
+	reader.ok("dalgona/settings/read", map[string]any{}, &initial)
+	r.openHost()
+	if err := r.host.WriteSettings(config.SettingEdit{Key: "theme", Value: "night"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(r.home, "settings.toml")
+	version := fileVersion(t, path)
+	reader.fails("config/batchWrite", map[string]any{
+		"expectedVersion": initial.Version, "edits": []any{batchEdit("verbosity", "low")},
+	}, rpc.CodeInvalidRequest, "settings.toml changed; expected version "+initial.Version)
+	if fileVersion(t, path) != version {
+		t.Fatal("stale write changed settings")
+	}
+	var fresh settingsReadResult
+	reader.ok("dalgona/settings/read", map[string]any{}, &fresh)
+	values := make(map[string]any)
+	for _, item := range fresh.Settings {
+		values[item.Key] = item.Value
+	}
+	requireSettingValues(t, values, map[string]any{"theme": "night", "approval": "ask"})
+	if fresh.Version != version || first.Config().Theme != config.ThemeNight {
+		t.Fatalf("read version %q, want %q, live theme %q", fresh.Version, version, first.Config().Theme)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	expectVerbosityAndTheme(t, reader, "medium", "auto")
+}
+
+func TestSettingsUnversionedWriteKeepsAnotherHostsChange(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	setDefaultSettings(t, r)
+	reader := r.connect()
+	r.openHost()
+	if err := r.host.WriteSettings(config.SettingEdit{Key: "theme", Value: "night"}); err != nil {
+		t.Fatal(err)
+	}
+	reader.ok("config/value/write", batchEdit("verbosity", "low"), nil)
+	expectVerbosityAndTheme(t, reader, "low", "night")
+	expectVerbosityAndTheme(t, r.connect(), "low", "night")
 }
 
 func TestSettingsReadListsInteractiveSettings(t *testing.T) {
@@ -309,17 +376,24 @@ func requireSettingValues(t *testing.T, got, want map[string]any) {
 
 func TestSettingsWriteAcceptsAllInteractiveKeysAndAliases(t *testing.T) {
 	r := newRig(t, config.ApprovalAuto)
-	r.cfg.Config.Product = config.ProductDalgona
 	t.Setenv("DALGONA_HOME", r.home)
-	setDefaultSettings(t, r)
 	tableBody := "[edit_style]\ndefault = \"anchor\"\n\"openai/*\" = \"replace\"\n"
 	if err := os.WriteFile(filepath.Join(r.home, "settings.toml"), []byte(tableBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	loaded, err := config.LoadWithHome(config.ProductDalgona, r.home, r.cwd, config.Flags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.Config = loaded
+	reopen(t, r)
 	c := r.connect()
 	c.ok("config/batchWrite", map[string]any{"edits": []any{
 		batchEdit("approval", "yolo"),
 		batchEdit("sandbox.mode", "off"),
+		batchEdit("sandbox.writable_roots", []string{r.cwd}),
+		batchEdit("sandbox.network", "deny"),
+		batchEdit("sandbox.on_unavailable", "fail"),
 		batchEdit("tool_mode", "eval-only"),
 		batchEdit("edit_style", "magic"),
 		batchEdit("shell_env", "inherit"),
@@ -338,6 +412,7 @@ func TestSettingsWriteAcceptsAllInteractiveKeysAndAliases(t *testing.T) {
 		"shell_env": "inherit", "usage_reserve_pct": float64(37), "verbosity": "low", "theme": "night",
 		"icons": "nerd", "statusHide": []any{"cost"}, "editReview": true, "memory.enabled": false,
 		"lsp.enabled": true, "notifications": false,
+		"sandbox.writable_roots": []any{r.cwd}, "sandbox.network": "deny", "sandbox.on_unavailable": "fail",
 	})
 	verifyPersistedExpandedSettings(t, r.cwd)
 	for _, edit := range []map[string]any{
@@ -404,7 +479,8 @@ func TestSettingsWriteValidatesUsageReservePctAndStatusHide(t *testing.T) {
 		t.Fatalf("dalgona/settings/read failed: %+v", reply.Error)
 	}
 	validateSchema(t, "dalgona-schema", "dalgona.settings.read.result.json", reply.Result)
-	if err := validateDalgona(t, "dalgona.settings.read.result.json", []byte(`{"settings":[{"key":"usage_reserve_pct","value":10.5,"defaultValue":10,"options":[0,10]}]}`)); err == nil {
+	invalid := `{"version":"` + fileVersion(t, path) + `","settings":[{"key":"usage_reserve_pct","value":10.5,"defaultValue":10,"options":[0,10]}]}`
+	if err := validateDalgona(t, "dalgona.settings.read.result.json", []byte(invalid)); err == nil {
 		t.Fatal("schema accepted non-integer float for usage_reserve_pct")
 	}
 }

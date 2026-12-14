@@ -303,10 +303,7 @@ func (s *server) configValueWrite(ctx context.Context, params jsontext.Value) (j
 		return nil, err
 	}
 	edit := config.SettingEdit{Key: key, Value: setting}
-	if err = s.refuseUnsupportedEfforts(ctx, []config.SettingEdit{edit}); err != nil {
-		return nil, err
-	}
-	version, err := s.writeEdits("", edit)
+	version, err := s.writeConfigEdits(ctx, "", []config.SettingEdit{edit})
 	if err != nil {
 		return nil, err
 	}

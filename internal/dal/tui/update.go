@@ -97,7 +97,7 @@ func (m *model) reduce(msg tea.Msg) tea.Cmd {
 	notice := m.notice
 	command := m.handleMsg(msg)
 	m.syncHistory()
-	command = tea.Batch(command, m.syncResumeSearch())
+	command = tea.Batch(command, m.syncResumeSearch(), m.syncSettings())
 	if m.input.composer.Value() != before {
 		m.saveWorkspaceDraft()
 		command = tea.Batch(command, m.matchKeywords())
@@ -621,7 +621,7 @@ func (m *model) pasteField(text string) bool {
 	case inputTarget, inputAnswer, inputAPIKey, inputInfo:
 		m.typeIntoField(text)
 	case inputPrompt, inputShell:
-		if m.pasteWritableRoots(text) {
+		if m.pasteSettingField(text) {
 			return true
 		}
 		return m.refuseComposerText(text)

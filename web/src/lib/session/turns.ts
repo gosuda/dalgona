@@ -152,10 +152,11 @@ export function deliverAttentionNotification(
 	kind: AttentionKind,
 	threadId: string,
 	threads: readonly ThreadSummary[],
+	enabled: boolean,
 ): DesktopNotifications {
 	const permission = notificationPermission();
 	const state = desktopState(permission);
-	if (permission !== "granted" || visibilityState() !== "hidden") {
+	if (!enabled || permission !== "granted" || visibilityState() !== "hidden") {
 		return state;
 	}
 	const thread = threads.find((entry) => entry.id === threadId);

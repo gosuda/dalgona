@@ -132,6 +132,12 @@ func startEmulatedThrough(em *cvt.Emulator, input io.Reader, inject *injection, 
 	return run
 }
 
+func startupModels() resultMsg {
+	return resultMsg{op: "levels", value: &rpc.ModelListResponse{Data: []rpc.Model{
+		{ID: "local/test", IsDefault: true},
+	}}}
+}
+
 func (r *emulatedRun) send(msg tea.Msg) {
 	r.program.Send(msg)
 }
@@ -453,6 +459,7 @@ func TestDockAnchorsToPhysicalBottomAcrossResize(t *testing.T) {
 		defer run.stop()
 		run.send(resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dalgona/test", PlatformFamily: "unix"}})
 		run.send(commandDone("anchor-proof"))
+		run.send(resultMsg{op: "new", value: &rpc.ThreadStartResponse{Thread: rpc.Thread{ID: "t1"}, Model: "local/test"}})
 		for _, size := range []tea.WindowSizeMsg{
 			{Width: 100, Height: 24},
 			{Width: 40, Height: 8},
@@ -546,6 +553,7 @@ func TestDockHoldsPhysicalBottomAcrossStreamedTurn(t *testing.T) {
 		run.send(resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dalgona/test", PlatformFamily: "unix"}})
 		run.send(commandDone("anchor-turn"))
 		bandAtBottom(t, run, em, 24, "startup before any input")
+		run.send(resultMsg{op: "new", value: &rpc.ThreadStartResponse{Thread: rpc.Thread{ID: "t1"}, Model: "local/test"}})
 		run.send(func(m *model) { m.setState(stateRunning) })
 		turn := []streamedPart{
 			{key: "echo", rows: []string{"> pin the band", "", "queued"}},
@@ -597,6 +605,7 @@ func TestDockQueryTimeoutAbandonsArming(t *testing.T) {
 		if got := strings.Count(run.raw(), ansi.RequestCursorPositionReport); got != 1 {
 			t.Fatalf("cursor queries on a mute terminal = %d, want 1", got)
 		}
+		run.send(resultMsg{op: "new", value: &rpc.ThreadStartResponse{Thread: rpc.Thread{ID: "t1"}, Model: "local/test"}})
 		run.send(commandDone("after-timeout"))
 		run.waitFor(t, "printing continues after timeout", func(history, screen string) bool {
 			return rowCount(history, screen, "after-timeout") == 1
@@ -702,6 +711,7 @@ func TestTabbedCodeRowsKeepDockOutOfHistory(t *testing.T) {
 		run.send(resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dalgona/test", PlatformFamily: "unix"}})
 		run.send(commandDone("anchor-turn"))
 		bandAtBottom(t, run, em, 12, "startup before any input")
+		run.send(resultMsg{op: "new", value: &rpc.ThreadStartResponse{Thread: rpc.Thread{ID: "t1"}, Model: "local/test"}})
 		for _, msg := range agentMessageTurn(tabbedFence()) {
 			run.send(msg)
 		}

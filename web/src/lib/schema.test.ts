@@ -885,6 +885,53 @@ describe("dalgona schema conformance", () => {
 		}
 	});
 
+	it("dalgona/settings/read preserves the revision and accepts older unversioned settings", () => {
+		const title = "dalgona/settings/read result";
+		const row = {
+			key: "theme",
+			value: "night",
+			defaultValue: "auto",
+			options: ["auto", "night"],
+		};
+		const version = "0123456789abcdef".repeat(4);
+		const settings = [{ key: "theme", value: "night" }];
+		const payload = { settings: [row], version };
+		expect(validatorFor(dalgonaSchemas, title)(payload)).toBe(true);
+		expect(parseSettingsReadResponse(payload)).toEqual({ settings, version });
+		expect(parseSettingsReadResponse({ settings: [row] })).toEqual({
+			settings,
+			version: "",
+		});
+		const missing = thrownBy(() => parseSettingsReadResponse({ version }));
+		expect(missing).toMatchObject({ name: "InvalidPayload" });
+		const schema = schemaTitled(dalgonaSchemas, title);
+		const { settings: settingsProperty } = schema.properties ?? {};
+		const keys = settingsProperty?.items?.required ?? [];
+		expect(keys.length).toBeGreaterThan(0);
+		for (const key of keys) {
+			const incomplete = { settings: [without(row, key)], version };
+			const error = thrownBy(() => parseSettingsReadResponse(incomplete));
+			expect(error, key).toMatchObject({ name: "InvalidPayload" });
+		}
+	});
+
+	it("dalgona/settings/read rejects malformed revisions instead of treating them as absent", () => {
+		for (const version of [
+			null,
+			12,
+			"",
+			"0".repeat(63),
+			"f".repeat(65),
+			"g".repeat(64),
+			"A".repeat(64),
+		]) {
+			const payload = { settings: [], version };
+			expect(thrownBy(() => parseSettingsReadResponse(payload))).toMatchObject({
+				name: "InvalidPayload",
+			});
+		}
+	});
+
 	const results: readonly {
 		readonly title: string;
 		readonly rows: string | null;
@@ -930,22 +977,6 @@ describe("dalgona schema conformance", () => {
 			},
 			parse: parseKeywordMatches,
 			parsed: [{ word: "ultrathink", byteRange: { start: 0, end: 10 } }],
-		},
-		{
-			title: "dalgona/settings/read result",
-			rows: "settings",
-			fixture: {
-				settings: [
-					{
-						key: "theme",
-						value: "dark",
-						defaultValue: "light",
-						options: ["light", "dark"],
-					},
-				],
-			},
-			parse: parseSettingsReadResponse,
-			parsed: [{ key: "theme", value: "dark" }],
 		},
 		{
 			title: "dalgona/item/output/read result",

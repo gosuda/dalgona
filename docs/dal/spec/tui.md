@@ -19,7 +19,7 @@ These requirements do not assert that the existing TUI already conforms.
 - `ThreadID`: when set, startup calls `thread/resume` with turns included. When empty, startup calls `thread/start`.
 - `Latest`: when set, startup calls `thread/list` with limit 1 and resumes that thread. With no earlier thread, the TUI MUST show `No earlier thread on this machine; use /new to start one` and MUST start no thread.
 - `InitialMachine`: the identifier of the machine that the TUI selects when it starts. When empty, the TUI selects the first machine of the set. `ThreadID`, `Latest`, `Model`, `Approval`, and `Sandbox` apply only to this machine.
-- `Model`, `Approval`, `Sandbox`: option values for `thread/start`, `turn/start`, and the status band. An empty model omits `model` from `thread/start`, and the band then shows the model that the server reports. A model chosen with `/model` is sent as `model` on the next `turn/start`, and it applies to that turn and later turns of the thread. Without `--approval`, the TUI MUST omit `approvalPolicy` from `thread/start`, so the configured approval applies. The status band MUST show the approval that the server reports for the thread. The sandbox default is `workspace-write`. `/sandbox [mode]` changes the active thread via `turn/start` `sandboxPolicy` without changing `settings.toml`. Approval `yolo` MUST show effective sandbox `off` without replacing the requested mode. `Shift+Tab` MUST preserve the requested sandbox, including explicit `off`. When a resumed thread reports effective `off`, `turn/start` MUST omit `sandboxPolicy` to inherit the active path's choice. After the first accepted `ask` or `auto` turn, the TUI MUST refresh that inherited status with `thread/read`. `thread/start` maps approval `yolo` to `never`, `ask` to `untrusted`, and `auto` to `on-request`. It maps sandbox `off` to `danger-full-access`, `read-only` to `read-only`, and `workspace-write` to `workspace-write`.
+- `Model`, `Approval`, `Sandbox`: option values for `thread/start`, `turn/start`, and the status band. An empty model omits `model` from `thread/start`, and the band then shows the model that the server reports. A model chosen with `/model` is sent as `model` on the next `turn/start`, and it applies to that turn and later turns of the thread. Without `--approval`, the TUI MUST omit `approvalPolicy` from `thread/start`, so the configured approval applies. Before a thread opens, the band MUST show the explicit approval mode or the configured mode when no override exists. The status band MUST show the approval that the server reports for the thread. The sandbox default is `workspace-write`. `/sandbox [mode]` changes the active thread via `turn/start` `sandboxPolicy` without changing `settings.toml`. Approval `yolo` MUST show effective sandbox `off` without replacing the requested mode. `Shift+Tab` MUST preserve the requested sandbox, including explicit `off`. When a resumed thread reports effective `off`, `turn/start` MUST omit `sandboxPolicy` to inherit the active path's choice. After the first accepted `ask` or `auto` turn, the TUI MUST refresh that inherited status with `thread/read`. `thread/start` maps approval `yolo` to `never`, `ask` to `untrusted`, and `auto` to `on-request`. It maps sandbox `off` to `danger-full-access`, `read-only` to `read-only`, and `workspace-write` to `workspace-write`.
 - `Cwd`: the client working directory. Every `thread/start` on a local machine MUST send it as `cwd`.
 - `ExplicitCwd`: set when the user gave `-C`. A `thread/start` on a remote machine MUST send `Cwd` only when `ExplicitCwd` is set on the initial machine.
 - `Width`, `Height`: the terminal size when the output is not a terminal. Both MUST be positive to apply.
@@ -28,7 +28,8 @@ The `dal` and `dalgona` commands MUST NOT start the interface when stdout is not
 
 Startup runs these requests in order: `initialize` with client name `dalgona`, the `initialized` notification, `dalgona/settings/read`, `dalgona/keywords/list` (once per connection), `model/list`, then the thread open call. When `icons` is `auto` under kitty, the client also sends the terminal query named in Icons. `Run` returns nil when the user quits or `ctx` ends. On return, `Run` MUST close the set of machines, and the set closes each RPC connection.
 
-After `initialize` succeeds, the client MUST print one welcome row. It MUST show the product, version, model, and working directory. The welcome row does not repeat the key hint, because the composer placeholder shows it. A home directory MUST show as `~`. The welcome row MUST use only bold and dim text. When `initialize` fails, the client MUST print the welcome entry as one row with the error. Quit MUST print one exit row. The exit row MUST name the thread and the `--resume` command, or say that no thread was started. The client MUST print the exit row before it returns `tea.Quit`, unless the window height is 0. While the client leaves, the view MUST be one blank row.
+When startup `initialize` succeeds, the client MUST immediately print one welcome row showing the product, version and working directory. The row MUST include the model only if a concrete model is already known. It MUST NOT substitute a role name such as `default`. Connecting another machine MUST NOT print another welcome row. On startup failure, the client MUST report the error. The welcome row does not repeat the key hint, because the composer placeholder shows it. A home directory MUST show as `~`. The welcome row MUST use only bold and dim text. When `initialize` fails, the client MUST print the welcome entry as one row with the error. Quit MUST print one exit row. The exit row MUST name the thread and the `--resume` command, or say that no thread was started. The client MUST print the exit row before it returns `tea.Quit`, unless the window height is 0. While the client leaves, the view MUST be one blank row.
+The welcome row MUST fit the terminal width minus one cell. A shortened directory MUST start with `...` and retain its trailing components. The client MUST omit separators for absent fields.
 
 The client MUST paint the product mark at the lower right of the screen when the terminal can show images. Detection MUST read only the terminal environment. `TMUX` or `STY` set selects no mark. An empty or `dumb` `TERM` selects no mark. A `TERM` that names kitty or ghostty, a set `KITTY_WINDOW_ID`, or a set `WEZTERM_PANE` selects the kitty graphics protocol. A `TERM_PROGRAM` of `iTerm.app`, or a set `ITERM_SESSION_ID`, selects inline images. When both apply, the kitty graphics protocol wins. Every other environment MUST show no mark and MUST emit zero control bytes for it. The mark MUST come from the rasterized brand assets embedded in the binary, at 8 rows with aspect preserved. An unknown product MUST show no mark. A terminal without image support shows only the product wordmark in the band.
 
@@ -113,6 +114,7 @@ A `thread/resume` request MUST supersede an earlier `thread/start` request.
 A `thread/fork` request MUST supersede an earlier `thread/resume` request.
 A `thread/resume` request MUST supersede an earlier `thread/fork` request.
 A superseded `thread/start` or `thread/fork` result or error MUST NOT change the client.
+The client MUST discard a queued startup open if a newer thread start, resume, or fork has begun on that machine.
 If the buffer exceeds its limit, the resume MUST fail and keep the current thread.
 
 The setting `status_hide` lists items to hide. Its default is empty. The client MUST NOT hide `model` or `status`.
@@ -318,7 +320,25 @@ The detail area of Status MUST list the status items in columns of seven rows. A
 Space MUST toggle a status item on Status, and MUST change the value of any other row.
 Theme, verbosity, and icons MUST take effect at once while the panel is open.
 Enter MUST save changed rows in one `config/batchWrite` request using the wire names from `dalgona/settings/read`. The writable roots editor MUST accept Tab between paths and multiline paste. Spaces and commas within paths MUST remain intact.
-A failed save MUST keep the settings panel open and MUST show `Could not save settings` in the live row. A key press MUST NOT clear that text. It MUST stay until the panel closes or a save succeeds.
+Opening the settings panel MUST request `dalgona/settings/read`.
+Reconnecting with the panel open MUST request a fresh panel snapshot and preserve unsaved edits.
+The client MUST apply startup preferences even when the settings panel is open or closes before its read returns.
+A startup read MUST NOT replace an open panel's saved values or version.
+A startup reply MUST NOT replace preferences committed by a newer successful settings read or write.
+Dismissing the panel MUST restore the latest committed preferences and discard unsaved previews.
+The client MUST wait for a successful read before saving.
+If the read fails, Enter MUST retry the read without saving.
+When the read returns a version, the client MUST send it as `expectedVersion` in `config/batchWrite`.
+When the read returns no version, the client MUST omit `expectedVersion`.
+After a versioned save, the next save in that panel MUST use the version from the write result.
+A `-32600` response MUST reload settings and keep unsaved edits over the refreshed values.
+The live row MUST then show `Settings changed elsewhere. Review your edits and save again.`
+The client MUST wait for another Enter before saving again.
+A successful save MUST preserve edits made while the request was in flight.
+If unsaved edits remain, the panel MUST stay open.
+A failed save MUST keep the settings panel open.
+Except for a version conflict, the live row MUST show `Could not save settings`.
+A key press MUST NOT clear that text. It MUST stay until the panel closes or a save succeeds.
 While a save is in flight, Enter MUST send no request.
 A successful save that changes approval MUST show `saved; open threads keep their approval and sandbox`. Any other successful save MUST show `Saved to <file>`.
 Esc MUST restore the saved values and MUST close the settings panel.
@@ -353,9 +373,10 @@ A print MUST hold at most the window rows minus the dock rows.
 
 In a window of fewer than two rows, the client MUST NOT start a print. The rows wait until the window grows, or until quit or suspend starts.
 
-The client MUST show an empty view until its first row has printed.
+The client MUST show an empty view until the first row prints. After the welcome row prints, the client MUST show the dock and status band subject to Layout.
 
 A failed `initialize` MUST print one row that starts with `Could not start:`.
+When thread creation fails because no model is configured, the client MUST offer `/model` and `/preset`.
 
 The client MUST print one thread row for every thread load, also when the same thread loads again. A reload MUST NOT print an item row again.
 
@@ -739,8 +760,10 @@ Every error notice MUST name a recovery action.
 - With no thread yet, `/resume <thread>` in these notices reads `/resume`.
 - An advisor command that fails with `-32001` shows `advisor unavailable: <message>; set [advisor] enabled = true in config.toml, then restart dalgona`. Any other advisor failure shows `advisor request failed: <cause>; retry the /advisor command`.
 - A mail command that fails with `-32601` shows `mail unavailable: this server has no postbox; open the thread in dalgona`. Any other mail failure shows `mail request failed: <cause>; retry the /mail command`.
-- A failed settings save shows `Could not save settings: <cause>; press Enter to try again` in the open panel. After the panel closed, it shows `Could not save settings: <cause>; run /settings and save again`.
 - A failed `dalgona/auth/cancel` shows `cancel sign-in failed: <cause>; run /login again`. A start call that fails after Esc shows `Login failed: <cause>; run /login again`.
+- A settings save rejected with `-32602` shows `Could not save settings: <cause>; check your edits before saving again` in the open panel.
+- Any other failed settings save, except a version conflict, shows `Could not save settings: <cause>; press Enter to try again` in the open panel.
+- After the panel closed, a failed settings save shows `Could not save settings: <cause>; run /settings and save again`.
 - A failed `turn/start` or `turn/steer` returns its text to the composer ahead of any newer draft. A returned text that starts with `/` is sent unchanged until the user edits it. A failed follow-up returns to the head of the queue. A failed `turn/start` sets `failed`. A failed steer keeps the turn state. The next item gives the one exception.
 - On a remote machine, a `turn/start`, `turn/steer` or follow-up call that fails with no JSON-RPC error reply has an unknown outcome. The TUI MUST NOT return its text to the composer or to the queue, because the server can have applied it. The TUI MUST set `failed` for all three. The notice MUST read `<op> outcome unknown; inspect the thread before sending again. The text is in history.`, where `<op>` is `send`, `steer` or `followup`.
 - A tool declined because of a new instruction MUST report `Declined: replaced by your new instruction`.

@@ -1,16 +1,17 @@
 <script lang="ts">
-import { untrack } from "svelte";
 import DesktopNotifications from "#lib/components/DesktopNotifications.svelte";
 import Panel from "#lib/components/panels/Panel.svelte";
 import SettingsRow from "#lib/components/panels/SettingsRow.svelte";
 import type { Session } from "#lib/session.svelte.ts";
 import {
 	draftFromSettings,
-	draftProblem,
+	prepareSettingsSave,
+	rebaseSettingsDraft,
+	type SettingKey,
 	type SettingsDraft,
-	settingEdits,
 	visibleSettingGroups,
 } from "#lib/settings.ts";
+import type { SettingValue } from "#lib/validation.ts";
 
 interface Props {
 	readonly session: Session;
@@ -23,56 +24,79 @@ type EditableDraft = { -readonly [K in keyof SettingsDraft]: SettingsDraft[K] };
 let { session, open, onClose }: Props = $props();
 const groupName = $props.id();
 let draft: EditableDraft = $state(draftFromSettings([]));
-let problem: string | null = $state(null);
+let problem: { key?: SettingKey; message: string } | null = $state(null);
 let saving = $state(false);
-let syncedCount = $state(0);
+let opened = $state.raw<readonly SettingValue[]>([]);
 
-const groups = $derived(
-	open ? visibleSettingGroups(session.settingValues) : [],
+const groups = $derived(open ? visibleSettingGroups(opened) : []);
+const hasNotificationsSetting = $derived(
+	opened.some((entry) => entry.key === "notifications"),
 );
-const presentKeys = $derived(
-	open
-		? new Set(session.settingValues.map((entry) => entry.key))
-		: new Set<string>(),
-);
-const hasNotificationsSetting = $derived(presentKeys.has("notifications"));
+const problemId = `${groupName}-problem`;
 
-$effect(() => {
+$effect.pre(() => {
 	if (!open) {
-		syncedCount = 0;
+		opened = [];
+		problem = null;
 		return;
 	}
-	const current = untrack(() => session.settingValues);
-	draft = draftFromSettings(current);
-	syncedCount = current.length;
-	problem = null;
-});
-
-$effect(() => {
-	if (!open || syncedCount > 0) return;
-	const current = session.settingValues;
-	if (current.length === 0) return;
-	draft = draftFromSettings(current);
-	syncedCount = current.length;
+	if (opened.length > 0 || session.settingValues.length === 0) return;
+	opened = session.settingValues;
+	draft = draftFromSettings(opened);
 });
 
 function fieldId(key: string): string {
 	return `${groupName}-${key.replaceAll(".", "-")}`;
 }
 
+function refreshDraft(): void {
+	if (opened === session.settingValues) return;
+	draft = rebaseSettingsDraft(opened, draft, session.settingValues);
+	opened = session.settingValues;
+}
+
 async function save(): Promise<void> {
-	if (saving) return;
-	const saved = draftFromSettings(session.settingValues);
-	problem = draftProblem(draft, presentKeys, saved);
-	if (problem !== null) return;
-	const edits = settingEdits(saved, draft, presentKeys);
-	if (edits.length === 0) {
+	if (!open || saving) return;
+	const plan = prepareSettingsSave(opened, draft, session.settingValues);
+	if ("problem" in plan) {
+		const key = plan.problem.key;
+		const baseline = opened.filter((entry) => entry.key === key);
+		if ("edits" in prepareSettingsSave(baseline, draft, baseline)) {
+			const latest = session.settingValues.find((entry) => entry.key === key);
+			opened =
+				latest === undefined
+					? opened.filter((entry) => entry.key !== key)
+					: opened.map((entry) => (entry.key === key ? latest : entry));
+		}
+		problem = plan.problem;
+		document.getElementById(fieldId(plan.problem.key))?.focus();
+		return;
+	}
+	if (plan.edits.length === 0) {
 		onClose();
 		return;
 	}
+	problem = null;
 	saving = true;
-	await session.saveSettings(edits);
-	saving = false;
+	const panel = session.openedPanel;
+	try {
+		const saved = await session.saveSettings(
+			plan.edits,
+			() => void save(),
+			session.settingsVersion,
+		);
+		if (!saved && panel === session.openedPanel) {
+			if (session.settingsConflict) refreshDraft();
+			const notice = session.settingsFailure;
+			problem = {
+				message:
+					notice?.text ??
+					"Unable to save settings. Check your edits and try again.",
+			};
+		}
+	} finally {
+		saving = false;
+	}
 }
 </script>
 
@@ -81,6 +105,7 @@ async function save(): Promise<void> {
 		<form
 			class="settings"
 			novalidate
+			oninput={() => (problem = null)}
 			onsubmit={(event) => {
 				event.preventDefault();
 				void save();
@@ -99,6 +124,8 @@ async function save(): Promise<void> {
 									{@const controlId = fieldId(spec.key)}
 									{@const titleId = `${controlId}-title`}
 									{@const descId = `${controlId}-desc`}
+									{@const invalid = problem?.key === spec.key}
+									{@const describedBy = invalid ? `${descId} ${problemId}` : descId}
 									{#if spec.kind === "enum"}
 										<SettingsRow
 											title={spec.title}
@@ -109,7 +136,8 @@ async function save(): Promise<void> {
 										>
 											<select
 												id={controlId}
-												aria-describedby={descId}
+												aria-describedby={describedBy}
+												aria-invalid={invalid || undefined}
 												value={draft[spec.key]}
 												onchange={(event) => {
 													draft[spec.key] = event.currentTarget.value;
@@ -138,7 +166,8 @@ async function save(): Promise<void> {
 												id={controlId}
 												class="roots-input"
 												rows={3}
-												aria-describedby={descId}
+												aria-describedby={describedBy}
+												aria-invalid={invalid || undefined}
 												bind:value={draft["sandbox.writable_roots"]}
 											></textarea>
 										</SettingsRow>
@@ -158,7 +187,8 @@ async function save(): Promise<void> {
 													max={spec.max}
 													step="1"
 													inputmode="numeric"
-													aria-describedby={descId}
+													aria-describedby={describedBy}
+													aria-invalid={invalid || undefined}
 													value={draft.usage_reserve_pct}
 													oninput={(event) => {
 														draft.usage_reserve_pct = event.currentTarget.value;
@@ -180,7 +210,7 @@ async function save(): Promise<void> {
 												class="checks"
 												role="group"
 												aria-labelledby={titleId}
-												aria-describedby={descId}
+												aria-describedby={describedBy}
 											>
 												{#each spec.options as option (option.value)}
 													<label class="check">
@@ -188,6 +218,7 @@ async function save(): Promise<void> {
 															type="checkbox"
 															value={option.value}
 															bind:group={draft.statusHide}
+															aria-invalid={invalid || undefined}
 														/>
 														{option.label}
 													</label>
@@ -213,7 +244,8 @@ async function save(): Promise<void> {
 													id={controlId}
 													type="checkbox"
 													aria-labelledby={titleId}
-													aria-describedby={descId}
+													aria-describedby={describedBy}
+													aria-invalid={invalid || undefined}
 													bind:checked={draft.notifications}
 												/>
 												<span>{draft.notifications ? "On" : "Off"}</span>
@@ -232,7 +264,8 @@ async function save(): Promise<void> {
 													id={controlId}
 													type="checkbox"
 													aria-labelledby={titleId}
-													aria-describedby={descId}
+													aria-describedby={describedBy}
+													aria-invalid={invalid || undefined}
 													bind:checked={draft[spec.key]}
 												/>
 												<span>{draft[spec.key] ? "On" : "Off"}</span>
@@ -260,12 +293,15 @@ async function save(): Promise<void> {
 					</section>
 				{/if}
 			{/if}
-			<p class="problem" role="alert">{problem ?? ""}</p>
 			{#if open}
 				<div class="actions">
+					<p id={problemId} class="problem" role="alert">{problem?.message ?? ""}</p>
 					<button type="button" class="quiet" onclick={() => onClose()}>
 						Cancel
 					</button>
+					{#each session.settingsFailure?.actions ?? [] as action (action.label)}
+						<button type="button" class="quiet" onclick={action.run}>{action.label}</button>
+					{/each}
 					<button type="submit" class="point" aria-disabled={saving ? "true" : undefined}>Save</button>
 				</div>
 			{/if}
