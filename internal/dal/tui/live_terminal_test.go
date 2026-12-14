@@ -133,6 +133,7 @@ func TestOneRowWindowHoldsRowsUntilTheWindowGrows(t *testing.T) {
 		run := startEmulatedProgram(em, em, nil)
 		defer run.stop()
 		run.send(resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dalgona/test", PlatformFamily: "unix"}})
+		run.send(startupModels())
 		for _, msg := range agentMessageTurn("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda omega\n") {
 			run.send(msg)
 		}
@@ -165,6 +166,7 @@ func TestInterruptedExecAfterApprovalFillsTheFreedRows(t *testing.T) {
 		defer run.stop()
 		run.send(resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dalgona/test", PlatformFamily: "unix"}})
 		bandAtBottom(t, run, em, height, "startup")
+		run.send(startupModels())
 		run.send(turnStartedMsg())
 		run.send(promptEcho("run the sleeper"))
 		run.waitFor(t, "prompt echo printed", func(h, s string) bool { return rowCount(h, s, "run the sleeper") == 1 })

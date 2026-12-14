@@ -218,9 +218,19 @@ func (m *machineModel) applyMachineMsg(msg machineMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if initial, open := msg.body.(openInitialThreadMsg); open {
+		if initial.seq != s.model.pendingState().seq {
+			return nil
+		}
+		return s.model.startThread()
+	}
 	if s == m.active {
 		return m.updateActive(msg.body)
 	}
+	return m.updateBackground(s, msg)
+}
+
+func (m *machineModel) updateBackground(s *machineSession, msg machineMsg) tea.Cmd {
 	if tickMsg, ticking := msg.body.(spinner.TickMsg); ticking {
 		if tickMsg.ID == 0 || tickMsg.ID == s.model.screen.spin.ID() {
 			s.model.screen.ticking = false
@@ -233,6 +243,8 @@ func (m *machineModel) applyMachineMsg(msg machineMsg) tea.Cmd {
 	m.updateMachineRows()
 	return tea.Batch(command, s.model.takeRenderCommands())
 }
+
+type openInitialThreadMsg struct{ seq int }
 
 func (m *machineModel) syncPin(s *machineSession) {
 	if m.management == nil {
@@ -279,7 +291,10 @@ func (m *machineModel) machineConnected(s *machineSession, change MachinePhase) 
 	view.conn.link = change.Link
 	view.conn.client = machineCaller{set: m.set, link: change.Link}
 	view.conn.lost = ""
-	view.applyResult(resultMsg{op: "initialize", value: &change.Initialized})
+	view.setServerInfo(&change.Initialized)
+	if s.automatic {
+		view.commit("welcome", view.welcomeLines(view.thread.modelName))
+	}
 	view.thread.state = stateIdle
 	view.emitStatus()
 	var thread tea.Cmd
@@ -288,7 +303,8 @@ func (m *machineModel) machineConnected(s *machineSession, change MachinePhase) 
 		thread = view.resumeThread(view.thread.id)
 	case s.automatic:
 		s.automatic = false
-		thread = view.startThread()
+		initial := openInitialThreadMsg{seq: view.pendingState().seq}
+		thread = change.Link.scope(func() tea.Msg { return initial })
 	default:
 		view.noticef("Use /resume to open a thread or /new to start one")
 	}

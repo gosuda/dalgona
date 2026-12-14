@@ -145,7 +145,7 @@ function baseAnswers(): Record<string, (params: JsonValue) => JsonValue> {
 			origins: {},
 		}),
 		"dalgona/keywords/list": () => [],
-		"dalgona/settings/read": () => ({ settings: [] }),
+		"dalgona/settings/read": () => ({ version: "a".repeat(64), settings: [] }),
 		"dalgona/advisor/status": () => [],
 		"thread/resume": () => ({
 			thread: {

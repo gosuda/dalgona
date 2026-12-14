@@ -136,7 +136,7 @@ Text input MUST follow [input-text.md](../../dal/spec/input-text.md).
 `web/src/lib/text/` and `web/src/lib/ime.ts` are the browser input adapters for that contract.
 The composer, the question answers, the resume filter, the API key field, and the review target fields use these adapters.
 The adapter tests read the shared [corpus](../../dal/spec/input-text-cases.json) and the pinned upstream Unicode 18.0.0 GraphemeBreakTest.
-The web client has no free-text settings, title, or path field. The settings panel offers fixed choices only.
+The web client has no free-text title or path field. The Settings panel offers fixed choices, a whole-number usage reserve, and one writable root per line.
 Cluster deletion uses the UAX #29 revision 49 rules in `web/src/lib/text/graphemes.ts` with the property table `web/src/lib/text/tables.ts`.
 `internal/dal/textinput/ucdgen.go` writes that table from the pinned Unicode 18.0.0 data files and checks their SHA-256 hashes first.
 Question text, chips, and file completions show non-layout controls and bidirectional controls as visible code-point marks. The marks are CSS content, so a copy keeps the source text. No real browser copy test is recorded.
@@ -399,6 +399,8 @@ A `serverRequest/resolved` with `timedOut` closes the card and shows the notice 
 - On a final page without overlap, the client MUST check the first page. If its thread IDs and update times match in order, the client MUST stop there. If they changed, the client MUST check the other earlier pages.
 - A retry MUST request the failed page with the same cursor. The sidebar MUST remove the error notice when it retries that page.
 - Selecting Reconnect loads the thread list, then resumes the open thread on the new connection, so its transcript keeps streaming. The resume MUST keep queued follow-ups. Opening a different thread MUST discard them.
+- A successful manual resume during reconnect MUST satisfy the pending resume for that thread.
+- A late reconnect page MUST preserve the successfully resumed active thread even when that page omits it.
 - A `thread/resume` that fails with `-32602` (unknown thread) MUST clear the open thread and its transcript.
 - A new connection MUST discard thread resumes still in flight from the previous connection.
 - In the approval card, Decline and Cancel use the quiet style. The composer's `Stop` button has the danger style.
@@ -669,10 +671,17 @@ An empty search shows `No conversation mentions this text.`
 A failed search shows `Search failed: <cause>.` and a Try again button.
 
 The Settings panel MUST save only the settings whose values changed, in one `config/batchWrite` call.
-The Settings panel MUST send the key paths `approval`, `verbosity`, `theme`, `statusHide`, and `editReview`.
+The Settings panel MUST use the wire names that `dalgona/settings/read` lists for the current product.
+The panel MUST compare edits with the settings shown when editing began.
+It MUST NOT write an untouched setting or a value that is already saved.
+A save MUST send the `version` of the settings it read as `expectedVersion`.
+When the read has no `version`, the save MUST omit `expectedVersion`.
+On `-32600`, the client MUST read the settings again, update untouched fields, and keep unsaved edits.
+It MUST then show `Settings changed elsewhere. Review your edits and save again.` and wait for the user.
+A rejected value MUST stay in its field so the user can correct it.
 An empty or unknown choice MUST NOT be saved, and the panel MUST show `Choose a <label>.` in its body.
 After a save, the client MUST apply the theme at once and MUST reload the settings.
-A save that changes `approval` MUST show `saved; open threads keep their approval and sandbox`.
+A save that changes `approval` or `sandbox.mode` MUST show `Settings saved. Open threads keep their approval and sandbox.`
 
 The login panel MUST list each provider target from `dalgona/auth/providers`.
 An API key MUST be sent with `dalgona/auth/start` and `dalgona/auth/submit` only after the user submits it.
@@ -755,6 +764,8 @@ The transcript MUST NOT be a live region.
 The compact, fork, tree, rewind, advisor, mail, review, and resume panels MUST show their own error as an alert inside their dialog. They MUST NOT add a notice for it.
 The resume panel MUST show its search progress as status text inside its dialog. It MUST NOT add a notice for it.
 A failed save in the model or settings panel MUST show a notice.
+Failed settings and model saves MUST begin with `Could not save settings:` and `Could not save:` respectively, followed by the cause.
+Closing Settings MUST NOT suppress a later save failure notice on the same connection.
 The composer MUST show its error as an alert beside the message field. The message field MUST name that alert in `aria-describedby`. The composer MUST NOT add a notice for its error.
 The `page live regions` tests in `web/src/lib/components/App.dom.test.ts` check these rules.
 `web/checks/approval-actions.js` checks the approval card at 320x568, 375x812 and 667x375. It checks that the card holds its actions and that they do not cover the composer, at both ends of the dock's scroll. It checks that the composer shows its label and one field row, and that it is no taller than that while the dock scrolls. `web/checks/dock.js` checks the composer dock at the start, the middle and the end of the document. `web/checks/sidebar-cap.js` checks the thread list cap and its scroll. `web/checks/status-band.js` checks the band drops and keeps items at narrow widths. `web/checks/band-rows.js` checks, in a window wider than 640 px, that no band item drops and every row ends at the band's right edge. `web/checks/forced-colors-selection.js` checks the selected thread border under forced colours. `web/checks/skip-link.js` checks the skip link to the transcript at 1280x800, on a thread whose transcript holds more than its column shows.

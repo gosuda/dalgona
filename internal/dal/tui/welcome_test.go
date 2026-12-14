@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,7 +15,7 @@ import (
 
 func initializedModel(t *testing.T, cwd string) model {
 	t.Helper()
-	m := newTestModel(nil, Options{Cwd: cwd})
+	m := newTestModel(nil, Options{Cwd: cwd, Model: "local/explicit"})
 	return rawUpdate(t, m, resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dalgona/1.2.3"}})
 }
 
@@ -26,6 +27,35 @@ func entriesWithKey(m model, key string) []entry {
 		}
 	}
 	return found
+}
+
+func TestWelcomeOmitsUnknownModelAtInitialize(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(nil, Options{Cwd: "/work"})
+	m = rawUpdate(t, m, resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dal/1"}})
+	if rows := entriesWithKey(m, "welcome"); len(rows) != 1 || ansi.Strip(rows[0].text) != "dal 1 · /work" {
+		t.Errorf("welcome at initialize = %+v", rows)
+	}
+	m = rawUpdate(t, m, resultMsg{op: "levels", value: &rpc.ModelListResponse{Data: []rpc.Model{
+		{ID: "local/other"}, {ID: "local/qwen-test", IsDefault: true},
+	}}})
+	welcome := entriesWithKey(m, "welcome")
+	if len(welcome) != 1 || ansi.Strip(welcome[0].text) != "dal 1 · /work" {
+		t.Fatalf("welcome after model list = %+v", welcome)
+	}
+}
+
+func TestWelcomeStillPrintedOnOpenFailure(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(nil, Options{Cwd: "/work"})
+	m = rawUpdate(t, m, resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dal/1"}})
+	if rows := entriesWithKey(m, "welcome"); len(rows) != 1 {
+		t.Errorf("missing welcome before thread failure = %+v", rows)
+	}
+	m = rawUpdate(t, m, resultMsg{op: "new", err: errors.New("open failed")})
+	if rows := entriesWithKey(m, "welcome"); len(rows) != 1 || !strings.Contains(m.notice, "open failed") {
+		t.Fatalf("welcome = %+v, notice = %q", rows, m.notice)
+	}
 }
 
 func TestWelcomeLineOnce(t *testing.T) {
@@ -45,7 +75,7 @@ func TestWelcomeLinesNameProductModelAndDirectory(t *testing.T) {
 		t.Fatalf("welcome rows = %d, want 1", len(welcome))
 	}
 	lines := strings.Split(ansi.Strip(welcome[0].text), "\n")
-	want := []string{"dalgona 1.2.3 · default · /work"}
+	want := []string{"dalgona 1.2.3 · local/explicit · /work"}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("welcome lines = %q, want %q", lines, want)
 	}

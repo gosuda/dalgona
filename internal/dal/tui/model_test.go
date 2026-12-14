@@ -73,6 +73,7 @@ func TestModelUsesConnectionOwnerInitialization(t *testing.T) {
 		t.Fatalf("platform from handshake was lost: %q", m.conn.platformFamily)
 	}
 	assertShown(t, m, "dalgona")
+	m, _ = drive(t, m, startupModels())
 	assertShown(t, m, "fixture-version")
 }
 

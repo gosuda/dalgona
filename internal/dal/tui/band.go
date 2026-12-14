@@ -104,7 +104,11 @@ func (m *model) bandSegments() (left, right []segment) {
 	}
 	left = append(left, segment{id: "model", text: cmp.Or(sanitizeText(m.thread.modelName), "default")})
 	left = add(left, "effort", m.effortText(icons), 6)
-	left = add(left, "approval", icons.approval[m.thread.approvalMode], 0)
+	mode := m.thread.approvalMode
+	if m.thread.id == "" {
+		mode = cmp.Or(mode, m.prefs["approval"])
+	}
+	left = add(left, "approval", icons.approval[mode], 0)
 	left = add(left, "sandbox", m.sandboxText(icons), 0)
 	left = add(left, "folder", m.folderText(icons), 2)
 	left = add(left, "queue", queueText(icons, len(m.queue)), 3)

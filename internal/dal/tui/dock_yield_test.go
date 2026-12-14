@@ -69,6 +69,7 @@ func acceptedExecApproval(t *testing.T, think time.Duration) {
 		defer run.stop()
 		run.send(resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dalgona/test", PlatformFamily: "unix"}})
 		bandAtBottom(t, run, em, height, "startup")
+		run.send(startupModels())
 		run.send(turnStartedMsg())
 		run.send(promptEcho("run the counter"))
 		run.waitFor(t, "prompt echo printed", func(h, s string) bool { return rowCount(h, s, "run the counter") == 1 })

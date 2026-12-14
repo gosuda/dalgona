@@ -5,6 +5,7 @@ import (
 )
 
 type SettingsReadResponse struct {
+	Version  string
 	Settings []Setting
 }
 
@@ -17,6 +18,7 @@ type Setting struct {
 
 func (r SettingsReadResponse) Encode(o *Writer) {
 	o.Open()
+	o.Str("version", r.Version)
 	o.Key("settings")
 	o.OpenArray()
 	for _, setting := range r.Settings {

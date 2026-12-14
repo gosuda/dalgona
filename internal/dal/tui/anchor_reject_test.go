@@ -219,6 +219,7 @@ func TestFiftyRejectedRepliesQueryAtMostOncePerSecond(t *testing.T) {
 		run := startEmulatedProgram(em, em, nil)
 		defer run.stop()
 		run.send(resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dalgona/test", PlatformFamily: "unix"}})
+		run.send(startupModels())
 		run.send(commandDone("reject"))
 		run.waitFor(t, "row printed", func(h, s string) bool { return rowCount(h, s, "reject") == 1 })
 		time.Sleep((answered + 5) * time.Second)

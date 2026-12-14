@@ -161,7 +161,7 @@ describe("file completion across threads", () => {
 					case "dalgona/advisor/status":
 						return parse([]);
 					case "dalgona/settings/read":
-						return parse({ settings: [] });
+						return parse({ version: "a".repeat(64), settings: [] });
 
 					case "thread/list":
 						return parse({ data: threads, nextCursor: null });
@@ -1596,13 +1596,13 @@ describe("page live regions", () => {
 		{
 			kind: "model",
 			save: (session) => session.saveModel("local/x", null),
-			notice: "Unable to save model selection: no call in this test.",
+			notice: "Could not save: no call in this test.",
 		},
 		{
 			kind: "settings",
 			save: (session) =>
 				session.saveSettings([{ keyPath: "theme", value: "dark" }]),
-			notice: "Unable to save settings: no call in this test.",
+			notice: "Could not save settings: no call in this test.",
 		},
 	];
 

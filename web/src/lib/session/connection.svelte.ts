@@ -2,6 +2,7 @@ import { rpcSocketUrl, tokenFromHash } from "../protocol";
 import type {
 	AppNotification,
 	ConnectionState,
+	InitializeInfo,
 	JsonValue,
 	NoticeAction,
 	NoticeTone,
@@ -76,7 +77,7 @@ export class ConnectionDriver {
 	};
 	private accessToken = "";
 	private connectionGeneration = 0;
-	private lostGeneration = 0;
+	private cancelHandshake: (() => void) | null = null;
 	private reconnectAttempt = 0;
 	private reconnectNoticeId = 0;
 	private cancelScheduledAttempt: (() => void) | null = null;
@@ -114,10 +115,20 @@ export class ConnectionDriver {
 		void this.connect();
 	}
 
-	stop(): void {
+	private advanceGeneration(): number {
 		this.connectionGeneration += 1;
-		this.cancelReconnect();
+		this.callbacks.bumpSelection();
+		this.cancelHandshake?.();
+		this.cancelHandshake = null;
+		this.cancelStable();
 		this.client?.close();
+		return this.connectionGeneration;
+	}
+
+	stop(): void {
+		this.advanceGeneration();
+		this.client = undefined;
+		this.cancelReconnect();
 	}
 
 	async connect(): Promise<void> {
@@ -126,10 +137,8 @@ export class ConnectionDriver {
 	}
 
 	private async openConnection(automatic: boolean): Promise<void> {
-		const generation = ++this.connectionGeneration;
+		const generation = this.advanceGeneration();
 		this.callbacks.resetOnConnect();
-		this.client?.close();
-		this.cancelStable();
 		this.callbacks.clearErrors();
 		const hashed = tokenFromHash(this.location.hash);
 		if (hashed !== "") {
@@ -150,6 +159,9 @@ export class ConnectionDriver {
 			);
 			return;
 		}
+		if (this.callbacks.getState() !== "disconnected") {
+			this.callbacks.setState("connecting");
+		}
 		const rpc = this.dial(this.websocketUrl(), {
 			onNotification: (notification) => {
 				if (generation === this.connectionGeneration) {
@@ -167,19 +179,21 @@ export class ConnectionDriver {
 				}
 			},
 			onStateChange: (state) => {
-				if (generation !== this.connectionGeneration) return;
-				const current = this.callbacks.getState();
 				if (
-					state === "connecting" &&
-					(automatic || current === "disconnected")
+					generation !== this.connectionGeneration ||
+					state !== "disconnected"
 				) {
 					return;
 				}
-				const dropped = current === "connected" && state === "disconnected";
-				this.callbacks.setState(state);
-				if (state === "connected") this.armStable();
-				else this.cancelStable();
-				if (dropped) this.connectionDropped(generation);
+				if (this.callbacks.getState() === "connected") {
+					this.connectionDropped(generation);
+				} else {
+					this.connectFailed(
+						generation,
+						automatic,
+						new Error("connection closed"),
+					);
+				}
 			},
 			onError: (message) => {
 				if (generation === this.connectionGeneration) {
@@ -190,62 +204,62 @@ export class ConnectionDriver {
 			},
 		});
 		this.client = rpc;
-		this.callbacks.bumpSelection();
 		try {
-			await (automatic ? this.openWithinDeadline(rpc) : rpc.open());
-			if (generation !== this.connectionGeneration) return;
-			await this.initialize(rpc, generation);
+			const info = await this.openAndInitialize(rpc, generation);
+			if (info === null || generation !== this.connectionGeneration) return;
+			this.callbacks.setUserAgent(info.userAgent);
+			this.platformFamily = info.platformFamily;
+			rpc.notify("initialized", {});
+			this.callbacks.setState("connected");
+			this.armStable();
+			this.dismissReconnecting();
+			await this.callbacks.onInitialized(generation);
 		} catch (error) {
 			this.connectFailed(generation, automatic, error);
 		}
 	}
 
-	private async initialize(rpc: RpcPort, generation: number): Promise<void> {
-		const info = await rpc.call(
-			"initialize",
-			{
-				clientInfo: {
-					name: "dalgona-web",
-					title: "dalgona web",
-					version: "0.1.0",
-				},
-				capabilities: null,
-			},
-			parseInitializeResponse,
-		);
-		if (generation !== this.connectionGeneration) return;
-		this.callbacks.setUserAgent(info.userAgent);
-		this.platformFamily = info.platformFamily;
-		rpc.notify("initialized", {});
-		this.dismissReconnecting();
-		await this.callbacks.onInitialized(generation);
-	}
-
-	private async openWithinDeadline(rpc: RpcPort): Promise<void> {
-		const deadline = Promise.withResolvers<never>();
+	private async openAndInitialize(
+		rpc: RpcPort,
+		generation: number,
+	): Promise<InitializeInfo | null> {
+		const deadline = Promise.withResolvers<InitializeInfo | null>();
 		const timer = setTimeout(
 			() => deadline.reject(new Error("connection timed out")),
 			CONNECT_DEADLINE_MS,
 		);
+		this.cancelHandshake = () => {
+			clearTimeout(timer);
+			deadline.resolve(null);
+		};
+		const handshake = async (): Promise<InitializeInfo | null> => {
+			await rpc.open();
+			if (generation !== this.connectionGeneration) return null;
+			return rpc.call(
+				"initialize",
+				{
+					clientInfo: {
+						name: "dalgona-web",
+						title: "dalgona web",
+						version: "0.1.0",
+					},
+					capabilities: null,
+				},
+				parseInitializeResponse,
+			);
+		};
 		try {
-			await Promise.race([rpc.open(), deadline.promise]);
+			return await Promise.race([handshake(), deadline.promise]);
 		} finally {
 			clearTimeout(timer);
+			if (generation === this.connectionGeneration) this.cancelHandshake = null;
 		}
 	}
 
 	private loseConnection(generation: number): boolean {
-		if (
-			generation !== this.connectionGeneration ||
-			generation === this.lostGeneration
-		) {
-			return false;
-		}
-		this.lostGeneration = generation;
-		this.connectionGeneration += 1;
+		if (generation !== this.connectionGeneration) return false;
+		this.advanceGeneration();
 		this.callbacks.setState("disconnected");
-		this.cancelStable();
-		this.client?.close();
 		return true;
 	}
 
@@ -297,7 +311,6 @@ export class ConnectionDriver {
 	private cancelReconnect(): void {
 		this.cancelScheduledAttempt?.();
 		this.cancelScheduledAttempt = null;
-		this.cancelStable();
 		this.dismissReconnecting();
 	}
 

@@ -158,11 +158,9 @@ func (s *server) applyPresetSet(ctx context.Context, scope string, p rpc.PresetS
 		return err
 	}
 	if p.Reset {
-		_, err := s.writeEdits("", config.SettingEdit{Key: "preset", Value: ""})
-		return err
+		return s.writeEdits(config.SettingEdit{Key: "preset", Value: ""})
 	}
-	_, err := s.writeEdits("", presetSettingEdits(spec)...)
-	return err
+	return s.writeEdits(presetSettingEdits(spec)...)
 }
 
 func (s *server) roleSet(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
@@ -318,15 +316,13 @@ func (s *server) applyGlobalRoleSet(req validatedRoleSet) error {
 		if len(edits) == 0 {
 			return nil
 		}
-		_, err := s.writeEdits("", edits...)
-		return err
+		return s.writeEdits(edits...)
 	}
 	edits := globalNamedRoleEdits(req)
 	if len(edits) == 0 {
 		return nil
 	}
-	_, err := s.writeEdits("", edits...)
-	return err
+	return s.writeEdits(edits...)
 }
 
 func globalNamedRoleEdits(req validatedRoleSet) []config.SettingEdit {

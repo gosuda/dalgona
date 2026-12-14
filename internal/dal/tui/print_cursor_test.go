@@ -60,6 +60,7 @@ func TestCursorReturnsToCaretAfterCommittedPrint(t *testing.T) {
 				const width, height = 40, 12
 				_, run := startInitialized(width, height)
 				defer run.stop()
+				run.send(startupModels())
 				run.send(commandDone("caret-first"))
 				run.waitFor(t, "first row printed", func(h, s string) bool { return rowCount(h, s, "caret-first") == 1 })
 				if draft != "" {
@@ -123,6 +124,7 @@ func TestDockReachesBottomAfterPanelClosesAndRowsPrint(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					em, run := startInitialized(size.Width, size.Height)
 					defer run.stop()
+					run.send(startupModels())
 					run.send(commandDone("panel-first"))
 					run.waitFor(t, "first row printed", func(h, s string) bool { return rowCount(h, s, "panel-first") == 1 })
 					bandAtBottom(t, run, em, size.Height, "start")
@@ -155,6 +157,7 @@ func TestIdleDockAfterPrintSendsNoCursorQueryLoop(t *testing.T) {
 				const idle = 5
 				_, run := startInitialized(100, 30)
 				defer run.stop()
+				run.send(startupModels())
 				run.send(commandDone("loop-first"))
 				run.waitFor(t, "first row printed", func(h, s string) bool { return rowCount(h, s, "loop-first") == 1 })
 				panel.open(run)
@@ -195,6 +198,7 @@ func TestCursorOnCaretAfterRowsPrintedInSeveralChunks(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				_, run := startInitialized(width, height)
 				defer run.stop()
+				run.send(startupModels())
 				run.send(commandDone("chunk-first"))
 				run.waitFor(t, "first row printed", func(h, s string) bool { return rowCount(h, s, "chunk-first") == 1 })
 				time.Sleep(time.Second)
@@ -222,6 +226,7 @@ func TestStartupInTinyWindowPutsCursorOnCaretWithoutQueryLoop(t *testing.T) {
 		_, run := startInitialized(width, height)
 		defer run.stop()
 		run.send(commitRows("tiny", 7))
+		run.send(startupModels())
 		run.waitFor(t, "welcome rows printed", func(h, s string) bool { return rowCount(h, s, "tiny-07") == 1 })
 		time.Sleep(time.Second)
 		synctest.Wait()
@@ -245,6 +250,7 @@ func TestDockMovedAfterComposerShrinksMatchesCleanPaint(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				_, run := startInitialized(size.Width, size.Height)
 				defer run.stop()
+				run.send(startupModels())
 				run.send(commandDone("shrink-first"))
 				run.waitFor(t, "first row printed", func(h, s string) bool { return rowCount(h, s, "shrink-first") == 1 })
 				time.Sleep(time.Second)

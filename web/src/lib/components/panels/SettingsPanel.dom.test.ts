@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import SettingsPanel from "#lib/components/panels/SettingsPanel.svelte";
+import { RpcError } from "#lib/protocol.ts";
 import { type RpcPort, Session } from "#lib/session.svelte.ts";
 import type { JsonValue, RpcHandlers } from "#lib/types.ts";
 
@@ -85,6 +86,21 @@ function editsOf(params: JsonValue): { keyPath: string; value: JsonValue }[] {
 	});
 }
 
+function settingsRead(
+	values: Record<string, JsonValue>,
+	version?: string,
+): JsonValue {
+	return {
+		...(version === undefined ? {} : { version }),
+		settings: Object.entries(values).map(([key, value]) => ({
+			key,
+			value,
+			defaultValue: value,
+			options: [],
+		})),
+	};
+}
+
 function savedSettings(
 	saved: Record<string, JsonValue>,
 	reads: Record<string, JsonValue> = saved,
@@ -96,14 +112,7 @@ function savedSettings(
 			platformFamily: "linux",
 			platformOs: "linux",
 		}),
-		"dalgona/settings/read": () => ({
-			settings: Object.entries(reads).map(([key, value]) => ({
-				key,
-				value,
-				defaultValue: value,
-				options: [],
-			})),
-		}),
+		"dalgona/settings/read": () => settingsRead(reads),
 		"config/batchWrite": (params) => {
 			for (const edit of editsOf(params)) saved[edit.keyPath] = edit.value;
 			return { filePath: "/home/settings.toml", status: "ok", version: "v2" };
@@ -114,6 +123,7 @@ function savedSettings(
 async function openSettings(
 	initial: Record<string, JsonValue>,
 	options: {
+		readonly answers?: Record<string, Answer>;
 		readonly staleRead?: boolean;
 		readonly desktopNotifications?: "off" | "on" | "blocked" | "unsupported";
 	} = {},
@@ -127,7 +137,10 @@ async function openSettings(
 	const ports: RecordingPort[] = [];
 	const applied: string[] = [];
 	const dial = (_url: string, handlers: RpcHandlers): RpcPort => {
-		const port = new RecordingPort(handlers, savedSettings(saved, reads));
+		const port = new RecordingPort(handlers, {
+			...savedSettings(saved, reads),
+			...options.answers,
+		});
 		ports.push(port);
 		return port;
 	};
@@ -266,7 +279,96 @@ describe("settings panel", () => {
 		).toBeTruthy();
 	});
 
-	test("saves only changed keys", async () => {
+	test("saving approval explains that open threads keep their policies", async () => {
+		const { session } = await openSettings({ approval: "auto" });
+		await fireEvent.change(screen.getByLabelText("Approval"), {
+			target: { value: "ask" },
+		});
+		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await vi.waitFor(() => expect(session.panel).toBeNull());
+		expect(session.notices.at(-1)?.text).toBe(
+			"Settings saved. Open threads keep their approval and sandbox.",
+		);
+	});
+
+	test("a refresh during editing cannot turn untouched fields into writes", async () => {
+		const initial = { approval: "auto", theme: "auto", usage_reserve_pct: 15 };
+		const updated = { ...initial, theme: "night", usage_reserve_pct: 35 };
+		const version = "b".repeat(64);
+		let current = settingsRead(initial, "a".repeat(64));
+		const { session, ports } = await openSettings(initial, {
+			answers: {
+				"dalgona/settings/read": () => current,
+				"dalgona/preset/set": () => ({}),
+			},
+		});
+		await fireEvent.change(screen.getByLabelText("Approval"), {
+			target: { value: "ask" },
+		});
+		current = settingsRead(updated, version);
+		await session.setPreset("balanced", "global");
+		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await vi.waitFor(() => expect(session.panel).toBeNull());
+		expect(batchCalls(ports[0])).toEqual([
+			{
+				expectedVersion: version,
+				edits: [
+					{ keyPath: "approval", value: "ask", mergeStrategy: "replace" },
+				],
+			},
+		]);
+	});
+
+	test("invalid reserve does not acknowledge a competing verbosity edit", async () => {
+		const initial = { usage_reserve_pct: 15, verbosity: "medium" };
+		let current = settingsRead(initial, "a".repeat(64));
+		const { session, ports } = await openSettings(initial, {
+			answers: { "dalgona/settings/read": () => current },
+		});
+		const reserve = screen.getByLabelText("Usage reserve");
+		await fireEvent.input(reserve, { target: { value: "101" } });
+		await fireEvent.change(screen.getByLabelText("Verbosity"), {
+			target: { value: "high" },
+		});
+		current = settingsRead({ ...initial, verbosity: "low" }, "b".repeat(64));
+		await session.connect();
+		const save = screen.getByRole("button", { name: "Save" });
+		await fireEvent.click(save);
+		await screen.findByText(/Enter a whole number/);
+		await fireEvent.input(reserve, { target: { value: "20" } });
+		await fireEvent.click(save);
+		expect(batchCalls(ports[1])).toEqual([]);
+		expect(screen.getByRole("alert").textContent).toContain(
+			"Verbosity changed elsewhere",
+		);
+	});
+
+	test("a competing change to the same setting requires review before overwrite", async () => {
+		const initial = { approval: "auto" };
+		let current = settingsRead(initial, "a".repeat(64));
+		const { session, ports } = await openSettings(initial, {
+			answers: {
+				"dalgona/settings/read": () => current,
+				"dalgona/preset/set": () => ({}),
+			},
+		});
+		const approval = screen.getByLabelText("Approval");
+		await fireEvent.change(approval, { target: { value: "ask" } });
+		current = settingsRead({ approval: "yolo" }, "b".repeat(64));
+		await session.setPreset("balanced", "global");
+		const save = screen.getByRole("button", { name: "Save" });
+		await fireEvent.click(save);
+		await screen.findByText(/changed elsewhere/);
+		expect(approval).toHaveProperty("value", "ask");
+		expect(document.activeElement).toBe(approval);
+		expect(batchCalls(ports[0])).toEqual([]);
+		await fireEvent.change(approval, { target: { value: "yolo" } });
+		await fireEvent.click(save);
+		expect(session.panel).toBeNull();
+		expect(batchCalls(ports[0])).toEqual([]);
+	});
+
+	test("saves only changed keys without expectedVersion for an older daemon", async () => {
 		const { session, ports } = await openSettings(dalgonaBaseline);
 		await fireEvent.change(screen.getByRole("combobox", { name: "Approval" }), {
 			target: { value: "yolo" },
@@ -283,6 +385,84 @@ describe("settings panel", () => {
 			},
 		]);
 		expect(session.panel).toBeNull();
+	});
+
+	test("a stale save reloads untouched values and retains edits for an explicit retry", async () => {
+		const initial = { approval: "auto", theme: "auto", notifications: true };
+		const before = "a".repeat(64);
+		const after = "b".repeat(64);
+		let current = settingsRead(initial, before);
+		let stale = true;
+		const { session, ports } = await openSettings(initial, {
+			answers: {
+				"dalgona/settings/read": () => current,
+				"config/batchWrite": () => {
+					if (stale) {
+						stale = false;
+						throw new RpcError(-32600, "version mismatch");
+					}
+					return { status: "ok", version: "c".repeat(64) };
+				},
+			},
+		});
+		const approval = screen.getByLabelText("Approval");
+		await fireEvent.change(approval, { target: { value: "ask" } });
+		await fireEvent.click(
+			screen.getByRole("checkbox", { name: "Notifications" }),
+		);
+		current = settingsRead(
+			{ ...initial, theme: "night", approval: "yolo" },
+			after,
+		);
+		const save = screen.getByRole("button", { name: "Save" });
+		await fireEvent.click(save);
+		await screen.findByText(
+			/Settings changed elsewhere\. Review your edits and save again\./,
+		);
+		expect(session.panel).toBe("settings");
+		expect(screen.getByLabelText("Theme")).toHaveProperty("value", "night");
+		expect(approval).toHaveProperty("value", "ask");
+		expect(
+			screen.getByRole("checkbox", { name: "Notifications" }),
+		).toHaveProperty("checked", false);
+		const edits = [
+			{ keyPath: "approval", value: "ask", mergeStrategy: "replace" },
+			{ keyPath: "notifications", value: false, mergeStrategy: "replace" },
+		];
+		expect(batchCalls(ports[0])).toEqual([{ expectedVersion: before, edits }]);
+		await fireEvent.click(save);
+		await vi.waitFor(() => expect(session.panel).toBeNull());
+		expect(batchCalls(ports[0])).toEqual([
+			{ expectedVersion: before, edits },
+			{ expectedVersion: after, edits },
+		]);
+	});
+
+	test("retry sends the corrected value rather than replaying a rejected write", async () => {
+		const initial = { "sandbox.writable_roots": ["/original"] };
+		const { session, ports } = await openSettings(initial, {
+			answers: {
+				"config/batchWrite": (params) => {
+					const value = editsOf(params)[0]?.value;
+					if (Array.isArray(value) && value.includes("relative")) {
+						throw new RpcError(-32602, "Use an absolute path");
+					}
+					return { status: "ok", version: "b".repeat(64) };
+				},
+			},
+		});
+		const roots = screen.getByLabelText("Sandbox writable roots");
+		await fireEvent.input(roots, { target: { value: "relative" } });
+		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await screen.findByText(/absolute path/);
+		expect(session.panel).toBe("settings");
+		expect(roots).toHaveProperty("value", "relative");
+		await fireEvent.input(roots, { target: { value: "/corrected" } });
+		await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+		await vi.waitFor(() => expect(session.panel).toBeNull());
+		expect(editsOf(batchCalls(ports[0])[1] ?? null)).toEqual([
+			{ keyPath: "sandbox.writable_roots", value: ["/corrected"] },
+		]);
 	});
 
 	test("writes usage_reserve_pct as an integer and updates expanded settings keys", async () => {

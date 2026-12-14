@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 
+	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -18,8 +21,8 @@ type settingEditParams struct {
 
 type batchWriteParams struct {
 	edits           []settingEditParams
-	filePath        string
-	expectedVersion string
+	filePath        *string
+	expectedVersion *string
 }
 
 var wireSettingNames = map[string]string{
@@ -27,9 +30,27 @@ var wireSettingNames = map[string]string{
 	"edit_review.enabled": "editReview",
 }
 
-func (s *server) writeEdits(expectedVersion string, edits ...config.SettingEdit) (string, error) {
-	version, err := s.host.WriteSettingsIf(expectedVersion, edits...)
+func (s *server) writeEdits(edits ...config.SettingEdit) error {
+	ctx, cancel := context.WithTimeout(context.Background(), MetadataDeadline)
+	defer cancel()
+	_, err := s.writeConfigEdits(ctx, "", edits)
+	return err
+}
+
+func (s *server) writeConfigEdits(ctx context.Context, expectedVersion string, edits []config.SettingEdit) (string, error) {
+	scoped, release := rpc.RequestScope(ctx)
+	defer release()
+	check, err := s.effortCheck(scoped, edits)
+	if err != nil {
+		return "", err
+	}
+	version, err := s.host.WriteCheckedSettings(expectedVersion, check, edits...)
+	if _, ok := errors.AsType[*rpc.RPCError](err); ok {
+		return "", err
+	}
 	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "", settingsLookupError(err)
 	case errors.Is(err, config.ErrSettingsChanged):
 		return "", invalidRequest(err.Error())
 	case err != nil:
@@ -38,20 +59,57 @@ func (s *server) writeEdits(expectedVersion string, edits ...config.SettingEdit)
 	return version, nil
 }
 
-func (s *server) refuseUnsupportedEfforts(ctx context.Context, edits []config.SettingEdit) error {
-	modelID := s.host.Config().Model
-	for _, edit := range edits {
-		if id, ok := edit.Value.(string); ok && edit.Key == "model" {
-			modelID = id
-		}
-	}
+func explicitEfforts(edits []config.SettingEdit) []string {
+	var efforts []string
 	for _, edit := range edits {
 		effort, ok := edit.Value.(string)
-		if !ok || edit.Key != "reasoning" {
-			continue
+		if ok && edit.Key == "reasoning" && effort != "" && effort != string(config.ReasoningAuto) {
+			efforts = append(efforts, effort)
 		}
-		if err := s.refuseUnsupportedEffort(ctx, modelID, effort); err != nil {
-			return err
+	}
+	return efforts
+}
+
+func (s *server) effortCheck(ctx context.Context, edits []config.SettingEdit) (func(string) error, error) {
+	efforts := explicitEfforts(edits)
+	if len(efforts) == 0 {
+		return func(string) error { return ctx.Err() }, nil
+	}
+	models, err := s.host.Models(ctx)
+	if ctx.Err() != nil {
+		return nil, settingsLookupError(ctx.Err())
+	}
+	if err != nil {
+		return nil, settingsLookupError(err)
+	}
+	return func(id string) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		for _, item := range models {
+			if item.ID == id {
+				return checkEfforts(item, efforts)
+			}
+		}
+		return rpc.NativeKind(rpc.ErrorUnavailable)
+	}, nil
+}
+
+func settingsLookupError(err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return rpc.NativeError(rpc.ErrorData{Kind: rpc.ErrorCancelled, Stage: deadlineStage})
+	case errors.Is(err, context.Canceled):
+		return rpc.NativeKind(rpc.ErrorCancelled)
+	default:
+		return rpc.NativeKind(rpc.ErrorUnavailable)
+	}
+}
+
+func checkEfforts(item model.Model, efforts []string) error {
+	for _, effort := range efforts {
+		if err := agent.ValidateReasoningEffort(effort, item.Efforts); err != nil {
+			return fmt.Errorf("unsupported reasoning effort: %s", effort)
 		}
 	}
 	return nil
@@ -71,13 +129,14 @@ func (s *server) configBatchWrite(ctx context.Context, params jsontext.Value) (j
 	}
 	cfg := s.host.Config()
 	path := cfg.SettingsPath()
-	if request.filePath != "" && request.filePath != path {
+	if request.filePath != nil && *request.filePath != path {
 		return nil, invalidParams("filePath must be " + path)
 	}
-	if err = s.refuseUnsupportedEfforts(ctx, edits); err != nil {
-		return nil, err
+	var expectedVersion string
+	if request.expectedVersion != nil {
+		expectedVersion = *request.expectedVersion
 	}
-	version, err := s.writeEdits(request.expectedVersion, edits...)
+	version, err := s.writeConfigEdits(ctx, expectedVersion, edits)
 	if err != nil {
 		return nil, err
 	}
@@ -92,15 +151,23 @@ func decodeBatchWrite(params jsontext.Value) (batchWriteParams, error) {
 		case "edits":
 			request.edits, err = readEditList(d)
 		case "filePath":
-			request.filePath, err = rpc.ReadString(d)
+			request.filePath, err = readBatchString(d)
 		case "expectedVersion":
-			request.expectedVersion, err = rpc.ReadString(d)
+			request.expectedVersion, err = readBatchString(d)
 		default:
 			err = d.SkipValue()
 		}
 		return err
 	})
+	if err == nil && request.expectedVersion != nil && *request.expectedVersion == "" {
+		return request, invalidRequest("expectedVersion must not be empty")
+	}
 	return request, err
+}
+
+func readBatchString(d *jsontext.Decoder) (*string, error) {
+	value, err := rpc.ReadString(d)
+	return &value, err
 }
 
 func readEditList(d *jsontext.Decoder) ([]settingEditParams, error) {
@@ -148,11 +215,14 @@ func (r batchWriteParams) settingEdits() ([]config.SettingEdit, error) {
 }
 
 func (s *server) settingsRead(context.Context, jsontext.Value) (jsontext.Value, error) {
-	return rpc.Marshal(settingsReadResponse(s.host.Config()))
-}
-
-func settingsReadResponse(cfg config.Config) rpc.SettingsReadResponse {
-	response := rpc.SettingsReadResponse{Settings: make([]rpc.Setting, 0, len(config.InteractiveSettings))}
+	cfg, version, err := s.host.SettingsSnapshot()
+	if err != nil {
+		return nil, internalError(err)
+	}
+	response := rpc.SettingsReadResponse{
+		Version:  version,
+		Settings: make([]rpc.Setting, 0, len(config.InteractiveSettings)),
+	}
 	for _, spec := range config.InteractiveSettings {
 		if !spec.Available(cfg.Product) {
 			continue
@@ -161,7 +231,7 @@ func settingsReadResponse(cfg config.Config) rpc.SettingsReadResponse {
 			Key: wireName(spec.Key), Value: cfg.Setting(spec.Key), Default: spec.Default, Options: spec.Options,
 		})
 	}
-	return response
+	return rpc.Marshal(response)
 }
 
 func wireName(key string) string {

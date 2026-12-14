@@ -146,11 +146,35 @@ The table lists 17 interactive settings for `dalgona` and 14 for `dal`. Each pro
 | `lsp.enabled` | `true`, `false` | `false` | `lsp.enabled` | `dalgona` |
 | `notifications` | `true`, `false` | `true` | `notifications` | `dal`, `dalgona` |
 
+The desktop MUST offer only the `usage_reserve_pct` options returned by `dalgona/settings/read`, in reply order.
+
 The `auto` theme MUST follow the system and use `night` or `day`. The `auto-soft` theme MUST follow the system and use `soft-night` or `soft-day`. The `status_hide` key MUST NOT name `model`.
 
-`Host.WriteSettings` MUST apply each interactive setting to the running host at once. A rejected edit MUST leave the running settings and `settings.toml` unchanged. A saved `approval` or `sandbox.mode` MUST NOT change a thread that is already running. Each thread keeps the values that its journal records.
+`Host.WriteSettings` MUST apply each interactive setting to the running host at once. A rejected edit MUST leave the running settings and `settings.toml` unchanged. A saved `approval` or `sandbox.mode` MUST NOT change a thread that is already running. Each thread keeps the values that its journal records. On the next settings read, the host MUST adopt externally changed writable settings using file validation rather than interactive picker choices.
+Reloading MUST preserve file-only edit styles that the loader accepts. Deleted keys MUST fall back to `config.toml` or defaults, with startup flags taking precedence. Other configuration changes except `memory.max_bytes` MUST require a restart, including provider tables, declarative models and base URLs.
 
-New threads MUST use the current `memory.enabled` value before reading project memory.
+| Key | When the saved value takes effect |
+|---|---|
+| `approval` | New threads MUST inherit the saved approval default. Existing threads MUST retain their journaled policy. |
+| `sandbox.mode` | New threads MUST inherit the saved sandbox mode. Existing threads MUST retain their journaled mode. |
+| `sandbox.writable_roots` | The next sandbox policy compilation MUST include the current configured roots. |
+| `sandbox.network` | The next sandbox policy compilation MUST use the current network mode. |
+| `sandbox.on_unavailable` | The next sandbox availability check MUST use the current fallback policy. |
+| `tool_mode` | The next tool selection MUST use the current visibility mode. |
+| `edit_style` | Each turn MUST keep its resolved edit style across tool rounds. The next turn MUST resolve the current style, respecting explicit profiles and model rows. |
+| `shell_env` | The next local command MUST use the current environment mode. |
+| `usage_reserve_pct` | The next subagent routing decision MUST apply the current reserve without withholding that quota from interactive turns. |
+| `verbosity` | Clients MUST apply the saved verbosity when processing settings. |
+| `theme` | Clients MUST apply the saved theme when processing settings. |
+| `icons` | Clients MUST apply the saved icon mode when processing settings. |
+| `status_hide` | Clients MUST apply the saved status exclusions when processing settings. |
+| `edit_review.enabled` | The next eligible edit or turn review MUST use the current review setting. |
+| `memory.enabled` | New threads and subsequent project memory reads MUST honor the live memory setting. |
+| `lsp.enabled` | The next daemon language server query MUST honor the current setting. |
+| `notifications` | Clients MUST apply the saved notification preference when processing settings. |
+| `reasoning` | The next turn MUST use the current reasoning default (`model_reasoning_effort`) unless overridden. |
+
+New threads MUST use the current `memory.enabled` value before reading project memory. Each disk read MUST take `memory.enabled` and `memory.max_bytes` from the same live settings snapshot.
 
 Live setting writes MUST apply product restrictions before persistence. `dal` MUST reject dalgona-only roots and interactive settings, including `edit_review.enabled`, `memory.enabled`, and `lsp.enabled`. File loading in `dal` still accepts `[memory]` for compatibility.
 

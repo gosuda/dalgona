@@ -13,6 +13,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 )
 
 type Product string
@@ -84,6 +85,7 @@ type (
 
 const (
 	ReasoningDefault Reasoning = "default"
+	ReasoningAuto    Reasoning = "auto"
 	ReasoningLow     Reasoning = "low"
 	ReasoningMedium  Reasoning = "medium"
 	ReasoningHigh    Reasoning = "high"
@@ -378,6 +380,8 @@ type Config struct {
 	advisorEntries                        map[string]advisorsDoc
 	priceEntries                          map[string]priceKeys
 	lines                                 map[string]origin
+	appliedSettingsVersion                string
+	loadFlags                             Flags
 }
 
 func defaultConfigWithHome(product Product, home, cwd string) Config {
@@ -428,6 +432,7 @@ func LoadWithHome(product Product, home, cwd string, flags Flags) (Config, error
 	if err := loadConfigLayers(&cfg, product); err != nil {
 		return Config{}, err
 	}
+	cfg.loadFlags = flags
 	cfg.applyFlags(flags)
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
@@ -452,9 +457,125 @@ func loadConfigLayers(cfg *Config, product Product) error {
 		}
 		if name == "settings.toml" {
 			settingsDoc = layer.doc
+			cfg.appliedSettingsVersion = digestSettings(layer.raw)
 		}
 	}
 	return filterDisabledMCPServers(cfg.Home, cfg.MCPServers, settingsMCPNames(settingsDoc))
+}
+
+func (c *Config) AppliedSettingsVersion() string {
+	if c.appliedSettingsVersion == "" {
+		return digestSettings(nil)
+	}
+	return c.appliedSettingsVersion
+}
+
+func (c *Config) ReloadSettings() (Config, error) {
+	raw, err := readSettingsFile(c.SettingsPath())
+	if err != nil {
+		return Config{}, err
+	}
+	return c.settingsBase(raw)
+}
+
+func (c *Config) settingsBase(raw []byte) (Config, error) {
+	version := digestSettings(raw)
+	if version == c.AppliedSettingsVersion() {
+		return *c, nil
+	}
+	fresh := newConfigWithHome(c.Product, c.Home, c.Cwd)
+	for _, source := range []layer{readLayer(filepath.Join(c.Home, "config.toml")), decodeLayer(c.SettingsPath(), raw)} {
+		if source.err != nil {
+			return Config{}, source.err
+		}
+		if source.doc == nil {
+			continue
+		}
+		if err := applyConfigLayer(&fresh, c.Product, source); err != nil {
+			return Config{}, err
+		}
+	}
+	fresh.applyFlags(c.loadFlags)
+	if err := fresh.validate(); err != nil {
+		return Config{}, err
+	}
+	next := *c
+	next.Model = fresh.Model
+	next.Preset = fresh.Preset
+	next.UsageReservePct = fresh.UsageReservePct
+	next.Reasoning = fresh.Reasoning
+	next.Approval = fresh.Approval
+	next.Sandbox = fresh.Sandbox
+	next.ToolMode = fresh.ToolMode
+	next.EditStyle = fresh.EditStyle
+	next.ShellEnv = fresh.ShellEnv
+	next.Verbosity = fresh.Verbosity
+	next.Theme = fresh.Theme
+	next.Icons = fresh.Icons
+	next.StatusHide = fresh.StatusHide
+	next.Notifications = fresh.Notifications
+	next.ApprovalDecider.Decider = fresh.ApprovalDecider.Decider
+	next.EditReview.Enabled = fresh.EditReview.Enabled
+	next.Memory = fresh.Memory
+	next.LSP.Enabled = fresh.LSP.Enabled
+	next.Roles = fresh.Roles
+	next.appliedSettingsVersion = version
+	return next, nil
+}
+
+func (c *Config) readSettingsForWrite(expectedVersion string) ([]byte, error) {
+	raw, err := readSettingsFile(c.SettingsPath())
+	if err != nil {
+		return nil, err
+	}
+	if expectedVersion != "" && digestSettings(raw) != expectedVersion {
+		return nil, fmt.Errorf("%w; expected version %s", ErrSettingsChanged, expectedVersion)
+	}
+	return raw, nil
+}
+
+func (c *Config) CommitSettings(expectedVersion string, checkModel func(string) error, edits ...SettingEdit) (string, error) {
+	unlock, err := auth.LockHome(c.Home)
+	if err != nil {
+		return "", fmt.Errorf("lock settings write: %w", err)
+	}
+	defer func() { _ = unlock() }()
+	raw, err := c.readSettingsForWrite(expectedVersion)
+	if err != nil {
+		return "", err
+	}
+	base, err := c.settingsBase(raw)
+	if err != nil {
+		return "", err
+	}
+	next, err := base.With(edits...)
+	if err != nil {
+		return "", err
+	}
+	if checkModel != nil {
+		if err = checkModel(next.Model); err != nil {
+			return "", err
+		}
+	}
+	version, err := writeSettingsEdits(c.Home, raw, edits)
+	if err != nil {
+		return "", err
+	}
+	next.appliedSettingsVersion = version
+	*c = next
+	return version, nil
+}
+
+func writeSettingsEdits(home string, raw []byte, edits []SettingEdit) (string, error) {
+	path := filepath.Join(home, "settings.toml")
+	original, doc, err := decodeSettingsDocument(path, raw)
+	if err != nil {
+		return "", err
+	}
+	if err = applySettingEdits(doc, edits); err != nil {
+		return "", err
+	}
+	return persistSettingsDocument(home, path, doc, original)
 }
 
 func applyConfigLayer(cfg *Config, product Product, l layer) error {

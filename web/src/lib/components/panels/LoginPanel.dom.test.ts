@@ -97,7 +97,7 @@ const baseAnswers: Record<string, Answer> = {
 	"model/list": () => ({ data: [] }),
 	"config/read": () => ({ config: { model: "gpt-test" }, origins: {} }),
 	"dalgona/keywords/list": () => [],
-	"dalgona/settings/read": () => ({ settings: [] }),
+	"dalgona/settings/read": () => ({ version: "a".repeat(64), settings: [] }),
 };
 
 async function connected(

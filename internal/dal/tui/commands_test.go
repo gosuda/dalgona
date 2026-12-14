@@ -131,7 +131,7 @@ func testFolderHelpShowsResumedDirectory(t *testing.T) {
 	if !strings.Contains(legend, "other") || !strings.Contains(legend, "folder") {
 		t.Fatalf("help legend lacks the resumed directory: %q", legend)
 	}
-	welcome := strings.Join(m.welcomeLines(), "\n")
+	welcome := strings.Join(m.welcomeLines(m.thread.modelName), "\n")
 	if !strings.Contains(welcome, "/other") {
 		t.Fatalf("welcome lacks the resumed directory: %q", welcome)
 	}
@@ -192,7 +192,7 @@ func testBeforeThreadUsesLaunchDirectory(t *testing.T) {
 	if row := bandRowOf(m); !strings.Contains(row, "work") {
 		t.Fatalf("band lacks the launch directory: %q", row)
 	}
-	if welcome := strings.Join(m.welcomeLines(), "\n"); !strings.Contains(welcome, "/work") {
+	if welcome := strings.Join(m.welcomeLines(m.thread.modelName), "\n"); !strings.Contains(welcome, "/work") {
 		t.Fatalf("welcome lacks the launch directory: %q", welcome)
 	}
 }

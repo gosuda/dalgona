@@ -280,6 +280,7 @@ func (m *model) streamAnswer(threadID string, item *liveItem, raw []byte) {
 		item.text = appendSanitized(item.text, item.pending[:safe])
 		item.setPending(item.pending[safe:])
 	}
+	item.gapped = item.gapped || (m.live.caughtUp != "" && item.turnID == m.live.caughtUp)
 	final, tail := item.split.Feed(string(item.text[before:]))
 	item.streamTail = tail
 	if !item.gapped {

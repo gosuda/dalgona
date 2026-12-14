@@ -10,6 +10,7 @@ interface Props {
 let { session, open }: Props = $props();
 
 function start(): void {
+	if (session.startingThread) return;
 	void session.createThread();
 	session.closePanel();
 }
@@ -23,7 +24,7 @@ function start(): void {
 	{/snippet}
 	{#snippet footer()}
 		{#if open}
-			<button type="button" class="point" onclick={start}>Start thread</button>
+			<button type="button" class="point" aria-disabled={session.startingThread} onclick={start}>Start thread</button>
 			<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
 		{/if}
 	{/snippet}

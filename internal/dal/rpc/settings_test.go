@@ -5,7 +5,9 @@ import (
 )
 
 func TestSettingsReadResponseEncodesIntegersAndValidatesSchema(t *testing.T) {
+	const version = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	raw, err := Marshal(SettingsReadResponse{
+		Version: version,
 		Settings: []Setting{
 			{Key: "approval", Value: "auto", Default: "auto", Options: []any{"auto", "yolo", "ask"}},
 			{Key: "usage_reserve_pct", Value: 15, Default: int64(10), Options: []any{0, 5, 10, 15, 20, 25, 30, 50}},
@@ -16,7 +18,7 @@ func TestSettingsReadResponseEncodesIntegersAndValidatesSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"settings":[{"key":"approval","value":"auto","defaultValue":"auto","options":["auto","yolo","ask"]},{"key":"usage_reserve_pct","value":15,"defaultValue":10,"options":[0,5,10,15,20,25,30,50]},{"key":"statusHide","value":["cost"],"defaultValue":[],"options":["cost","context"]},{"key":"notifications","value":true,"defaultValue":true,"options":[true,false]}]}`
+	want := `{"version":"` + version + `","settings":[{"key":"approval","value":"auto","defaultValue":"auto","options":["auto","yolo","ask"]},{"key":"usage_reserve_pct","value":15,"defaultValue":10,"options":[0,5,10,15,20,25,30,50]},{"key":"statusHide","value":["cost"],"defaultValue":[],"options":["cost","context"]},{"key":"notifications","value":true,"defaultValue":true,"options":[true,false]}]}`
 	if string(raw) != want {
 		t.Fatalf("encoded = %s, want %s", raw, want)
 	}
