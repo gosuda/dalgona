@@ -128,6 +128,7 @@ Other native vendors MUST require explicit selection.
 
 Without an active preset, step 3 MUST use each signed-in chat provider's built-in smol model in provider priority order.
 Providers without a built-in smol model MUST contribute nothing to that step.
+Every built-in preset MUST use each provider's smol model for both the smol role and its fallbacks.
 User presets MUST supply their own smol model and fallback order.
 The smol phase MUST skip providers without usable credentials.
 It MUST NOT list catalogs, match model names or substitute the thread model.

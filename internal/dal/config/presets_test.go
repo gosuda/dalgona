@@ -9,6 +9,33 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
+func TestResolvePresetRolePrefersLayerThenExplicitModel(t *testing.T) {
+	const preset = "[presets.work]\n"
+	for _, role := range []string{"default", "slow", "smol", "advisor"} {
+		top := role + ` = "local/top"` + "\n"
+		nested := "roles." + role + `.model = "local/nested"` + "\n"
+		for _, tc := range []struct{ name, lower, higher, want string }{
+			{"top-top", top, role + ` = "local/new"`, "local/new"},
+			{"top-role", top, nested, "local/nested"},
+			{"role-top", nested, top, "local/top"},
+			{"role-role", nested, "roles." + role + `.model = "local/new"`, "local/new"},
+			{"config-both", nested + top, "", "local/nested"},
+			{"settings-both", top, top + nested, "local/nested"},
+		} {
+			t.Run(role+"/"+tc.name, func(t *testing.T) {
+				cfg, err := loadConfig(t, config.ProductDal, "preset = \"work\"\n"+preset+tc.lower, preset+tc.higher, config.Flags{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, ok := cfg.ResolvePresetRole(role)
+				if !ok || got.Model != tc.want {
+					t.Fatalf("ResolvePresetRole(%s) = (%+v, %v), want model %s", role, got, ok, tc.want)
+				}
+			})
+		}
+	}
+}
+
 func TestLoad_PresetReserveMemoryLSPDefaults(t *testing.T) {
 	for _, product := range []config.Product{config.ProductDal, config.ProductDalgona} {
 		cfg, err := loadConfig(t, product, "", "", config.Flags{})

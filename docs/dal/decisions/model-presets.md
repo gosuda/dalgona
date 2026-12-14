@@ -7,29 +7,29 @@ The program MUST NOT ship a default thread model. The user MUST select the threa
 `Presets` in `dal/model/presets.go` MUST be the single source for thread roles, built-in presets, decision smol fallbacks and `model/list`.
 The selection record dated 2026-12-13 uses the following sources.
 An id MUST change only when two independent references from the same month agree on a newer version for that provider and tier.
-This review counts December 2026 files only. Dates below give the month and day in 2026.
+This review counts December 2026 files only. Each model lists its source and date.
 
 | Provider | default selection hint | smol | slow |
 | --- | --- | --- | --- |
-| `openai` | `gpt-6.2-sol` C116 + R39 | `gpt-6-luna` A93 | `gpt-6.3-astra` C42 + R36 |
-| `chatgpt` | `gpt-6.2-sol` C116 + R39 | `gpt-6-luna` A93 | `gpt-6.3-astra` C42 + R36 |
-| `anthropic` | `claude-opus-5-5` A8 | `claude-haiku-5-5` C87 | `claude-fable-5-2` B546 + C61 |
-| `google` | `gemini-3.8-flash` B507 | `gemini-3.5-flash-lite` B541 | `gemini-4-argon` A51 |
-| `xai` | `grok-4.6` xai:4 12-04 | `grok-4.20-0309-non-reasoning` C99 | `grok-4.7` C113 |
-| `muse-code` | `muse-spark-1.3` muse-code:4 11-10 | `muse-ember-1.0` muse-code:60 11-10 | `muse-wonder-1.0` muse-code:100 11-10 |
-| `devin` | `swe-1-6` devin:4 12-09 | `swe-1-6` devin:22 12-09 | `swe-1-6` devin:22 12-09 |
-| `cursor` | `claude-opus-5-5` cursor:299 12-11 | `claude-haiku-5-5` cursor:216 12-11 | `claude-fable-5-1` cursor:205 12-11 |
-| `antigravity` | `gemini-3.8-flash` antigravity-cli:62 12-08 | `gemini-3.5-flash-lite` antigravity-cli 12-08 | `gemini-4-argon` antigravity-cli:41 12-08 |
-| `copilot` | `gpt-6.1-sol` github-copilot:5 12-13 | `gpt-6-luna-1m` github-copilot:42 12-13 | `gpt-6-astra-1m` github-copilot:35 12-13 |
-| `zai` | `glm-5.3` C115 | `glm-5.3-flash` B519 | `glm-5.4` B563 |
-| `openrouter` | `anthropic/claude-opus-5-5` openrouter:8 12-07 | `anthropic/claude-haiku-5-5` openrouter:8 12-07 | `anthropic/claude-fable-5-1` openrouter:8 12-07 |
-| `deepseek` | `deepseek-v4-pro` C135 | `deepseek-v4-flash` S13 | `deepseek-v4-pro` C135 |
-| `opencode-go` | `kimi-k3.1-pro` A13 + R35 | `deepseek-v4-flash` opencode-go:103 12-09 | `kimi-k3.1-pro` C76 |
-| `commandcode` | `claude-sonnet-5` commandcode:7 11-16 | `claude-haiku-5-5` commandcode:858 11-16 | `claude-fable-5-1` commandcode:228 11-16 |
-| `minimax` | `MiniMax-M4` minimax:4 12-03 | `MiniMax-M3.1-Flash` M7 | `MiniMax-M4` minimax:13 12-03 |
-| `qwen` | `qwen3.7-plus` alibaba-token-plan:4 12-06 | `qwen3.8-flash` alibaba-token-plan:46 12-06 | `qwen3.8-max` alibaba-token-plan:29 12-06 |
-| `kimi` | `k3.1-pro` A13 + R35/R67 | `k3` kimi-code:77 12-08 | `k3.1-pro` kimi-code:85 12-08 |
-| `moonshot` | `kimi-k3.1-pro` A13 + R35 | `kimi-k3` moonshot:50 12-08 | `kimi-k3.1-pro` C76 |
+| `openai` | `gpt-6.2-sol` C116 + R39 2026-12-12 | `gpt-6-luna` A93 2026-12-11 | `gpt-6.3-astra` C42 + R36 2026-12-12 |
+| `chatgpt` | `gpt-6.2-sol` C116 + R39 2026-12-12 | `gpt-6-luna` A93 2026-12-11 | `gpt-6.3-astra` C42 + R36 2026-12-12 |
+| `anthropic` | `claude-opus-5-5` A8 2026-12-11 | `claude-haiku-5-5` C87 2026-12-12 | `claude-fable-5-2` B546 2026-12-11 + C61 2026-12-12 |
+| `google` | `gemini-3.8-flash` B507 2026-12-11 | `gemini-3.5-flash-lite` B541 2026-12-11 | `gemini-4-argon` A51 2026-12-11 |
+| `xai` | `grok-4.6` xai:4 2026-12-04 | `grok-4.20-0309-non-reasoning` C99 2026-12-12 | `grok-4.7` C113 2026-12-12 |
+| `muse-code` | `muse-spark-1.3` muse-code:4 2026-11-10 | `muse-ember-1.0` muse-code:60 2026-11-10 | `muse-wonder-1.0` muse-code:100 2026-11-10 |
+| `devin` | `swe-1-6` devin:4 2026-12-09 | `swe-1-6` devin:22 2026-12-09 | `swe-1-6` devin:22 2026-12-09 |
+| `cursor` | `claude-opus-5-5` cursor:299 2026-12-11 | `claude-haiku-5-5` cursor:216 2026-12-11 | `claude-fable-5-1` cursor:205 2026-12-11 |
+| `antigravity` | `gemini-3.8-flash` antigravity-cli:62 2026-12-08 | `gemini-3.5-flash-lite` antigravity-cli 2026-12-08 | `gemini-4-argon` antigravity-cli:41 2026-12-08 |
+| `copilot` | `gpt-6.1-sol` github-copilot:5 2026-12-13 | `gpt-6-luna-1m` github-copilot:42 2026-12-13 | `gpt-6-astra-1m` github-copilot:35 2026-12-13 |
+| `zai` | `glm-5.3` C115 2026-12-12 | `glm-5.3-flash` B519 2026-12-11 | `glm-5.4` B563 2026-12-11 |
+| `openrouter` | `anthropic/claude-opus-5-5` openrouter:8 2026-12-07 | `anthropic/claude-haiku-5-5` openrouter:8 2026-12-07 | `anthropic/claude-fable-5-1` openrouter:8 2026-12-07 |
+| `deepseek` | `deepseek-v4-pro` C135 2026-12-12 | `deepseek-v4-flash` S13 2026-11-29 | `deepseek-v4-pro` C135 2026-12-12 |
+| `opencode-go` | `kimi-k3.1-pro` A13 2026-12-11 + R35 2026-12-12 | `deepseek-v4-flash` opencode-go:103 2026-12-09 | `kimi-k3.1-pro` C76 2026-12-12 |
+| `commandcode` | `claude-sonnet-5` commandcode:7 2026-11-16 | `claude-haiku-5-5` commandcode:858 2026-11-16 | `claude-fable-5-1` commandcode:228 2026-11-16 |
+| `minimax` | `MiniMax-M4` minimax:4 2026-12-03 | `MiniMax-M3.1-Flash` M7 2026-12-03 | `MiniMax-M4` minimax:13 2026-12-03 |
+| `qwen` | `qwen3.7-plus` alibaba-token-plan:4 2026-12-06 | `qwen3.8-flash` alibaba-token-plan:46 2026-12-06 | `qwen3.8-max` alibaba-token-plan:29 2026-12-06 |
+| `kimi` | `k3.1-pro` A13 2026-12-11 + R35/R67 2026-12-12 | `k3` kimi-code:77 2026-12-08 | `k3.1-pro` kimi-code:85 2026-12-08 |
+| `moonshot` | `kimi-k3.1-pro` A13 2026-12-11 + R35 2026-12-12 | `kimi-k3` moonshot:50 2026-12-08 | `kimi-k3.1-pro` C76 2026-12-12 |
 | Other providers | First offered id | First offered id | First offered id |
 
 Numbers after source codes identify lines. Provider names identify `providers/<name>.kdl` under `oh-my-pi/packages/catalog/src/compat/rules/`.
@@ -74,5 +74,7 @@ The approved selection record dated 2026-11-08 cites the native model guides for
 The record cross-checks native names against [OpenRouter's catalog](https://openrouter.ai/api/v1/models). OpenRouter identifiers MUST NOT replace native identifiers on a provider wire. Subscription availability MUST still follow the provider's offered list. The record cites [ChatGPT model documentation](https://learn.chatgpt.com/docs/models/) and [Claude Code model aliases](https://code.claude.com/docs/en/model-config/), not an endpoint allowlist.
 
 ## Enforcement
+
+`TestPresetsMatchDatedSelectionRecord` in `dal/model/preset_record_test.go` checks every provider and role against its dated citation.
 
 `TestResolveRole` in `dal/model/model_test.go` checks fallback. `TestChildThreadFallsBackToNearestLowerDeclaredEffort` and `TestTopLevelTurnRefusesUndeclaredMediumEffort` in `internal/dal/agent/request_effort_test.go` check effort handling. `TestCapabilitiesCoverEveryPresetModel` in `dal/model/model_test.go` checks the four providers with fallback capabilities. `TestPresetReadersAgreeWithProviderTable` in `internal/dal/rpcserver/model_list_test.go` checks all four readers against each provider row. `TestRoleResolutionUsesPresetsAndFallsBack` in `internal/dal/agent/misc_test.go` checks host role resolution. `TestRolesConfig_Configured` in `internal/dal/config/advisor_test.go` checks advisor role inheritance. `just test` runs these tests. None of these tests proves that a live account offers a preset.
