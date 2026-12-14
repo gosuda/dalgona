@@ -46,6 +46,9 @@ func (h *localWorkspaceHandle) Workspace(ctx context.Context, req WorkspaceReque
 	if !ok {
 		return WorkspaceResult{}, ErrWorkspaceRequest
 	}
+	if err := h.present(); err != nil {
+		return WorkspaceResult{Root: h.display}, workspaceError(err)
+	}
 	result, err := op(h.root, req)
 	result.Root = h.display
 	return result, workspaceError(err)
@@ -71,6 +74,14 @@ func (h *localWorkspaceHandle) VerifyExec(ctx context.Context) error {
 		return ErrWorkspaceChanged
 	}
 	return nil
+}
+
+func (h *localWorkspaceHandle) present() error {
+	if _, err := h.root.Lstat("."); err != nil {
+		return err
+	}
+	_, err := os.Lstat(h.path)
+	return err
 }
 
 func (h *localWorkspaceHandle) Close() error {

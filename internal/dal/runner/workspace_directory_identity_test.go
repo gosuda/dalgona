@@ -65,6 +65,27 @@ func TestRemovedPinnedRootRefusesMetadata(t *testing.T) {
 	}
 }
 
+func TestRenamedPinnedRootRefusesOperations(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := openWorkspaceHandle(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = handle.Close() }()
+	if err := os.Rename(root, filepath.Join(parent, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []WorkspaceOp{WorkspaceStat, WorkspaceList} {
+		if _, err := handle.Workspace(t.Context(), WorkspaceRequest{Op: op}); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s renamed root = %v, want not found", op, err)
+		}
+	}
+}
+
 func TestDirectoryReplacementChangesRevision(t *testing.T) {
 	local, root := workspaceLocal(t)
 	target := filepath.Join(root, "target")
