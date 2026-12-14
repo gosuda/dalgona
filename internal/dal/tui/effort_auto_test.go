@@ -74,7 +74,7 @@ func TestAutoEffortResumeSeedsPickWithAutoWord(t *testing.T) {
 	}
 }
 
-func TestAutoEffortModelPanelOffersAutoOnce(t *testing.T) {
+func TestAutoEffortModelPanelRestoresFixedDefault(t *testing.T) {
 	t.Parallel()
 	options := make([]rpc.ReasoningEffortOption, 0, len(autoLadder))
 	for _, level := range autoLadder {
@@ -85,13 +85,8 @@ func TestAutoEffortModelPanelOffersAutoOnce(t *testing.T) {
 	if pick.current != "auto" {
 		t.Fatalf("active auto effort rejected by the model panel: current=%q", pick.current)
 	}
-	count := 0
-	for _, level := range pick.levels {
-		if level == "auto" {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Fatalf("auto listed %d times in %v", count, pick.levels)
+	pick.adjust("ctrl+t")
+	if pick.current != "medium" {
+		t.Fatalf("leaving auto selected %q, want the fixed default", pick.current)
 	}
 }

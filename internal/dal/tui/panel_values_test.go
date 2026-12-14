@@ -21,8 +21,8 @@ func TestNarrowPanelValues(t *testing.T) {
 					"model": {levels: []string{"medium", "high"}, base: "medium", current: "medium"},
 				},
 			})
-			m, _ = drive(t, m, press(tea.KeyTab, 0, ""))
-			assertContains(t, dockText(m), "effort high", "Enter select", "Esc cancel")
+			m, _ = drive(t, m, press(tea.KeyRight, 0, ""))
+			assertContains(t, dockText(m), "< high >", "Enter select", "Esc cancel")
 		})
 		t.Run(fmt.Sprintf("settings-%dx%d", size.Width, size.Height), func(t *testing.T) {
 			m := reviewModel(t, size.Width, 3)

@@ -172,6 +172,8 @@ type effortPick struct {
 	levels  []string
 	base    string
 	current string
+	auto    bool
+	fixed   string
 }
 
 type listPanel struct {

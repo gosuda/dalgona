@@ -339,7 +339,7 @@ func TestStatusBandFolderCutsAtSixteen(t *testing.T) {
 
 func TestBandGlyphsHaveNarrowWidth(t *testing.T) {
 	t.Parallel()
-	glyphs := []string{unicodeIcons.folder, unicodeIcons.queue, "\u203a", "\u25aa", "\u25ab"}
+	glyphs := []string{unicodeIcons.folder, unicodeIcons.queue, "\u203a", "\u25aa", "\u25ab", asciiRail, nerdRail, asciiMark, nerdMark, "o"}
 	glyphs = append(glyphs, unicodeIcons.effort[:]...)
 	for _, value := range unicodeIcons.approval {
 		glyphs = append(glyphs, value)
