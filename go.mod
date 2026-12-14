@@ -20,7 +20,7 @@ require (
 	codeberg.org/readeck/go-readability/v2 v2.1.3
 	gioui.org v0.10.3
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
-	github.com/alecthomas/chroma/v3 v3.1.0
+	github.com/alecthomas/chroma/v3 v3.1.1
 	github.com/aymanbagabas/go-udiff v0.4.2
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/charmbracelet/x/ansi v0.12.0
@@ -36,8 +36,8 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/codesearch v1.2.0
 	github.com/landlock-lsm/go-landlock v0.11.2
-	github.com/moby/moby/api v1.57.0
-	github.com/moby/moby/client v0.6.3
+	github.com/moby/moby/api v1.57.1
+	github.com/moby/moby/client v0.6.4
 	github.com/modal-labs/modal-client/go v0.12.0
 	github.com/odvcencio/gotreesitter v0.59.0
 	github.com/pelletier/go-toml/v2 v2.4.3
