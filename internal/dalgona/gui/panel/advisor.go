@@ -4,6 +4,7 @@ package panel
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 
 	"gioui.org/layout"
@@ -138,7 +139,7 @@ func (a *advisorPanel) state(s *scene) []layout.Widget {
 	case advisorLoading:
 		return []layout.Widget{s.note("Reading advisor status.")}
 	case advisorUnavailable:
-		return []layout.Widget{s.para("The advisor is unavailable on " + endpointName(s.env.View, a.thread.Endpoint) + ": its daemon runs no advisor.")}
+		return []layout.Widget{s.para(fmt.Sprintf("The advisor is unavailable on %s. Enable [advisor] in config.toml and restart the daemon.", endpointName(s.env.View, a.thread.Endpoint)))}
 	case advisorUnreadable:
 		return []layout.Widget{
 			s.alert("The advisor status could not be read: " + a.readErr),

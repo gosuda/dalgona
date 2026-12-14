@@ -118,7 +118,7 @@ func (c *contextPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	content := append([]layout.Widget{s.para(action.prompt)}, c.op.status(s, action.busy)...)
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles[name], Context: ThreadContext(s.env.View, thread), Rows: n, Row: row, Dismiss: "Cancel",
+		Title: titles[name], Context: ThreadContext(s.env.View, thread), Rows: n, Row: row, Dismiss: "Close",
 		Actions: []layout.Widget{c.op.button(s, action.label, action.busy, Point)},
 	})
 }
@@ -164,7 +164,7 @@ func (f *forkPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	f.op.run.Disabled = f.list.selected == ""
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["fork"], Context: ThreadContext(s.env.View, thread), Rows: n, Row: row, Dismiss: "Cancel",
+		Title: titles["fork"], Context: ThreadContext(s.env.View, thread), Rows: n, Row: row, Dismiss: "Close",
 		Actions: []layout.Widget{f.op.button(s, "Fork here", "Forking", Point)},
 	})
 }
@@ -250,7 +250,7 @@ func (t *treePanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	}
 	content := []layout.Widget{
 		s.para("Choose the turn that the thread continues from."),
-		s.note("Switching the branch changes the conversation path only; workspace files stay as they are."),
+		s.note("Switching the branch changes the thread path only; workspace files stay as they are."),
 	}
 	content = append(content, t.source.status(s)...)
 	if t.source.loaded {
@@ -260,7 +260,7 @@ func (t *treePanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	t.op.run.Disabled = t.list.selected == ""
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["tree"], Context: ThreadContext(s.env.View, thread), Rows: n, Row: row, Dismiss: "Cancel",
+		Title: titles["tree"], Context: ThreadContext(s.env.View, thread), Rows: n, Row: row, Dismiss: "Close",
 		Actions: []layout.Widget{t.op.button(s, "Switch branch", "Switching", Point)},
 	})
 }
@@ -350,7 +350,7 @@ func (r *rewindPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	}
 	if _, ok := r.op.settle(s); ok {
 		s.env.Submit(state.Refresh{Thread: thread})
-		s.announce(platform.AnnounceCompletion, "Conversation rewound")
+		s.announce(platform.AnnounceCompletion, "Thread rewound")
 		s.close()
 	}
 	content := r.source.status(s)

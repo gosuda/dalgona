@@ -66,7 +66,7 @@ func TestRenameFailureKeepsTheProposedTitle(t *testing.T) {
 	if r.closed != 0 || p.name.text() != "Proposed" {
 		t.Fatalf("failure closed=%d title=%q; the panel must stay open with the proposed title", r.closed, p.name.text())
 	}
-	r.mustShow("The daemon rejected the input as invalid.")
+	r.mustShow("The daemon rejected the input. Check the values and try again.")
 }
 
 func TestRenameRefusesBlankAndUnchangedTitles(t *testing.T) {

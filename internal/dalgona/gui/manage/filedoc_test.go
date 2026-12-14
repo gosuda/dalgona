@@ -47,7 +47,7 @@ func TestFilesShowOnePointedActionWhileAPromptOffersItsOwn(t *testing.T) {
 	if got := p.saveVariant(); got != secondary {
 		t.Fatalf("Save beside the pointed Save changes prompt has variant %d, want secondary", got)
 	}
-	r.click(p, "Cancel")
+	r.click(p, "Keep editing")
 	r.settle(p, &p.work)
 	server.replace("a.txt", "r2", "theirs")
 	r.click(p, "Save")

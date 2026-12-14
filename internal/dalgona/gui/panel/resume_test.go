@@ -161,7 +161,7 @@ func TestEndpointConnectingAfterTheDelayIsSearchedOnce(t *testing.T) {
 		t.Fatalf("searched %v while box was connecting, want local only", first)
 	}
 	h.answer(first[local], rpc.ThreadSearchResponse{})
-	h.want("its conversations are not searched.")
+	h.want("Search will include its threads once connected.")
 	h.take()
 	h.snap.Endpoints[1] = endpointOf(box, "box", client.PhaseConnected)
 	h.settle()

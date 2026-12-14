@@ -3,6 +3,7 @@
 package panel
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -22,7 +23,7 @@ const (
 	searchDelay  = 300 * time.Millisecond
 	searchLimit  = 50
 	openingText  = "Opening thread"
-	noMentions   = "No conversation mentions this text."
+	noMentions   = "No thread mentions this text. Clear the filter to see all threads."
 	untitledText = "Untitled thread"
 )
 
@@ -362,14 +363,14 @@ type searchTally struct {
 }
 
 func (r *resumePanel) searchRows(s *scene) []layout.Widget {
-	out := []layout.Widget{s.legend("Matches in conversations")}
+	out := []layout.Widget{s.legend("Matches in threads")}
 	var tally searchTally
 	for _, ep := range s.env.View.Endpoints() {
 		out = append(out, r.endpointMatches(s, ep, &tally)...)
 	}
 	switch {
 	case tally.pending:
-		out = append(out, s.note("Searching conversations…"))
+		out = append(out, s.note("Searching threads…"))
 	case !tally.failed && tally.hits == 0:
 		out = append(out, s.para(noMentions))
 	}
@@ -381,7 +382,7 @@ func (r *resumePanel) endpointMatches(s *scene, ep state.EndpointView, tally *se
 	name := endpointName(s.env.View, ep.ID)
 	switch {
 	case ls == nil && !connected(ep):
-		return []layout.Widget{s.note(name + " is " + strings.ToLower(phaseWord(ep.Phase)) + "; its conversations are not searched.")}
+		return []layout.Widget{s.note(fmt.Sprintf("%s is %s. Search will include its threads once connected.", name, strings.ToLower(phaseWord(ep.Phase))))}
 	case ls == nil || !ls.done:
 		tally.pending = true
 		return nil
@@ -395,7 +396,7 @@ func (r *resumePanel) endpointMatches(s *scene, ep state.EndpointView, tally *se
 
 func (r *resumePanel) failedRows(s *scene, name string, ls *laneSearch) []layout.Widget {
 	return []layout.Widget{
-		s.alert(name + " · Search failed: " + ls.err + "."),
+		s.alert(fmt.Sprintf("%s · Search failed: %s.", name, ls.err)),
 		func(gtx layout.Context) layout.Dimensions {
 			return ls.retry.Layout(gtx, s.frame, s.env, "Try again", Quiet)
 		},

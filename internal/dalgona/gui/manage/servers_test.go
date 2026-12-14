@@ -337,13 +337,13 @@ func TestServerSignInCancelSendsTheTransaction(t *testing.T) {
 	r.settle(p, &p.work)
 	r.click(p, "Sign in with Paste the redirect or code")
 	r.settle(p, &p.work)
-	r.click(p, "Cancel sign-in")
+	r.click(p, "Stop sign-in")
 	r.settle(p, &p.work)
 	cancels := r.daemon.sent(rpc.MethodAuthCancel)
 	if len(cancels) != 1 || cancels[0].link.Endpoint != remoteEndpoint || params[rpc.AuthTransactionParams](t, cancels[0]).TransactionID != "tx-7" {
 		t.Fatalf("auth/cancel calls %+v; want tx-7 on builder", cancels)
 	}
-	r.mustShow("Sign-in cancelled; no credential changed.")
+	r.mustShow("Sign-in stopped; no credential changed.")
 	if n := len(r.daemon.sent(rpc.MethodAuthSubmit)); n != 0 {
 		t.Fatalf("a cancelled sign-in submitted %d responses", n)
 	}

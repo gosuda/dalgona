@@ -391,19 +391,19 @@ func (h *Hub) checkOutcome(gtx layout.Context, work *tasks, v *state.View, m *mu
 }
 
 var kindText = map[rpc.ErrorKind]string{
-	rpc.ErrorInvalidParams:     "The daemon rejected the input as invalid",
-	rpc.ErrorUnavailable:       "The target or a required service cannot be reached right now",
+	rpc.ErrorInvalidParams:     "The daemon rejected the input. Check the values and try again",
+	rpc.ErrorUnavailable:       "A required service is unreachable. Check the connection and try again",
 	rpc.ErrorIncompatible:      "The daemon cannot serve this request; upgrade the daemon or client",
 	rpc.ErrorStaleRevision:     "The content changed since it was loaded; reload it",
-	rpc.ErrorPermissionDenied:  "Permission was declined or revoked",
-	rpc.ErrorLimitExceeded:     "A documented size or count limit would be exceeded",
-	rpc.ErrorExpired:           "The handle or session expired; open it again",
+	rpc.ErrorPermissionDenied:  "Permission was declined or revoked. Request access before retrying",
+	rpc.ErrorLimitExceeded:     "This request exceeds a limit. Send fewer or smaller items",
+	rpc.ErrorExpired:           "Access expired. Reopen the item",
 	rpc.ErrorBusy:              "Another operation on this resource is still running; wait for it",
-	rpc.ErrorUnknownOutcome:    "The request was sent but its final outcome is unknown",
-	rpc.ErrorReplayGap:         "Older output is no longer retained",
-	rpc.ErrorCancelled:         "The request was cancelled before any effect",
-	rpc.ErrorNotFound:          "No such object exists",
-	rpc.ErrorOperationConflict: "The operation identifier was reused with different input",
+	rpc.ErrorUnknownOutcome:    "The result is unknown. Check what changed before retrying",
+	rpc.ErrorReplayGap:         "Older output expired. Read the remaining output",
+	rpc.ErrorCancelled:         "The request stopped before anything changed. Try again to proceed",
+	rpc.ErrorNotFound:          "The item was not found. Refresh and select an available item",
+	rpc.ErrorOperationConflict: "This operation ID belongs to another request. Check the previous result before starting a new operation",
 }
 
 func explain(err error) string {
@@ -432,7 +432,7 @@ func kindOf(err error) rpc.ErrorKind {
 
 func (h *Hub) export(name string, data []byte) error {
 	if h.deps.Choose == nil {
-		return errors.New("this build has no native save dialog; export is unavailable")
+		return errors.New("this build has no save dialog; use a desktop build with file dialogs to export")
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, decisionDeadline)
 	defer cancel()
@@ -449,7 +449,7 @@ func (h *Hub) export(name string, data []byte) error {
 	})
 }
 
-var errExportCancelled = errors.New("export cancelled; nothing was written")
+var errExportCancelled = errors.New("export stopped; nothing was written")
 
 func exportFilters(name string) []platform.FileFilter {
 	ext := strings.TrimPrefix(filepath.Ext(name), ".")

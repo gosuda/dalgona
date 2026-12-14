@@ -357,7 +357,7 @@ func (t *Transcript) copyCode(gtx layout.Context, r *row, block int, b document.
 		return false
 	}
 	if len(text) > document.MaxCopyBytes {
-		t.notice = "Copy failed: the code is too large for the clipboard."
+		t.notice = "Copy failed: the code is too large for the clipboard. Save the code to a file instead."
 		return false
 	}
 	return t.copyExact(gtx, text, "code")
@@ -428,7 +428,7 @@ func (t *Transcript) copyReviewCode(gtx layout.Context, f *viewField) {
 		return
 	}
 	if len(text) > document.MaxCopyBytes {
-		t.notice = "Copy failed: the code is too large for the clipboard."
+		t.notice = "Copy failed: the code is too large for the clipboard. Save the code to a file instead."
 		return
 	}
 	t.copyExact(gtx, text, "code")

@@ -367,7 +367,7 @@ A selection changed while that request is pending MUST remain the draft for the 
 A start result MUST NOT replace a selection or an effective report that the thread already has.
 Each `turn/start` MUST send the selected `sandboxPolicy` without changing global `settings.toml`.
 Without an explicit selection, the client MUST omit `sandboxPolicy`.
-While a turn runs with an empty draft, the primary button MUST become destructive Stop and switch to Steer once input is entered.
+While a turn runs with an empty draft, the primary button MUST become destructive Interrupt and switch to Steer once input is entered.
 Slash command and file completion popups MUST float above the composer card without shifting the editor vertically.
 Dragging files over the composer MUST highlight its border with the accent color.
 Every editor MUST follow the IME and accessibility rules in [native design](native-design.md).
@@ -392,7 +392,7 @@ An invalid or oversized candidate MUST remain recoverable without modifying comm
 | Escape | Rate-limit wait | Interrupt immediately. |
 | Escape | Idle thread | Leave the draft unchanged. |
 | Ctrl+G | Message field | Edit the draft in `$VISUAL` or `$EDITOR` and restore the draft on error. |
-| Shift+Tab | Message field | Cycle reasoning effort, or cycle approval mode when the model has one effort. |
+| Shift+Tab | Message field | Cycle thinking effort, or cycle approval mode when the model has one effort. |
 | Ctrl+R | Message field | Open reverse prompt history search and step through older matches. |
 
 Recall MUST place the caret at the recalled text's start.
@@ -640,8 +640,8 @@ An uncertain result MUST require reconciliation before any repeat.
 Reconnect of one endpoint MUST retain the remaining queue for the same `(EndpointID, windowId, threadId)`.
 It MUST NOT change another endpoint's queue.
 Opening another thread with queued follow-ups MUST show their count and request an explicit discard decision.
-The actions MUST be Discard follow-ups and open, and Cancel.
-Cancel MUST preserve the current thread and queue.
+The actions MUST be Discard follow-ups and open, and Keep thread.
+Keep thread MUST preserve the current thread and queue.
 Confirmed opening MUST discard the old queue only after the new thread opens successfully.
 A failed open MUST retain the original queue.
 The status-band count MUST match the remaining queue.
@@ -913,7 +913,7 @@ It MUST show the shortcuts actually supported by the focused context.
 Composer and unfiltered help MUST list every slash command and its summary from the command table.
 The `/preset` summary MUST name the Decider.
 Composer help MUST describe `@` search across paths, symbols, and models. It MUST explain that `@m:` lists preset roles first, then models.
-Composer help MUST explain that only supported models offer `auto` reasoning effort.
+Composer help MUST explain that only supported models offer `auto` thinking effort.
 Platform-specific editing shortcuts MUST use the platform's labels.
 The documented control shortcuts below MUST remain available on every supported platform.
 
@@ -923,7 +923,7 @@ The documented control shortcuts below MUST remain available on every supported 
 | Composer | ArrowUp, ArrowDown | Recall at the documented caret positions. |
 | Composer | Ctrl+G | Edit the draft in `$VISUAL` or `$EDITOR`. |
 | Composer | Ctrl+R | Open reverse prompt history search. |
-| Composer | Shift+Tab | Cycle reasoning effort or approval mode. |
+| Composer | Shift+Tab | Cycle thinking effort or approval mode. |
 | Composer | `!!<command>` | Run a local shell command excluded from agent context. |
 | Composer | Escape twice | Interrupt within two seconds. |
 | Rate-limit wait | Escape | Interrupt immediately. |
@@ -1070,10 +1070,10 @@ Derived matching keys MUST NOT replace field text, result identities, or source 
 Each new keystroke MUST cancel every previous per-endpoint search and clear their results.
 Results from an earlier generation of the same endpoint MUST be discarded.
 Results from another endpoint MUST NOT replace a result with an equal thread identifier.
-Matches in conversations MUST show each matching endpoint, title, and snippet.
+Matches in threads MUST show each matching endpoint, title, and snippet.
 The search MUST NOT require downloading every transcript to the desktop.
 
-After every applicable search succeeds without a match, the panel MUST say `No conversation mentions this text.`
+After every applicable search succeeds without a match, the panel MUST say the following. `No thread mentions this text. Clear the filter to see all threads.`
 A failure MUST name its endpoint.
 The panel MUST show `Search failed: <cause>.`
 It MUST offer Try again for that endpoint.
@@ -1431,7 +1431,7 @@ A conflict MUST show the changed versions and require an explicit resolution.
 Create file, create directory, rename, and remove MUST use their named workspace methods on the owning endpoint.
 Remove MUST identify its endpoint, path, and recursive scope before confirmation.
 Watch updates MUST refresh visible metadata without replacing an unsaved buffer.
-An unsaved file MUST require Save, Discard, or Cancel before closing or changing its target.
+An unsaved file MUST require Save, Discard, or Keep editing before closing or changing its target.
 Docked `Files` MUST trigger that same unsaved-file guard before hiding the drawer or switching drawer tabs, and MUST preserve edits across viewport resizes.
 Closing or changing the view MUST release its local workspace interest after that decision and completion of its owned operations.
 The shared owner MUST key interests by `EndpointID` before counting them.

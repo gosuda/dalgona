@@ -52,7 +52,7 @@ func assertDirtyFilesTabGuard(t *testing.T, r *rig, p *Files, nextTab shell.Rout
 	if *points != 0 {
 		t.Fatalf("docked Files painted %d pointed buttons, want 0 (V03)", *points)
 	}
-	r.click(p, "Cancel")
+	r.click(p, "Keep editing")
 	renderDocked(r, p)
 	if p.doc.text.text() != "unsaved edits" || len(r.opened) != 0 {
 		t.Fatalf("Cancel lost edits or navigated: text=%q opened=%+v", p.doc.text.text(), r.opened)

@@ -126,7 +126,7 @@ func (r *reviewPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	content = append(content, r.op.status(s, "Starting the review")...)
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["review"], Context: ThreadContext(s.env.View, r.thread), Rows: n, Row: row, Dismiss: "Cancel",
+		Title: titles["review"], Context: ThreadContext(s.env.View, r.thread), Rows: n, Row: row, Dismiss: "Close",
 		Actions: []layout.Widget{r.op.button(s, "Start review", "Starting", Point)},
 	})
 }

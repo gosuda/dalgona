@@ -56,7 +56,7 @@ func keyGroups(m modifiers) []keyGroup {
 			{"ArrowUp, ArrowDown", "Recall sent messages from the first or last line"},
 			{"Ctrl+R", "Reverse search prompt history"},
 			{"Ctrl+G", "Edit the current draft in $EDITOR"},
-			{"Shift+Tab", "Cycle approval mode or reasoning effort, including auto on supported models"},
+			{"Shift+Tab", "Cycle approval mode or thinking effort, including auto on supported models"},
 			{"@", "Search paths, symbols, and models. @m: lists preset roles first, then models."},
 			{"!!cmd", "Run a local workspace shell command excluded from agent context"},
 			{"Escape twice", "Interrupt the running turn within two seconds"},

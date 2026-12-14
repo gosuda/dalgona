@@ -95,7 +95,7 @@ func (r *Rename) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	return r.show(gtx, env, page{
 		title:        "Rename thread",
 		context:      panel.ThreadContext(env.View, r.target),
-		dismissLabel: "Cancel",
+		dismissLabel: "Close",
 		body: []layout.Widget{
 			sayer(env, toneBody, "Current title: "+current),
 			func(gtx layout.Context) layout.Dimensions {
@@ -245,7 +245,7 @@ func (a *Archive) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	return a.show(gtx, env, page{
 		title:        "Archive thread",
 		context:      panel.ThreadContext(env.View, a.target),
-		dismissLabel: "Cancel",
+		dismissLabel: "Close",
 		body:         a.body(env, b, running),
 		footer:       a.footer(b, running),
 	})
@@ -417,7 +417,7 @@ func (p *pullRun) widgets(env scene, b binding, cwd string) []layout.Widget {
 		sayer(env, toneBody, fmt.Sprintf("Pull applies the box's changes to %s on the %s host. Applying that diff changes the destination workspace. Conflicts stay as three-way conflict markers; nothing is rolled back.", dest, b.endpoint)),
 		buttons(env,
 			action{click: &p.start, label: "Pull files", variant: secondary, off: p.op.running() || !b.live},
-			action{click: p.cancelClick(), label: "Cancel pull", variant: quiet}),
+			action{click: p.cancelClick(), label: "Stop pull", variant: quiet}),
 	}
 	if p.progress != nil && p.op.running() {
 		out = append(out, sayer(env, toneDim, progressText(p.progress.Phase, p.progress.Completed, p.progress.Total)))

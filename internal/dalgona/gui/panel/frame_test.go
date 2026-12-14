@@ -91,8 +91,8 @@ func TestBusyControlShowsProgressAndRejectsDuplicates(t *testing.T) {
 	if n := len(submitted[state.Call](h.intents)); n != 1 {
 		t.Fatalf("busy activation sent %d compaction calls, want 1", n)
 	}
-	if _, ok := h.button("Cancel"); !ok {
-		t.Fatal("busy panel lost its Cancel action")
+	if _, ok := h.button("Close"); !ok {
+		t.Fatal("busy panel lost its Close action")
 	}
 	h.want("Closing stops watching; the daemon finishes the operation.")
 }
@@ -114,7 +114,7 @@ func TestTitleAndFooterStayReachableWhenTheBodyOverflows(t *testing.T) {
 	if !ok || !title.Desc.Bounds.Min.In(bounds) || title.Desc.Bounds.Min.Y >= footer.Desc.Bounds.Min.Y {
 		t.Fatalf("title starts outside the window or below the footer: %v", title.Desc.Bounds)
 	}
-	for _, label := range []string{"Fork here", "Cancel"} {
+	for _, label := range []string{"Fork here", "Close"} {
 		n, ok := h.button(label)
 		if !ok || !n.Desc.Bounds.In(bounds) {
 			t.Fatalf("footer control %q is unreachable at the minimum window: %v", label, n.Desc.Bounds)
@@ -253,7 +253,7 @@ func TestFrameCoalescesSimultaneousDismissSignalsIntoOneCallback(t *testing.T) {
 	content := Content{
 		Title:     "Sample",
 		Context:   "Endpoint: local",
-		Dismiss:   "Cancel",
+		Dismiss:   "Close",
 		OnDismiss: func() { dismissed++ },
 	}
 	frame.Layout(h.gtx(new(op.Ops)), h.env(), content)

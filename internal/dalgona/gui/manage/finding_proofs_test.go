@@ -364,7 +364,7 @@ func TestCancelledSignInResolvesThroughAuthoritativeStatus(t *testing.T) {
 	r.click(p, "Sign in with Paste the redirect or code")
 	r.settle(p, &p.work)
 	r.typeInto(p, "Redirect URL or authorization code", "code-123")
-	r.click(p, "Cancel sign-in")
+	r.click(p, "Stop sign-in")
 	r.settle(p, &p.work)
 	if got := p.auth.input.text(); got != "" {
 		t.Fatalf("a cancelled sign-in kept %q; the fields must clear", got)

@@ -192,7 +192,7 @@ func TestClosingTheLoginPanelCancelsItsFlow(t *testing.T) {
 	h.choose(flowLabels[rpc.AuthFlowManualCode])
 	h.click("Continue")
 	h.answer(h.call("dalgona/auth/start"), rpc.AuthStatus{TransactionID: "tx-3", State: "waiting", Challenge: &rpc.AuthChallenge{Kind: rpc.AuthFlowManualCode, AuthorizationURL: "https://auth.example.com/a", Prompt: "Paste the redirect URL or the authorization code"}})
-	h.want("Paste the redirect URL or the authorization code", "Closing this panel cancels the sign-in.")
+	h.want("Paste the redirect URL or the authorization code", "Closing this panel stops sign-in.")
 	h.take()
 	h.click("Close")
 	cancel := h.call("dalgona/auth/cancel")

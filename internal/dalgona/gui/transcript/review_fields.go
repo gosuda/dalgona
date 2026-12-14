@@ -172,7 +172,7 @@ func fieldSpecs(e Entry) []fieldSpec {
 	case KindAssistant:
 		return []fieldSpec{{name: "text", label: "Message", format: document.FormatMarkdown}}
 	case KindThinking:
-		return []fieldSpec{{name: "content", label: "Reasoning", format: document.FormatNotice}}
+		return []fieldSpec{{name: "content", label: "Thinking", format: document.FormatNotice}}
 	case KindCommand:
 		return []fieldSpec{{name: "command", label: "Command", format: code}, {name: "aggregatedOutput", label: "Output", format: code}}
 	case KindFileChange:

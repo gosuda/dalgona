@@ -308,7 +308,7 @@ func (e *Endpoints) restartWidgets(env scene, s client.EndpointStatus, r *endpoi
 	case run.asking:
 		return []layout.Widget{
 			sayer(env, toneWarning, restartConsequences(s, run.daemon)),
-			buttons(env, action{click: &r.retire, label: "Stop turns and restart " + s.Label, variant: destructive}, action{click: &r.spare, label: "Keep the daemon running", variant: quiet}),
+			buttons(env, action{click: &r.retire, label: fmt.Sprintf("Interrupt turns and restart %s", s.Label), variant: destructive}, action{click: &r.spare, label: "Keep the daemon running", variant: quiet}),
 		}
 	case run.running:
 		return []layout.Widget{sayer(env, toneDim, fmt.Sprintf("Restarting the daemon at %s…", s.ID))}
@@ -651,7 +651,7 @@ func (e *Endpoints) cloudStatus(env scene, s client.EndpointStatus, r *endpointR
 		if c.progress != nil {
 			text = fmt.Sprintf("%s: %s (%d of %d)", c.kind.verb(), c.progress.Phase, c.progress.Done, c.progress.Total)
 		}
-		return []layout.Widget{sayer(env, toneDim, text), buttons(env, action{click: &r.cancel, label: "Cancel " + c.kind.verb(), variant: quiet})}
+		return []layout.Widget{sayer(env, toneDim, text), buttons(env, action{click: &r.cancel, label: fmt.Sprintf("Stop %s", c.kind.verb()), variant: quiet})}
 	case c.err != nil:
 		return []layout.Widget{sayer(env, toneFailed, cloudFailure(c))}
 	case c.kind == cloudUp:

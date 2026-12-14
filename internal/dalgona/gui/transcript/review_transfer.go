@@ -214,7 +214,7 @@ func exportOutcome(err error, choice platform.DialogResult) string {
 	case err != nil:
 		return "Export failed: " + err.Error()
 	case choice.Cancelled:
-		return "Export cancelled."
+		return "Export stopped."
 	}
 	return "Export failed: choose exactly one destination file."
 }

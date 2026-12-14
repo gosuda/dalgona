@@ -4,6 +4,7 @@ package panel
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 
 	"gioui.org/layout"
@@ -106,7 +107,7 @@ func (p *mailPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	p.act(gtx, s)
 	content := p.state(s)
 	content = append(content, p.toggle.status(s, "Changing run-on-mail")...)
-	content = append(content, s.note("With run-on-mail on, mail from session peers starts a turn while the thread is idle. Your next message always takes the pending mail."))
+	content = append(content, s.note("With run-on-mail on, mail from other threads starts a turn while the thread is idle. Your next message always takes the pending mail."))
 	label := "Turn run-on-mail on"
 	if p.mail.RunOnMail {
 		label = "Turn run-on-mail off"
@@ -124,7 +125,7 @@ func (p *mailPanel) state(s *scene) []layout.Widget {
 	case mailLoading:
 		return []layout.Widget{s.note("Reading mail status.")}
 	case mailUnavailable:
-		return []layout.Widget{s.para("Mail is unavailable on " + endpointName(s.env.View, p.thread.Endpoint) + ": its daemon runs no postbox.")}
+		return []layout.Widget{s.para(fmt.Sprintf("Mail is unavailable on %s. Open the thread in dalgona to use mail.", endpointName(s.env.View, p.thread.Endpoint)))}
 	case mailUnreadable:
 		return []layout.Widget{
 			s.alert("The mail status could not be read: " + p.readErr),

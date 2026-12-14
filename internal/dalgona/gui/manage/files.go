@@ -967,7 +967,7 @@ func (f *Files) moveWidgets(env scene, b binding) []layout.Widget {
 		buttons(env,
 			action{click: &f.saveFirst, label: "Save changes", variant: primaryVariant(env.Docked), off: f.moveSaveOff(b)},
 			action{click: &f.discard, label: "Discard changes", variant: destructive, off: f.doc.op.running()},
-			action{click: &f.cancelMv, label: "Cancel", variant: quiet}),
+			action{click: &f.cancelMv, label: "Keep editing", variant: quiet}),
 	}
 }
 

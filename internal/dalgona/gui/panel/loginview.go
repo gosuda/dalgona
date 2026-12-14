@@ -306,7 +306,7 @@ func (l *loginPanel) outcomeRows(s *scene, flow string) []layout.Widget {
 	case rpc.AuthStateFailed:
 		out = append(out, s.alert("Sign-in failed: "+l.flow.status.Error))
 	case rpc.AuthStateCancelled:
-		out = append(out, s.para("Sign-in cancelled."))
+		out = append(out, s.para("Sign-in stopped."))
 	case rpc.AuthStateExpired:
 		out = append(out, s.alert("The sign-in expired before it finished."))
 	}
@@ -334,8 +334,8 @@ func (l *loginPanel) challengeRows(s *scene) []layout.Widget {
 	if l.openErr != "" {
 		out = append(out, s.alert(l.openErr))
 	}
-	out = append(out, l.button(s, &l.cancel, "Cancel sign-in", Secondary))
-	return append(out, s.note("Closing this panel cancels the sign-in."))
+	out = append(out, l.button(s, &l.cancel, "Stop sign-in", Secondary))
+	return append(out, s.note("Closing this panel stops sign-in."))
 }
 
 func (l *loginPanel) linkRows(s *scene, c *rpc.AuthChallenge) []layout.Widget {

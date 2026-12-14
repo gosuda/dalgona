@@ -109,7 +109,7 @@ func (u *undoFilesPanel) layout(gtx layout.Context, s *scene) layout.Dimensions 
 
 func (u *undoFilesPanel) body(s *scene) []layout.Widget {
 	out := []layout.Widget{
-		s.note("Restores workspace files from pre-turn snapshots. Journal history stays intact; use /revert to rewind conversation turns."),
+		s.note("Restores workspace files from pre-turn snapshots. Journal history stays intact; use /revert to rewind turns."),
 	}
 	if u.readErr != "" {
 		return append(out,
