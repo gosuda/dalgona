@@ -39,6 +39,7 @@ sha256sum() {
   printf '%s\n' "$digest"
   exit 42
 }
+shasum() { shift 2; sha256sum "$@"; }
 `
 			cmd := exec.CommandContext(t.Context(), "bash", "-eo", "pipefail", "-c", probe+script)
 			cmd.Dir = t.TempDir()

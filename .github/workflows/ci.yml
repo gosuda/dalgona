@@ -101,13 +101,13 @@ jobs:
           mkdir "$RUNNER_TEMP/just-bin"
           cd "$RUNNER_TEMP/just-bin"
           curl -fsSL -o "$target" "https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-$target"
-          if command -v sha256sum >/dev/null; then
+          if [[ $RUNNER_OS != macOS ]]; then
             printf '%s  %s\n' "$digest" "$target" | sha256sum --check
           else
             printf '%s  %s\n' "$digest" "$target" | shasum -a 256 --check
           fi
           if [[ $target == *.zip ]]; then
-            unzip "$target" just.exe
+            "$SYSTEMROOT/System32/tar.exe" -xf "$target" just.exe
           else
             tar -xzf "$target" just
           fi
