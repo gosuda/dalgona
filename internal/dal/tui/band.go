@@ -268,6 +268,9 @@ func renderBand(s *screenState, left, right []segment, width int) string {
 			return s.fit(left[0].text, room)
 		}
 	}
+	if s.hits != nil {
+		s.hits.band(s, left, room)
+	}
 	return s.fit(bandJoin(s, left, right, room), room)
 }
 

@@ -51,6 +51,7 @@ var keyTable = []keyHelp{
 	{"Turn", "Ctrl+O", "opens full output and diffs in review"},
 	{"Turn", "Alt+Q", "opens the queued follow-ups panel"},
 	{"Panels", "Up, Ctrl+P, Down, Ctrl+N", "move the list cursor"},
+	{"Panels", "F6", "toggles mouse capture. Turn it off for terminal selection and scrollback"},
 	{"Panels", "PgUp, PgDn", "move by a page"},
 	{"Panels", "Enter", "activates the highlighted row or confirms"},
 	{"Panels", "/", "closes a plain panel and starts a command."},

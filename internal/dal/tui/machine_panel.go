@@ -211,7 +211,12 @@ func (m *machineModel) machineControl(msg tea.Msg) (tea.Cmd, bool) {
 
 func (m *machineModel) handleMachinePanel(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
+	case tea.MouseClickMsg, tea.MouseWheelMsg:
+		return m.machineMouse(msg.(tea.MouseMsg)), true
 	case tea.KeyPressMsg:
+		if msg.Code == tea.KeyF6 {
+			return nil, false
+		}
 		return m.machineKey(msg), true
 	case tea.PasteMsg:
 		m.panel.paste(msg.Content)

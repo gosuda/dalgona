@@ -380,6 +380,7 @@ func (m *machineModel) machine(id string) (Machine, bool) {
 }
 
 func copyTerminal(to, from *model) {
+	to.mouseEnabled, to.mousePending = from.mouseEnabled, mouseChoice{}
 	to.screen.width, to.screen.height = from.screen.width, from.screen.height
 	to.screen.focused, to.input.composer.focused = from.screen.focused, from.screen.focused
 	to.screen.method, to.screen.profile = from.screen.method, from.screen.profile

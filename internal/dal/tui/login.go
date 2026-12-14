@@ -304,6 +304,7 @@ func (m *model) appendGroupedProviderRows(view *panelView, items []rpc.AuthDescr
 			view.body = append(view.body, th.paint(roleDim, loginSectionTitle(group)))
 			lastGroup = group
 		}
+		view.target(&m.screen, i)
 		if i == selected {
 			view.cursor = len(view.body)
 		}
@@ -335,7 +336,8 @@ func (m *model) loginMethodsView() panelView {
 		return view
 	}
 	view.cursor = offset + panel.cursor
-	for _, method := range panel.methods {
+	for i, method := range panel.methods {
+		view.target(&m.screen, i)
 		view.body = append(view.body, method.label)
 	}
 	if len(panel.methods) == 1 && panel.methods[0].kind == signOutKind {

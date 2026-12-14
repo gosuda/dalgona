@@ -381,10 +381,13 @@ func (c *questionCard) view(s *screenState, hue, rows, width int) []string {
 	var body []string
 	switch {
 	case len(questionLines)+len(options)+len(preview) <= avail:
+		s.hits.optionRows(1+len(questionLines), options)
 		body = slices.Concat(questionLines, options, preview)
 	case len(questionLines)+len(options) <= avail:
+		s.hits.optionRows(1+len(questionLines), options)
 		body = slices.Concat(questionLines, options)
 	case len(options) <= avail:
+		s.hits.optionRows(1, options)
 		body = options
 	default:
 		body = scrollOptions(options, c.cursor[q], avail, s, width)
@@ -704,6 +707,9 @@ func (c *questionCard) reviewLines() []string {
 
 func scrollOptions(options []string, cursor, avail int, s *screenState, width int) []string {
 	if avail <= 1 {
+		if s.hits != nil {
+			s.hits.item(1, min(cursor, len(options)-1))
+		}
 		return []string{options[min(cursor, len(options)-1)]}
 	}
 	start := min(max(cursor-avail/2, 0), len(options)-avail)
@@ -715,6 +721,7 @@ func scrollOptions(options []string, cursor, avail int, s *screenState, width in
 	if start+avail < len(options) && row != avail-1 {
 		body[avail-1] = s.fit(cardRail(s)+"↓ more", width)
 	}
+	s.hits.scrolledOptions(body, options, start)
 	return body
 }
 

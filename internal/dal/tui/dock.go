@@ -49,6 +49,11 @@ func (m *model) dock() ([]string, int, int) {
 		lines = append(lines, m.dockHeaderRow(terminalWidth(m.screen.width)))
 		row++
 	}
+	if h := m.screen.hits; h != nil {
+		h.editorY = len(lines)
+		h.panelY = len(lines) + len(rows)
+		h.panelRows = len(panel)
+	}
 	lines = append(lines, rows...)
 	lines = append(lines, panel...)
 	if plan.agents {
@@ -275,6 +280,10 @@ func (m *model) editorRows(width, limit int) ([]string, int, int) {
 	lines, row, col := m.input.composer.layout(&m.screen, width, m.draftSpans(), m.screen.dockTheme())
 	start := max(0, row-limit+1)
 	end := min(len(lines), start+limit)
+	if h := m.screen.hits; h != nil {
+		h.editorStart = start
+		h.editorRows = end - start
+	}
 	prompt := m.screen.dockTheme().hueText(threadHue(m.thread.id), m.promptGlyph())
 	rows := make([]string, 0, end-start)
 	for i := start; i < end; i++ {

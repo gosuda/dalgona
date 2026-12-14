@@ -141,6 +141,7 @@ func alignFooterMeta(s *screenState, left, right string, width int) string {
 }
 
 type panelView struct {
+	targets  map[int]int
 	kind     string
 	id       string
 	layout   panelKind
@@ -309,12 +310,28 @@ func framePanel(s *screenState, p panelView, rows int) []string {
 	width := panelRowWidth(s)
 	bodyRows := s.panelBodyCapacity(&p, rows)
 	start, shown, cue := s.panelWindow(p, bodyRows)
+	if s.hits != nil {
+		s.hits.panel(p, start, len(shown))
+	}
 	lines := []string{panelHeader(s, p.title, panelCounter(p, start, bodyRows), width)}
 	marked := p.cursor >= 0
 	for i, line := range shown {
 		prefix := panelRowPrefix(rowTheme, marked && start+i == p.cursor)
 		lines = append(lines, s.fit(prefix+line, width))
 	}
+	lines = s.appendPanelCue(lines, cue, width)
+	for len(lines) < 1+bodyRows {
+		lines = append(lines, panelEmptyRow(s, width))
+	}
+	lines = s.appendPanelFooter(lines, p.preview, p.actions, width)
+	if s.hits != nil && (p.layout == panelApproval || p.layout == panelConfirm) {
+		s.hits.actions(s, lines, len(p.actions))
+	}
+	return lines
+}
+
+func (s *screenState) appendPanelCue(lines, cue []string, width int) []string {
+	rowTheme := s.dockTheme()
 	for i, line := range cue {
 		prefix := panelRowPrefix(rowTheme, false)
 		if i > 0 {
@@ -322,10 +339,7 @@ func framePanel(s *screenState, p panelView, rows int) []string {
 		}
 		lines = append(lines, panelFooterLine(s, prefix, line, width))
 	}
-	for len(lines) < 1+bodyRows {
-		lines = append(lines, panelEmptyRow(s, width))
-	}
-	return s.appendPanelFooter(lines, p.preview, p.actions, width)
+	return lines
 }
 
 func (s *screenState) appendPanelFooter(lines, preview, actions []string, width int) []string {

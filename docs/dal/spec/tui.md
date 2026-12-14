@@ -445,11 +445,19 @@ The review of a live answer of more than 2 KiB MUST show the source text of the 
 
 ## Mouse
 
-The client MUST enable mouse reporting only while the review or a list panel is open. Otherwise the terminal keeps its own selection and scrollback.
-The wheel MUST scroll the review. With a list panel open, the wheel MUST move its window three rows.
-A list panel MUST move its cursor to the nearest visible row when the wheel leaves that row out of view.
-Other panels MUST ignore the wheel.
-A click MUST select nothing, because the client cannot learn the screen row of the dock.
+Mouse capture starts off in both terminal clients. F6 toggles cell-motion reporting for the whole terminal, including review and panels.
+
+Reporting can replace native selection, link clicks and wheel scrollback even outside the dock. Use Shift while dragging where supported, or press F6 to restore native input. The client never opens terminal links.
+
+Only unmodified left clicks on visible targets act. Clicking the composer places the caret at an editable cluster boundary. Click a completion to select it and click it again to complete as Tab does.
+
+The wheel scrolls review or the panel under the pointer. A picker moves its window three rows and keeps its cursor on the nearest visible item. Other panels use their navigation keys.
+
+Clicking a picker row selects it and invokes Enter. Settings rows take focus without saving. Question options use Enter for single selection and Space for multiple selection.
+
+Approval decisions and confirmation actions require two clicks on the same armed action within two seconds. The first click cannot grant permission. Keyboard guards also apply to clicks. Signing out and removing a provider slot also require two clicks.
+
+At the prompt, model and effort open /model, approval opens /settings, and sandbox invokes /sandbox. Capture stops on suspend and exit and resumes with the client.
 
 ## Editor
 

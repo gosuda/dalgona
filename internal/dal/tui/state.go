@@ -53,6 +53,8 @@ type caller interface {
 }
 
 type model struct {
+	mouseEnabled   bool
+	mousePending   mouseChoice
 	pendingDecider *deciderState
 	conn           connInfo
 	thread         threadInfo
@@ -194,6 +196,7 @@ type inputState struct {
 }
 
 type screenState struct {
+	hits          *dockHits
 	width         int
 	height        int
 	focused       bool

@@ -749,6 +749,9 @@ func (m *model) popupLines() []string {
 			lines = append(lines, m.screen.fit(panelRowPrefix(th, false)+line, width))
 			continue
 		}
+		if h := m.screen.hits; h != nil {
+			h.item(row, i)
+		}
 		item := popup.items[i]
 		selected := i == popup.cursor
 		label := th.popupText(item, selected)
