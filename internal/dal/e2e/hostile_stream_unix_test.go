@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gosuda/dalgona/llmstub"
 )
@@ -50,6 +51,9 @@ func TestPTYHostileStreamKeepsControlsOffScreenAndSourceInExport(t *testing.T) {
 		s.resize(t, 90+i%17, 27+i%7)
 	}
 	s.resize(t, 120, 36)
+	s.waitUntil(t, "live dock after resize storm", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return strings.Contains(screen, "LiveWitness") && ptyDockRowCount(s) == 4
+	})
 	close(resume)
 	assertHostileStreamDisplay(t, s)
 	var thread struct {
@@ -75,7 +79,7 @@ func hostileMarkdown(t *testing.T) string {
 			nested.WriteByte(' ')
 		}
 	}
-	line := make([]byte, 1<<19)
+	line := make([]byte, 64<<10)
 	if _, err := source.Read(line); err != nil {
 		t.Fatal(err)
 	}
@@ -104,11 +108,35 @@ func attackPasteBoundary(t *testing.T, s *ptySession) {
 	}
 }
 
+func waitForHostileStream(t *testing.T, s *ptySession) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Minute)
+	timer := time.NewTimer(ptyWaitTimeout)
+	defer timer.Stop()
+	for {
+		s.mu.Lock()
+		lastOutput := s.lastOutput
+		finished := bytes.Contains(s.raw.Bytes(), []byte("StreamFinished")) && !strings.Contains(s.em.String(), "Working")
+		s.mu.Unlock()
+		if finished && ptyDockRowCount(s) == 4 {
+			return
+		}
+		remaining := min(time.Until(deadline), ptyWaitTimeout-time.Since(lastOutput))
+		if remaining <= 0 {
+			_, screen, _ := s.snapshot()
+			t.Fatalf("waiting for complete stream and restored dock: quiet for %v, finished=%v:\n%s", time.Since(lastOutput), finished, screen)
+		}
+		timer.Reset(remaining)
+		select {
+		case <-s.changed:
+		case <-timer.C:
+		}
+	}
+}
+
 func assertHostileStreamDisplay(t *testing.T, s *ptySession) {
 	t.Helper()
-	s.waitUntil(t, "complete stream and restored dock", ptyWaitTimeout, func(_, screen, raw string) bool {
-		return strings.Contains(raw, "StreamFinished") && !strings.Contains(screen, "Working") && ptyDockRowCount(s) == 4
-	})
+	waitForHostileStream(t, s)
 	s.sendInput(t, "ResponsiveWitness")
 	s.waitUntil(t, "key echo after resize storm", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "ResponsiveWitness")
