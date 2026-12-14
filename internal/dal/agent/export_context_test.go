@@ -2,6 +2,8 @@ package agent
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -111,5 +113,28 @@ func TestExportContextMasksLaterSecret(t *testing.T) {
 	content, _, err := thread.ExportContext(t.Context())
 	if err != nil || bytes.Contains(content, []byte(raw)) || !bytes.Contains(content, []byte(h.cfg.Auth.Mask(raw))) {
 		t.Fatalf("late secret not masked: %v", err)
+	}
+}
+
+func TestExportContextMasksEscapedSecrets(t *testing.T) {
+	h := newHarness(t, withCatalog(t))
+	thread := h.start()
+	var secrets []string
+	for i, ch := range "\"\\/\b\f\n\r\t\x00\x01\x1f雪\u2028\U0001f30a" {
+		secrets = append(secrets, fmt.Sprintf("violet-%d%cspring", i, ch))
+	}
+	h.model.push(text(strings.Join(secrets, " ")))
+	h.submit(thread, "remember")
+	h.waitIdle(thread)
+	for i, secret := range secrets {
+		if err := h.cfg.Auth.SetAPIKey("stub", secret); err != nil {
+			t.Fatal(err)
+		}
+		content, _, err := thread.ExportContext(t.Context())
+		want := strings.ReplaceAll(strings.Join(secrets, " "), secret, "{{secret:auth:stub}}")
+		quoted, quoteErr := jsontext.AppendQuote(nil, want)
+		if err != nil || quoteErr != nil || !jsontext.Value(content).IsValid() || !bytes.Contains(content, quoted) {
+			t.Errorf("escape case %d: missing masked message: %v", i, err)
+		}
 	}
 }
