@@ -1304,9 +1304,8 @@ func (t *Thread) registerBuiltinTools(tools []tool.Tool) []tool.Tool {
 	for _, item := range tools {
 		present[item.Spec().Name] = struct{}{}
 	}
-	builtins := []tool.Tool{threadReadTool{thread: t}}
+	builtins := []tool.Tool{threadReadTool{thread: t}, recallBlockTool{thread: t}}
 	if t.created.Parent == "" {
-		builtins = append(builtins, recallBlockTool{thread: t})
 		if !t.created.ReadOnly && !t.created.DisableThreadSearch {
 			builtins = append(builtins, threadSearchTool{host: t.host})
 		}

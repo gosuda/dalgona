@@ -50,7 +50,7 @@ func (r threadReadTool) Run(ctx context.Context, call tool.Call, _ tool.Env) (to
 	if args.Limit < 256 || args.Limit > 32768 {
 		return tool.Result{}, errors.New("thread_read: limit must be between 256 and 32768")
 	}
-	path, err := r.readablePath(args.ID)
+	path, err := r.thread.readablePath(args.ID)
 	if err != nil {
 		return tool.Result{}, err
 	}
@@ -90,11 +90,11 @@ func (args threadReadArgs) trim(path []event.Seqd) []event.Seqd {
 	return path
 }
 
-func (r threadReadTool) readablePath(id string) ([]event.Seqd, error) {
-	if id != r.thread.id && !r.descendant(id) {
+func (t *Thread) readablePath(id string) ([]event.Seqd, error) {
+	if id != t.id && !t.descendant(id) {
 		return nil, fmt.Errorf("thread_read: %s is not this thread or one of its subagents", id)
 	}
-	return r.thread.host.readPath(id)
+	return t.host.readPath(id)
 }
 
 func (h *Host) readPath(id string) ([]event.Seqd, error) {
@@ -105,17 +105,17 @@ func (h *Host) readPath(id string) ([]event.Seqd, error) {
 	return view{records: loaded.records, state: loaded.state}.contextPath(), nil
 }
 
-func (r threadReadTool) descendant(id string) bool {
+func (t *Thread) descendant(id string) bool {
 	parents := make(map[string]string)
-	for _, info := range r.thread.host.AllThreads() {
+	for _, info := range t.host.AllThreads() {
 		parents[info.ID] = info.Parent
 	}
-	for id != r.thread.id {
+	for id != t.id {
 		parent := parents[id]
 		if parent == "" {
 			return false
 		}
-		path, err := r.thread.host.readPath(parent)
+		path, err := t.host.readPath(parent)
 		if err != nil || !slices.Contains(spawnedChildIDs(path), id) {
 			return false
 		}
@@ -217,11 +217,12 @@ func elidedOutput(result event.ToolCompleted, pruned bool) string {
 	if !pruned {
 		return fmt.Sprintf("[tool result elided %d bytes]", len(result.Output))
 	}
-	var digest string
+	return "[tool result elided, recall_block sha256 " + toolOutputDigest(result) + "]"
+}
+
+func toolOutputDigest(result event.ToolCompleted) string {
 	if result.Spill != nil {
-		digest = result.Spill.SHA256
-	} else {
-		digest = snapshot.Digest([]byte(result.Output))
+		return result.Spill.SHA256
 	}
-	return "[tool result elided, recall_block sha256 " + digest + "]"
+	return snapshot.Digest([]byte(result.Output))
 }

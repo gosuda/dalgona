@@ -122,6 +122,8 @@ Below 80% context occupancy, the agent MUST make zero summarizer LLM calls. It M
 
 When overflow pruning selects inline tool outputs, the agent MUST persist each pruned output in the content-addressed blob store before appending `context.pruned`. Prompt projection MUST replace each pruned output with a 3-line stub containing the SHA-256 digest, byte count, line count, and first line. The `recall_block` tool MUST verify the SHA-256 digest before returning exact bytes.
 
+A child MUST receive `recall_block` only if its `child.spawned.tools` ceiling includes it. The tool MUST recall inline and spilled tool results from the child's active path after the last clear. It MUST also accept results from descendant paths that pass the same checks as `thread_read`. A digest alone MUST NOT grant access to other blobs. An inaccessible digest and an unknown digest MUST produce the same refusal.
+
 The `thread_read` tool MUST read only the active path after the clear boundary of the target thread. A self read MUST return only events before `first_kept_seq` of the last summarizing compaction. A descendant read MUST check each hop against a `child.spawned` event on the readable path of its parent. It MUST refuse any other id with one text that does not reveal whether the id exists. When the token limit is reached, it MUST elide tool result bodies before it drops any message. Prompt projection MUST end a summary with a sentence naming `thread_read` and the last dropped seq, when that span holds a message or tool event. The sentence MUST NOT be stored in the journal.
 
 If the first line cannot fit with its continuation, `thread_read` MUST mark a truncated prefix with `[truncated]` and advance beyond that event.
