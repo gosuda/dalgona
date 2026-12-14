@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync/atomic"
 
@@ -21,6 +22,8 @@ import (
 )
 
 const maxStreamLineBytes = 8 << 20
+
+var bridgeToolName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 
 type Config struct {
 	Binary         string
@@ -279,7 +282,18 @@ func buildCLIInvocation(req model.Request, bridge *mcpBridge) (cliInvocation, er
 		args = append(args, "--effort", effort)
 	}
 	if bridge != nil {
-		args = append(args, "--mcp-config", bridge.configPath)
+		var allowed strings.Builder
+		for i, tool := range bridge.tools {
+			if !bridgeToolName.MatchString(tool.Name) {
+				return cliInvocation{}, fmt.Errorf("claudesub: invalid MCP tool name %q", tool.Name)
+			}
+			if i != 0 {
+				allowed.WriteByte(',')
+			}
+			allowed.WriteString(mcpToolPrefix)
+			allowed.WriteString(tool.Name)
+		}
+		args = append(args, "--allowedTools", allowed.String(), "--mcp-config", bridge.configPath)
 	} else {
 		args = append(args, "--max-turns", "1")
 	}

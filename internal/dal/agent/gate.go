@@ -1,8 +1,11 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
+	"errors"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -142,23 +145,107 @@ func walkJSONObject(decoder *jsontext.Decoder, out *[]string) {
 }
 
 func (w *worker) action(gc gateCall) Action {
-	a := Action{
-		Thread: w.t.id, Tool: gc.call.Name, Class: gc.class, Paths: gc.paths, Project: w.t.created.Cwd,
-		Task: w.task(), Justification: gc.justification, Sandboxed: w.sandboxed(gc),
+	a := Action{Thread: w.t.id, Class: gc.class, Sandboxed: w.sandboxed(gc)}
+	mask := func(text string) string {
+		if text == "" || a.maskFailed {
+			return ""
+		}
+		masked, err := w.t.host.mask(text)
+		a.maskFailed = err != nil
+		return masked
 	}
+	a.Tool = mask(gc.call.Name)
+	a.Project = mask(w.t.created.Cwd)
+	a.Task = truncate(mask(w.lastTaskText()), taskLimit)
+	a.Justification = mask(gc.justification)
+	for _, path := range gc.paths {
+		a.Paths = append(a.Paths, mask(path))
+	}
+	a.maskCommands(gc, mask)
+	return a
+}
+
+func (a *Action) maskCommands(gc gateCall, mask func(string) string) {
 	switch gc.class {
 	case tool.ClassExec:
-		a.Commands, a.Text = shellargs.Split(gc.command), gc.command
+		a.maskExec(gc.command, mask)
 	case tool.ClassRemote:
-		a.Text = gc.call.Name + " " + string(gc.args)
+		decoded, ok := maskRemoteArgs(gc.args, mask)
+		if !ok {
+			a.maskFailed = true
+			return
+		}
+		raw := string(gc.args)
+		args := a.maskWhole(raw, decoded, mask)
+		a.Text = a.maskWhole(gc.call.Name+" "+raw, a.Tool+" "+args, mask)
 		a.Commands = []string{a.Text}
 	case tool.ClassEdit:
 		for _, path := range gc.outside {
-			a.Commands = append(a.Commands, "write "+path)
+			a.Commands = append(a.Commands, mask("write "+mask(path)))
 		}
 	case tool.ClassRead, tool.ClassAgent, tool.ClassScript:
 	}
-	return a
+}
+
+func (a *Action) maskWhole(original, parts string, mask func(string) string) string {
+	whole := mask(original)
+	if parts == original || parts == whole {
+		return whole
+	}
+	if whole != original {
+		a.maskFailed = true
+		return ""
+	}
+	return mask(parts)
+}
+
+func (a *Action) maskExec(command string, mask func(string) string) {
+	a.Text = mask(command)
+	a.Commands = shellargs.Split(command)
+	for i, part := range a.Commands {
+		a.Commands[i] = mask(part)
+		if a.Text != command && !strings.Contains(a.Text, a.Commands[i]) {
+			a.maskFailed = true
+			a.Commands = nil
+			return
+		}
+	}
+}
+
+func maskRemoteArgs(args jsontext.Value, mask func(string) string) (string, bool) {
+	decoder := jsontext.NewDecoder(bytes.NewReader(args))
+	var out []byte
+	var copied int64
+	for decoder.InputOffset() == 0 || decoder.StackDepth() > 0 {
+		start := decoder.InputOffset()
+		token, err := decoder.ReadToken()
+		if err != nil {
+			return "", false
+		}
+		if token.Kind() != jsontext.KindString {
+			continue
+		}
+		value := token.String()
+		masked := mask(value)
+		if masked == value {
+			continue
+		}
+		end := decoder.InputOffset()
+		quote := bytes.IndexByte(args[start:end], '"')
+		out = append(out, args[copied:start+int64(quote)]...)
+		out, err = jsontext.AppendQuote(out, masked)
+		if err != nil {
+			return "", false
+		}
+		copied = end
+	}
+	if _, err := decoder.ReadToken(); !errors.Is(err, io.EOF) {
+		return "", false
+	}
+	if copied == 0 {
+		return string(args), true
+	}
+	return string(append(out, args[copied:]...)), true
 }
 
 func (w *worker) sandboxed(gc gateCall) bool {
@@ -166,6 +253,10 @@ func (w *worker) sandboxed(gc gateCall) bool {
 }
 
 func (w *worker) task() string {
+	return truncate(w.lastTaskText(), taskLimit)
+}
+
+func (w *worker) lastTaskText() string {
 	v, err := w.t.view(context.Background())
 	if err != nil {
 		return ""
@@ -181,7 +272,7 @@ func (w *worker) task() string {
 			w.t.host.log.Warn("agent: load task text", "thread", w.t.id, "error", err)
 			return ""
 		}
-		return truncate(text, taskLimit)
+		return text
 	}
 	return ""
 }

@@ -32,6 +32,7 @@ type bgJob struct {
 	lease    time.Duration
 	deadline time.Time
 	timer    *time.Timer
+	timerGen uint64
 	expired  bool
 	stopped  bool
 	done     bool
@@ -42,6 +43,8 @@ type JobTable struct {
 	mu           sync.Mutex
 	active       map[string]*bgJob
 	expired      map[string]*bgJob
+	expiring     map[string]chan error
+	expiryErr    error
 	expiredOrder []string
 	usedIDs      map[string]struct{}
 }
@@ -70,12 +73,120 @@ func (t *Tool) Close() error {
 	if table == nil {
 		return nil
 	}
-	list := table.drainAll()
-	var errs []error
-	for _, job := range list {
-		errs = append(errs, t.stopJob(context.Background(), job))
+	jobs, expiring, expiryErr := table.drainAll()
+	err := errors.Join(expiryErr, t.closeJobs(jobs))
+	for _, result := range expiring {
+		if expiryErr := <-result; expiryErr != nil {
+			err = errors.Join(err, expiryErr)
+		}
 	}
+	return err
+}
+
+type stopTarget struct {
+	run     runner.Runner
+	id      string
+	offset  int64
+	termErr error
+}
+
+func (t *Tool) closeJobs(jobs []*bgJob) error {
+	targets := claimJobStops(jobs)
+	if len(targets) == 0 {
+		return nil
+	}
+	signalAllTerm(targets)
+	grace := cmp.Or(t.grace, 5*time.Second)
+	killWait := cmp.Or(t.killWait, 5*time.Second)
+	graceDeadline := time.Now().Add(grace)
+	graceCtx, cancelGrace := context.WithDeadline(context.Background(), graceDeadline)
+	defer cancelGrace()
+	killCtx, cancelKill := context.WithDeadline(context.Background(), graceDeadline.Add(killWait))
+	defer cancelKill()
+	return awaitAllExits(graceCtx, killCtx, killWait, targets)
+}
+
+func claimJobStops(jobs []*bgJob) []stopTarget {
+	targets := make([]stopTarget, 0, len(jobs))
+	for _, job := range jobs {
+		if target, ok := claimJobStop(job); ok {
+			targets = append(targets, target)
+		}
+	}
+	return targets
+}
+
+func claimJobStop(job *bgJob) (stopTarget, bool) {
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	if job.timer != nil {
+		job.timer.Stop()
+	}
+	if job.done {
+		return stopTarget{}, false
+	}
+	job.stopped = true
+	job.done = true
+	return stopTarget{
+		run:    job.run,
+		id:     job.id,
+		offset: job.offset,
+	}, true
+}
+
+func signalAllTerm(targets []stopTarget) {
+	var wg sync.WaitGroup
+	for i := range targets {
+		wg.Go(func() {
+			targets[i].termErr = signalProcess(context.Background(), targets[i].run, targets[i].id, runner.SignalTerm)
+		})
+	}
+	wg.Wait()
+}
+
+func awaitAllExits(graceCtx, killCtx context.Context, killWait time.Duration, targets []stopTarget) error {
+	errs := make([]error, len(targets))
+	var wg sync.WaitGroup
+	for i, target := range targets {
+		wg.Go(func() {
+			errs[i] = awaitTargetExit(graceCtx, killCtx, killWait, target)
+		})
+	}
+	wg.Wait()
 	return errors.Join(errs...)
+}
+
+func awaitTargetExit(graceCtx, killCtx context.Context, killWait time.Duration, target stopTarget) error {
+	for {
+		if graceCtx.Err() != nil {
+			return errors.Join(target.termErr, killTargetAndAwait(killCtx, killWait, target))
+		}
+		current, readErr := readOnce(graceCtx, target.run, target.id, target.offset)
+		if readErr == nil && current.Exit != nil {
+			return target.termErr
+		}
+		if target.termErr != nil || graceCtx.Err() != nil || sleep(graceCtx, exitPollDelay) != nil {
+			return errors.Join(target.termErr, killTargetAndAwait(killCtx, killWait, target))
+		}
+	}
+}
+
+func killTargetAndAwait(killCtx context.Context, killWait time.Duration, target stopTarget) error {
+	killErr := signalProcess(context.WithoutCancel(killCtx), target.run, target.id, runner.SignalKill)
+	waitCtx, cancel := context.WithTimeout(killCtx, killWait)
+	defer cancel()
+	for {
+		if waitCtx.Err() != nil {
+			return errors.Join(killErr, errNoExit)
+		}
+		current, readErr := readOnce(waitCtx, target.run, target.id, target.offset)
+		if readErr == nil && current.Exit != nil {
+			return killErr
+		}
+		if waitCtx.Err() != nil || sleep(waitCtx, exitPollDelay) != nil {
+			return errors.Join(killErr, readErr, errNoExit)
+		}
+	}
 }
 
 func (t *Tool) startBackground(ctx context.Context, run runner.Runner, spec runner.ProcessSpec, command string, lease time.Duration) (tool.Result, error) {
@@ -108,13 +219,25 @@ func (t *Tool) armJobTimer(job *bgJob, lease time.Duration) {
 	if job.done || job.stopped || job.expired {
 		return
 	}
-	job.deadline = time.Now().Add(lease)
-	job.timer = time.AfterFunc(lease, func() { t.expireJob(job) })
+	effective := cmp.Or(job.lease, lease)
+	job.deadline = time.Now().Add(effective)
+	t.replaceJobTimerLocked(job, effective)
 }
 
-func (t *Tool) expireJob(job *bgJob) {
+func (t *Tool) expireJob(job *bgJob, gen uint64) {
 	job.mu.Lock()
-	if job.done || job.stopped {
+	if job.done || job.stopped || job.expired || job.timerGen != gen {
+		job.mu.Unlock()
+		return
+	}
+	if remaining := time.Until(job.deadline); remaining > 0 {
+		t.replaceJobTimerLocked(job, remaining)
+		job.mu.Unlock()
+		return
+	}
+	table := t.ensureJobs()
+	result := table.markExpired(job.id, job)
+	if result == nil {
 		job.mu.Unlock()
 		return
 	}
@@ -122,9 +245,9 @@ func (t *Tool) expireJob(job *bgJob) {
 	job.done = true
 	run, id, offset := job.run, job.id, job.offset
 	job.mu.Unlock()
-	t.ensureJobs().markExpired(id, job)
-	_ = signalProcess(context.Background(), run, id, runner.SignalTerm)
-	_, _ = t.awaitExit(context.Background(), run, id, offset, nil)
+	termErr := signalProcess(context.Background(), run, id, runner.SignalTerm)
+	_, waitErr := t.awaitExit(context.Background(), run, id, offset, termErr)
+	table.finishExpiry(id, result, errors.Join(termErr, waitErr))
 }
 
 func (t *Tool) pollBackground(ctx context.Context, args arguments) (tool.Result, error) {
@@ -136,7 +259,7 @@ func (t *Tool) pollBackground(ctx context.Context, args arguments) (tool.Result,
 	if !ok {
 		return tool.Result{}, fmt.Errorf("exec: unknown background job %q", args.jobID)
 	}
-	target := beginPoll(job, args.lease)
+	target := t.beginPoll(job, args.lease)
 	if target.renew {
 		_ = runner.RenewProcessLease(ctx, target.run, target.id, target.lease)
 	}
@@ -144,7 +267,7 @@ func (t *Tool) pollBackground(ctx context.Context, args arguments) (tool.Result,
 	if err != nil {
 		return tool.Result{}, fmt.Errorf("exec: poll %s: %w", target.id, err)
 	}
-	result, shouldRemove := finishPoll(job, target.offset, out)
+	result, shouldRemove := t.finishPoll(job, target.offset, out)
 	if shouldRemove {
 		table.remove(target.id)
 	}
@@ -159,7 +282,7 @@ type pollTarget struct {
 	renew  bool
 }
 
-func beginPoll(job *bgJob, lease time.Duration) pollTarget {
+func (t *Tool) beginPoll(job *bgJob, lease time.Duration) pollTarget {
 	job.mu.Lock()
 	defer job.mu.Unlock()
 	if lease > 0 {
@@ -167,7 +290,7 @@ func beginPoll(job *bgJob, lease time.Duration) pollTarget {
 	}
 	renew := !job.done && !job.expired && !job.stopped && job.lease > 0
 	if renew {
-		resetJobTimer(job)
+		t.resetJobTimerLocked(job, job.lease)
 	}
 	return pollTarget{
 		run:    job.run,
@@ -178,17 +301,17 @@ func beginPoll(job *bgJob, lease time.Duration) pollTarget {
 	}
 }
 
-func finishPoll(job *bgJob, readOffset int64, out runner.Output) (tool.Result, bool) {
+func (t *Tool) finishPoll(job *bgJob, readOffset int64, out runner.Output) (tool.Result, bool) {
 	job.mu.Lock()
 	defer job.mu.Unlock()
 	next := max(out.Next, readOffset+int64(len(out.Data)))
 	more := len(out.Data) == runner.MaxProcessPageBytes && next > readOffset
 	job.offset = max(job.offset, next)
-	applyPollTransition(job, out.Exit, more)
+	t.applyPollTransition(job, out.Exit, more)
 	return formatPollResult(job, out.Data), job.done && !more
 }
 
-func applyPollTransition(job *bgJob, exit *runner.Exit, more bool) {
+func (t *Tool) applyPollTransition(job *bgJob, exit *runner.Exit, more bool) {
 	if exit != nil && !more {
 		job.exit = exit
 		job.done = true
@@ -197,16 +320,32 @@ func applyPollTransition(job *bgJob, exit *runner.Exit, more bool) {
 		}
 		return
 	}
-	if !job.expired && !job.stopped {
-		resetJobTimer(job)
+	if !job.done && !job.expired && !job.stopped {
+		t.resetJobTimerLocked(job, job.lease)
 	}
 }
 
-func resetJobTimer(job *bgJob) {
-	if job.timer != nil {
-		job.deadline = time.Now().Add(job.lease)
-		job.timer.Reset(job.lease)
+func (t *Tool) resetJobTimerLocked(job *bgJob, lease time.Duration) {
+	if lease <= 0 {
+		return
 	}
+	job.deadline = time.Now().Add(lease)
+	if job.timer == nil {
+		return
+	}
+	if job.timer.Reset(lease) {
+		return
+	}
+	t.replaceJobTimerLocked(job, lease)
+}
+
+func (t *Tool) replaceJobTimerLocked(job *bgJob, wait time.Duration) {
+	if job.timer != nil {
+		job.timer.Stop()
+	}
+	job.timerGen++
+	gen := job.timerGen
+	job.timer = time.AfterFunc(wait, func() { t.expireJob(job, gen) })
 }
 
 func (t *Tool) stopBackground(ctx context.Context, jobID string) (tool.Result, error) {
@@ -224,20 +363,12 @@ func (t *Tool) stopBackground(ctx context.Context, jobID string) (tool.Result, e
 }
 
 func (t *Tool) stopJob(ctx context.Context, job *bgJob) error {
-	job.mu.Lock()
-	if job.timer != nil {
-		job.timer.Stop()
-	}
-	if job.done {
-		job.mu.Unlock()
+	target, ok := claimJobStop(job)
+	if !ok {
 		return nil
 	}
-	job.stopped = true
-	job.done = true
-	run, id, offset := job.run, job.id, job.offset
-	job.mu.Unlock()
-	termErr := signalProcess(ctx, run, id, runner.SignalTerm)
-	_, waitErr := t.awaitExit(ctx, run, id, offset, termErr)
+	termErr := signalProcess(ctx, target.run, target.id, runner.SignalTerm)
+	_, waitErr := t.awaitExit(ctx, target.run, target.id, target.offset, termErr)
 	return errors.Join(termErr, waitErr)
 }
 
@@ -274,12 +405,17 @@ func (j *JobTable) releaseFailed(id string) {
 	j.mu.Unlock()
 }
 
-func (j *JobTable) markExpired(id string, job *bgJob) {
+func (j *JobTable) markExpired(id string, job *bgJob) chan error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if _, ok := j.active[id]; !ok {
-		return
+		return nil
 	}
+	if j.expiring == nil {
+		j.expiring = make(map[string]chan error)
+	}
+	result := make(chan error, 1)
+	j.expiring[id] = result
 	delete(j.active, id)
 	j.expired[id] = job
 	j.expiredOrder = append(j.expiredOrder, id)
@@ -288,6 +424,7 @@ func (j *JobTable) markExpired(id string, job *bgJob) {
 		j.expiredOrder = j.expiredOrder[1:]
 		delete(j.expired, oldest)
 	}
+	return result
 }
 
 func (j *JobTable) lookup(id string) (*bgJob, bool) {
@@ -338,14 +475,31 @@ func (j *JobTable) snapshotSorted() []*bgJob {
 	return list
 }
 
-func (j *JobTable) drainAll() []*bgJob {
+func (j *JobTable) finishExpiry(id string, result chan error, err error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.expiring[id] == result {
+		delete(j.expiring, id)
+		if j.expiryErr == nil {
+			j.expiryErr = err
+		}
+	} else {
+		result <- err
+	}
+}
+
+func (j *JobTable) drainAll() ([]*bgJob, map[string]chan error, error) {
 	j.mu.Lock()
 	list := j.allLocked()
 	clear(j.active)
 	clear(j.expired)
 	j.expiredOrder = nil
+	expiring := j.expiring
+	j.expiring = nil
+	expiryErr := j.expiryErr
+	j.expiryErr = nil
 	j.mu.Unlock()
-	return list
+	return list, expiring, expiryErr
 }
 
 func formatJobSummary(job *bgJob) string {

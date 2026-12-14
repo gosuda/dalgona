@@ -36,7 +36,7 @@ const (
 	stagnationMessage = "stagnation circuit breaker: this tool failed 3 consecutive times with the same error; change approach"
 	skipInterrupted   = "the turn was interrupted"
 	skipRestarted     = "the host restarted before this call ran"
-	steerDeclineNote  = "declined: interrupted by user steer"
+	steerDeclineNote  = "Declined: replaced by your new instruction"
 )
 
 var instructionsPath = regexp.MustCompile(`<instructions path="([^"]*)">`)

@@ -73,6 +73,7 @@ Schema errors retain the shared schema exact strings.
 ## Runtime limits and live topology
 
 `internal/dal/scripthost` MUST compile declarative graphs for built-in recipes (`boost`, `teamwork`, `swarm`) and workspace `.star` files. Child spawning MUST enforce `maxChildren = 4` with FIFO slot parking when all slots are busy. The `"post"` tool MUST stay exempt from child tool ceilings. `Postbox` delivery MUST stay scoped to threads in the same run.
+A recipient's terminal transition or removal MUST wait for any delivery already reserved for that thread to finish.
 
 Without a nonempty `operationId`, each `/run` MUST start a fresh run with distinct child thread IDs. This rule also applies to identical requests. Retrying the same target on the same thread with the same nonempty `operationId` MUST preserve the run ID.
 

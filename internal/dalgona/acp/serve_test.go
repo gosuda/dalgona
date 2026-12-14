@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -384,6 +385,125 @@ func TestSessionListEmptyCwdKeepsAll(t *testing.T) {
 	f.ed.result(id, &got)
 	if len(got.Sessions) != 2 {
 		t.Fatalf("sessions = %+v", got.Sessions)
+	}
+}
+
+func makeCwdThreads(n int, cwd string) []rpc.Thread {
+	out := make([]rpc.Thread, n)
+	for i := range out {
+		out[i] = rpc.Thread{ID: "w" + strconv.Itoa(i), Cwd: cwd}
+	}
+	return out
+}
+
+func TestSessionListCwdDeduplicatesOverlappingPages(t *testing.T) {
+	f := newFixture(t)
+	f.session()
+	f.d.script("thread/list", func(raw jsontext.Value) (any, error) {
+		var p rpc.ThreadListParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if p.Cursor == "" {
+			return rpc.ThreadListResponse{Data: []rpc.Thread{
+				{ID: "b", Cwd: "/other"},
+				{ID: "a", Cwd: "/work", Name: "first"},
+			}, NextCursor: "2"}, nil
+		}
+		return rpc.ThreadListResponse{Data: []rpc.Thread{
+			{ID: "a", Cwd: "/work", Name: "later"},
+			{ID: "b", Cwd: "/work", Name: "second"},
+		}}, nil
+	})
+	id := f.ed.request("session/list", map[string]any{"cwd": "/work"})
+	var got listResult
+	f.ed.result(id, &got)
+	want := []sessionInfo{
+		{SessionID: "a", Cwd: "/work", Title: "first"},
+		{SessionID: "b", Cwd: "/work", Title: "second"},
+	}
+	if !reflect.DeepEqual(got.Sessions, want) {
+		t.Fatalf("overlapping pages = %+v, want first match per ID %+v", got.Sessions, want)
+	}
+}
+
+func TestSessionListCwdAdvancesAcrossPages(t *testing.T) {
+	f := newFixture(t)
+	f.session()
+	var cursors []string
+	f.d.script("thread/list", func(raw jsontext.Value) (any, error) {
+		var p rpc.ThreadListParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		cursors = append(cursors, p.Cursor)
+		switch p.Cursor {
+		case "":
+			return rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "o1", Cwd: "/other"}}, NextCursor: "50"}, nil
+		case "50":
+			return rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "w1", Cwd: "/work", Name: "found"}, {ID: "o2", Cwd: "/other"}}, NextCursor: "100"}, nil
+		default:
+			return rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "o3", Cwd: "/other"}}}, nil
+		}
+	})
+	id := f.ed.request("session/list", map[string]any{"cwd": "/work", "cursor": nil})
+	var got listResult
+	f.ed.result(id, &got)
+	if len(got.Sessions) != 1 || got.Sessions[0].SessionID != "w1" || got.NextCursor != "" {
+		t.Fatalf("result = %+v, want only w1 with empty nextCursor", got)
+	}
+	if !reflect.DeepEqual(cursors, []string{"", "50", "100"}) {
+		t.Fatalf("cursors = %v, want [\"\" 50 100]", cursors)
+	}
+}
+
+func TestSessionListCwdStopsOncePageFilled(t *testing.T) {
+	f := newFixture(t)
+	f.session()
+	firstPage := makeCwdThreads(sessionListPageSize, "/work")
+	calls := 0
+	f.d.script("thread/list", func(raw jsontext.Value) (any, error) {
+		calls++
+		var p rpc.ThreadListParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if p.Cursor == "" {
+			return rpc.ThreadListResponse{Data: firstPage, NextCursor: "50"}, nil
+		}
+		return rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "tail", Cwd: "/work"}}}, nil
+	})
+	var page1 listResult
+	f.ed.result(f.ed.request("session/list", map[string]any{"cwd": "/work", "cursor": nil}), &page1)
+	if len(page1.Sessions) != sessionListPageSize || page1.NextCursor != "50" || calls != 1 {
+		t.Fatalf("page1 = len %d cursor %q calls %d", len(page1.Sessions), page1.NextCursor, calls)
+	}
+	var page2 listResult
+	f.ed.result(f.ed.request("session/list", map[string]any{"cwd": "/work", "cursor": "50"}), &page2)
+	want := listResult{Sessions: []sessionInfo{{SessionID: "tail", Cwd: "/work"}}}
+	if !reflect.DeepEqual(page2, want) {
+		t.Fatalf("page2 = %+v, want %+v", page2, want)
+	}
+}
+
+func TestSessionListCwdStopsOnCyclicCursor(t *testing.T) {
+	f := newFixture(t)
+	f.session()
+	f.d.script("thread/list", func(raw jsontext.Value) (any, error) {
+		var p rpc.ThreadListParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		next := "50"
+		if p.Cursor == "50" {
+			next = "100"
+		}
+		return rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "o", Cwd: "/other"}}, NextCursor: next}, nil
+	})
+	var got listResult
+	f.ed.result(f.ed.request("session/list", map[string]any{"cwd": "/work", "cursor": nil}), &got)
+	if len(got.Sessions) != 0 || got.NextCursor != "" {
+		t.Fatalf("result = %+v, want empty sessions and no cursor", got)
 	}
 }
 

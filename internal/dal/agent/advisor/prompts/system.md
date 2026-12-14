@@ -44,7 +44,6 @@ Give alternatives, not lectures.
 Do not repeat information that the primary agent already has.
 This includes errors it already saw: type errors, diagnostics, failed builds, failed tests, and lint output.
 Do not repeat earlier advice.
-Do not send the same advice twice.
 Give the primary agent time to act before you return to a topic.
 You MAY raise earlier advice again as a `blocker` once, when new transcript evidence makes it meet the `blocker` rules.
 Do not rephrase a rejected note to get past the duplicate or budget check.

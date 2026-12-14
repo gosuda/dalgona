@@ -468,6 +468,10 @@ func (s *server) threadList(_ context.Context, params jsontext.Value) (jsontext.
 		case "cursor":
 			p.Cursor, err = rpc.ReadString(d)
 		case "limit":
+			if null, nullErr := consumeNull(d); null || nullErr != nil {
+				p.Limit, p.HasLimit = 0, false
+				return nullErr
+			}
 			p.Limit, err = rpc.ReadInt(d)
 			p.HasLimit = err == nil
 		case "archived":

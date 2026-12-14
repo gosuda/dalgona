@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -592,4 +593,131 @@ func TestPostboxTransitionBeforeRegisterAllowsRunBinding(t *testing.T) {
 		err.Error() != "post: endpoint identity conflict" {
 		t.Fatalf("conflicting RunID Register err = %v, want endpoint identity conflict", err)
 	}
+}
+
+func TestPostCloseUnblocksPostAfterRouteExit(t *testing.T) {
+	t.Parallel()
+	fx := testFixture(t)
+	sender := bindSender(t, fx.svc, fx.idA)
+	if err := fx.svc.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	fx.svc.closed.Store(false)
+	defer fx.svc.closed.Store(true)
+	_, err := sender.Post(context.Background(), PostboxRequest{OperationID: "after-close", To: fx.idB, Text: "hi"})
+	if err == nil || err.Error() != "post: service closed" {
+		t.Fatalf("post after route exit err = %v, want post: service closed", err)
+	}
+}
+
+func TestPostCloseWhileWakeBlocksPreservesSettledReceiptAndRejectsQueued(t *testing.T) {
+	t.Parallel()
+	fx := testFixture(t)
+	inWake := make(chan struct{})
+	var wakeOnce sync.Once
+	svc, err := NewPostbox(context.Background(), PostboxOptions{
+		Host:     fx.host,
+		Sessions: true,
+		UserID:   "test",
+		ContinueForMail: func(ctx context.Context, _ string) error {
+			wakeOnce.Do(func() { close(inWake) })
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+	sender := bindSender(t, svc, fx.idA)
+
+	firstDone := make(chan postResult, 1)
+	go func() {
+		receipt, postErr := sender.Post(context.Background(), PostboxRequest{OperationID: "in-flight", To: fx.idB, Text: "first"})
+		firstDone <- postResult{receipt: receipt, err: postErr}
+	}()
+	<-inWake
+
+	secondDone := make(chan error, 1)
+	go func() {
+		_, postErr := sender.Post(context.Background(), PostboxRequest{OperationID: "queued-at-close", To: fx.idB, Text: "second"})
+		secondDone <- postErr
+	}()
+
+	if err := svc.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	first := <-firstDone
+	if first.err != nil || first.receipt.MessageID == "" {
+		t.Fatalf("in-flight post = (%+v, %v), want committed receipt", first.receipt, first.err)
+	}
+	if secondErr := <-secondDone; secondErr == nil || secondErr.Error() != "post: service closed" {
+		t.Fatalf("queued post err = %v, want post: service closed", secondErr)
+	}
+}
+
+func TestPostboxConcurrentRegistryAndDelivery(t *testing.T) {
+	t.Parallel()
+	fx := testFixture(t)
+	ctx := context.Background()
+
+	unregistered, err := fx.host.Start(ctx, agent.ThreadSpec{Parent: fx.idA})
+	if err != nil {
+		t.Fatalf("start unregistered child: %v", err)
+	}
+	if transitionErr := fx.svc.Transition(ctx, unregistered.ID(), StateIdle); transitionErr != nil {
+		t.Fatalf("Transition unregistered: %v", transitionErr)
+	}
+
+	children := make([]*agent.Thread, 3)
+	for i := range children {
+		child, startErr := fx.host.Start(ctx, agent.ThreadSpec{Parent: fx.idA})
+		if startErr != nil {
+			t.Fatalf("start child %d: %v", i, startErr)
+		}
+		children[i] = child
+	}
+
+	sender := bindSender(t, fx.svc, fx.idA)
+	errCh := make(chan error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if registryErr := fx.cycleRegistry(ctx, children); registryErr != nil {
+			errCh <- registryErr
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range 3 {
+			if _, postErr := sender.Post(ctx, PostboxRequest{
+				OperationID: fmt.Sprintf("conc-%d", i),
+				To:          fx.idB,
+				Text:        "concurrent",
+			}); postErr != nil {
+				errCh <- postErr
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	close(errCh)
+	for runErr := range errCh {
+		t.Fatal(runErr)
+	}
+}
+
+func (fx *postFixture) cycleRegistry(ctx context.Context, children []*agent.Thread) error {
+	for i, child := range children {
+		ep := PostboxEndpoint{ThreadID: child.ID(), RunID: "run-conc", AgentID: fmt.Sprintf("w-%d", i)}
+		if regErr := fx.svc.Register(ctx, ep); regErr != nil {
+			return regErr
+		}
+		if trErr := fx.svc.Transition(ctx, child.ID(), StateFinished); trErr != nil {
+			return trErr
+		}
+		fx.svc.Unregister(child.ID())
+	}
+	return nil
 }

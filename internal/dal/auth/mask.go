@@ -121,6 +121,11 @@ func (s *Store) UnmaskStrict(text string) (string, error) {
 	return out, nil
 }
 
+func ContainsSecretPlaceholder(text string) bool {
+	_, _, ok := nextPlaceholder(text, 0)
+	return ok
+}
+
 func nextPlaceholder(text string, offset int) (int, int, bool) {
 	for offset < len(text) {
 		rel := strings.Index(text[offset:], "{{secret:")

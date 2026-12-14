@@ -208,15 +208,17 @@ func runAndAssertLogin(t *testing.T, fake, recordPath string) {
 
 func TestLoopbackMCPBridgeRejectsBadNonceAndEnforcesApprovalGate(t *testing.T) {
 	probeScript := `
+allowed=""
 mcp_cfg=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --allowedTools) allowed="$2"; shift 2 ;;
     --mcp-config) mcp_cfg="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
 cat >/dev/null
-python3 - "$mcp_cfg" <<'PY'
+python3 - "$mcp_cfg" "$allowed" <<'PY'
 import json, sys, urllib.request, urllib.error
 
 cfg_path = sys.argv[1]
@@ -241,7 +243,9 @@ s_wrong, _ = post({"Authorization":"Bearer wrong-nonce"}, {"jsonrpc":"2.0","id":
 assert s_wrong == 403, f"expected 403 for wrong nonce, got {s_wrong}"
 
 s_list, listed = post({"Authorization": auth}, {"jsonrpc":"2.0","id":3,"method":"tools/list"})
-assert s_list == 200 and len(listed["result"]["tools"]) == 2, listed
+assert s_list == 200 and len(listed["result"]["tools"]) == 3, listed
+advertised = {"mcp__dalgona__" + tool["name"] for tool in listed["result"]["tools"]}
+assert set(sys.argv[2].split(",")) == advertised, "CLI permissions differ from the advertised bridge tools"
 
 s_allow, allow_res = post({"Authorization": auth}, {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read","arguments":{"path":"a.go"}}})
 assert s_allow == 200, allow_res
@@ -264,6 +268,7 @@ PY
 		Tools: []model.Tool{
 			{Name: "read", Parameters: []byte(`{"type":"object","properties":{"path":{"type":"string"}}}`)},
 			{Name: "apply_patch", Freeform: true},
+			{Name: "eval", Parameters: []byte(`{"type":"object"}`)},
 		},
 	}
 

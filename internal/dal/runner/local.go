@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json/v2"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -395,11 +395,20 @@ func encodeRoots(roots []string) (string, error) {
 	if len(roots) == 0 {
 		return "[]", nil
 	}
-	data, err := json.Marshal(roots)
-	if err != nil {
-		return "", fmt.Errorf("runner: encode sandbox roots: %w", err)
+	var buf strings.Builder
+	enc := jsontext.NewEncoder(&buf)
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return "", err
 	}
-	return string(data), nil
+	for _, root := range roots {
+		if err := enc.WriteToken(jsontext.String(root)); err != nil {
+			return "", fmt.Errorf("runner: encode sandbox roots: %w", err)
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndArray); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
 
 func withoutRunnerEnvironment(env []string) []string {

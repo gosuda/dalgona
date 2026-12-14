@@ -39,6 +39,9 @@ Validation errors MUST include the file, line, server table, and invalid key.
 
 The default approval mode is `auto`. The default `[sandbox]` table sets `mode = "workspace-write"`, `network = "allow"`, and `on_unavailable = "adaptive"`. The default tool mode is `eval-first` for both products. `tool_mode = "normal"` restores the full tool list. `tool_mode = "eval-only"` limits model-visible tools to `ask`, `yield`, and `eval`. The default runner is `local`. The default reasoning level is `default`.
 
+The loader MUST reject `compaction_threshold` outside `[0, 1]`. Zero selects the default threshold.
+The loader MUST reject negative `compaction_keep_tokens` values.
+
 ## Sandbox settings
 
 The `[sandbox]` table configures local harness confinement in both products.
@@ -121,7 +124,7 @@ patterns = ["token-[a-z0-9]{8,}"]
 builtin = false
 ```
 
-The interactive settings MUST use the keys in the table below.
+The table lists 17 interactive settings for `dalgona` and 14 for `dal`. Each product MUST use the keys listed for it.
 
 | Key | Values | Default | Wire name | Products |
 |---|---|---|---|---|
@@ -140,7 +143,7 @@ The interactive settings MUST use the keys in the table below.
 | `status_hide` | `effort`, `approval`, `sandbox`, `folder`, `queue`, `cost`, `context`, `mark` | `[]` | `statusHide` | `dal`, `dalgona` |
 | `edit_review.enabled` | `true`, `false` | `false` | `editReview` | `dalgona` |
 | `memory.enabled` | `true`, `false` | `true` | `memory.enabled` | `dalgona` |
-| `lsp.enabled` | `true`, `false` | `false` | `lsp.enabled` | `dal`, `dalgona` |
+| `lsp.enabled` | `true`, `false` | `false` | `lsp.enabled` | `dalgona` |
 | `notifications` | `true`, `false` | `true` | `notifications` | `dal`, `dalgona` |
 
 The `auto` theme MUST follow the system and use `night` or `day`. The `auto-soft` theme MUST follow the system and use `soft-night` or `soft-day`. The `status_hide` key MUST NOT name `model`.
@@ -149,7 +152,7 @@ The `auto` theme MUST follow the system and use `night` or `day`. The `auto-soft
 
 New threads MUST use the current `memory.enabled` value before reading project memory.
 
-Live setting writes MUST apply product restrictions before persistence. `dal` MUST reject dalgona-only roots and dalgona-only interactive settings, including `edit_review.enabled` and `memory.enabled`. File loading in `dal` still accepts `[memory]` for compatibility.
+Live setting writes MUST apply product restrictions before persistence. `dal` MUST reject dalgona-only roots and interactive settings, including `edit_review.enabled`, `memory.enabled`, and `lsp.enabled`. File loading in `dal` still accepts `[memory]` for compatibility.
 
 When no layer sets `[approval_decider] threshold`, its value MUST be `0.9`.
 
@@ -225,6 +228,9 @@ remotes.<n>.token_file <path>: holds no token
 ```
 
 ## Declarative providers and model overrides
+
+The loader MUST normalize provider IDs to lowercase before registering providers and their models.
+Provider IDs in the same layer MUST be unique after normalization.
 
 User-defined providers MAY use either `[providers.<id>]` tables or `[[providers]]` arrays of tables in a configuration file. Each `[[providers]]` entry MUST set a non-empty unique `id` and a valid `http` or `https` `base_url`. `wire` MAY be `chat-completions` (default), `openai-responses`, or `anthropic-messages`. `api_key_env` MAY name an environment variable matching `^[A-Za-z_][A-Za-z0-9_]*$`.
 

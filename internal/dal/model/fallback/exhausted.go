@@ -9,7 +9,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 )
 
-func buildExhaustedError(failures []CandidateFailure, now time.Time) *ExhaustedError {
+func buildExhaustedError(failures []CandidateFailure, now time.Time, product string) *ExhaustedError {
 	var earliestProvider string
 	var earliestETA time.Duration
 	for _, f := range failures {
@@ -23,7 +23,7 @@ func buildExhaustedError(failures []CandidateFailure, now time.Time) *ExhaustedE
 		Failures:         failures,
 		EarliestProvider: earliestProvider,
 		EarliestETA:      earliestETA,
-		RecoveryCommand:  recoveryCommandFor(failures, earliestProvider),
+		RecoveryCommand:  recoveryCommandFor(failures, earliestProvider, product),
 	}
 }
 
@@ -61,7 +61,7 @@ func earliestSlotCooldown(slots []pool.SlotSummary, now time.Time) time.Duration
 	return best
 }
 
-func recoveryCommandFor(failures []CandidateFailure, earliestProvider string) string {
+func recoveryCommandFor(failures []CandidateFailure, earliestProvider, product string) string {
 	if len(failures) == 0 {
 		return "/preset or /login"
 	}
@@ -71,14 +71,15 @@ func recoveryCommandFor(failures []CandidateFailure, earliestProvider string) st
 	if allReservedFailures(failures) {
 		return "/preset or adjust usage_reserve_pct"
 	}
+	login := product + " login "
 	if authProv := firstAuthFailureProvider(failures); authProv != "" && earliestProvider == "" {
-		return "dal login " + authProv
+		return login + authProv
 	}
 	if earliestProvider != "" {
-		return "dal login " + earliestProvider + " --add or /preset"
+		return login + earliestProvider + " --add or /preset"
 	}
 	if prov := failures[0].Candidate.Provider; prov != "" {
-		return "dal login " + prov + " or /preset"
+		return login + prov + " or /preset"
 	}
 	return "/preset or /login"
 }

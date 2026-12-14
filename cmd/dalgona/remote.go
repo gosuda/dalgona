@@ -32,6 +32,8 @@ type machineFlagParser struct {
 	rest          []string
 }
 
+var passthroughValueFlags = map[string]bool{"p": true, "resume": true, "m": true, "preset": true, "gate": true, "approval": true, "sandbox": true, "C": true}
+
 func splitMachineFlags(args []string) (machineSelection, []string, error) {
 	p := machineFlagParser{rest: make([]string, 0, len(args))}
 	for i := 0; i < len(args); i++ {
@@ -88,20 +90,34 @@ func (p *machineFlagParser) passthrough(args []string, i int) (int, error) {
 }
 
 func (p *machineFlagParser) valueFlag(args []string, i int) (int, bool, error) {
-	var missing string
-	switch args[i] {
-	case "--preset":
-		missing = "--preset needs a name"
-	case "--gate":
-		missing = "--gate needs a command"
-	default:
+	if !takesValue(args[i]) {
 		return i, false, nil
 	}
 	if i+1 == len(args) {
-		return i, true, errors.New(missing)
+		return i, true, errors.New(missingValueMessage(args[i]))
 	}
 	p.rest = append(p.rest, args[i], args[i+1])
 	return i + 1, true, nil
+}
+
+func takesValue(arg string) bool {
+	name, ok := strings.CutPrefix(arg, "-")
+	if !ok {
+		return false
+	}
+	name = strings.TrimPrefix(name, "-")
+	return passthroughValueFlags[name]
+}
+
+func missingValueMessage(arg string) string {
+	switch arg {
+	case "--preset":
+		return "--preset needs a name"
+	case "--gate":
+		return "--gate needs a command"
+	default:
+		return arg + " needs a value"
+	}
 }
 
 func isInlinePassthroughFlag(arg string) bool {

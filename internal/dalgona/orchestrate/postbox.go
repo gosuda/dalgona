@@ -65,14 +65,16 @@ type Postbox struct {
 	userID          string
 	continueForMail func(ctx context.Context, threadID string) error
 
-	mu       sync.Mutex
-	byThread map[string]PostboxEndpoint
-	byAddr   map[mailKey]string
+	mu           sync.Mutex
+	deliveryDone map[string]chan struct{}
+	byThread     map[string]PostboxEndpoint
+	byAddr       map[mailKey]string
 
-	queue  chan routedPost
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	closed atomic.Bool
+	queue   chan routedPost
+	cancel  context.CancelFunc
+	closing chan struct{}
+	stopped chan struct{}
+	closed  atomic.Bool
 }
 
 type mailKey struct {
@@ -110,15 +112,23 @@ func NewPostbox(ctx context.Context, options PostboxOptions) (*Postbox, error) {
 		byAddr:          make(map[mailKey]string),
 		queue:           make(chan routedPost, 32),
 		cancel:          cancel,
+		closing:         make(chan struct{}),
+		stopped:         make(chan struct{}),
 	}
-	s.wg.Add(1)
+	s.deliveryDone = make(map[string]chan struct{})
 	go s.route(owned)
 	return s, nil
 }
 
 func (s *Postbox) route(ctx context.Context) {
-	defer s.wg.Done()
+	defer close(s.stopped)
 	for {
+		select {
+		case <-ctx.Done():
+			s.drainQueue()
+			return
+		default:
+		}
 		select {
 		case <-ctx.Done():
 			s.drainQueue()
@@ -145,15 +155,37 @@ func (s *Postbox) Close(ctx context.Context) error {
 	if s.closed.Swap(true) {
 		return nil
 	}
+	close(s.closing)
 	s.cancel()
-	done := make(chan struct{})
-	go func() { s.wg.Wait(); close(done) }()
 	select {
-	case <-done:
+	case <-s.stopped:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (s *Postbox) lockEndpoint(ctx context.Context, threadID string) error {
+	for {
+		s.mu.Lock()
+		done := s.deliveryDone[threadID]
+		if done == nil {
+			return nil
+		}
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+	}
+}
+
+func (s *Postbox) releaseRecipient(threadID string) {
+	s.mu.Lock()
+	close(s.deliveryDone[threadID])
+	delete(s.deliveryDone, threadID)
+	s.mu.Unlock()
 }
 
 func (s *Postbox) Register(ctx context.Context, endpoint PostboxEndpoint) error {
@@ -161,7 +193,9 @@ func (s *Postbox) Register(ctx context.Context, endpoint PostboxEndpoint) error 
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
+	if err := s.lockEndpoint(ctx, derived.ThreadID); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	return s.storeRegisterEndpoint(derived)
 }
@@ -170,7 +204,7 @@ func (s *Postbox) Unregister(threadID string) {
 	if threadID == "" {
 		return
 	}
-	s.mu.Lock()
+	_ = s.lockEndpoint(context.Background(), threadID)
 	defer s.mu.Unlock()
 	existing, ok := s.byThread[threadID]
 	if !ok {
@@ -189,7 +223,7 @@ func (s *Postbox) resolveRegisterEndpoint(ctx context.Context, endpoint PostboxE
 	if endpoint.ThreadID == "" {
 		return PostboxEndpoint{}, fmt.Errorf("post: unknown endpoint %q", endpoint.ThreadID)
 	}
-	_, state, err := s.threadStateContext(ctx, endpoint.ThreadID)
+	thread, state, err := s.threadStateContext(ctx, endpoint.ThreadID)
 	if err != nil {
 		return PostboxEndpoint{}, err
 	}
@@ -197,7 +231,7 @@ func (s *Postbox) resolveRegisterEndpoint(ctx context.Context, endpoint PostboxE
 	if derived.AgentID == "" {
 		return PostboxEndpoint{}, errors.New("post: endpoint identity conflict")
 	}
-	endpointState, err := s.deriveState(endpoint.ThreadID)
+	endpointState, err := s.deriveThreadState(endpoint.ThreadID, thread)
 	if err != nil {
 		return PostboxEndpoint{}, err
 	}
@@ -262,13 +296,9 @@ func mailAgentID(threadID string, state event.State) string {
 	return threadID
 }
 
-func (s *Postbox) deriveState(threadID string) (string, error) {
+func (s *Postbox) deriveThreadState(threadID string, thread *agent.Thread) (string, error) {
 	if s.isArchivedThread(threadID) {
 		return StateArchived, nil
-	}
-	thread, err := s.host.Resume(context.Background(), threadID)
-	if err != nil {
-		return "", fmt.Errorf("post: unknown endpoint %q", threadID)
 	}
 	status, err := thread.Status()
 	if err != nil {
@@ -306,14 +336,16 @@ func (s *Postbox) Transition(ctx context.Context, threadID, state string) error 
 	default:
 		return fmt.Errorf("post: invalid endpoint state %q", state)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.byThread[threadID]; ok {
-		endpoint := s.byThread[threadID]
+	if err := s.lockEndpoint(ctx, threadID); err != nil {
+		return err
+	}
+	if endpoint, ok := s.byThread[threadID]; ok {
 		endpoint.State = state
 		s.byThread[threadID] = endpoint
+		s.mu.Unlock()
 		return nil
 	}
+	s.mu.Unlock()
 	_, record, err := s.threadStateContext(ctx, threadID)
 	if err != nil {
 		return err
@@ -323,6 +355,15 @@ func (s *Postbox) Transition(ctx context.Context, threadID, state string) error 
 		return errors.New("post: endpoint identity conflict")
 	}
 	derived.State = state
+	if err := s.lockEndpoint(ctx, threadID); err != nil {
+		return err
+	}
+	defer s.mu.Unlock()
+	if endpoint, ok := s.byThread[threadID]; ok {
+		endpoint.State = state
+		s.byThread[threadID] = endpoint
+		return nil
+	}
 	s.byThread[threadID] = derived
 	return nil
 }
@@ -433,12 +474,25 @@ func (snd *PostboxSender) Post(ctx context.Context, request PostboxRequest) (Pos
 	}
 	select {
 	case snd.service.queue <- pending:
+		return snd.awaitReceipt(ctx, reply)
+	case <-snd.service.closing:
+		return PostboxReceipt{}, errors.New("post: service closed")
 	case <-ctx.Done():
 		return PostboxReceipt{}, ctx.Err()
 	}
+}
+
+func (snd *PostboxSender) awaitReceipt(ctx context.Context, reply <-chan postResult) (PostboxReceipt, error) {
 	select {
 	case result := <-reply:
 		return result.receipt, result.err
+	case <-snd.service.stopped:
+		select {
+		case result := <-reply:
+			return result.receipt, result.err
+		default:
+			return PostboxReceipt{}, errors.New("post: service closed")
+		}
 	case <-ctx.Done():
 		return PostboxReceipt{}, ctx.Err()
 	}

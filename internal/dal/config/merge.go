@@ -552,6 +552,7 @@ func (c *Config) validate() error {
 	errs = append(errs, c.validatePresets()...)
 	errs = append(errs, c.validateRoles()...)
 	errs = append(errs, c.validateUsageReservePct()...)
+	errs = append(errs, c.validateCompaction()...)
 	errs = append(errs, c.validateMemory()...)
 	errs = append(errs, c.validateLSP()...)
 	if !one(c.FailureReports.Auth, "app", "gh") {
@@ -591,6 +592,17 @@ func (c *Config) validateTLSCAFile() []error {
 
 func (c *Config) tlsCAFileError(message string) error {
 	return c.valueError("tls_ca_file", "tls_ca_file "+c.TLSCAFile+": "+message)
+}
+
+func (c *Config) validateCompaction() []error {
+	var errs []error
+	if !(c.CompactionThreshold >= 0 && c.CompactionThreshold <= 1) {
+		errs = append(errs, c.valueError("compaction_threshold", "compaction_threshold must be in [0, 1]; 0 selects the default"))
+	}
+	if c.CompactionKeepTokens < 0 {
+		errs = append(errs, c.valueError("compaction_keep_tokens", "compaction_keep_tokens must not be negative"))
+	}
+	return errs
 }
 
 func (c *Config) validateRoles() []error {

@@ -42,3 +42,19 @@ func TestThreadListZeroLimitReturnsNoRows(t *testing.T) {
 		t.Fatalf("cursor=%q, want 0", list.NextCursor)
 	}
 }
+
+func TestThreadListNullLimitUsesDefault(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	c := r.connect()
+	first := startThread(t, r, c, nil)
+	second := startThread(t, r, c, nil)
+	var list rpc.ThreadListResponse
+	c.ok("thread/list", map[string]any{"limit": nil}, &list)
+	if len(list.Data) != 2 || list.NextCursor != "" {
+		t.Fatalf("rows=%d cursor=%q, want 2 rows and empty cursor", len(list.Data), list.NextCursor)
+	}
+	seen := map[string]bool{list.Data[0].ID: true, list.Data[1].ID: true}
+	if !seen[first] || !seen[second] {
+		t.Fatalf("ids=%v, want %q and %q", seen, first, second)
+	}
+}

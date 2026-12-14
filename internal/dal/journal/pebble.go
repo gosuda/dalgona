@@ -149,12 +149,16 @@ func (g *mirrorGuard) Close() error {
 }
 
 func lockMirrorDir(path string) (*mirrorGuard, error) {
-	if err := os.MkdirAll(path, 0o700); err != nil {
-		return nil, err
-	}
 	gate, err := lockGateBounded(path+".lock", mirrorOpenWait)
 	if err != nil {
 		return nil, err
+	}
+	return lockPebbleDir(path, gate)
+}
+
+func lockPebbleDir(path string, gate *os.File) (*mirrorGuard, error) {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return nil, errors.Join(err, releaseGate(gate))
 	}
 	lock, err := pebble.LockDirectory(path, vfs.Default)
 	if err != nil {
@@ -166,7 +170,23 @@ func lockMirrorDir(path string) (*mirrorGuard, error) {
 var openMirrorHook = openMirror
 
 func openMirror(path string, lock *pebble.Lock) (*pebble.DB, error) {
-	return pebble.Open(path, &pebble.Options{Lock: lock, Logger: mirrorLogger{}})
+	db, err := pebble.Open(path, &pebble.Options{Lock: lock, Logger: mirrorLogger{}})
+	if err != nil && damagedPebbleMetadata(path, err) {
+		return nil, fmt.Errorf("%w: %w", pebble.ErrCorruption, err)
+	}
+	return db, err
+}
+
+func damagedPebbleMetadata(path string, err error) bool {
+	msg := err.Error()
+	if errors.Is(err, os.ErrNotExist) {
+		return strings.HasPrefix(msg, "pebble: could not open manifest file ")
+	}
+	if strings.HasPrefix(msg, "parsing format major version: ") || strings.HasPrefix(msg, "pebble: default format major version should not persisted") {
+		return true
+	}
+	detail, ok := strings.CutPrefix(msg, fmt.Sprintf("pebble: database %q ", path))
+	return ok && (strings.HasPrefix(detail, "was written in format major version ") || strings.HasPrefix(detail, "written in format major version ") || strings.HasPrefix(detail, "written in unknown format major version "))
 }
 
 func (m *mirrorDB) withDB(fn func(*pebble.DB) error) error {
@@ -182,7 +202,15 @@ func (m *mirrorDB) withDB(fn func(*pebble.DB) error) error {
 }
 
 func openDB(path string) (*mirrorDB, error) {
-	guard, err := lockMirrorDir(path)
+	gate, err := lockGateBounded(path+".lock", mirrorOpenWait)
+	if err != nil {
+		return nil, err
+	}
+	return openDBUnderGate(path, gate)
+}
+
+func openDBUnderGate(path string, gate *os.File) (*mirrorDB, error) {
+	guard, err := lockPebbleDir(path, gate)
 	if err != nil {
 		return nil, fmt.Errorf("journal: open state.db: %w", err)
 	}
@@ -241,6 +269,18 @@ func openUsableDBSnapshot(path string, wantEvents bool) (mirrorSnapshot, error) 
 	if err != nil {
 		return mirrorSnapshot{}, err
 	}
+	return m.snapshot(wantEvents)
+}
+
+func snapshotUnderGate(path string, wantEvents bool) (mirrorSnapshot, error) {
+	m, err := openDBUnderGate(path, nil)
+	if err != nil {
+		return mirrorSnapshot{}, err
+	}
+	return m.snapshot(wantEvents)
+}
+
+func (m *mirrorDB) snapshot(wantEvents bool) (mirrorSnapshot, error) {
 	var idx *dbIndex
 	var events map[string]*sessIndex
 	if err := m.withDB(func(db *pebble.DB) error {
@@ -325,37 +365,20 @@ func backupSources(dir string) (sources []string, err error) {
 	return append(sources, tmps...), errors.Join(err, terr)
 }
 
-func recoverBackupSnapshot(dir string, wantEvents bool) (mirrorSnapshot, error) {
-	sources, result := backupSources(dir)
-	for _, source := range sources {
-		snap, rerr := restoreBackupSourceSnapshot(dir, source, wantEvents)
-		if rerr == nil {
-			return snap, nil
-		}
-		result = errors.Join(result, rerr)
-	}
-	return mirrorSnapshot{}, result
-}
+var copyBackup = copyMirrorDir
 
-func restoreBackupSourceSnapshot(dir, source string, wantEvents bool) (mirrorSnapshot, error) {
-	tmp := filepath.Join(dir, "state.db.recover.tmp")
-	path := filepath.Join(dir, "state.db")
-	if err := os.RemoveAll(tmp); err != nil {
-		return mirrorSnapshot{}, err
+func restoreBackupSource(dir, source string) error {
+	tmp, err := os.MkdirTemp(dir, "state.db.recover.tmp.*")
+	if err != nil {
+		return err
 	}
-	if err := os.RemoveAll(path); err != nil {
-		return mirrorSnapshot{}, err
+	if copyErr := copyBackup(source, tmp); copyErr != nil {
+		return errors.Join(copyErr, os.RemoveAll(tmp))
 	}
-	if err := copyMirrorDir(source, tmp); err != nil {
-		return mirrorSnapshot{}, err
+	if renameErr := os.Rename(tmp, filepath.Join(dir, "state.db")); renameErr != nil {
+		return errors.Join(renameErr, os.RemoveAll(tmp))
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return mirrorSnapshot{}, err
-	}
-	if err := syncDir(dir); err != nil {
-		return mirrorSnapshot{}, err
-	}
-	return openUsableDBSnapshot(path, wantEvents)
+	return nil
 }
 
 func copyMirrorDir(source, destination string) (retErr error) {

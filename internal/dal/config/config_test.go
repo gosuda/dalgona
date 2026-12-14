@@ -613,3 +613,27 @@ func TestLoadRejectsRelativeHome(t *testing.T) {
 		t.Fatal("load accepted a relative home")
 	}
 }
+
+func TestLoad_compactionOutOfRangeRejected(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "threshold negative", body: "compaction_threshold = -1\n", want: "config.toml:1: compaction_threshold must be in [0, 1]; 0 selects the default"},
+		{name: "threshold above one", body: "compaction_threshold = 2\n", want: "config.toml:1: compaction_threshold must be in [0, 1]; 0 selects the default"},
+		{name: "keep tokens negative", body: "compaction_keep_tokens = -1\n", want: "config.toml:1: compaction_keep_tokens must not be negative"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := loadConfig(t, config.ProductDalgona, test.body, "", config.Flags{})
+			requireConfigError(t, err, test.want)
+		})
+	}
+
+	for _, body := range []string{"compaction_threshold = 1\n", "compaction_threshold = 0\n"} {
+		if _, err := loadConfig(t, config.ProductDalgona, body, "", config.Flags{}); err != nil {
+			t.Fatalf("valid %q rejected: %v", body, err)
+		}
+	}
+}

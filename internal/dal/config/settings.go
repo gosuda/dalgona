@@ -58,7 +58,7 @@ var InteractiveSettings = []SettingSpec{
 	{Key: "status_hide", Default: []string{}, Options: anys(statusItems...)},
 	{Key: "edit_review.enabled", Default: false, Options: anys(true, false), DalgonaOnly: true},
 	{Key: "memory.enabled", Default: true, Options: anys(true, false), DalgonaOnly: true},
-	{Key: "lsp.enabled", Default: false, Options: anys(true, false)},
+	{Key: "lsp.enabled", Default: false, Options: anys(true, false), DalgonaOnly: true},
 	{Key: "notifications", Default: true, Options: anys(true, false)},
 }
 

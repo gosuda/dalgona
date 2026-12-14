@@ -84,9 +84,6 @@ func TestSettingsRowsInOrder(t *testing.T) {
 			t.Fatalf("row %d = %q, want %q", i, m.settings.rows[i].key, want)
 		}
 	}
-	if m.settings.rows[len(m.settings.rows)-1].key != "notifications" {
-		t.Fatalf("last row = %q, want notifications", m.settings.rows[len(m.settings.rows)-1].key)
-	}
 }
 
 func TestSettingsPanelSavesChangedRows(t *testing.T) {
@@ -225,26 +222,23 @@ func TestDalSettingsSkipsReviewAndSavesNotifications(t *testing.T) {
 	m := newTestModel(caller, Options{})
 	m.conn.product = "dal"
 	m = openSettingsPanel(t, m, "auto")
-	if want := len(settingRows) - 2; len(m.settings.rows) != want {
+	if want := len(settingRows) - 3; len(m.settings.rows) != want {
 		t.Fatalf("DAL settings row count = %d, want %d", len(m.settings.rows), want)
 	}
-	if strings.Contains(dockText(m), "Edit review") || strings.Contains(dockText(m), "Memory") {
+	if strings.Contains(dockText(m), "Edit review") || strings.Contains(dockText(m), "Memory") || strings.Contains(dockText(m), "LSP") {
 		t.Fatalf("DAL offers dalgona-only settings:\n%s", dockText(m))
 	}
 	m = focusSettingRow(t, m, "statusHide")
-	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
-	if m.focusedRow().key != "lsp.enabled" {
-		t.Fatalf("row after Status = %q, want lsp.enabled", m.focusedRow().key)
-	}
-	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeySpace}, tea.KeyPressMsg{Code: tea.KeyDown})
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeySpace})
 	if m.focusedRow().key != "notifications" {
-		t.Fatalf("last row = %q, want notifications", m.focusedRow().key)
+		t.Fatalf("row after Status = %q, want notifications", m.focusedRow().key)
 	}
 	if got := len(m.dockLines()); got != 21 {
 		t.Fatalf("DAL settings dock has %d rows, want 21", got)
 	}
 	m.settings.preview["editReview"] = "on"
 	m.settings.preview["memory.enabled"] = "off"
+	m.settings.preview["lsp.enabled"] = "on"
 	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	runPickCommand(t, m, command)
 	edits := batchEdits(caller)
@@ -276,7 +270,7 @@ func TestDalgonaSettingsKeepsReviewAndNotifications(t *testing.T) {
 	}
 	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeySpace})
 	if m.focusedRow().key != "notifications" {
-		t.Fatalf("last row = %q, want notifications", m.focusedRow().key)
+		t.Fatalf("row after LSP = %q, want notifications", m.focusedRow().key)
 	}
 	if got := len(m.dockLines()); got != 21 {
 		t.Fatalf("dalgona settings dock has %d rows, want 21", got)

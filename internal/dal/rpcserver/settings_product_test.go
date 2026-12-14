@@ -17,7 +17,7 @@ func TestSettingsReadRespectsProductBoundary(t *testing.T) {
 			keys: []string{
 				"approval", "sandbox.mode", "sandbox.writable_roots", "sandbox.network", "sandbox.on_unavailable",
 				"tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
-				"verbosity", "theme", "icons", "statusHide", "lsp.enabled", "notifications",
+				"verbosity", "theme", "icons", "statusHide", "notifications",
 			},
 		},
 		{

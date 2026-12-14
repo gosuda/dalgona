@@ -25,7 +25,7 @@ const asDal = "DAL_TEST_RUN_AS_DAL"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(asDal) == "1" {
-		os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+		main()
 	}
 	os.Exit(m.Run())
 }

@@ -2,7 +2,7 @@ package runner
 
 import (
 	"cmp"
-	"encoding/json/v2"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -361,9 +361,13 @@ func splitRoots(value string) ([]string, error) {
 	if value == "" {
 		return nil, nil
 	}
-	var roots []string
-	if err := json.Unmarshal([]byte(value), &roots); err != nil {
+	d := jsontext.NewDecoder(strings.NewReader(value))
+	roots, err := readRunnerArray(d, readRunnerString)
+	if err != nil {
 		return nil, fmt.Errorf("runner: invalid sandbox roots encoding: %w", err)
+	}
+	if _, tailErr := d.ReadToken(); !errors.Is(tailErr, io.EOF) {
+		return nil, errors.New("runner: invalid sandbox roots encoding: trailing input")
 	}
 	return roots, nil
 }

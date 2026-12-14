@@ -55,7 +55,7 @@ func requestAfterResolution(t *testing.T, c *wireClient) (string, bool) {
 
 func TestServeQuestionInterruptedAtOfferGetsNoRequestAfterItsResolution(t *testing.T) {
 	r := newDalgonaRig(t)
-	c := r.connect()
+	c := connectWithQuiesce(t, r)
 	thread := startQuestionThread(t, r, c)
 	observer := thread.Subscribe()
 	defer thread.Unsubscribe(observer)
@@ -72,7 +72,7 @@ func TestServeQuestionInterruptedAtOfferGetsNoRequestAfterItsResolution(t *testi
 		})
 		drainRequests(c)
 	}
-	time.Sleep(100 * time.Millisecond)
+	quiesceRequests(t, c)
 	if id, late := requestAfterResolution(t, c); late {
 		t.Fatalf("%s for %s arrived after its serverRequest/resolved", methodRequestUserInput, id)
 	}

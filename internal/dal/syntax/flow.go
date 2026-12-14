@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/gosuda/dalgona/internal/dal/auth"
 )
 
 const (
@@ -110,6 +112,9 @@ func finishFlowResult(symbols []string, updated, untouched []FlowCaller, scanCut
 }
 
 func resolveFlowTargets(ctx context.Context, absRoot string, q FlowQuery) ([]string, error) {
+	if auth.ContainsSecretPlaceholder(q.TargetPath) {
+		return nil, nil
+	}
 	var out []string
 	for _, raw := range q.Symbols {
 		if sym := strings.TrimSpace(raw); sym != "" {

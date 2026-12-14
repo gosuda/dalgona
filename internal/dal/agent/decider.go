@@ -31,6 +31,7 @@ type Action struct {
 	Task          string
 	Justification string
 	Sandboxed     bool
+	maskFailed    bool
 }
 
 type Decision struct {
@@ -77,6 +78,9 @@ func (d factoryDecider) Decide(ctx context.Context, a Action) (Decision, error) 
 }
 
 func (d clientDecider) Decide(ctx context.Context, a Action) (Decision, error) {
+	if a.maskFailed {
+		return Decision{}, fmt.Errorf("secret masking failed")
+	}
 	state, err := d.state(a)
 	if err != nil {
 		return Decision{}, err

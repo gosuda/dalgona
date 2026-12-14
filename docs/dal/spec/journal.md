@@ -29,6 +29,8 @@ The `error` field of `script.effect` and `script.completed` MUST hold at most 64
 
 `Append` MUST validate every event before writing. It MUST encode all events for one call and write them with one append write. It MUST `fsync` the journal before it returns. It MUST write the same records and thread head in one synced mirror batch. JSONL remains authoritative when the mirror write fails. The store MUST retain the new JSONL head and report the mirror error.
 
+After a failed write or sync, the store and agent MUST retain the last verified complete record and report the failure. An intact journal MUST remain writable. A partial record MUST block further writes until recovery.
+
 On Linux, when `DALGONA_SYNCFS` is set, the journal `fsync` MUST be followed by `Syncfs` for that directory. On other systems the variable MUST have no effect.
 
 ## Open and repair
@@ -40,17 +42,23 @@ On Linux, when `DALGONA_SYNCFS` is set, the journal `fsync` MUST be followed by 
 | The final line has no newline, cannot be parsed, or has a CRC or hash failure | Copy the partial final record to `quarantine/<session>-<offset>.bin`. When that file exists, the store MUST write `quarantine/<session>-<offset>-<seq>.bin` where `<seq>` is a per-process sequence number. The store MUST NOT overwrite a file in quarantine. Truncate at the last good line. `fsync` the file and directory. Log `journal: <session>: torn tail of <n> bytes quarantined`. Apply the verified mirror-suffix rule afterward. |
 | A record has a sequence gap, a duplicate sequence, or a bad link at any position, or another bad record before the final line | Use the mirror only when every row from the damage point through the mirror head verifies against the chain. Rebuild JSONL from the good prefix and those rows through a temporary file, rename, and directory `fsync`. Keep every later JSONL record that verifies against the resulting chain. Rebuild the mirror from the kept JSONL. Valid records past the mirror head MUST NOT be discarded. |
 | The mirror cannot supply that complete verified suffix | Mark the thread damaged at the first bad sequence. Keep only the valid prefix for replay. Reject appends. Preserve the bad suffix in quarantine before writing the damage marker. Report `journal: <session>: damaged at seq <n>; quarantined at quarantine/<file>`. |
-| `state.db` cannot be opened, or a mirrored hash differs from JSONL | Move `state.db` to `quarantine/state-<nanos>-<pid>-<seq>.db` (and `state.db-wal`, `state.db-shm` to the same stem with those suffixes when present). `<nanos>` is Unix time in nanoseconds, `<pid>` is the process id, and `<seq>` is a per-process sequence number. All paths of one quarantine MUST share one stem. When a candidate name exists, the store MUST use the next free name with `-<n>` added to the stem. The store MUST NOT overwrite a file in quarantine. Rebuild the mirror from JSONL. |
+| `state.db` fails an integrity or format check, or a mirrored hash differs from JSONL | Move `state.db` to `quarantine/state-<nanos>-<pid>-<seq>.db` (and `state.db-wal`, `state.db-shm` to the same stem with those suffixes when present). `<nanos>` is Unix time in nanoseconds, `<pid>` is the process id, and `<seq>` is a per-process sequence number. All paths of one quarantine MUST share one stem. When a candidate name exists, the store MUST use the next free name with `-<n>` added to the stem. The store MUST NOT overwrite a file in quarantine. Rebuild the mirror from JSONL. |
 | The mirror is behind JSONL | Replace the mirror rows of the thread with the JSONL rows. |
 | The mirror is ahead of a complete JSONL file | Append the mirror suffix only when every row verifies from the JSONL head. Otherwise rebuild the mirror from JSONL. |
 
+The store MUST treat a missing active manifest, malformed `CURRENT`, or an unknown or malformed format major version as mirror damage. For open errors unrelated to damage, including permission failures, the store MUST return the error without quarantining the mirror.
+
+When the mirror lock wait expires, open MUST return a typed ownership error stating `another dalgona process owns <home>`. A busy or locked mirror MUST NOT cause any file to be moved, renamed, or truncated.
+
 `Replay` MUST return every valid prefix event before it returns a damage error. A damaged thread MUST remain read-only across later opens. The store MUST NOT silently discard a committed event.
 
-For a damaged thread, `Append` MUST fail with `journal: session <id> is damaged at seq <n>`. When the thread journal file is absent and the thread has committed events, `Replay` MUST fail with `journal: session <id> journal missing`.
+For a damaged thread, `Append` MUST fail with `journal: thread <id> is damaged at seq <n>`. When the thread journal file is absent and the thread has committed events, `Replay` MUST fail with `journal: session <id> journal missing`.
 
 ## Pebble mirror
 
 The mirror is the Pebble directory `state.db`. The backup is `state.db.bak`. Every committed write MUST sync its batch. The store MUST hold `state.db.lock` before opening `state.db`, waiting up to 5000 ms before it fails an operation. An exclusive store holds that lock for its lifetime. A shared store holds it only across one open, write, or read batch.
+
+If a restored mirror is busy, recovery MUST return the typed ownership error without moving, deleting, or replacing that mirror.
 
 The mirror maps `journal.jsonl` onto these keys:
 
@@ -78,9 +86,11 @@ The mirror MUST record its schema version in the `v` key. The store MUST reject 
 
 Every 30 minutes and at clean close, the store MUST checkpoint `state.db` into a private staged directory `state.db.bak.tmp.staged.<pid>.<seq>`. It MUST then rename the staged directory to `state.db.bak.tmp`, rename `state.db.bak` to `state.db.bak.old`, and rename `state.db.bak.tmp` to `state.db.bak`. It MUST retire `state.db.bak.old` to a `state.db.bak.tmp.trash.<pid>.<seq>` name under the same lock. The store MUST hold an exclusive lock on `repair.lock` from stale-path retirement through the renames. On Windows, a backup rename that fails with a sharing violation or access denied MUST wait and retry for up to one second. Another process, such as a file scanner, can briefly hold a fresh checkpoint open. After that second, the rename MUST fail. A retirement pass MUST skip a `state.db.bak.tmp.*` directory modified within the last five minutes because a live peer can still be writing it. The store MUST remove retired `state.db.bak.tmp.*` directories after releasing `repair.lock`. Within one process, a checkpoint staged later MUST install after an earlier one. A publish MUST NOT replace a `state.db.bak` newer than the staged checkpoint. A `state.db.bak` timestamp more than five minutes in the future does not count. A clean close MUST report a backup failure. When `state.db` is unusable, the store MUST try `state.db.bak`, then `state.db.bak.old`, then each `state.db.bak.tmp` and `state.db.bak.tmp.staged.<pid>.<seq>` directory from newest to oldest, until one opens. The store MUST NOT treat a `state.db.bak.tmp.trash.<pid>.<seq>` directory as a backup. This rule allows a verified backup row to repair damaged JSONL.
 
+Recovery MUST report backup copy errors, preserve the source and rebuild from JSONL when no usable backup remains.
+
 ## Locks
 
-`Open` MUST hold an exclusive process lock on `daemon.lock`. A second owner MUST receive `another dalgona process owns <home>`. `Open` repairs every thread and can replace `state.db`. A home that `Open` uses MUST NOT have `OpenShared` users.
+`Open` MUST hold an exclusive process lock on `daemon.lock`. A second owner MUST receive a typed ownership error stating `another dalgona process owns <home>`. `Open` repairs every thread and can replace `state.db`. A home that `Open` uses MUST NOT have `OpenShared` users.
 
 `LockSession` MUST hold an exclusive lock at `sessions/<id>/lock`. It MUST take that lock while it holds an exclusive lock on `sessions/<id>/repair.lock`, and it MUST wait for that gate. A second owner MUST receive `another dal process owns session <id>`. The caller MUST call the returned unlock function. A store unlock function MUST hold `sessions/<id>/repair.lock` before releasing `sessions/<id>/lock` and local ownership. The gate wait MUST back off up to 5000 ms and close any opened gate file on failure. On a gate failure, the unlock function MUST keep ownership retryable unless lock release already ran. If a gate holder stalls past 5000 ms and the caller does not retry, the thread lock stays held until process exit. Keeping that lock prevents an unsafe handoff while a repair probe runs. If `LockSession` fails to drop the gate after locking, it MUST release `sessions/<id>/lock` and local ownership.
 
