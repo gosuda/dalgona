@@ -381,7 +381,7 @@ func (env CLIEnv) signIn(ctx context.Context, store *auth.Store, request loginRe
 		if err != nil {
 			return err
 		}
-		return saveStoreAPIKey(store, request.provider, key, request.add)
+		return saveStoreAPIKey(ctx, store, request.provider, key, request.add)
 	}
 	if request.reachesNetwork() {
 		if _, err := loadConfig(Options{Product: env.Product}); err != nil {
@@ -569,7 +569,7 @@ func (env CLIEnv) printLoginPrompt(provider string, challenge *rpc.AuthChallenge
 		printDeviceCode(env.Stdout, provider, challenge.VerificationURL, challenge.UserCode)
 		return
 	}
-	fmt.Fprintf(env.Stdout, "Open this URL to log in to %s:\n%s\n", provider, challenge.AuthorizationURL)
+	_ = printBrowserLogin(env.Stdout, provider, challenge.AuthorizationURL)
 }
 
 func (env CLIEnv) showRemoteAccount(ctx context.Context, session *cliSession) error {

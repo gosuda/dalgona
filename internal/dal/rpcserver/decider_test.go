@@ -152,6 +152,7 @@ func TestDeciderCheckDoesNotFallBackWhenSignInIsMissing(t *testing.T) {
 }
 
 func TestAuthWorkersAIRejectsPartialAccountPairsBeforeStorage(t *testing.T) {
+	stubDecisionLogin(t)
 	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "")
 	t.Setenv("CLOUDFLARE_API_TOKEN", "")
 	r := newRig(t, config.ApprovalAuto)

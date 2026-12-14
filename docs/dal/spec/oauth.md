@@ -9,8 +9,11 @@ The built-in chat roster MUST contain 19 providers. Those providers are `antigra
 `Providers` MUST also include `typesafe`, `subq`, `liquid`, `baseten`, `nace`, `perplexity`, `inception` and `cloudflare-workers-ai`.
 The first seven MUST accept `TYPESAFE_API_KEY`, `SUBQ_API_KEY`, `LIQUID_API_KEY`, `BASETEN_API_KEY`, `NACE_API_KEY`, `PERPLEXITY_API_KEY` and `INCEPTION_API_KEY`, respectively.
 Each MUST offer API key sign-in.
+Sign-in MUST check each decision-only key once with the vendor's default decision model before saving it.
+A failed check MUST leave stored credentials unchanged and explain how to retry.
 Decision vendor API key prompts MUST show the vendor display name and sign-in hint.
 Gemini, OpenAI and OpenRouter prompts MUST explain that one sign-in enables both chat and the decision model.
+The OpenRouter browser prompt MUST explain this shared access without asking users to paste a key.
 Workers AI MUST accept one value containing 32 lowercase hexadecimal account digits, a colon and a nonempty API token.
 It MUST also accept `CLOUDFLARE_ACCOUNT_ID` with `CLOUDFLARE_API_TOKEN`.
 The server MUST NOT accept either variable alone or a `cloudflare` runner credential for Workers AI.
