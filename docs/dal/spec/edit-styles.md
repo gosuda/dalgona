@@ -108,6 +108,17 @@ A placeholder MUST be refused only when the old file holds fewer copies of the s
 Files with the extensions `.md`, `.markdown`, `.mdx`, `.rst`, `.txt`, and `.adoc` MUST NOT be checked.
 A refused call MUST name the file and the line, and MUST write nothing.
 
+## Generated files
+
+A Go file is generated when its leading comment block holds a line that matches `^// Code generated .* DO NOT EDIT\.$`.
+The leading comment block ends at the first line that is neither blank nor a `//` comment.
+An effective edit or deletion of an existing generated file MUST be refused before any write.
+The check MUST read the pre-image, so a new file with the declaration is accepted.
+An unchanged generated file in a batch MUST NOT cause a refusal.
+A refused call MUST name the file, the line, and the declaration, and MUST write nothing.
+The refusal MUST point to the generator input or the user, and MUST NOT suggest a command.
+The rewrite tool MUST apply the same refusal.
+
 ## Planning and recovery
 
 `Plan` MUST calculate every pre-image and post-image before any write. It MUST set `PreSHA` and `PostSHA` to SHA-256 hex. An absent file MUST have an empty pre-image. A deleted file MUST have an empty post-image. `Pre` MUST contain exact pre-image bytes.

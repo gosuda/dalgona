@@ -92,6 +92,10 @@ func finishBatch(style Style, env tool.Env, files []*stagedFile) (stagedBatch, e
 		file.afterSHA = fileSHA(file.after, !file.deleted)
 	}
 	batch.files = files
+	if err := refuseGenerated(files); err != nil {
+		closeFiles(files)
+		return batch, err
+	}
 	batch.findings = observeOmissions(files)
 	if err := blockingFinding(batch.findings); err != nil {
 		closeFiles(files)

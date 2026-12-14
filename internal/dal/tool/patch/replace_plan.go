@@ -28,6 +28,10 @@ func PlanReplace(ctx context.Context, env tool.Env, summary string, replaced []R
 		file.afterSHA = fileSHA(file.after, !file.deleted)
 	}
 	batch.files, batch.summary = files, summary
+	if err = refuseGenerated(files); err != nil {
+		closeFiles(files)
+		return tool.Plan{}, err
+	}
 	batch.findings = observeOmissions(files)
 	if err = blockingFinding(batch.findings); err != nil {
 		closeFiles(files)
