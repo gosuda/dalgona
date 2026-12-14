@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -412,6 +413,13 @@ func soleDeliveredRef(t *testing.T, events []event.Seqd, callID string) string {
 	return refs[0]
 }
 
+func echoReferenceHeader(header string) string {
+	if runtime.GOOS == "windows" {
+		return "echo " + header
+	}
+	return "echo '" + header + "'"
+}
+
 func TestRestoredReferenceIsNotBoundByEcho(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withApproval(config.ApprovalYolo))
@@ -438,7 +446,7 @@ func TestRestoredReferenceIsNotBoundByEcho(t *testing.T) {
 	}
 	requireUnknownReference(t, reopened.snapshots.Eligible(old, modelEvidence(uint64(len(events)))), "old-boot reference after reopen")
 	h.model.push(
-		calls(call{id: "e1", name: "exec", args: `{"command":"echo '[f.txt@` + old + `]'"}`}),
+		calls(call{id: "e1", name: "exec", args: `{"command":"` + echoReferenceHeader("[f.txt@"+old+"]") + `"}`}),
 		calls(call{id: "r2", name: "read", args: `{"path":"f.txt"}`}),
 		text("done"),
 	)

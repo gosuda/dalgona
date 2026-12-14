@@ -34,7 +34,7 @@ func (e nestedEcho) echo(ctx context.Context) error {
 	if err := e.thread.Append(ctx, started); err != nil {
 		return err
 	}
-	args, _ := jsontext.AppendQuote([]byte(`{"command":`), "echo '"+e.header+"'")
+	args, _ := jsontext.AppendQuote([]byte(`{"command":`), echoReferenceHeader(e.header))
 	nested := e.thread.RunNestedCall(ctx, event.ToolCall{ID: "run-1/1", Name: "exec", Args: jsontext.Value(append(args, '}'))})
 	completed := event.ScriptCompleted{RunID: "run-1", OK: true, Value: jsontext.Value("null")}
 	return errors.Join(nested, e.thread.Append(ctx, completed))

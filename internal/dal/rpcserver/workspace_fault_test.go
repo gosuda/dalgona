@@ -3,10 +3,13 @@ package rpcserver
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -87,21 +90,30 @@ func TestWorkspaceRemovedRootRefusesOperations(t *testing.T) {
 		w := openWorkspaceWindow(t, r)
 		opened := w.open(startWorkspaceThread(t, r, r.cwd), "read", "write")
 		before := w.stat(opened.WorkspaceID, "a.txt")
+		want := rpc.ErrorNotFound
 		if err := os.RemoveAll(r.cwd); err != nil {
-			t.Fatal(err)
+			var pathErr *os.PathError
+			if runtime.GOOS != "windows" || !errors.As(err, &pathErr) || pathErr.Path != r.cwd || !errors.Is(err, syscall.Errno(32)) {
+				t.Fatal(err)
+			}
+			closeWorkspace(t, w, opened.WorkspaceID, "closed")
+			if err := os.Remove(r.cwd); err != nil {
+				t.Fatal(err)
+			}
+			want = rpc.ErrorExpired
 		}
-		refusedWith(t, w.call("dalgona/workspace/stat", map[string]any{"workspaceId": opened.WorkspaceID, "path": "a.txt"}, nil), rpc.ErrorNotFound)
-		refusedWith(t, w.call("dalgona/workspace/list", map[string]any{"workspaceId": opened.WorkspaceID, "path": ""}, nil), rpc.ErrorNotFound)
+		refusedWith(t, w.call("dalgona/workspace/stat", map[string]any{"workspaceId": opened.WorkspaceID, "path": "a.txt"}, nil), want)
+		refusedWith(t, w.call("dalgona/workspace/list", map[string]any{"workspaceId": opened.WorkspaceID, "path": ""}, nil), want)
 		_, err := w.write(opened.WorkspaceID, "b.txt", runner.WorkspaceAbsent, []byte("b"))
-		refusedWith(t, err, rpc.ErrorNotFound)
-		refusedWith(t, w.call("dalgona/workspace/mkdir", map[string]any{"workspaceId": opened.WorkspaceID, "path": "d", "recursive": false, "operationId": rpc.NewOperationID()}, nil), rpc.ErrorNotFound)
+		refusedWith(t, err, want)
+		refusedWith(t, w.call("dalgona/workspace/mkdir", map[string]any{"workspaceId": opened.WorkspaceID, "path": "d", "recursive": false, "operationId": rpc.NewOperationID()}, nil), want)
 		requireWorkspaceAbsent(t, filepath.Dir(r.cwd), filepath.Base(r.cwd))
 
 		writeTree(t, r.cwd, map[string]string{"a.txt": "old"})
 		_, err = w.write(opened.WorkspaceID, "a.txt", before.Revision, []byte("new"))
-		refusedWith(t, err, rpc.ErrorNotFound)
+		refusedWith(t, err, want)
 		_, err = w.write(opened.WorkspaceID, "b.txt", runner.WorkspaceAbsent, []byte("b"))
-		refusedWith(t, err, rpc.ErrorNotFound)
+		refusedWith(t, err, want)
 		requireWorkspaceContent(t, r.cwd, map[string]string{"a.txt": "old"})
 		requireWorkspaceAbsent(t, r.cwd, "b.txt")
 	})

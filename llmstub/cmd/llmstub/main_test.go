@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -115,7 +116,7 @@ func TestRunExitsOneOnScriptRecordAndListenErrors(t *testing.T) {
 		{"missing script", []string{"-script", filepath.Join(dir, "none.json")}, "none.json"},
 		{"broken script", []string{"-script", broken}, "models needs 1 to 8 items, got 0"},
 		{"record in a missing directory", []string{"-script", scriptPath, "-record", filepath.Join(dir, "none", "requests.jsonl")}, "requests.jsonl"},
-		{"busy listen address", []string{"-script", scriptPath, "-listen", busy.Addr().String()}, "address already in use"},
+		{"busy listen address", []string{"-script", scriptPath, "-listen", busy.Addr().String()}, "listen tcp " + busy.Addr().String()},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -183,8 +184,11 @@ func TestRunAppendsToARecordFileWithMode0600(t *testing.T) {
 		}
 	}
 	info, err := os.Stat(record)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("record mode = %v, error = %v, want 0600", info.Mode().Perm(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		t.Fatalf("record mode = %v, want a regular file with 0600 where supported", info.Mode())
 	}
 }
 
