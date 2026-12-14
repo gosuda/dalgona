@@ -10,7 +10,7 @@ import {
 } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { ShellRun } from "#lib/attachments.ts";
+import { quoteText, type ShellRun } from "#lib/attachments.ts";
 import Composer from "#lib/components/Composer.svelte";
 import { isBlank } from "#lib/text/validate.ts";
 import type { FileMatch } from "#lib/types.ts";
@@ -2193,6 +2193,26 @@ describe("exact message text", () => {
 		await fireEvent.input(search, { target: { value: "build" } });
 		await fireEvent.keyDown(search, { key: "Enter" });
 		expect(field().value).toBe("second build fix");
+	});
+
+	test("quoted lines survive a thread switch", async () => {
+		const props = baseProps();
+		const quote = quoteText("a.ts", "old", 4, 4, ["-old"]);
+		const { rerender } = render(Composer, {
+			props: { ...props, draftKey: "quote-a" },
+		});
+		await rerender({ insertion: { id: 1, text: quote } });
+		const el = field();
+		await fireEvent.input(el, {
+			target: { value: `Explain this:\n${el.value}` },
+		});
+		await rerender({ draftKey: "quote-b" });
+		expect(el.value).toBe("");
+		await rerender({ draftKey: "quote-a" });
+		await fireEvent.click(screen.getByRole("button", { name: "Send" }));
+		expect(props.onSend.mock.calls[0]?.[0]).toBe(
+			"Explain this:\na.ts:4-4 (old)\n```diff\n-old\n```",
+		);
 	});
 
 	test("persists and restores local drafts per thread key and completes @folder/, @path:L1-L2, and @Symbol", async () => {

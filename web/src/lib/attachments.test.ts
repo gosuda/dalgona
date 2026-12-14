@@ -3,8 +3,34 @@ import {
 	attachmentsOf,
 	type ImageChip,
 	messageInput,
+	quoteText,
 	shellText,
 } from "./attachments";
+
+test("quoteText fences any body", () => {
+	let seed = 59;
+	for (let i = 0; i < 100; i++) {
+		seed = (seed * 48271) % 2147483647;
+		const body = ["+code", "`".repeat(1 + (seed % 45)), "+tail"];
+		const [label, opening, ...rest] = quoteText(
+			"a.ts",
+			"new",
+			3,
+			5,
+			body,
+		).split("\n");
+		expect(label).toBe("a.ts:3-5 (new)");
+		const marker = /^(`{3,})diff$/.exec(opening ?? "")?.[1];
+		expect(marker).toBeDefined();
+		const close = rest.findIndex(
+			(line) =>
+				/^ {0,3}`+\s*$/.test(line) &&
+				line.trim().length >= (marker?.length ?? 0),
+		);
+		expect(rest.slice(0, close)).toEqual(body);
+		expect(close).toBe(body.length);
+	}
+});
 
 const shot: ImageChip = {
 	kind: "image",

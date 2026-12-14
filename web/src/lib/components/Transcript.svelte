@@ -75,6 +75,7 @@ interface Props {
 	onAnnounce?: (text: string) => void;
 	panelOpen?: boolean;
 	onInspectFlow?: (symbol?: string, path?: string) => void;
+	onQuote?: (text: string) => void;
 }
 
 const rowComponents: Record<TranscriptItem["kind"], Component<RowProps>> = {
@@ -116,6 +117,7 @@ let {
 	onAnnounce,
 	panelOpen = false,
 	onInspectFlow,
+	onQuote,
 }: Props = $props();
 let viewport = $state<HTMLElement>();
 let inner = $state<HTMLElement>();
@@ -677,7 +679,7 @@ function jumpToLatest(): void {
 		{/if}
 	</div>
 
-	<ReviewView target={reviewTarget} {readOutput} onClose={() => (reviewTarget = null)} />
+	<ReviewView target={reviewTarget} {readOutput} {onQuote} onClose={() => (reviewTarget = null)} />
 </section>
 {#if showJump}
 	<div class="jump-bar">

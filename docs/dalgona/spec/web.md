@@ -573,6 +573,13 @@ The client MUST call `command/exec` with `sh -c`, or with `cmd /C` on Windows.
 The client MUST time out a shell command after 120 seconds and keep at most 64 KiB of output.
 A shell command MUST commit one row to the transcript and MUST NOT be journaled.
 The output MUST become a chip labelled `[Shell #n exit N, L lines]`. The next message MUST send the chip's text as one more text block.
+
+In the review view, each numbered diff line MUST offer a button that starts or extends a quote range.
+A quote range MUST stay on one side of one hunk.
+Quote lines MUST insert the path, side, range, and fenced lines into the open draft as plain text.
+The fence MUST be longer than any backtick run in the quoted lines.
+Diff cards outside the review view MUST NOT offer quote buttons.
+
 A shell line that the shared blank rule accepts MUST NOT run. It MUST show `Enter a command after !.`
 A shell command whose call fails MUST show a failed row and MUST NOT make a chip.
 A shell command with no open thread, or in a thread with no working directory, MUST show `Open a thread before running a shell command` and MUST keep the draft.

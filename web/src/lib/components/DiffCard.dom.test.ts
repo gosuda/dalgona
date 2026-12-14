@@ -22,6 +22,24 @@ function numbers(line: Element | undefined): readonly string[] {
 }
 
 describe("diff card", () => {
+	test("no quote buttons without onQuote", async () => {
+		const change: FileChange = {
+			path: "a.ts",
+			kind: "update",
+			diff: "@@ -2 +3 @@\n-old\n+new",
+			diffOmitted: false,
+		};
+		const { queryAllByRole, rerender } = render(DiffCard, {
+			props: { change, open: true },
+		});
+		expect(queryAllByRole("button", { name: /^Quote/ })).toHaveLength(0);
+		await rerender({ view: "split" });
+		expect(queryAllByRole("button", { name: /^Quote/ })).toHaveLength(0);
+		const quotes: string[] = [];
+		await rerender({ onQuote: (text: string) => quotes.push(text) });
+		expect(queryAllByRole("button", { name: /^Quote line / })).toHaveLength(2);
+	});
+
 	test("shows counts as text and marks lines with ins and del", () => {
 		const change: FileChange = {
 			path: "a.txt",

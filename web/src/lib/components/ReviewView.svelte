@@ -17,9 +17,10 @@ interface Props {
 	readonly target: TranscriptEntry | null;
 	readonly readOutput: (itemId: string, offset: number) => Promise<OutputPage>;
 	readonly onClose: () => void;
+	readonly onQuote?: ((text: string) => void) | undefined;
 }
 
-let { target, readOutput, onClose }: Props = $props();
+let { target, readOutput, onClose, onQuote }: Props = $props();
 
 const members = $derived(
 	target === null ? [] : isToolGroup(target) ? target.items : [target],
@@ -129,7 +130,7 @@ function argumentsText(value: JsonValue): string {
 					{/if}
 				{:else if item.kind === "fileChange"}
 					{#each item.changes as change, index (`${index}:${change.path}`)}
-						<DiffCard {change} open limit={Number.POSITIVE_INFINITY} view={diffView} />
+						<DiffCard {change} {onQuote} open limit={Number.POSITIVE_INFINITY} view={diffView} />
 					{/each}
 				{:else if item.kind === "reasoning"}
 					<p class="reasoning">{item.text}</p>

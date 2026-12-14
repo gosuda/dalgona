@@ -534,6 +534,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		<div class="workspace-body" class:files-open={filesDrawerOpen}>
 			<Transcript
 				bind:this={transcriptView}
+				onQuote={(text) => session.insertIntoComposer(text)}
 				threadId={session.activeThreadId}
 				items={session.transcript.items}
 				turnStatus={session.transcript.turnStatus}
