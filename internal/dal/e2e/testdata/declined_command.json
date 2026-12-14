@@ -1,0 +1,15 @@
+{
+  "models": [{"id":"qwen-test","context_length":32000}],
+  "turns": [
+    {"id":"first","when":{"user_exact":"write marker"},"steps":[
+      {"tool_call":{"id":"marker-first","name":"exec","arguments":{"command":"echo ran >> marker"}}},
+      {"finish":"tool_calls"}
+    ]},
+    {"id":"first-result","when":{"tool_result":"marker-first"},"steps":[{"text":"First request finished."},{"finish":"stop"}]},
+    {"id":"second","when":{"user_exact":"retry marker"},"steps":[
+      {"tool_call":{"id":"marker-second","name":"exec","arguments":{"command":"echo ran >> marker"}}},
+      {"finish":"tool_calls"}
+    ]},
+    {"id":"second-result","when":{"tool_result":"marker-second"},"steps":[{"text":"Second request finished."},{"finish":"stop"}]}
+  ]
+}

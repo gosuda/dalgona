@@ -1,0 +1,10 @@
+{
+  "models": [{"id":"qwen-test","context_length":32000}],
+  "turns": [
+    {"id":"first","when":{"user_exact":"remember cedar"},"steps":[{"text":"Cedar recorded."},{"finish":"stop"}]},
+    {"id":"append","when":{"user_exact":"append a tally"},"steps":[{"tool_call":{"id":"call-tally","name":"exec","arguments":{"command":"printf 'tally\\n' >> counter"}}},{"finish":"tool_calls"}]},
+    {"id":"stream","once":true,"when":{"tool_result":"call-tally"},"steps":[{"text":"Discard this fragment"},{"delay_ms":60000},{"text":" if interrupted."},{"finish":"stop"}]},
+    {"id":"recover","when":{"tool_result":"call-tally"},"steps":[{"text":"Tally recovered."},{"finish":"stop"}]},
+    {"id":"third","when":{"user_exact":"continue with maple"},"steps":[{"text":"Maple recorded."},{"finish":"stop"}]}
+  ]
+}
