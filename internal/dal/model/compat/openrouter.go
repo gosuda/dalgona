@@ -10,6 +10,7 @@ import (
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/dal/model/chatcompat"
+	"github.com/gosuda/dalgona/dal/model/openai"
 )
 
 const (
@@ -17,6 +18,15 @@ const (
 	openRouterBaseURLEnv     = "OPENROUTER_BASE_URL"
 	openRouterAPIKeyEnv      = "OPENROUTER_API_KEY" //nolint:gosec // G101: environment variable name, not a credential value
 )
+
+type routerSearch struct {
+	*chatcompat.Provider
+	responses *openai.Provider
+}
+
+func (p routerSearch) WebSearch(ctx context.Context, id, query string) ([]model.WebHit, error) {
+	return p.responses.SearchResponses(ctx, id, query, openai.SearchTool{Type: "openrouter:web_search"})
+}
 
 func NewOpenRouter(cfg ProviderConfig) *Router {
 	const id = "openrouter"
@@ -36,9 +46,18 @@ func NewOpenRouter(cfg ProviderConfig) *Router {
 		ContextWindows: cfg.ContextWindows,
 	})
 	return NewRouter(RouterConfig{
-		ProviderID:     id,
-		DefaultWire:    WireChatCompat,
-		ChatCompat:     backend,
+		ProviderID:  id,
+		DefaultWire: WireChatCompat,
+		ChatCompat: routerSearch{
+			Provider: backend,
+			responses: openai.New(openai.Config{
+				ProviderID:     id,
+				BaseURL:        baseURL,
+				Client:         cfg.Client,
+				APIKey:         keyFn,
+				OmitToolChoice: true,
+			}),
+		},
 		ListWire:       WireChatCompat,
 		FallbackOnList: true,
 		SessionID:      cfg.SessionID,

@@ -55,6 +55,7 @@ Use one name for each thing in user-facing text and new specifications.
 - [Magic keywords](dal/spec/keywords.md): user-prose matching, notices, and required tools.
 - [Starlark](dal/spec/starlark.md): durable runs, effect replay, the eval tool, workflows, and plugins.
 - [Ask tool](dal/spec/ask.md): question arguments, text validation, safe displays, and result text for the user-question tool.
+- [Web search](dal/spec/web.md): provider search, keyless fallback and source evidence.
 - [Input text](dal/spec/input-text.md): exact Unicode preservation, grapheme editing, CJK composition, emoji, limits, and cross-client conformance.
 - [Input text cases](dal/spec/input-text-cases.json): shared scalar sequences, byte counts, UTF-16 counts, grapheme boundaries, and malformed encodings.
 - [Protocol](dal/spec/protocol.md): Codex-compatible JSON-RPC framing and backpressure.

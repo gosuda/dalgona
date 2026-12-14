@@ -138,6 +138,11 @@ func loadToken(ctx context.Context, token func(context.Context) (oauth.Token, er
 	return value, nil
 }
 
+func (p *Provider) WebSearch(ctx context.Context, id, query string) ([]model.WebHit, error) {
+	ctx = withRequestMeta(ctx, requestMeta{model: id})
+	return p.responses.WebSearch(ctx, id, query)
+}
+
 func (p *Provider) SendsImages() bool { return true }
 
 func (p *Provider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {

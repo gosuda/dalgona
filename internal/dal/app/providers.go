@@ -558,6 +558,13 @@ func (p anthropicDispatchProvider) resolveClaudeSub(ctx context.Context) (auth.C
 	return cred, true
 }
 
+func (p anthropicDispatchProvider) WebSearch(ctx context.Context, id, query string) ([]model.WebHit, error) {
+	if _, ok := p.resolveClaudeSub(ctx); ok {
+		return nil, model.ErrNoWebSearch
+	}
+	return p.api.WebSearch(ctx, id, query)
+}
+
 func (p anthropicDispatchProvider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
 	if cred, ok := p.resolveClaudeSub(ctx); ok {
 		dir := claudesub.ResolveSlotConfigDir(p.baseDir, cred.IdentityKey())

@@ -28,6 +28,7 @@ type worker struct {
 	turnEffort       event.TurnEffort
 	continuation     bool
 	registry         *model.Registry
+	servedModel      string
 	conversationID   string
 	inBand           *inBandCalls
 	settings         Settings

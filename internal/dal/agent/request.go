@@ -357,6 +357,7 @@ func (w *worker) stream(ctx context.Context, req model.Request, contextSeq uint6
 	if chosen, ok := served.Load().(string); ok && chosen != "" && chosen != w.settings.Model {
 		result.model = chosen
 	}
+	w.servedModel = result.model
 	return result, err
 }
 

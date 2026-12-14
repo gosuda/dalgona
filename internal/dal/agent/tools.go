@@ -821,10 +821,17 @@ func (w *worker) baseEnv(sandbox runner.Sandbox) tool.Env {
 		}
 		memory = tool.MemoryCap{Path: filepath.Join(cwd, ".dalgona", "MEMORY.md"), MaxBytes: limit}
 	}
+	var search model.WebSearcher
+	provider, id, err := model.ParseModelID(cmp.Or(w.servedModel, w.settings.Model))
+	if err == nil && w.registry != nil {
+		adapter, _ := w.registry.Provider(provider)
+		search, _ = adapter.(model.WebSearcher)
+	}
 	return tool.Env{
 		Runner: w.t.runner, Cwd: cwd, Home: w.t.host.Config().Home,
 		Sandbox: sandbox, Masker: w.t.host.masker(), Snapshots: w.t.snapshots,
-		Memory: memory,
+		Memory:    memory,
+		WebSearch: search, WebModel: id,
 	}
 }
 

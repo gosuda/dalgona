@@ -94,6 +94,32 @@ func (r *Router) WireFor(modelID string) Wire {
 
 func (r *Router) SendsImages() bool { return r.cfg.SendsImages }
 
+func (r *Router) WebSearch(ctx context.Context, id, query string) ([]model.WebHit, error) {
+	wire := r.WireFor(id)
+	backend, err := r.backendFor(wire)
+	if err != nil {
+		return nil, err
+	}
+	search, ok := backend.(model.WebSearcher)
+	if !ok {
+		return nil, model.ErrNoWebSearch
+	}
+	req := model.Request{Model: id}
+	if r.cfg.PrepareRequest != nil {
+		ctx, req, err = r.cfg.PrepareRequest(ctx, wire, req)
+		if err != nil {
+			return nil, err
+		}
+	}
+	ctx = WithRequestMeta(ctx, RequestMeta{
+		Provider:  r.cfg.ProviderID,
+		Wire:      wire,
+		Request:   req,
+		SessionID: resolveSessionID(ctx, r.cfg.SessionID, r.defaultSession),
+	})
+	return search.WebSearch(ctx, req.Model, query)
+}
+
 func (r *Router) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
 	wire := r.WireFor(req.Model)
 	backend, err := r.backendFor(wire)

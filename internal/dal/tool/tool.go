@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )
@@ -64,6 +65,8 @@ type Env struct {
 	Snapshots *snapshot.Store
 	Evidence  snapshot.Evidence
 	Memory    MemoryCap
+	WebSearch model.WebSearcher
+	WebModel  string
 }
 
 func IsLocalRunner(run runner.Runner) bool {
