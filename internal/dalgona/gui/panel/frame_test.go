@@ -91,10 +91,67 @@ func TestBusyControlShowsProgressAndRejectsDuplicates(t *testing.T) {
 	if n := len(submitted[state.Call](h.intents)); n != 1 {
 		t.Fatalf("busy activation sent %d compaction calls, want 1", n)
 	}
-	if _, ok := h.button("Cancel"); !ok {
-		t.Fatal("busy panel lost its Cancel action")
+	if _, ok := h.button("Close"); !ok {
+		t.Fatal("busy panel lost its Close action")
 	}
 	h.want("Closing stops watching; the daemon finishes the operation.")
+}
+
+func TestMinimumWindowLargeTextPanels(t *testing.T) {
+	advisor := threadPanel(t, "advisor", "")
+	advisor.answer(advisor.call("dalgona/advisor/status"), []rpc.AdvisorState{{Name: "critic", Model: "openai/main"}})
+	model := modelPanelWith(t, sampleModels, rpc.ConfigValues{Model: "openai/main"})
+	decider := openDecider(t, "")
+	for _, tc := range []struct {
+		name    string
+		h       *harness
+		actions []string
+	}{
+		{"model", model, []string{"Use model", "Close"}},
+		{"advisor", advisor, []string{"Turn advisor off", "Reset advisor", "Close"}},
+		{"resume", resumeHarness(t), []string{"Close"}},
+		{"preset", decider, []string{"Close"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := tc.h
+			h.size, h.textScale = image.Pt(320, 320), 2
+			h.settle()
+			for _, label := range tc.actions {
+				n, ok := h.button(label)
+				if !ok || n.Desc.Bounds.Empty() || !n.Desc.Bounds.In(image.Rectangle{Max: h.size}) {
+					t.Errorf("%q unreachable: %v, labels %q", label, n.Desc.Bounds, h.labels())
+				}
+			}
+		})
+	}
+	status, _ := decider.button("Decider · Automatic · Smol · Not checked")
+	change, found := decider.button("Change decider")
+	if !found || status.Desc.Bounds.Dx() < decider.size.X/2 || change.Desc.Bounds.Min.Y < status.Desc.Bounds.Max.Y {
+		t.Errorf("decider controls did not stack: %v, %v", status.Desc.Bounds, change.Desc.Bounds)
+	}
+	checkModelScroll(t, model)
+}
+
+func checkModelScroll(t *testing.T, model *harness) {
+	t.Helper()
+	heading, ok := model.nodeLabel("Models")
+	if !ok {
+		t.Fatalf("missing model list: %q", model.labels())
+	}
+	footer, _ := model.button("Use model")
+	top, bottom := heading.Desc.Bounds.Min.Y, footer.Desc.Bounds.Min.Y
+	if bottom-top < int(theme.ControlHeight) {
+		t.Fatalf("model viewport too short: %d to %d", top, bottom)
+	}
+	for range 30 {
+		n, visible := model.node(semantic.RadioButton, "Tiny")
+		if visible && n.Desc.Bounds.Min.Y >= top && n.Desc.Bounds.Min.Y < bottom {
+			return
+		}
+		model.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(160, float32((top+bottom)/2)), Scroll: f32.Pt(0, 32)})
+		model.frame()
+	}
+	t.Fatalf("cannot scroll to Tiny: %q", model.labels())
 }
 
 func TestTitleAndFooterStayReachableWhenTheBodyOverflows(t *testing.T) {
@@ -114,7 +171,7 @@ func TestTitleAndFooterStayReachableWhenTheBodyOverflows(t *testing.T) {
 	if !ok || !title.Desc.Bounds.Min.In(bounds) || title.Desc.Bounds.Min.Y >= footer.Desc.Bounds.Min.Y {
 		t.Fatalf("title starts outside the window or below the footer: %v", title.Desc.Bounds)
 	}
-	for _, label := range []string{"Fork here", "Cancel"} {
+	for _, label := range []string{"Fork here", "Close"} {
 		n, ok := h.button(label)
 		if !ok || !n.Desc.Bounds.In(bounds) {
 			t.Fatalf("footer control %q is unreachable at the minimum window: %v", label, n.Desc.Bounds)
@@ -253,7 +310,7 @@ func TestFrameCoalescesSimultaneousDismissSignalsIntoOneCallback(t *testing.T) {
 	content := Content{
 		Title:     "Sample",
 		Context:   "Endpoint: local",
-		Dismiss:   "Cancel",
+		Dismiss:   "Close",
 		OnDismiss: func() { dismissed++ },
 	}
 	frame.Layout(h.gtx(new(op.Ops)), h.env(), content)

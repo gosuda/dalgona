@@ -230,7 +230,11 @@ const primaryMode = $derived<"send" | "stop" | "steer">(
 	!running ? "send" : hasDraft ? "steer" : "stop",
 );
 const primaryLabel = $derived(
-	primaryMode === "send" ? "Send" : primaryMode === "stop" ? "Stop" : "Steer",
+	primaryMode === "send"
+		? "Send"
+		: primaryMode === "stop"
+			? "Interrupt"
+			: "Steer",
 );
 const activeModel = $derived(
 	models.find((entry) => entry.id === status?.model),
@@ -467,7 +471,7 @@ function submitRunCommand(command: ParsedRunCommand | "missingTarget"): void {
 			error =
 				cause instanceof Error && cause.message.trim() !== ""
 					? cause.message
-					: `Could not run "${command.target}".`;
+					: `Could not run "${command.target}". Check the recipe and try again.`;
 		},
 	);
 }
@@ -653,6 +657,22 @@ $effect(() => {
 	const next = insertion;
 	if (next === null || next.id === lastInsertionId) return;
 	lastInsertionId = next.id;
+	if (localOnly || parsed.kind !== "message" || mention !== null) {
+		error =
+			"Cannot insert text here. Finish the command or mention, then try again.";
+		return;
+	}
+	error = "";
+	const input = parseComposerText(next.text);
+	if (
+		input.kind !== "message" ||
+		input.text !== next.text ||
+		mentionAt(next.text, next.text.length) !== null
+	) {
+		addPaste(next.text, next.text.split("\n").length);
+		textarea?.focus();
+		return;
+	}
 	const prefix = text.length > 0 && !/\s$/.test(text) ? `${text} ` : text;
 	text = `${prefix}${next.text}`;
 	caret = text.length;
@@ -750,13 +770,11 @@ function syncCaret(field: HTMLTextAreaElement): void {
 function onFileKey(event: KeyboardEvent): boolean {
 	const count = shownMentionCandidates.length;
 	if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-		if (count === 0) return false;
 		const step = event.key === "ArrowDown" ? 1 : -1;
 		fileActive = (fileActive + step + count) % count;
 		return true;
 	}
 	if (event.key === "Escape") {
-		if (!fileOpen) return false;
 		dismissedFileRoot = fileSearchRoot ?? "";
 		return true;
 	}
@@ -845,19 +863,20 @@ function removeChip(id: number): void {
 
 async function attachImage(file: File): Promise<void> {
 	if (!acceptsImages) {
-		error = "this model does not accept images";
+		error =
+			"This model does not accept images. Choose an image model with /model.";
 		return;
 	}
 	if (!IMAGE_TYPES.includes(file.type)) {
-		error = `unsupported image type ${file.type}; send PNG, JPEG, WebP or GIF`;
+		error = `Unsupported image type: ${file.type}. Use PNG, JPEG, WebP or GIF.`;
 		return;
 	}
 	if (file.size > MAX_IMAGE_BYTES) {
-		error = "Image is larger than 5 MiB.";
+		error = "Image too large. Choose an image of 5 MiB or less.";
 		return;
 	}
 	if (imageCount() + pendingReads >= MAX_IMAGES) {
-		error = "At most 10 images per message.";
+		error = "This message has 10 images. Remove one to add another.";
 		return;
 	}
 	const targetKey = draftKey;
@@ -904,6 +923,10 @@ function onPaste(event: ClipboardEvent): void {
 	const lines = body.split("\n").length;
 	if (lines < PASTE_CHIP_LINES) return;
 	event.preventDefault();
+	addPaste(pasted, lines);
+}
+
+function addPaste(pasted: string, lines: number): void {
 	chips = [...chips, { kind: "paste", id: ++nextChipId, text: pasted, lines }];
 }
 
@@ -949,7 +972,7 @@ function steerDraft(): void {
 
 function runShell(command: string): void {
 	if (isBlank(command)) {
-		error = "Enter a command after !.";
+		error = "Shell command missing. Enter a command after the prefix.";
 		return;
 	}
 	error = "";
@@ -968,7 +991,7 @@ function runShell(command: string): void {
 
 function runLocalShell(command: string): void {
 	if (isBlank(command)) {
-		error = "Enter a command after !!.";
+		error = "Shell command missing. Enter a command after the prefix.";
 		return;
 	}
 	error = "";
@@ -1158,7 +1181,7 @@ function onKeydown(event: KeyboardEvent): void {
 		editFollowup(followups.length - 1);
 		return;
 	}
-	if ((fileOpen || mentionPending) && onFileKey(event)) {
+	if (fileOpen && onFileKey(event)) {
 		event.preventDefault();
 		return;
 	}
@@ -1200,19 +1223,19 @@ function onKeydown(event: KeyboardEvent): void {
 						: "Message"}
 		</label>
 		{#if historySearchOpen}
-			<div class="history-search" aria-label="Reverse prompt history search">
+			<div class="history-search" role="group" aria-label="Reverse prompt history search">
 				<input
 					bind:this={historySearchInput}
 					type="search"
 					class="history-search-input"
 					aria-label="Search prompt history"
-					placeholder="Search sent prompts…"
+					placeholder="Fix the failing test"
 					bind:value={historySearchQuery}
 					oninput={() => (historySearchIndex = 0)}
 					onkeydown={onHistorySearchKeydown}
 				/>
 				<span class="history-preview">
-					{#if activeReverseMatch}<MatchedText text={activeReverseMatch.item} spans={activeReverseMatch.match.spans} />{:else}No matching prompt{/if}
+					{#if activeReverseMatch}<MatchedText text={activeReverseMatch.item} spans={activeReverseMatch.match.spans} />{:else if historySearchQuery.trim()}No prompt matches “{historySearchQuery}”. Try another search.{:else}Send a prompt to add it to history.{/if}
 				</span>
 				<button
 					type="button"
@@ -1246,7 +1269,7 @@ function onKeydown(event: KeyboardEvent): void {
 						/>
 					{/if}
 					{#if rolesPending}
-						<span role="status">Loading roles…</span>
+						<span aria-hidden="true">Loading roles…</span>
 					{:else if fileOpen}
 						<CompletionList
 							id={fileListId}
@@ -1280,7 +1303,7 @@ function onKeydown(event: KeyboardEvent): void {
 						else text = value;
 					}}
 					disabled={disabled && !localOnly}
-					placeholder={localOnly ? "Type /exit to disconnect" : "Fix the failing test and verify the change"}
+					placeholder={localOnly ? "/exit" : "Fix the failing test and verify the change"}
 					aria-invalid={error ? "true" : "false"}
 					aria-describedby="composer-help composer-error"
 					role={completionId === undefined ? undefined : "combobox"}
@@ -1447,7 +1470,7 @@ function onKeydown(event: KeyboardEvent): void {
 									disabled={disabled}
 									onclick={onInterrupt}
 									{@attach handoffFocus(() => textarea)}
-								>Stop</button>
+								>Interrupt</button>
 							{/if}
 						{/if}
 						<button
@@ -1489,6 +1512,7 @@ function onKeydown(event: KeyboardEvent): void {
 				<button type="button" onclick={() => roleAttempt++}>Try again</button>
 			{/if}</p>
 	</form>
+	<span class="sr-only" role="status">{rolesPending ? "Loading roles…" : ""}</span>
 </section>
 
 <style>
@@ -1531,7 +1555,7 @@ function onKeydown(event: KeyboardEvent): void {
 		min-width: 0;
 		min-height: var(--control-height);
 		padding: 0 var(--space-3);
-		border: var(--border-width) solid var(--line);
+		border: var(--border-width) solid var(--strong);
 		border-radius: var(--radius-control);
 		background: var(--surface);
 		color: var(--text);
@@ -1557,6 +1581,7 @@ function onKeydown(event: KeyboardEvent): void {
 		background: var(--surface);
 		color: var(--text);
 		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 
 	form:has(.error:not(:empty)) .composer-popup:has(:global(.no-match)) {
@@ -1575,7 +1600,7 @@ function onKeydown(event: KeyboardEvent): void {
 		border: var(--border-width) solid var(--strong);
 		border-radius: var(--radius-card);
 		background: var(--canvas);
-		transition: border-color var(--motion-quick) ease;
+		transition: border-color var(--motion-quick) var(--ease);
 	}
 
 	.composer-card.has-queue {
@@ -1658,7 +1683,7 @@ function onKeydown(event: KeyboardEvent): void {
 		gap: var(--space-1);
 		min-width: 10rem;
 		border: var(--border-width) solid var(--strong);
-		border-radius: var(--radius-control);
+		border-radius: calc(var(--radius-control) + var(--space-1) + var(--border-width));
 		background: var(--surface);
 		padding: var(--space-1);
 	}
@@ -1771,7 +1796,6 @@ function onKeydown(event: KeyboardEvent): void {
 		}
 
 		.composer-pickers.expanded {
-			order: 1;
 			flex-basis: 100%;
 		}
 

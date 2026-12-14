@@ -310,7 +310,7 @@ func (r *reviewer) settleSpill(gtx layout.Context, env shell.Env, tv *state.Thre
 	if tv == nil || r.spill.key != env.Thread || tv.Link != r.link {
 		r.cancelJobs()
 		r.spill, r.t.pendingCopy = nil, nil
-		r.t.notice = "Copy cancelled because the thread changed."
+		r.t.notice = "Copy stopped because the thread changed. Reopen the original thread to copy its text."
 		return
 	}
 	if !env.Modal {

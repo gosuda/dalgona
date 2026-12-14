@@ -124,7 +124,7 @@ func TestParentToolCeiling(t *testing.T) {
 	if got.model != childModel {
 		t.Fatalf("child model = %q, want %q", got.model, childModel)
 	}
-	want := []string{"read", "search", "yield"}
+	want := []string{"read", "recall_block", "search", "thread_read", "yield"}
 	if !slices.Equal(got.recorded, want) {
 		t.Fatalf("child.spawned tools = %v, want %v", got.recorded, want)
 	}
@@ -150,7 +150,7 @@ func TestParentToolCeilingPassesEveryToolButAskAndTask(t *testing.T) {
 		stubTool{name: "patch", class: tool.ClassEdit},
 	}
 	got := runUnderCeiling(t, full, full, calls(call{id: "cr", name: "read", args: `{}`}))
-	want := []string{"exec", "patch", "read", "search", "yield"}
+	want := []string{"exec", "patch", "read", "recall_block", "search", "thread_read", "yield"}
 	if !slices.Equal(got.recorded, want) {
 		t.Fatalf("child.spawned tools = %v, want %v", got.recorded, want)
 	}
@@ -177,7 +177,7 @@ func TestParentToolCeilingExemptsPostButStripsTask(t *testing.T) {
 		call{id: "ct", name: "task", args: `{"prompt":"nested"}`},
 	)
 	got := runUnderCeiling(t, tools, tools, probe)
-	want := []string{"post", "read", "yield"}
+	want := []string{"post", "read", "recall_block", "thread_read", "yield"}
 	if !slices.Equal(got.recorded, want) {
 		t.Fatalf("child.spawned tools = %v, want %v", got.recorded, want)
 	}
@@ -210,7 +210,7 @@ func TestChildToolCeilingRecovery(t *testing.T) {
 	crashed.submit(parent, "spawn")
 	crashed.waitRequests(2)
 	spawned := spawnedChildren(crashed.events(parent.ID()))
-	if len(spawned) != 1 || !slices.Equal(spawned[0].Tools, []string{"exec", "patch", "read", "search", "yield"}) {
+	if len(spawned) != 1 || !slices.Equal(spawned[0].Tools, []string{"exec", "patch", "read", "recall_block", "search", "thread_read", "yield"}) {
 		t.Fatalf("child.spawned before the crash = %+v", spawned)
 	}
 	home := t.TempDir()

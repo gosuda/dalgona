@@ -88,6 +88,32 @@ describe("approval card", () => {
 		);
 	});
 
+	test.each([
+		["a", "acceptForSession"],
+		["n", "decline"],
+	])(
+		"focused card sends %s as %s on the first press",
+		async (key, decision) => {
+			const input = props(commandRequest);
+			const view = render(ApprovalCard, { props: input });
+			const heading = view.getByRole("heading");
+			heading.focus();
+			await fireEvent.keyDown(heading, { key });
+			expect(input.onDecision.mock.calls).toEqual([[commandRequest, decision]]);
+		},
+	);
+
+	test("the thread grant sends the persistent approval decision", async () => {
+		const input = props(commandRequest);
+		const { container } = render(ApprovalCard, { props: input });
+		await fireEvent.click(
+			within(container).getByRole("button", { name: "Accept for thread" }),
+		);
+		expect(input.onDecision.mock.calls).toEqual([
+			[commandRequest, "acceptForSession"],
+		]);
+	});
+
 	test("y accepts and Escape cancels and interrupts", async () => {
 		const request = commandRequest;
 		const onDecision = vi.fn();
@@ -226,6 +252,10 @@ describe("approval card", () => {
 			props: props({ ...commandRequest, escalated: true }),
 		});
 		const notice = container.querySelector(".escalated");
+		expect(document.activeElement?.getAttribute("aria-describedby")).toBe(
+			notice?.id,
+		);
+		expect(container.querySelector('[role="status"]')).toBeNull();
 		expect(notice?.textContent?.trim()).toBe(
 			"Escalated: this command runs outside the harness sandbox.",
 		);

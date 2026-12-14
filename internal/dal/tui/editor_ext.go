@@ -157,9 +157,26 @@ func (m *model) saveWorkspaceDraft() {
 		m.removeWorkspaceDraft(path)
 		return
 	}
-	if err := writeFileAtomic(path, []byte(text)); err != nil {
+	err := writeFileAtomic(path, []byte(text))
+	if err == nil {
+		m.input.draftFailure = ""
+		return
+	}
+	failure := draftFailureKey(path, err)
+	if failure != m.input.draftFailure {
+		m.input.draftFailure = failure
 		m.errorf("Draft save failed: %s. Check cache permissions and disk space.", failureCause(err))
 	}
+}
+
+func draftFailureKey(path string, err error) string {
+	if e, ok := errors.AsType[*os.PathError](err); ok {
+		return path + ":" + e.Op + ":" + e.Err.Error()
+	}
+	if e, ok := errors.AsType[*os.LinkError](err); ok {
+		return path + ":" + e.Op + ":" + e.Err.Error()
+	}
+	return path + ":" + err.Error()
 }
 
 func (m *model) clearWorkspaceDraft() {
@@ -171,7 +188,9 @@ func (m *model) clearWorkspaceDraft() {
 func (m *model) removeWorkspaceDraft(path string) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		m.errorf("Draft removal failed: %s. Check cache permissions.", failureCause(err))
+		return
 	}
+	m.input.draftFailure = ""
 }
 
 func (m *model) restoreWorkspaceDraft() {

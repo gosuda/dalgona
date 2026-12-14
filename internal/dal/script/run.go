@@ -52,7 +52,10 @@ type stopError struct {
 
 func (e *stopError) Error() string { return e.msg }
 
-type parseError struct{ err error }
+type parseError struct {
+	err  error
+	file *syntax.File
+}
 
 func (e *parseError) Error() string { return e.err.Error() }
 func (e *parseError) Unwrap() error { return e.err }
@@ -265,7 +268,7 @@ func (r *Runtime) ExecCell(ctx context.Context, entry string, src []byte, env st
 	captureLast(file)
 	prog, err := starlark.FileProgram(file, env.Has)
 	if err != nil {
-		return nil, &parseError{err: err}
+		return nil, &parseError{err: err, file: file}
 	}
 	globals, err := prog.Init(r.thread, env)
 	if err != nil {

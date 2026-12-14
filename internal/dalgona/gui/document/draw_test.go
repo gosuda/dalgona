@@ -19,6 +19,8 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 	"golang.org/x/image/math/fixed"
+
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 )
 
 var prose = font.Font{Typeface: "Go"}
@@ -48,6 +50,27 @@ func styledParagraph(text string, boundaries ...int) Block {
 		start, style = end, style^Strong
 	}
 	return Block{Kind: KindParagraph, Projection: Projection{Text: text, Runs: runs}, Rows: []Span{{End: len(text)}}}
+}
+
+func TestWideCodeColumns(t *testing.T) {
+	faces, err := platform.FontCollection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shaper := text.NewShaper(text.NoSystemFonts(), text.WithCollection(faces))
+	typo := testTypography()
+	typo.Mono.Typeface = platform.CodeFace
+	for _, kind := range []Kind{KindCode, KindDiff, KindParagraph} {
+		b := styledParagraph("M한글M")
+		b.Kind = kind
+		if kind == KindParagraph {
+			b.Projection.Runs[0].Style = InlineCode
+		}
+		row := ShapeRow(testContext(500, system.LTR), shaper, b, 0, typo)
+		if got, want := row.X[3], 5*row.X[1]; got != want {
+			t.Errorf("kind %v: trailing M at %v, want five cells (%v)", kind, got, want)
+		}
+	}
 }
 
 func shaperLines(shaper *text.Shaper, width int, s string) []string {

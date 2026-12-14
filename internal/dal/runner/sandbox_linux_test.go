@@ -6,6 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -106,5 +109,26 @@ func TestConfinedShimPIDRegistry(t *testing.T) {
 	UnregisterConfinedShimPID(fakePID)
 	if IsConfinedShimPID(fakePID) {
 		t.Fatal("fake PID still present after UnregisterConfinedShimPID")
+	}
+}
+
+func TestNetworkCapability_socketFloorMatrix(t *testing.T) {
+	for abi := 1; abi <= 11; abi++ {
+		level, detail := landlockNetworkCapability(abi)
+		if abi < 4 || !slices.Contains([]string{"amd64", "arm64"}, runtime.GOARCH) {
+			if level != "none" {
+				t.Fatalf("ABI %d: %s", abi, level)
+			}
+			continue
+		}
+		want := "Landlock ABI v" + strconv.Itoa(abi) + " plus seccomp deny direct creation of non-UNIX sockets"
+		if level != "full" || detail != want {
+			t.Fatalf("ABI %d: %s (%s)", abi, level, detail)
+		}
+		cfg, err := buildLandlockConfig(abi, NetworkDeny)
+		const tcp = landsyscall.AccessNetConnectTCP | landsyscall.AccessNetBindTCP
+		if err != nil || cfg.HandledAccessNet&tcp != tcp {
+			t.Fatalf("ABI %d: TCP rules %v, %v", abi, cfg.HandledAccessNet, err)
+		}
 	}
 }

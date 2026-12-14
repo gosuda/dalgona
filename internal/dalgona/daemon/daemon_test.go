@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 )
@@ -75,7 +77,7 @@ func exitDuringInitialization(home string) {
 }
 
 func TestSessionReportsADaemonThatExitsDuringInitialization(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	t.Cleanup(func() { waitForDaemonLogRelease(t, home) })
 	t.Setenv(exitDuringInitEnv, home)
 	exe, err := os.Executable()
@@ -132,7 +134,7 @@ func daemonTestFailure(err error) {
 }
 
 func TestEnsureStartsAndReuses(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	t.Cleanup(func() { waitForDaemonLogRelease(t, home) })
 	t.Cleanup(func() { stopDaemonHelper(t, home) })
 	t.Setenv("DALGONA_TEST_DAEMON", home)
@@ -255,7 +257,7 @@ func TestServiceFilesAndCommands(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) { testService(t, tc.goos, tc.check) })
 	}
 	var calls [][]string
-	home := shortHome(t)
+	home := testdir.Short(t)
 	run := func(_ context.Context, name string, args ...string) error {
 		calls = append(calls, append([]string{name}, args...))
 		return nil
@@ -273,7 +275,7 @@ func TestServiceFilesAndCommands(t *testing.T) {
 }
 
 func testService(t *testing.T, goos string, check func(string) bool) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	calls := []string{}
 	run := func(_ context.Context, name string, args ...string) error {
 		calls = append(calls, name+" "+strings.Join(args, " "))

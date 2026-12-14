@@ -821,14 +821,16 @@ func readAt(dir string, offset, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("runner: open output: %w", err)
 	}
 	defer func() { _ = file.Close() }()
-	if _, seekErr := file.Seek(offset, io.SeekStart); seekErr != nil {
-		return nil, fmt.Errorf("runner: seek output: %w", seekErr)
-	}
-	data, err := io.ReadAll(io.LimitReader(file, limit))
+	info, err := file.Stat()
 	if err != nil {
+		return nil, fmt.Errorf("runner: stat output: %w", err)
+	}
+	data := make([]byte, min(limit, max(0, info.Size()-offset)))
+	n, err := file.ReadAt(data, offset)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("runner: read output: %w", err)
 	}
-	return data, nil
+	return data[:n], nil
 }
 
 func readIdentity(path string) (processIdentity, error) {

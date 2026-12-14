@@ -16,6 +16,7 @@ const (
 )
 
 func NewMoonshot(cfg ProviderConfig) *Router {
+	const id = "moonshot"
 	baseURL := resolveBaseURL(cfg.BaseURL, moonshotBaseURLEnv, DefaultMoonshotBaseURL)
 	keyFn := resolveKeyFunc(cfg.APIKey, moonshotAPIKeyEnv)
 	retry := normalizeRetry(cfg.Retry, 0)
@@ -23,6 +24,7 @@ func NewMoonshot(cfg ProviderConfig) *Router {
 		TransformBody: transformMoonshotBody,
 	})
 	backend := chatcompat.New(chatcompat.Config{
+		ProviderID:     id,
 		BaseURL:        baseURL,
 		APIKey:         keyFn,
 		APIKeyEnv:      moonshotAPIKeyEnv,
@@ -31,7 +33,7 @@ func NewMoonshot(cfg ProviderConfig) *Router {
 		ContextWindows: cfg.ContextWindows,
 	})
 	return NewRouter(RouterConfig{
-		ProviderID:     "moonshot",
+		ProviderID:     id,
 		DefaultWire:    WireChatCompat,
 		ChatCompat:     backend,
 		ListWire:       WireChatCompat,

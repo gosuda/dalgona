@@ -3,15 +3,67 @@
 package decision
 
 import (
+	"bytes"
 	"image"
 	"strings"
 	"testing"
 
+	"gioui.org/gpu/headless"
 	"gioui.org/io/key"
 	"gioui.org/io/semantic"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
 
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
+
+func TestApprovalCommandWrapsRegularBodyCodeAtWordsAndSlashes(t *testing.T) {
+	t.Setenv("EGL_PLATFORM", "surfaceless")
+	h := newHarness(t)
+	ps := paints{shaper: h.shaper, palette: theme.Night.Palette()}
+	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(500, 300)}}
+	style := chrome.TextStyle{Face: platform.CodeFace, Weight: 400, Size: theme.SizeBody, Leading: theme.LeadingCode, Color: ps.palette.Text}
+	_, line := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.PaintText(gtx, h.shaper, style, "0123456789")
+	})
+	left := int(theme.Space1 + theme.Space5)
+	gtx.Constraints.Max.X = left + line.Size.X + int(theme.Space5)
+	size := h.dock.commandBlock(ps, "install folder/filename", "")(gtx).Size
+	got := commandPixels(t, gtx, size)
+	gtx.Reset()
+	chrome.FillRect(gtx, ps.palette.Tone, image.Rectangle{Max: size})
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.PaintText(gtx, h.shaper, style, "install\nfolder/\nfilename")
+	})
+	chrome.Place(gtx, image.Pt(left, (size.Y-dims.Size.Y)/2), call)
+	want := commandPixels(t, gtx, size)
+	for y := range size.Y {
+		start, end := got.PixOffset(int(theme.Space1), y), got.PixOffset(size.X, y)
+		if !bytes.Equal(got.Pix[start:end], want.Pix[start:end]) {
+			t.Fatalf("command differs from three regular body-size code lines at pixel row %d", y)
+		}
+	}
+}
+
+func commandPixels(t *testing.T, gtx layout.Context, size image.Point) *image.RGBA {
+	t.Helper()
+	w, err := headless.NewWindow(size.X, size.Y)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Release()
+	if err := w.Frame(gtx.Ops); err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rectangle{Max: size})
+	if err := w.Screenshot(img); err != nil {
+		t.Fatal(err)
+	}
+	return img
+}
 
 func TestLongCommandKeepsActionsVisibleAndScrollsToWorkspace(t *testing.T) {
 	for name, command := range map[string]string{

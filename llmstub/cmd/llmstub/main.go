@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -31,13 +32,24 @@ type config struct {
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Stderr)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }
 
-func run(ctx context.Context, args []string, stderr io.Writer) int {
-	cfg, err := parseArgs(args)
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && args[0] == "--version" {
+		version := "(devel)"
+		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+			version = info.Main.Version
+		}
+		fmt.Fprintf(stdout, "llmstub %s\n", version)
+		return 0
+	}
+	cfg, err := parseArgs(args, stdout)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "llmstub: %v\n", err)
 		return 2
@@ -49,7 +61,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	return 0
 }
 
-func parseArgs(args []string) (config, error) {
+func parseArgs(args []string, stdout io.Writer) (config, error) {
 	var cfg config
 	flags := flag.NewFlagSet("llmstub", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -58,6 +70,10 @@ func parseArgs(args []string) (config, error) {
 	flags.StringVar(&cfg.key, "key", "", "bearer token the server accepts")
 	flags.StringVar(&cfg.record, "record", "", "file that receives one JSON line for each request")
 	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			flags.SetOutput(stdout)
+			flags.Usage()
+		}
 		return cfg, err
 	}
 	if cfg.script == "" {

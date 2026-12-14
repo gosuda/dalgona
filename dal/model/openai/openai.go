@@ -2,6 +2,7 @@ package openai
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -18,6 +19,7 @@ import (
 )
 
 type Config struct {
+	ProviderID           string
 	BaseURL              string
 	APIKey               func(context.Context) (string, error)
 	Client               *http.Client
@@ -56,7 +58,9 @@ func APIKeyFromEnv(ctx context.Context) (string, error) {
 
 func (p *Provider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
 	return model.LaunchStream(ctx, p.cfg.Retry, func(attemptCtx context.Context, stream *model.EventStream) model.AttemptResult {
-		return p.attempt(attemptCtx, stream, req)
+		result := p.attempt(attemptCtx, stream, req)
+		result.Err = model.ProviderFailure(p.cfg.ProviderID, "openai", result.Err)
+		return result
 	})
 }
 
@@ -86,7 +90,7 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return model.HTTPFailure("openai", resp)
+		return model.HTTPFailure(cmp.Or(p.cfg.ProviderID, "openai"), resp)
 	}
 	var freeform map[string]bool
 	if p.cfg.DisableCustomTools {
@@ -304,6 +308,11 @@ func encodeReasoning(encoder *model.JSONEncoder, effort string, omitSummary bool
 func (p *Provider) SendsImages() bool { return true }
 
 func (p *Provider) Models(ctx context.Context) ([]model.Model, error) {
+	items, err := p.models(ctx)
+	return items, model.ProviderFailure(p.cfg.ProviderID, "openai", err)
+}
+
+func (p *Provider) models(ctx context.Context) ([]model.Model, error) {
 	key, err := p.key(ctx)
 	if err != nil {
 		return nil, err

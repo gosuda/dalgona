@@ -414,18 +414,71 @@ func validateRecallSHA(raw string) (string, error) {
 }
 
 func (r recallBlockTool) loadVerifiedBlob(ctx context.Context, sha string) ([]byte, error) {
-	data, err := r.thread.host.journal.Blob(sha)
-	if err != nil {
-		fallback, ok := r.thread.findInlineOutputBySHA(ctx, sha)
-		if !ok {
-			return nil, fmt.Errorf("recall_block: blob %s not found: %w", sha, err)
+	child := r.thread.created.Parent != ""
+	if child {
+		output, err := r.thread.readableOutput(ctx, sha)
+		if err != nil {
+			return nil, err
 		}
-		data = fallback
+		if output.Spill == nil {
+			return []byte(output.Output), nil
+		}
+	}
+	data, err := r.thread.host.journal.Blob(sha)
+	if err != nil && !child {
+		if fallback, ok := r.thread.findInlineOutputBySHA(ctx, sha); ok {
+			return fallback, nil
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("recall_block: blob %s not found: %w", sha, err)
 	}
 	if got := snapshot.Digest(data); got != sha {
 		return nil, fmt.Errorf("recall_block: blob digest mismatch for %s", sha)
 	}
 	return data, nil
+}
+
+func (t *Thread) readableOutput(ctx context.Context, sha string) (event.ToolCompleted, error) {
+	v, err := t.view(ctx)
+	if err != nil {
+		return event.ToolCompleted{}, err
+	}
+	path := v.contextPath()
+	if output, ok := matchingOutput(path, sha); ok {
+		return output, nil
+	}
+	seen := map[string]bool{t.id: true}
+	pending := spawnedChildIDs(path)
+	for len(pending) > 0 {
+		if err := ctx.Err(); err != nil {
+			return event.ToolCompleted{}, err
+		}
+		id := pending[0]
+		pending = pending[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		path, err := t.readablePath(id)
+		if err != nil {
+			continue
+		}
+		if output, ok := matchingOutput(path, sha); ok {
+			return output, nil
+		}
+		pending = append(pending, spawnedChildIDs(path)...)
+	}
+	return event.ToolCompleted{}, errors.New("recall_block: no matching tool output in this thread or its subagents")
+}
+
+func matchingOutput(path []event.Seqd, sha string) (event.ToolCompleted, bool) {
+	for _, item := range slices.Backward(path) {
+		if output, ok := item.Event.(event.ToolCompleted); ok && toolOutputDigest(output) == sha {
+			return output, true
+		}
+	}
+	return event.ToolCompleted{}, false
 }
 
 func (t *Thread) findInlineOutputBySHA(ctx context.Context, sha string) ([]byte, bool) {

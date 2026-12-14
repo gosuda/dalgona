@@ -250,6 +250,8 @@ describe("login panel", () => {
 		await fireEvent.input(field, { target: { value: " \u3000 " } });
 		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 		expect(screen.getByText("Enter the API key.")).toBeTruthy();
+		expect(document.activeElement).toBe(field);
+		expect(field.getAttribute("aria-invalid")).toBe("true");
 		expect(
 			rpc.calls.filter((call) => call.method === "dalgona/auth/start"),
 		).toEqual([]);
@@ -410,7 +412,7 @@ describe("login panel", () => {
 		);
 	});
 
-	test("focus moves to Cancel when Continue gives way to the waiting view", async () => {
+	test("focus moves to End login when Continue gives way to the waiting view", async () => {
 		const answer = Promise.withResolvers<unknown>();
 		const { session, rpc } = await connected({
 			"dalgona/auth/providers": providers([
@@ -438,7 +440,7 @@ describe("login panel", () => {
 		await screen.findByText("Waiting for sign-in…");
 		await vi.waitFor(() =>
 			expect(document.activeElement).toBe(
-				screen.getByRole("button", { name: "Cancel" }),
+				screen.getByRole("button", { name: "End login" }),
 			),
 		);
 		answer.resolve(null);
@@ -1173,6 +1175,9 @@ describe("login panel", () => {
 		const field = (await screen.findByLabelText(
 			"Redirect URL or authorization code",
 		)) as HTMLInputElement;
+		await fireEvent.click(screen.getByRole("button", { name: "Submit code" }));
+		expect(document.activeElement).toBe(field);
+		expect(field.getAttribute("aria-invalid")).toBe("true");
 		await fireEvent.input(field, { target: { value: "code-123#s1" } });
 		const button = screen.getByRole("button", { name: "Submit code" });
 		await fireEvent.click(button);

@@ -49,9 +49,9 @@ async function run(action: () => Promise<void>): Promise<void> {
 	{#snippet children()}
 		{#if open}
 			{#if session.advisor.kind === "unknown"}
-				<p class="empty">Reading advisor status.</p>
+				<p class="empty">Reading advisor status…</p>
 			{:else if session.advisor.kind === "unavailable"}
-				<p class="empty">The advisor status could not be read.</p>
+				<p class="empty">Unable to read advisor status. Reopen /advisor to try again.</p>
 			{:else if advisors.length === 0}
 				<p class="empty">No advisor is attached to this thread.</p>
 			{:else}

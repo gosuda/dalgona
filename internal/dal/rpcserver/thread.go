@@ -232,12 +232,19 @@ func (s *server) threadObject(info agent.ThreadInfo, status rpc.ThreadStatus, tu
 	}
 }
 
-func (s *server) open(ctx context.Context, id string) (*agent.Thread, error) {
+func (s *server) requireThread(id string) error {
 	if id == "" {
-		return nil, invalidParams("threadId is required")
+		return invalidParams("threadId is required")
 	}
 	if _, ok := s.info(id); !ok {
-		return nil, unknownThread(id)
+		return unknownThread(id)
+	}
+	return nil
+}
+
+func (s *server) open(ctx context.Context, id string) (*agent.Thread, error) {
+	if err := s.requireThread(id); err != nil {
+		return nil, err
 	}
 	thread, err := s.host.Resume(ctx, id)
 	if err != nil {

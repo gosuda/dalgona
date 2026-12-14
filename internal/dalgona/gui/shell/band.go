@@ -317,7 +317,7 @@ func (b *band) modelButton(gtx layout.Context, shaper *text.Shaper, name theme.N
 	p := name.Palette()
 	label := cmp.Or(values.model, chooseModel)
 	return b.modelTip.Layout(gtx, chrome.TooltipSpec{
-		Shaper: shaper, Palette: p, Text: "Model: " + label, Hovered: b.model.Hovered(), AlignRight: true,
+		Shaper: shaper, Palette: p, Text: "Model: " + label, Hovered: b.model.Hovered(), Focused: gtx.Focused(&b.model), AlignRight: true,
 	}, func(gtx layout.Context) layout.Dimensions {
 		return drawButton(gtx, shaper, p, button{click: &b.model, label: label, busy: !values.live, still: still, note: "Model"})
 	})
@@ -330,7 +330,7 @@ func (b *band) itemWidget(s *Shell, name theme.Name, values bandValues, it bandI
 		folderOpen := it.id == bandFolder && b.folderOpen
 		hovered := click.Hovered() && !folderOpen
 		return b.tips[it.id].Layout(gtx, chrome.TooltipSpec{
-			Shaper: s.shaper, Palette: p, Text: bandTooltip(it), Hovered: hovered, AlignRight: alignRight,
+			Shaper: s.shaper, Palette: p, Text: bandTooltip(it), Hovered: hovered, Focused: !folderOpen && gtx.Focused(click), AlignRight: alignRight,
 		}, func(gtx layout.Context) layout.Dimensions {
 			dims := b.layoutBandButton(gtx, s.shaper, name, it, folderOpen)
 			if folderOpen && !s.anyModal() && values.cwd != "" {

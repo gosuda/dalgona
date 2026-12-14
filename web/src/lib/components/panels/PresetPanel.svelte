@@ -123,34 +123,21 @@ const deciderAnnouncement = $derived.by(() => {
 	return row === undefined ? "" : `${row.name} · ${row.status}`;
 });
 
-function syncDrafts(next: PresetListResult): void {
+function syncDrafts(next: PresetListResult, savedRole?: PresetRole): void {
 	const base =
 		next.presets.find((item) => item.name === next.active) ??
 		next.presets.find((item) => item.active) ??
 		next.presets[0];
-	const nextModels: Record<PresetRole, string> = {
-		default: "",
-		slow: "",
-		smol: "",
-		advisor: "",
-	};
-	const nextEfforts: Record<PresetRole, string> = {
-		default: "",
-		slow: "",
-		smol: "",
-		advisor: "",
-	};
 	for (const { id } of roleOrder) {
+		if (savedRole !== undefined && id !== savedRole) continue;
 		const override = next.roles?.[id];
 		const baseModel =
 			id === "advisor"
 				? (base?.advisor ?? next.advisor ?? base?.roles?.[id]?.model ?? "")
 				: (base?.[id] ?? base?.roles?.[id]?.model ?? "");
-		nextModels[id] = override?.model ?? baseModel;
-		nextEfforts[id] = override?.effort ?? base?.roles?.[id]?.effort ?? "";
+		roleModels[id] = override?.model ?? baseModel;
+		roleEfforts[id] = override?.effort ?? base?.roles?.[id]?.effort ?? "";
 	}
-	roleModels = nextModels;
-	roleEfforts = nextEfforts;
 }
 
 function effectiveRoleState(role: PresetRole): RoleOverrideState {
@@ -187,6 +174,7 @@ function panelFailure(
 async function refreshPresets(
 	preserveScope: boolean,
 	targetScope?: PresetScope,
+	savedRole?: PresetRole,
 ): Promise<void> {
 	const seq = ++loadSeq;
 	loading = true;
@@ -212,14 +200,14 @@ async function refreshPresets(
 			loaded.presets.find((item) => item.active)?.name ||
 			loaded.presets[0]?.name ||
 			"";
-		syncDrafts(loaded);
+		syncDrafts(loaded, savedRole);
 	} catch (failure: unknown) {
 		if (seq !== loadSeq) return;
 		result = null;
 		problem = panelFailure(
 			"load presets",
 			failure,
-			() => void refreshPresets(preserveScope, requestedScope),
+			() => void refreshPresets(preserveScope, requestedScope, savedRole),
 		);
 	} finally {
 		if (seq === loadSeq) loading = false;
@@ -399,7 +387,7 @@ async function saveRoleOverride(
 	try {
 		if (draft === null) await session.setRole(role, "", "", target, true);
 		else await session.setRole(role, draft.model, draft.effort, target);
-		if (opened === session.openedPanel) await refreshPresets(true, scope);
+		if (opened === session.openedPanel) await refreshPresets(true, scope, role);
 	} catch (failure) {
 		if (opened !== session.openedPanel) return;
 		problem = panelFailure(
@@ -465,7 +453,7 @@ async function saveRoleOverride(
 				{/if}
 
 				{#if presets.length === 0}
-					<p class="dim">No model presets are configured.</p>
+					<p class="dim">No presets yet. Add a model preset in config.toml.</p>
 				{:else}
 					<ul class="preset-list">
 						{#each presets as preset (preset.name)}
@@ -533,7 +521,7 @@ async function saveRoleOverride(
 												[id]: event.currentTarget.value,
 											};
 										}}
-										placeholder="Model ID"
+										placeholder="openai/gpt-5"
 									/>
 									<select
 										aria-label={`${id} effort`}
@@ -575,7 +563,7 @@ async function saveRoleOverride(
 					</ul>
 				</section>
 			{:else if !problem}
-				<p class="dim">No model presets are configured.</p>
+				<p class="dim">No presets yet. Add a model preset in config.toml.</p>
 			{/if}
 
 			<section class="role-section" aria-label="Decider">
@@ -637,7 +625,7 @@ async function saveRoleOverride(
 		{#if open}
 			{@render recovery(problem)}
 			<button type="button" class="quiet" onclick={() => session.closePanel()}>
-				Cancel
+				Close
 			</button>
 			<button
 				type="button"
@@ -663,7 +651,6 @@ async function saveRoleOverride(
 	.scope-btn {
 		min-height: var(--control-height);
 		padding: 0 var(--space-3);
-		border: var(--border-width) solid var(--line);
 		border-radius: var(--radius-control);
 		background: var(--canvas);
 		color: var(--text);
@@ -692,7 +679,6 @@ async function saveRoleOverride(
 		grid-template-columns: minmax(0, 1fr);
 		white-space: normal;
 		padding: var(--space-3);
-		border: var(--border-width) solid var(--line);
 		border-radius: var(--radius-tag);
 		background: var(--canvas);
 		color: var(--text);

@@ -296,7 +296,7 @@ func (m *machineModel) machineConnected(s *machineSession, change MachinePhase) 
 	view.conn.lost = ""
 	view.setServerInfo(&change.Initialized)
 	if s.automatic {
-		view.commit("welcome", view.welcomeLines(view.thread.modelName))
+		view.commitWelcome()
 	}
 	view.thread.state = stateIdle
 	view.emitStatus()
@@ -380,6 +380,7 @@ func (m *machineModel) machine(id string) (Machine, bool) {
 }
 
 func copyTerminal(to, from *model) {
+	to.mouseEnabled, to.mousePending = from.mouseEnabled, mouseChoice{}
 	to.screen.width, to.screen.height = from.screen.width, from.screen.height
 	to.screen.focused, to.input.composer.focused = from.screen.focused, from.screen.focused
 	to.screen.method, to.screen.profile = from.screen.method, from.screen.profile
@@ -388,6 +389,7 @@ func copyTerminal(to, from *model) {
 	to.screen.env, to.screen.kittyWindow = from.screen.env, from.screen.kittyWindow
 	to.screen.kittyAsked, to.screen.kittyNerd = from.screen.kittyAsked, from.screen.kittyNerd
 	to.screen.imgProto = from.screen.imgProto
+	to.screen.imageSupport = from.screen.imageSupport
 	if to.screen.motion != from.screen.motion {
 		to.screen.motion = from.screen.motion
 		to.screen.spin, to.screen.ticking = newSpinner(from.screen.motion), false
@@ -422,11 +424,11 @@ func (m *machineModel) selectMachine(machine Machine) tea.Cmd {
 	if view.review != nil && len(view.out.held) > 0 {
 		view.out.held = append([]heldCommit{{lines: []string{banner}}}, view.out.held...)
 	} else {
-		view.out.pending = append([]string{banner}, view.out.pending...)
+		view.out.pending = append([]pendingRow{{text: banner}}, view.out.pending...)
 	}
 	view.emitStatus()
 	clear(view.out.kittyUploaded)
-	view.out.markEpoch++
+	view.out.welcomeMark = nil
 	view.review.markItermDirty()
 	return m.refreshDock()
 }

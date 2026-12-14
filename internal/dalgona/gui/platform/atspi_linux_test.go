@@ -380,7 +380,7 @@ func TestATSPIMapsEveryRoleToTheATSPIEnumeration(t *testing.T) {
 		RoleDocument: {82, "document frame"}, RoleHeading: {83, "heading"}, RoleList: {31, "list"}, RoleListItem: {32, "list item"},
 		RoleTable: {55, "table"}, RoleRow: {90, "table row"}, RoleColumnHeader: {10, "column header"}, RoleRowHeader: {47, "row header"}, RoleCell: {56, "table cell"},
 		RoleCode: {116, "static"}, RoleMath: {113, "math"}, RoleFigure: {39, "panel"}, RoleImage: {27, "image"},
-		RoleTerminal: {60, "terminal"}, RoleDialog: {16, "dialog"}, RoleMenu: {33, "menu"}, RoleStatus: {54, "status bar"}, RoleError: {2, "alert"},
+		RoleTerminal: {60, "terminal"}, RoleDialog: {16, "dialog"}, RoleMenu: {33, "menu"}, RoleStatus: {54, "status bar"}, RoleSeparator: {50, "separator"}, RoleError: {2, "alert"},
 	}
 	nodes := []SemanticNode{{ID: "root", Role: RoleDocument, Name: "Root"}}
 	for r := RoleButton; r <= RoleError; r++ {

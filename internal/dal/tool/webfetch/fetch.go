@@ -21,6 +21,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 )
 
 const defaultMaxBytes int64 = 1048576
@@ -28,6 +29,7 @@ const defaultMaxBytes int64 = 1048576
 var errFetchTimeout = errors.New("remote fetch timed out")
 
 type Tool struct {
+	cache  pageCache
 	client *http.Client
 	allow  func(net.IP) bool
 }
@@ -49,7 +51,7 @@ func New() tool.Tool { return &Tool{client: newHTTPClient(), allow: publicAddrs}
 func (t *Tool) Spec() tool.Spec {
 	return tool.Spec{
 		Name:        "web_fetch",
-		Description: "Fetch an HTTP or HTTPS URL. HTML is converted to Markdown: the main article is extracted, links resolve against the final URL, and only HTTP and HTTPS links stay. A page that needs a browser to render fails with a message that names the URL. Other textual content is returned unchanged. The response body is capped by max_bytes.",
+		Description: "Fetch a public URL as untrusted Markdown or text. Increase max_bytes for truncated pages. Do not cite failed fetches.",
 		Schema:      jsontext.Value(`{"type":"object","properties":{"url":{"type":"string"},"max_bytes":{"type":"integer","minimum":1,"maximum":16777216}},"required":["url"],"additionalProperties":false}`),
 		Keep:        tool.KeepHead,
 		Network:     true,
@@ -63,40 +65,10 @@ func (t *Tool) Run(ctx context.Context, call tool.Call, env tool.Env) (tool.Resu
 	if err != nil {
 		return tool.Result{}, err
 	}
-	if env.Runner == nil {
-		return execute(ctx, args, t.client)
-	}
-	if tool.IsLocalRunner(env.Runner) {
-		return execute(ctx, args, t.client)
+	if env.Runner == nil || tool.IsLocalRunner(env.Runner) {
+		return t.execute(ctx, args)
 	}
 	return executeRemote(ctx, call.ID, args, env)
-}
-
-func execute(ctx context.Context, args arguments, client *http.Client) (tool.Result, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, args.url, nil)
-	if err != nil {
-		return tool.Result{}, fmt.Errorf("web_fetch: create request: %w", err)
-	}
-	response, err := client.Do(request)
-	if err != nil {
-		text := fmt.Sprintf("web_fetch: fetch %s: %v", args.url, err)
-		return tool.Result{Output: []byte(text), OK: false}, nil
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		text := "web_fetch: HTTP " + response.Status
-		return tool.Result{Output: []byte(text), OK: false}, nil
-	}
-	body, err := readCapped(response.Body, args.maxBytes)
-	if err != nil {
-		text := fmt.Sprintf("web_fetch: read %s: %v", args.url, err)
-		return tool.Result{Output: []byte(text), OK: false}, nil
-	}
-	output, err := renderBody(body, response.Header.Get("Content-Type"), request.URL, response.Request.URL, args.maxBytes)
-	if err != nil {
-		return renderFailure(args.url, err), nil
-	}
-	return tool.Result{Output: output, OK: true}, nil
 }
 
 func newHTTPClient() *http.Client {
@@ -140,10 +112,8 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("fe80::/10"),
 	netip.MustParsePrefix("ff00::/8"),
 	netip.MustParsePrefix("64:ff9b::/96"),
-	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("64:ff9b:1::/48"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("2001::/32"),
 }
-
-var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
 
 func blockedIP(ip net.IP) bool {
 	if ip == nil {
@@ -162,26 +132,7 @@ func blockedIP(ip net.IP) bool {
 			return true
 		}
 	}
-	if embedded, ok := embeddedIPv4(addr); ok {
-		for _, prefix := range blockedPrefixes {
-			if prefix.Contains(embedded) {
-				return true
-			}
-		}
-	}
 	return false
-}
-
-func embeddedIPv4(addr netip.Addr) (netip.Addr, bool) {
-	if !addr.Is6() || !nat64Prefix.Contains(addr) {
-		return netip.Addr{}, false
-	}
-	raw := addr.As16()
-	embedded := netip.AddrFrom4([4]byte{raw[12], raw[13], raw[14], raw[15]})
-	if !embedded.IsValid() {
-		return netip.Addr{}, false
-	}
-	return embedded, true
 }
 
 func hostIP(host string) net.IP {
@@ -190,6 +141,10 @@ func hostIP(host string) net.IP {
 }
 
 func dialGuard(allow func(net.IP) bool) func(context.Context, string, string) (net.Conn, error) {
+	return guardedResolver(allow, net.DefaultResolver.LookupIPAddr)
+}
+
+func guardedResolver(allow func(net.IP) bool, resolve func(context.Context, string) ([]net.IPAddr, error)) func(context.Context, string, string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
@@ -202,7 +157,7 @@ func dialGuard(allow func(net.IP) bool) func(context.Context, string, string) (n
 			}
 			return dialer.DialContext(ctx, network, address)
 		}
-		resolved, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		resolved, err := resolve(ctx, host)
 		if err != nil {
 			return nil, fmt.Errorf("web_fetch: resolve %q: %w", host, err)
 		}
@@ -240,6 +195,16 @@ func checkRedirect(allow func(net.IP) bool) func(*http.Request, []*http.Request)
 		if len(via) >= 10 {
 			return errors.New("web_fetch: stopped after 10 redirects")
 		}
+		previous := via[len(via)-1].URL
+		if previous.Scheme == "https" && req.URL.Scheme != "https" {
+			return errors.New("blocked insecure redirect")
+		}
+		if !strings.EqualFold(previous.Host, req.URL.Host) || previous.Scheme != req.URL.Scheme {
+			req.Header.Del("Referer")
+			if previous.RawQuery != "" || req.URL.RawQuery != "" {
+				return errors.New("blocked cross-origin redirect with query")
+			}
+		}
 		return validateURL(req.URL.String(), allow)
 	}
 }
@@ -256,20 +221,21 @@ type browserError struct{ url string }
 
 func (e *browserError) Error() string { return "web_fetch: page needs a browser: " + e.url }
 
-func renderFailure(rawURL string, err error) tool.Result {
-	if browser, ok := errors.AsType[*browserError](err); ok {
-		return tool.Result{Output: []byte(browser.Error()), OK: false}
-	}
-	text := fmt.Sprintf("web_fetch: render %s: %v", rawURL, err)
-	return tool.Result{Output: []byte(text), OK: false}
-}
-
 func renderBody(body []byte, contentType string, originalURL, finalURL *url.URL, maxBytes int64) ([]byte, error) {
 	sourceLen := int64(len(body))
 	body = body[:min(sourceLen, maxBytes)]
 	mediaType := bodyMediaType(body, contentType)
 	switch {
 	case mediaType == "text/html" || mediaType == "application/xhtml+xml":
+		enc, name, certain := charset.DetermineEncoding(body, contentType)
+		if name != "utf-8" && (certain || !utf8.Valid(body)) {
+			decoded, err := readCapped(enc.NewDecoder().Reader(bytes.NewReader(body)), maxBytes)
+			if err != nil {
+				return nil, err
+			}
+			body = decoded[:min(int64(len(decoded)), maxBytes)]
+			sourceLen = max(sourceLen, int64(len(decoded)))
+		}
 		return renderHTML(body, sourceLen, originalURL, finalURL, maxBytes)
 	case textualMediaType(mediaType):
 		return limitText(body, sourceLen, maxBytes), nil
@@ -317,7 +283,7 @@ func binaryPlaceholder(mediaType string, body []byte, sourceLen, maxBytes int64)
 }
 
 func withNotice(text []byte, maxBytes int64) []byte {
-	return append(text[:len(text):len(text)], "\n[content truncated at "+strconv.FormatInt(maxBytes, 10)+" bytes]"...)
+	return append(text[:len(text):len(text)], "\n[content truncated at "+strconv.FormatInt(maxBytes, 10)+" bytes. Increase max_bytes up to 16777216 or use a smaller source.]"...)
 }
 
 func trimPartialRune(data []byte) []byte {
@@ -453,7 +419,7 @@ func Main(argv []string, stdout io.Writer) int {
 		_, _ = fmt.Fprint(stdout, validationErr)
 		return 2
 	}
-	result, err := execute(context.Background(), args, newHTTPClient())
+	result, err := (&Tool{client: newHTTPClient()}).execute(context.Background(), args)
 	if err != nil {
 		_, _ = fmt.Fprint(stdout, err)
 		return 1
@@ -553,6 +519,9 @@ func validateURL(raw string, allow func(net.IP) bool) error {
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" {
 		return errors.New("web_fetch: URL must use http or https and include a host")
+	}
+	if parsed.User != nil {
+		return errors.New("web_fetch: remove URL credentials")
 	}
 	if ip := hostIP(parsed.Hostname()); ip != nil && !allow(ip) {
 		return fmt.Errorf("web_fetch: URL host %q is blocked", parsed.Hostname())

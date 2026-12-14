@@ -436,7 +436,7 @@ func (a *authFlow) account() string {
 func (a *authFlow) actions() []action {
 	out := []action{}
 	if a.status != nil && !terminalAuthState(a.status.State) {
-		out = append(out, action{click: &a.cancel, label: "Cancel sign-in", variant: quiet})
+		out = append(out, action{click: &a.cancel, label: "Stop sign-in", variant: quiet})
 	}
 	if a.flow != "" && !a.active() {
 		out = append(out, action{click: &a.retry, label: "Retry " + flowLabel(a.flow), variant: secondary})
@@ -473,7 +473,7 @@ func (a *authFlow) progress(env scene) []layout.Widget {
 		out = append(out, sayer(env, toneWarning, "The browser did not open: "+a.browseErr.Error()))
 	}
 	if a.cancelErr != nil {
-		out = append(out, sayer(env, toneFailed, "Cancel failed: "+explain(a.cancelErr)))
+		out = append(out, sayer(env, toneFailed, "Could not stop sign-in: "+explain(a.cancelErr)))
 	}
 	if a.awaitingInput() || a.flow == rpc.AuthFlowManualCode && !terminalAuthState(a.status.State) {
 		out = append(out, a.inputWidgets(env)...)
@@ -530,7 +530,7 @@ func authStateText(st rpc.AuthStatus) string {
 	case rpc.AuthStateSucceeded:
 		return "Signed in."
 	case rpc.AuthStateCancelled:
-		return "Sign-in cancelled; no credential changed."
+		return "Sign-in stopped; no credential changed."
 	case rpc.AuthStateExpired:
 		return "The sign-in expired; retry to start a fresh one."
 	case rpc.AuthStateFailed:

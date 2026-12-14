@@ -17,9 +17,10 @@ import (
 const activeSuffix = " (active)"
 
 const (
-	listHint   = "↑/↓ choose · Enter select · Esc cancel"
-	modelHint  = "↑/↓ choose · Tab effort · Enter select · Esc cancel"
-	presetHint = "↑/↓ choose · Tab scope · Enter select · Delete reset · Esc cancel"
+	listHint   = "↑/↓ choose · Enter select · Esc close"
+	modelHint  = "↑/↓ choose · </> effort · Enter select · Esc close"
+	autoHint   = "Ctrl+T auto · "
+	presetHint = "↑/↓ choose · Tab switch scope · Enter select · Delete reset · Esc close"
 	queueHint  = "↑/↓ move · Esc close"
 )
 
@@ -88,16 +89,19 @@ func (m *model) listPanelView() panelView {
 	if (list.kind == presetKind || list.kind == deciderKind) && cursor >= 0 && cursor < len(items) && m.screen.cells(body[cursor]) > panelBodyWidth(&m.screen) {
 		preview = m.screen.wrap(items[cursor].detail, panelBodyWidth(&m.screen))
 	}
-	return panelView{kind: list.kind, layout: panelList, title: list.title, body: body, preview: preview, actions: []string{list.hint()}, cursor: cursor, scroll: list.scroll}
+	return panelView{kind: list.kind, layout: panelList, title: list.title, body: body, preview: preview, actions: []string{list.hint(items)}, cursor: cursor, scroll: list.scroll}
 }
 
-func (p *listPanel) hint() string {
+func (p *listPanel) hint(items []listItem) string {
 	if p.err != "" {
 		return p.err
 	}
 	switch p.kind {
 	case "model":
-		return modelHint
+		if p.cursor < 0 || p.cursor >= len(items) {
+			return listHint
+		}
+		return p.efforts[items[p.cursor].id].hint()
 	case presetKind:
 		return presetHint
 	case "resume":
@@ -133,9 +137,9 @@ func (m *model) listLine(item listItem, selected bool, titleCells int) string {
 		line = m.screen.pad(m.screen.fit(line, titleCells), titleCells) + "  " + rowTheme.paint(roleDim, item.detail)
 	}
 	if pick, ok := m.list.efforts[item.id]; ok {
-		effort := "  effort " + pick.current
+		effort := "  " + m.effortControl(pick, selected)
 		room := max(0, panelBodyWidth(&m.screen)-m.screen.cells(effort))
-		line = m.screen.fit(line, room) + rowTheme.paint(roleDim, effort)
+		line = m.screen.fit(line, room) + effort
 	}
 	return line
 }
@@ -255,8 +259,6 @@ func (m *model) listKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.escapeList()
 	case "tab":
 		return m.listTab()
-	case "shift+tab":
-		m.cycleEffort(-1)
 	case "delete", "backspace":
 		return m.listDelete(msg)
 	default:
@@ -275,7 +277,6 @@ func (m *model) listTab() tea.Cmd {
 	if search := m.list.search; search != nil && search.cancel == nil && (search.err != "" || search.nextCursor != "") {
 		return m.fetchResumeMatches(search, 0)
 	}
-	m.cycleEffort(1)
 	return nil
 }
 
@@ -319,6 +320,9 @@ func (m *model) listMove(key string) bool {
 
 func (m *model) listEdit(msg tea.KeyPressMsg) {
 	key := msg.String()
+	if m.list.kind == "model" && m.adjustEffort(key) {
+		return
+	}
 	if key == "left" || key == "right" {
 		m.input.field.edit(key)
 		return
@@ -347,23 +351,21 @@ func (m *model) escapeList() {
 	m.closeList()
 }
 
-func (m *model) cycleEffort(step int) {
+func (m *model) adjustEffort(key string) bool {
+	if key != "left" && key != "right" && key != "ctrl+t" {
+		return false
+	}
 	item, ok := m.highlighted()
 	if !ok {
-		return
+		return false
 	}
 	pick, ok := m.list.efforts[item.id]
-	if !ok {
-		return
+	if !ok || (key != "ctrl+t" && len(pick.levels) < 2) {
+		return false
 	}
-	i := slices.Index(pick.levels, pick.current)
-	if i < 0 {
-		i = 0
-	} else {
-		i = (i + step + len(pick.levels)) % len(pick.levels)
-	}
-	pick.current = pick.levels[i]
+	pick.adjust(key)
 	m.list.efforts[item.id] = pick
+	return true
 }
 
 func (m *model) activateChoice() tea.Cmd {
@@ -680,21 +682,11 @@ func newModelList(models []rpc.Model, activeModel, activeEffort string) *listPan
 
 func (p *listPanel) modelItem(item rpc.Model, label, activeModel, activeEffort string) listItem {
 	id := sanitizeText(item.ID)
-	if _, ok := p.efforts[id]; !ok {
-		levels := make([]string, 0, len(item.SupportedReasoningEfforts))
-		for _, option := range item.SupportedReasoningEfforts {
-			levels = append(levels, option.ReasoningEffort)
+	if _, ok := p.efforts[id]; !ok && len(item.SupportedReasoningEfforts) != 0 {
+		if id != activeModel {
+			activeEffort = ""
 		}
-		if len(levels) >= 2 {
-			base := item.DefaultReasoningEffort
-			if id == activeModel && slices.Contains(levels, activeEffort) {
-				base = activeEffort
-			}
-			if !slices.Contains(levels, base) {
-				base = levels[0]
-			}
-			p.efforts[id] = effortPick{levels: levels, base: base, current: base}
-		}
+		p.efforts[id] = newEffortPick(item, activeEffort)
 	}
 	detail := sanitizeText(item.DisplayName)
 	if detail == id {

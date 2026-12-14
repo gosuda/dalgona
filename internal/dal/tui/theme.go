@@ -257,6 +257,8 @@ func (m *model) updateColour(msg tea.Msg) (tea.Cmd, bool) {
 			cmd = tea.Batch(cmd, asciiRenderer)
 		}
 		return cmd, true
+	case tea.ImageSupportMsg:
+		m.screen.imageSupport = msg
 	case tea.CapabilityMsg:
 		m.applyCapability(msg)
 	case tea.ColorProfileMsg:

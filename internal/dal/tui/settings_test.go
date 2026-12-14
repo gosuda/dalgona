@@ -344,11 +344,12 @@ func TestSettingsRowPaintsFocusAndChange(t *testing.T) {
 	}
 
 	got = m.settingLine(row, false, true)
-	want = plainHead + rowTheme.paint(roleAccentText, value)
+	want = fmt.Sprintf("%-*s", settingsLabelCells, row.label+"*") + rowTheme.paint(roleAccentText, value)
 	if got != want {
 		t.Fatalf("changed row = %q, want %q", got, want)
 	}
 
+	assertContains(t, stripANSI(m.settingLine(row, true, true)), row.label+"*")
 	got = m.settingLine(row, false, false)
 	if got != plainHead+value {
 		t.Fatalf("plain row = %q, want %q", got, plainHead+value)
@@ -578,7 +579,7 @@ func TestSettingsStatusItemsMatchConfigContract(t *testing.T) {
 	bm := bandModel("/work/ws")
 	bm.screen.width = 120
 	bm, _ = drive(t, bm, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "statusHide", Value: []any{"status", "mark"}}}}})
-	if row := bandRowOf(bm); !strings.Contains(row, "Ready") {
+	if row := stripANSI(bm.liveRow()); !strings.Contains(row, "Ready") {
 		t.Fatalf("status word was hidden by statusHide: %q", row)
 	}
 }

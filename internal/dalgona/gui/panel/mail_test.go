@@ -35,7 +35,7 @@ func TestMailPanelReportsUnavailableAndUnreadableStatus(t *testing.T) {
 	status := h.call("dalgona/mail/status")
 	h.calls[status.ID] = state.CallView{ID: status.ID, Endpoint: status.Endpoint, Generation: 1, State: state.CallFailed, Err: rpc.NativeKind(rpc.ErrorUnavailable)}
 	h.settle()
-	h.want("its daemon runs no postbox.")
+	h.want("Open the thread in dalgona to use mail.")
 	h.open(shell.Route{Panel: "mail", Thread: threadA})
 	h.fail(h.call("dalgona/mail/status"), "journal unreadable")
 	h.want("The mail status could not be read: journal unreadable", "Try again")

@@ -144,6 +144,14 @@ func providerCredentialCount(ctx context.Context, store *auth.Store, id, apiKeyE
 	return len(seen)
 }
 
+func (p *fallbackProvider) WebSearch(ctx context.Context, id, query string) ([]model.WebHit, error) {
+	search, ok := p.Provider.(model.WebSearcher)
+	if !ok {
+		return nil, model.ErrNoWebSearch
+	}
+	return search.WebSearch(ctx, id, query)
+}
+
 func (p *fallbackProvider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
 	cfg := p.currentConfig()
 	if cfg.UsageReservePct > 0 && p.creds != nil {

@@ -380,6 +380,7 @@ const thirdRow = $derived(shown.context || shown.mark);
 		padding-inline-start: var(--space-4);
 		max-height: 30dvh;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 
 	@media (max-width: 40rem) {

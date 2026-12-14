@@ -1,16 +1,17 @@
 package tui
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/ansi"
 	"charm.land/glamour/v2/styles"
 	xansi "github.com/charmbracelet/x/ansi"
+	"github.com/yuin/goldmark"
 )
 
 const markdownFrameBytes = 2 << 10
@@ -28,7 +29,9 @@ func paletteHex(t theme, r role) string {
 
 func markdownStyle(t theme) ansi.StyleConfig {
 	if !t.known || !t.color {
-		return styles.NoTTYStyleConfig
+		cfg := styles.NoTTYStyleConfig
+		cfg.Strong, cfg.Emph = styles.DarkStyleConfig.Strong, styles.DarkStyleConfig.Strong
+		return cfg
 	}
 	cfg := styles.DarkStyleConfig
 	text := paletteHex(t, roleText)
@@ -62,10 +65,6 @@ func (m *model) markdownKey() mdKey {
 	return mdKey{width: terminalWidth(m.screen.width), theme: m.screen.theme}
 }
 
-func (k mdKey) renderer() (*glamour.TermRenderer, error) {
-	return glamour.NewTermRenderer(glamour.WithStyles(markdownStyle(k.theme)), glamour.WithWordWrap(k.width))
-}
-
 func (k mdKey) rendererPool() *sync.Pool {
 	pool, ok := markdownRenderers.Load(k)
 	if !ok {
@@ -76,12 +75,9 @@ func (k mdKey) rendererPool() *sync.Pool {
 
 func (k mdKey) render(text string) string {
 	pool := k.rendererPool()
-	renderer, _ := pool.Get().(*glamour.TermRenderer)
+	renderer, _ := pool.Get().(goldmark.Markdown)
 	if renderer == nil {
-		var err error
-		if renderer, err = k.renderer(); err != nil {
-			return markdownUnavailable(err, text)
-		}
+		renderer = k.renderer()
 	}
 	defer pool.Put(renderer)
 	return renderWith(renderer, text)
@@ -91,10 +87,7 @@ func (m *model) renderMarkdown(text string) string {
 	key := m.markdownKey()
 	renderer, ok := m.out.markdown[key]
 	if !ok {
-		var err error
-		if renderer, err = key.renderer(); err != nil {
-			return markdownUnavailable(err, text)
-		}
+		renderer = key.renderer()
 		m.out.markdown[key] = renderer
 	}
 	return renderWith(renderer, text)
@@ -187,7 +180,7 @@ func (c *markdownContext) excessive(line string) bool {
 	}
 }
 
-func renderWith(renderer *glamour.TermRenderer, text string) string {
+func renderWith(renderer goldmark.Markdown, text string) string {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	var context markdownContext
 	var parts []string
@@ -223,19 +216,19 @@ func renderWith(renderer *glamour.TermRenderer, text string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func appendMarkdown(parts []string, renderer *glamour.TermRenderer, source string) []string {
+func appendMarkdown(parts []string, renderer goldmark.Markdown, source string) []string {
 	if strings.Trim(source, " \t\n") != "" {
 		parts = append(parts, renderGlamour(renderer, strings.Trim(source, "\n")))
 	}
 	return parts
 }
 
-func renderGlamour(renderer *glamour.TermRenderer, text string) string {
-	rendered, err := renderer.Render(text)
-	if err != nil {
+func renderGlamour(renderer goldmark.Markdown, text string) string {
+	var rendered bytes.Buffer
+	if err := renderer.Convert([]byte(text), &rendered); err != nil {
 		return markdownUnavailable(err, text)
 	}
-	rows := markdownRows(rendered)
+	rows := markdownRows(rendered.String())
 	if len(rows) == 1 && strings.HasPrefix(text, "\t") {
 		if body, ok := strings.CutPrefix(rows[0], "    "); ok && body == text[1:] {
 			return text
@@ -323,7 +316,7 @@ func (m *model) commitMarkdown(key string, b block) {
 	if !m.keepEntry(key, append(strings.Split(b.text, "\n"), "")) {
 		return
 	}
-	m.out.held = append(m.out.held, heldCommit{key: key, waiting: true})
+	m.out.held = append(m.out.held, heldCommit{key: key, waiting: true, root: m.linkRoot()})
 	style := m.markdownKey()
 	m.out.launch = append(m.out.launch, m.conn.link.scope(func() tea.Msg {
 		return renderedMsg{key: key, lines: append(textLines(style.render(b.text)), "")}

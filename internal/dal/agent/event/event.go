@@ -233,10 +233,11 @@ func (e TurnStarted) Validate() error {
 }
 
 type TurnEffort struct {
-	TurnID string
-	Effort string
-	Model  string
-	Auto   bool
+	TurnID       string
+	Effort       string
+	Model        string
+	Auto         bool
+	CacheWarning bool
 }
 
 func (TurnEffort) Type() string { return TypeTurnEffort }

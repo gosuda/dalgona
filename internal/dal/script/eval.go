@@ -14,7 +14,7 @@ import (
 
 const evalSchema = `{"type":"object","properties":{"code":{"type":"string","description":"Cell source. The last expression is the result."},"lang":{"type":"string","enum":["star","js"],"description":"Cell language: star (Starlark, the default) or js (JavaScript via QuickJS)."},"uses":{"type":"array","items":{"type":"string"},"description":"Tool names this cell may call. Each MUST be in the eval allow list. Omit to use the whole allow list."},"data":{"description":"Any JSON value. The cell reads it as data."}},"required":["code"],"additionalProperties":false}`
 
-const evalDescription = "Run one durable cell. Pass `lang` `star` (default) for Starlark or `js` for JavaScript (QuickJS, ES2023). The cell sees `ctx`, `tools` (the same as `ctx.tools`), and `data` (the request `data`, or None). The last expression is the result. In Starlark `print` writes lines, in JavaScript `console.log`; both are captured. Starlark cells call a tool with `tools.<name>(arg = value)` or `tools[\"<name>\"](arg = value)`; JavaScript cells call `tools.<name>({arg: value})`. Only tools in the cell's uses run. A failed call stops the cell; `ctx.try_call(tools.<name>, arg = value)` returns `struct(ok, value, error)` instead. Run calls at the same time with `s = ctx.scope(limit)`, `s.tools.<name>(...)`, and `s.all()`, which returns results in submission order. Start children with `ctx.spawn(prompt)` and join them with `ctx.wait(ids)`. Judge with `ctx.judge(state, questions)` and `ctx.judge_batch(states, questions)`. A recovered cell replays recorded effects; a cell whose effect was interrupted ends with status `indeterminate`."
+const evalDescription = "Run one durable cell. Pass `lang` `star` (default) for Starlark or `js` for JavaScript (QuickJS, ES2023). The cell sees `ctx`, `tools` (the same as `ctx.tools`), and `data` (the request `data`, or None). The last expression is the result. In Starlark `print` writes lines, in JavaScript `console.log`; both are captured. Starlark: `tools.websearch(query=\"maple\")` or `tools[\"<name>\"](arg = value)`; JavaScript cells call `tools.<name>({arg: value})`. Only tools in the cell's uses run. A failed call stops the cell; `ctx.try_call(tools.<name>, arg = value)` returns `struct(ok, value, error)` instead. Run calls at the same time with `s = ctx.scope(limit)`, `s.tools.<name>(...)`, and `s.all()`, which returns results in submission order. Start children with `ctx.spawn(prompt)` and join them with `ctx.wait(ids)`. Judge with `ctx.judge(state, questions)` and `ctx.judge_batch(states, questions)`. A recovered cell replays recorded effects; a cell whose effect was interrupted ends with status `indeterminate`."
 
 type EvalOptions struct {
 	Mode   config.ToolMode
@@ -24,6 +24,7 @@ type EvalOptions struct {
 
 type Eval struct {
 	fx    Effects
+	tools []tool.Spec
 	spec  tool.Spec
 	reach nameSet
 	allow nameSet
@@ -53,6 +54,7 @@ func NewEval(fx Effects, opts EvalOptions) *Eval {
 	}
 	return &Eval{
 		fx:    fx,
+		tools: tools,
 		spec:  tool.Spec{Name: EvalName, Description: describeEval(FoldedTools(opts.Mode, tools)), Schema: jsontext.Value(evalSchema)},
 		reach: newNameSet(names),
 		allow: newNameSet(allow),
@@ -136,7 +138,11 @@ func (e *Eval) execute(ctx context.Context, start RunStart, req evalRequest, all
 	env = r.WithContext(env)
 	env["data"] = data
 	value, err := r.ExecCell(ctx, EvalName, start.Source, env)
-	return r.Finish(ctx, value, err)
+	outcome := r.Finish(ctx, value, err)
+	if parse, ok := errors.AsType[*parseError](err); ok && parse.file != nil && outcome.Error.Stage == stageParse {
+		outcome.Error.Message += e.callHint(parse)
+	}
+	return outcome
 }
 
 func parseEvalArgs(args jsontext.Value) (evalRequest, error) {

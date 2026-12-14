@@ -95,7 +95,7 @@ async function start(): Promise<void> {
 	{#snippet footer()}
 		{#if open}
 			<button type="button" class="point" aria-disabled={busy ? "true" : undefined} onclick={() => void start()}>Start review</button>
-			<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>Close</button>
 		{/if}
 	{/snippet}
 </Panel>

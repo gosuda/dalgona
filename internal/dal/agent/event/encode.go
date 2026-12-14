@@ -64,6 +64,17 @@ func sessionMembers(e Event) ([]member, error) {
 	}
 }
 
+func effortMembers(value TurnEffort) []member {
+	fields := []member{field("turn_id", stringValue(value.TurnID)), field("effort", stringValue(value.Effort))}
+	if value.Auto {
+		fields = append(fields, field("auto", boolValue(true)))
+	}
+	if value.CacheWarning {
+		fields = append(fields, field("cache_warning", boolValue(true)))
+	}
+	return optionalString(fields, "model", value.Model)
+}
+
 func turnEventMembers(e Event) ([]member, error) {
 	switch value := e.(type) {
 	case TurnStarted:
@@ -71,11 +82,7 @@ func turnEventMembers(e Event) ([]member, error) {
 		fields = timeField(fields, "started_at", value.StartedAt)
 		return optionalUint8Field(fields, "mail_hop", value.MailHop), nil
 	case TurnEffort:
-		fields := []member{field("turn_id", stringValue(value.TurnID)), field("effort", stringValue(value.Effort))}
-		if value.Auto {
-			fields = append(fields, field("auto", boolValue(true)))
-		}
-		return optionalString(fields, "model", value.Model), nil
+		return effortMembers(value), nil
 	case TurnCompleted:
 		fields := []member{field("turn_id", stringValue(value.TurnID)), field("status", stringValue(value.Status))}
 		fields = timeField(optionalString(fields, "error", value.Error), "completed_at", value.CompletedAt)

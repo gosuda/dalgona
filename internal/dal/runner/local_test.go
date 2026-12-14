@@ -693,6 +693,23 @@ func TestLocal_readDrainsTailAfterExit(t *testing.T) {
 	}
 }
 
+func TestProcessPageAllocationBound(t *testing.T) {
+	dir := t.TempDir()
+	want := bytes.Repeat([]byte("ab"), readPageSize/2)
+	if err := os.WriteFile(filepath.Join(dir, "out"), append([]byte("prefix"), want...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	allocs := testing.AllocsPerRun(5, func() {
+		data, err := readAt(dir, 6, readPageSize)
+		if err != nil || !bytes.Equal(data, want) {
+			t.Fatalf("read page: %d bytes, %v", len(data), err)
+		}
+	})
+	if allocs > 12 {
+		t.Fatalf("full output page allocated %.0f objects, want at most 12", allocs)
+	}
+}
+
 func TestLocal_readDrainsMultiPageTerminal(t *testing.T) {
 	local := newTestLocal(t, filepath.Join(t.TempDir(), "runs"))
 	runDir := filepath.Join(local.dir, "big")

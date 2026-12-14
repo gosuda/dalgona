@@ -7,8 +7,6 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
 func longList(n int) *listPanel {
@@ -26,25 +24,17 @@ func assertMouseMode(t *testing.T, m model, want tea.MouseMode, when string) {
 	}
 }
 
-func TestMouseModeOnlyWithOverlay(t *testing.T) {
+func TestMouseCaptureToggle(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(&fakeCaller{}, Options{})
-	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	m, _ = drive(t, m, resultMsg{op: "threads", value: &rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "t1"}}}})
-	assertMouseMode(t, m, tea.MouseModeCellMotion, "resume list open")
-	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
-	assertMouseMode(t, m, tea.MouseModeNone, "resume list closed")
-
-	m, _ = drive(t, m, fileApprovalRequest(make(chan requestAnswer, 1)))
-	assertMouseMode(t, m, tea.MouseModeNone, "approval card open")
-	m, _ = drive(t, m, press('n', 0, "n"))
-	assertMouseMode(t, m, tea.MouseModeNone, "approval card closed")
-
-	review := reviewModel(t, 80, 300)
-	review = rawUpdate(t, review, press('o', tea.ModCtrl, ""))
-	assertMouseMode(t, review, tea.MouseModeCellMotion, "review open")
-	review = rawUpdate(t, review, tea.KeyPressMsg{Code: tea.KeyEscape})
-	assertMouseMode(t, review, tea.MouseModeNone, "review closed")
+	m.openList(longList(10))
+	assertMouseMode(t, m, tea.MouseModeNone, "native by default")
+	m, _ = drive(t, m, press(tea.KeyF6, 0, ""))
+	assertMouseMode(t, m, tea.MouseModeCellMotion, "enabled")
+	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+	assertMouseMode(t, m, tea.MouseModeCellMotion, "composer")
+	m, _ = drive(t, m, press(tea.KeyF6, 0, ""))
+	assertMouseMode(t, m, tea.MouseModeNone, "disabled")
 }
 
 func TestWheelScrollsPicker(t *testing.T) {
@@ -52,7 +42,8 @@ func TestWheelScrollsPicker(t *testing.T) {
 	m := newTestModel(&fakeCaller{}, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.openList(longList(300))
-	m, _ = drive(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	m.mouseEnabled = true
+	m, _ = drive(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: 15})
 	view := m.View().Content
 	if !strings.Contains(view, "item 003") || strings.Contains(view, "item 000") {
 		t.Fatalf("wheel down did not move the window three rows:\n%s", view)
@@ -67,6 +58,7 @@ func TestClickSelectsNothing(t *testing.T) {
 	m := newTestModel(&fakeCaller{}, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.openList(longList(300))
+	m.mouseEnabled = true
 	before := *m.list
 	m, _ = drive(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: 2, Y: 3})
 	if m.list.cursor != before.cursor {
@@ -80,6 +72,7 @@ func TestClickSelectsNothing(t *testing.T) {
 func TestWheelScrollsReview(t *testing.T) {
 	t.Parallel()
 	m := reviewModel(t, 80, 300)
+	m.mouseEnabled = true
 	m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
 	m = rawUpdate(t, m, press('g', 0, "g"))
 	if got := m.review.top; got != (reviewPos{}) {
@@ -102,7 +95,7 @@ func TestWheelScrollsReview(t *testing.T) {
 	}
 }
 
-func TestOtherPanelsIgnoreWheel(t *testing.T) {
+func TestNativeModeIgnoresWheel(t *testing.T) {
 	t.Parallel()
 	sized := func() model {
 		m := newTestModel(&fakeCaller{}, Options{})

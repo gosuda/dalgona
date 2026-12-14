@@ -10,6 +10,7 @@ import (
 type requestContext struct {
 	systemBase        string
 	memory            string
+	memoryEnabled     bool
 	memoryGeneration  uint64
 	baseGeneration    uint64
 	dynamicThroughSeq uint64
@@ -31,6 +32,9 @@ func newRequestContext(state event.State, bound event.PromptBound, head uint64) 
 }
 
 func (rc requestContext) system() string {
+	if !rc.memoryEnabled {
+		return rc.systemBase
+	}
 	return prompt.AppendMemory(rc.systemBase, rc.memory)
 }
 

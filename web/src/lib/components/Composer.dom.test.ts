@@ -8,10 +8,12 @@ import {
 	screen,
 	within,
 } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { ShellRun } from "#lib/attachments.ts";
+import { quoteText, type ShellRun } from "#lib/attachments.ts";
 import Composer from "#lib/components/Composer.svelte";
+import { Session } from "#lib/session.svelte.ts";
 import { isBlank } from "#lib/text/validate.ts";
 import type { FileMatch } from "#lib/types.ts";
 import { parsePresetListResponse } from "#lib/validation.ts";
@@ -35,22 +37,22 @@ function baseProps() {
 describe("composer focus", () => {
 	afterEach(cleanup);
 
-	test("keeps focus on the submit control when a turn starts and switches Send to Stop", async () => {
+	test("keeps focus on the submit control when a turn starts and switches Send to Interrupt", async () => {
 		const view = render(Composer, { props: baseProps() });
 		const submit = screen.getByRole("button", { name: "Send" });
 		submit.focus();
 		await view.rerender({ running: true });
-		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+		expect(screen.getByRole("button", { name: "Interrupt" })).toBe(submit);
 		expect(document.activeElement).toBe(submit);
 	});
 
-	test("returns focus to the message field when the secondary Stop disappears", async () => {
+	test("returns focus to the message field when the secondary Interrupt disappears", async () => {
 		const view = render(Composer, {
 			props: { ...baseProps(), running: true },
 		});
 		const field = screen.getByRole("textbox", { name: "Message" });
 		await fireEvent.input(field, { target: { value: "keep going" } });
-		const stop = screen.getByRole("button", { name: "Stop" });
+		const stop = screen.getByRole("button", { name: "Interrupt" });
 		stop.focus();
 		await view.rerender({ running: false });
 		await waitFor(() => {
@@ -79,7 +81,7 @@ describe("composer focus", () => {
 describe("running actions", () => {
 	afterEach(cleanup);
 
-	test("smart primary switches Send -> Stop (empty) -> Steer (draft or attachment)", async () => {
+	test("smart primary switches Send -> Interrupt (empty) -> Steer (draft or attachment)", async () => {
 		const onInterrupt = vi.fn();
 		const onSteer = vi.fn();
 		const view = render(Composer, {
@@ -89,7 +91,7 @@ describe("running actions", () => {
 		expect(submit.className).toBe("point");
 
 		await view.rerender({ running: true });
-		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+		expect(screen.getByRole("button", { name: "Interrupt" })).toBe(submit);
 		expect(submit.className).toBe("quiet danger");
 		await fireEvent.click(submit);
 		expect(onInterrupt).toHaveBeenCalledTimes(1);
@@ -98,7 +100,7 @@ describe("running actions", () => {
 		await fireEvent.input(field, { target: { value: "change direction" } });
 		expect(screen.getByRole("button", { name: "Steer" })).toBe(submit);
 		expect(submit.className).toBe("quiet");
-		const secondaryStop = screen.getByRole("button", { name: "Stop" });
+		const secondaryStop = screen.getByRole("button", { name: "Interrupt" });
 		await fireEvent.click(secondaryStop);
 		expect(onInterrupt).toHaveBeenCalledTimes(2);
 
@@ -107,7 +109,7 @@ describe("running actions", () => {
 			texts: [],
 			images: [],
 		});
-		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+		expect(screen.getByRole("button", { name: "Interrupt" })).toBe(submit);
 
 		const pasted = Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n");
 		await fireEvent.paste(field, { clipboardData: pastedText(pasted) });
@@ -118,7 +120,7 @@ describe("running actions", () => {
 			images: [],
 		});
 		expect(screen.queryByText("Pasted text · 10 lines")).toBeNull();
-		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+		expect(screen.getByRole("button", { name: "Interrupt" })).toBe(submit);
 
 		const shot = pngFile("steer.png");
 		await fireEvent.paste(field, { clipboardData: pastedFiles([shot]) });
@@ -131,9 +133,9 @@ describe("running actions", () => {
 		expect(screen.queryByText("Image · steer.png · 8 B")).toBeNull();
 	});
 
-	test("offers no Stop button while idle", () => {
+	test("offers no Interrupt button while idle", () => {
 		render(Composer, { props: baseProps() });
-		expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Interrupt" })).toBeNull();
 	});
 });
 
@@ -956,6 +958,11 @@ describe("file mention", () => {
 		});
 		await fireEvent.keyDown(field(), { key: "r", ctrlKey: true });
 		const search = await screen.findByLabelText("Search prompt history");
+		expect(
+			screen
+				.getByRole("group", { name: "Reverse prompt history search" })
+				.contains(search),
+		).toBe(true);
 		await fireEvent.input(search, { target: { value: "build" } });
 		expect(markedText(document.querySelector(".history-preview"))).toBe(
 			"second [build] fix",
@@ -996,7 +1003,7 @@ describe("file mention", () => {
 		["Enter", "failed"],
 		["Tab", "failed"],
 	])(
-		"%s cannot accept a catalog row before roles settle (%s)",
+		"%s accepts a catalog or role row only after roles settle (%s)",
 		async (key, outcome) => {
 			vi.useFakeTimers();
 			try {
@@ -1011,15 +1018,18 @@ describe("file mention", () => {
 						onMentionRoles: () => socket.call().then(parsePresetListResponse),
 					},
 				});
+				const progress = screen.getByRole("status");
+				expect(progress.textContent).toBe("");
 				const field = screen.getByRole("textbox", { name: "Message" });
 				await fireEvent.input(field, { target: { value: "@m:" } });
-				expect(await fireEvent.keyDown(field, { key })).toBe(false);
+				expect(await fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
 				expect(field).toHaveProperty("value", "@m:");
 				await fireEvent.keyDown(field, { key: "ArrowDown" });
-				expect(await fireEvent.keyDown(field, { key })).toBe(false);
+				expect(await fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
 				expect(field).toHaveProperty("value", "@m:");
 				expect(screen.queryByRole("listbox")).toBeNull();
-				expect(screen.getByText("Loading roles…")).toBeTruthy();
+				expect(screen.getByRole("status")).toBe(progress);
+				expect(progress.textContent).toBe("Loading roles…");
 				if (outcome === "failed") {
 					reply.reject(new Error("offline"));
 					await vi.advanceTimersByTimeAsync(0);
@@ -1058,7 +1068,7 @@ describe("file mention", () => {
 	);
 
 	test.each(["Enter", "Tab"])(
-		"%s keeps a pending role selector in the draft",
+		"%s retains its normal action during a pending role lookup",
 		async (key) => {
 			vi.useFakeTimers();
 			try {
@@ -1086,13 +1096,21 @@ describe("file mention", () => {
 				});
 				const field = screen.getByRole("textbox", { name: "Message" });
 				await fireEvent.input(field, { target: { value: "@m:smol" } });
-				expect(await fireEvent.keyDown(field, { key })).toBe(false);
-				expect(props.onSend).not.toHaveBeenCalled();
-				expect(field).toHaveProperty("value", "@m:smol");
+				field.focus();
+				if (key === "Enter") {
+					await fireEvent.keyDown(field, { key });
+					expect(props.onSend.mock.calls[0]?.[0]).toBe("@m:smol");
+				} else {
+					const user = userEvent.setup({
+						advanceTimers: vi.advanceTimersByTimeAsync,
+					});
+					await user.tab();
+					expect(document.activeElement).not.toBe(field);
+					expect(field).toHaveProperty("value", "@m:smol");
+					expect(props.onSend).not.toHaveBeenCalled();
+				}
 				pending.resolve();
 				await vi.advanceTimersByTimeAsync(0);
-				await fireEvent.keyDown(field, { key });
-				expect(field).toHaveProperty("value", "@smol ");
 			} finally {
 				vi.useRealTimers();
 			}
@@ -1242,7 +1260,7 @@ describe("file mention", () => {
 		});
 	});
 
-	test("Enter after the query changes inserts nothing and sends nothing until the new search answers", async () => {
+	test("Enter sends the changed query without inserting a stale match", async () => {
 		const onSend = vi.fn();
 		const onFileSearch = vi.fn((query: string) =>
 			query === "mod"
@@ -1263,8 +1281,7 @@ describe("file mention", () => {
 		});
 		await fireEvent.input(field, { target: { value: "@modx" } });
 		await fireEvent.keyDown(field, { key: "Enter" });
-		expect(field.value).toBe("@modx");
-		expect(onSend).not.toHaveBeenCalled();
+		expect(onSend.mock.calls[0]?.[0]).toBe("@modx");
 	});
 
 	test.each([true, false])(
@@ -1313,7 +1330,7 @@ describe("file mention", () => {
 
 				await view.rerender({ fileSearchRoot: "/new" });
 				expect(screen.queryByRole("listbox", { name: "Files" })).toBeNull();
-				await fireEvent.keyDown(field, { key: "Enter" });
+				expect(await fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
 				expect(field.value).toBe("@mod");
 				expect(onSend).not.toHaveBeenCalled();
 				await vi.advanceTimersByTimeAsync(120);
@@ -1580,7 +1597,7 @@ describe("paste chips and image paste", () => {
 			expect(screen.getAllByText(/^Image · shot/)).toHaveLength(10);
 		});
 		expect(document.getElementById("composer-error")?.textContent).toBe(
-			"At most 10 images per message.",
+			"This message has 10 images. Remove one to add another.",
 		);
 		reads.mockRestore();
 	});
@@ -1592,7 +1609,7 @@ describe("paste chips and image paste", () => {
 			"shot.png",
 			"image/png",
 			8,
-			"this model does not accept images",
+			"This model does not accept images. Choose an image model with /model.",
 		],
 		[
 			"a BMP file",
@@ -1600,7 +1617,7 @@ describe("paste chips and image paste", () => {
 			"shot.bmp",
 			"image/bmp",
 			8,
-			"unsupported image type image/bmp; send PNG, JPEG, WebP or GIF",
+			"Unsupported image type: image/bmp. Use PNG, JPEG, WebP or GIF.",
 		],
 		[
 			"a file one byte over 5 MiB",
@@ -1608,7 +1625,7 @@ describe("paste chips and image paste", () => {
 			"big.png",
 			"image/png",
 			5242881,
-			"Image is larger than 5 MiB.",
+			"Image too large. Choose an image of 5 MiB or less.",
 		],
 	])(
 		"refuses a pasted image for %s",
@@ -1779,7 +1796,7 @@ describe("shell mode", () => {
 			await fireEvent.keyDown(field, { key: "Enter" });
 			expect(onShell).not.toHaveBeenCalled();
 			expect(document.querySelector(".error")?.textContent).toBe(
-				"Enter a command after !.",
+				"Shell command missing. Enter a command after the prefix.",
 			);
 		}
 	});
@@ -2193,6 +2210,104 @@ describe("exact message text", () => {
 		await fireEvent.input(search, { target: { value: "build" } });
 		await fireEvent.keyDown(search, { key: "Enter" });
 		expect(field().value).toBe("second build fix");
+	});
+
+	test("answer and keyword insertions preserve message classification and payload", async () => {
+		vi.useFakeTimers();
+		try {
+			const session = new Session(() => {
+				throw new Error("Unexpected connection");
+			});
+			const props = baseProps();
+			const onFileSearch = vi.fn(async () => []);
+			const { rerender } = render(Composer, {
+				props: { ...props, onFileSearch },
+			});
+			for (const start of ["!", "!!", "/", "//", "@", "answer\n@"]) {
+				for (const end of ["word", "reply\nmore @file"]) {
+					const value = start + end;
+					session.insertIntoComposer(value);
+					await rerender({ insertion: session.composerInsertion });
+					await vi.runOnlyPendingTimersAsync();
+					expect(onFileSearch).not.toHaveBeenCalled();
+					expect(field().value).toBe("");
+					await fireEvent.keyDown(field(), { key: "Enter" });
+					expect(props.onSend).toHaveBeenLastCalledWith("", {
+						texts: [value],
+						images: [],
+					});
+				}
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("insertions never extend a pending command, shell line or mention", async () => {
+		const { rerender } = render(Composer, { props: baseProps() });
+		const el = field();
+		let id = 0;
+		for (const value of ["!cmd", "!!cmd", "/model", "ask @file"]) {
+			await fireEvent.input(el, { target: { value } });
+			await rerender({ insertion: { id: ++id, text: "answer" } });
+			expect(el.value).toBe(value);
+			expect(screen.getByRole("alert").textContent).toContain("insert");
+		}
+	});
+
+	test("generated review paths submit as messages with intact diff lines", async () => {
+		const props = baseProps();
+		const onFileSearch = vi.fn(async () => []);
+		const { rerender } = render(Composer, {
+			props: { ...props, onFileSearch },
+		});
+		const lines = ["+@name", "-```", "+!text"];
+		const session = new Session(() => {
+			throw new Error("Unexpected connection");
+		});
+		for (const prefix of ["!", "!!", "/", "//", "@", "  !", " /", "`"]) {
+			for (const suffix of [
+				"x.ts",
+				"a\nb\r\t\u001b\u0085\u2028\u2029\u202e\u2066",
+				"`".repeat((session.composerInsertion?.id ?? 0) + 1),
+			]) {
+				const path = prefix + suffix;
+				const text = quoteText(path, "new", 3, 5, lines);
+				session.insertIntoComposer(text);
+				await rerender({ insertion: session.composerInsertion });
+				const el = field();
+				await fireEvent.keyDown(el, { key: "Enter" });
+				expect(props.onSend.mock.calls.at(-1)?.[0]).toBe(text);
+				expect(onFileSearch).not.toHaveBeenCalled();
+				const [header, open, ...body] = text.split("\n");
+				const match = /^File (`+)(".*")\1:3-5 \(new\)$/u.exec(header ?? "");
+				expect(match?.[2]).not.toMatch(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u);
+				expect(JSON.parse(match?.[2] ?? "null")).toBe(path);
+				expect(path).not.toContain(match?.[1] ?? "");
+				expect(open).toBe(`${body.pop()}diff`);
+				expect(body).toEqual(lines);
+			}
+		}
+	});
+
+	test("quoted lines survive a thread switch", async () => {
+		const props = baseProps();
+		const quote = quoteText("a.ts", "old", 4, 4, ["-old"]);
+		const { rerender } = render(Composer, {
+			props: { ...props, draftKey: "quote-a" },
+		});
+		await rerender({ insertion: { id: 1, text: quote } });
+		const el = field();
+		await fireEvent.input(el, {
+			target: { value: `Explain this:\n${el.value}` },
+		});
+		await rerender({ draftKey: "quote-b" });
+		expect(el.value).toBe("");
+		await rerender({ draftKey: "quote-a" });
+		await fireEvent.click(screen.getByRole("button", { name: "Send" }));
+		expect(props.onSend.mock.calls[0]?.[0]).toBe(
+			'Explain this:\nFile ```"a.ts"```:4-4 (old)\n```diff\n-old\n```',
+		);
 	});
 
 	test("persists and restores local drafts per thread key and completes @folder/, @path:L1-L2, and @Symbol", async () => {

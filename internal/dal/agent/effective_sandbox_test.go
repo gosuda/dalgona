@@ -204,8 +204,8 @@ func TestNonExecToolsWorkWhenSandboxUnavailableFail(t *testing.T) {
 	if !outputs["c-read"].OK || !strings.Contains(outputs["c-read"].Output, "hello sandbox") {
 		t.Fatalf("read output = %+v, want OK with file content", outputs["c-read"])
 	}
-	if !outputs["c-ask"].OK || !strings.Contains(outputs["c-ask"].Output, "Yes") {
-		t.Fatalf("ask output = %+v, want OK with answer", outputs["c-ask"])
+	if !outputs["c-ask"].OK || !strings.Contains(callOutputs(h.model.request(1))["c-ask"], "Yes") {
+		t.Fatalf("ask completion = %+v, want success and model delivery", outputs["c-ask"])
 	}
 	if outputs["c-exec"].OK || !strings.Contains(outputs["c-exec"].Output, `on_unavailable = "fail"`) {
 		t.Fatalf("exec output = %+v, want on_unavailable = fail refusal", outputs["c-exec"])

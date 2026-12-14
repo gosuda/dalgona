@@ -165,9 +165,63 @@ func (it Item) writeDynamic(o *Writer) {
 	o.OpenArray()
 	o.Open()
 	o.Str("type", "inputText")
-	o.Str("text", it.Output)
+	o.Str("text", it.dynamicOutput())
 	o.Close()
 	o.CloseArray()
+}
+
+type evalFailure struct {
+	status  string
+	message string
+	stage   string
+	lines   []string
+}
+
+func (f *evalFailure) member(name string, d *jsontext.Decoder) error {
+	switch name {
+	case "status":
+		var err error
+		f.status, err = ReadString(d)
+		return err
+	case "error":
+		return ReadMembers(d, f.errorMember)
+	case "prints":
+		return ReadMembers(d, func(key string, d *jsontext.Decoder) error {
+			if key == "lines" {
+				return readStringSlice(d, &f.lines)
+			}
+			return d.SkipValue()
+		})
+	}
+	return d.SkipValue()
+}
+
+func (f *evalFailure) errorMember(name string, d *jsontext.Decoder) error {
+	var err error
+	switch name {
+	case "message":
+		f.message, err = ReadString(d)
+	case "stage":
+		f.stage, err = ReadString(d)
+	default:
+		return d.SkipValue()
+	}
+	return err
+}
+
+func (it Item) dynamicOutput() string {
+	if it.Tool != "eval" || it.Status != StatusFailed {
+		return it.Output
+	}
+	var f evalFailure
+	d := jsontext.NewDecoder(strings.NewReader(it.Output))
+	if ReadMembers(d, f.member) != nil || d.PeekKind() != 0 || f.status != StatusFailed || f.message == "" {
+		return it.Output
+	}
+	if f.stage != "" && f.stage != "run" {
+		f.message = f.stage + ": " + f.message
+	}
+	return strings.Join(append(f.lines, f.message), "\n")
 }
 
 func (it Item) writeDuration(o *Writer) {

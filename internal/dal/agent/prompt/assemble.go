@@ -37,7 +37,11 @@ func Assemble(in Input) string {
 		sections = append(sections, "## Project instructions\n\n"+instructions)
 	}
 	sections = append(sections, renderEnvironment(in))
-	return AppendMemory(strings.Join(sections, "\n\n")+"\n", in.Memory)
+	basePrompt := strings.Join(sections, "\n\n") + "\n"
+	if strings.TrimSpace(in.Memory) == "" {
+		return basePrompt
+	}
+	return AppendMemory(basePrompt, in.Memory)
 }
 
 func joinNonEmpty(parts []string) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -11,10 +12,18 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/fsutil"
 )
 
+type workspaceRootWatch interface {
+	check() error
+	close() error
+}
+
+var watchWorkspaceRoot func(*os.Root) (workspaceRootWatch, error)
+
 type localWorkspaceHandle struct {
 	root    *os.Root
 	path    string
 	display string
+	watch   workspaceRootWatch
 }
 
 var _ WorkspaceHandle = (*localWorkspaceHandle)(nil)
@@ -31,7 +40,18 @@ func openWorkspaceHandle(ctx context.Context, cwd string) (*localWorkspaceHandle
 	if err != nil {
 		return nil, fmt.Errorf("runner: open workspace root: %w", err)
 	}
-	return &localWorkspaceHandle{root: root, path: cwd, display: root.Name()}, nil
+	handle := &localWorkspaceHandle{root: root, path: cwd, display: root.Name()}
+	if watchWorkspaceRoot != nil {
+		handle.watch, err = watchWorkspaceRoot(root)
+		if err == nil {
+			err = handle.VerifyExec(ctx)
+		}
+		if err != nil {
+			_ = handle.Close()
+			return nil, fmt.Errorf("runner: watch workspace root: %w", err)
+		}
+	}
+	return handle, nil
 }
 
 func (l *Local) OpenWorkspace(ctx context.Context, cwd string) (WorkspaceHandle, error) {
@@ -45,6 +65,11 @@ func (h *localWorkspaceHandle) Workspace(ctx context.Context, req WorkspaceReque
 	op, ok := workspaceOps[req.Op]
 	if !ok {
 		return WorkspaceResult{}, ErrWorkspaceRequest
+	}
+	if h.watch != nil {
+		if err := h.watch.check(); err != nil {
+			return WorkspaceResult{Root: h.display}, err
+		}
 	}
 	result, err := op(h.root, req)
 	result.Root = h.display
@@ -74,6 +99,9 @@ func (h *localWorkspaceHandle) VerifyExec(ctx context.Context) error {
 }
 
 func (h *localWorkspaceHandle) Close() error {
+	if h.watch != nil {
+		return errors.Join(h.watch.close(), h.root.Close())
+	}
 	return h.root.Close()
 }
 

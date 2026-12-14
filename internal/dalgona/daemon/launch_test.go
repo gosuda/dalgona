@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
@@ -25,7 +27,7 @@ import (
 
 func realDaemonHome(t *testing.T, model *execModel) (home, exe string) {
 	t.Helper()
-	home = shortHome(t)
+	home = testdir.Short(t)
 	server := httptest.NewServer(model.handler())
 	t.Cleanup(server.Close)
 	daemonEnv(t, home, server.URL)

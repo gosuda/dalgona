@@ -92,7 +92,6 @@ type channels struct {
 	announcer platform.Announcer
 	status    string
 	alert     string
-	last      platform.Announcement
 }
 
 func (s *Shell) announce(n platform.Announcement) {
@@ -104,10 +103,9 @@ func (s *Shell) flushAnnouncements() {
 }
 
 func (s *Shell) deliver(n platform.Announcement, ok bool) {
-	if !ok || n == s.channels.last {
+	if !ok {
 		return
 	}
-	s.channels.last = n
 	if n.Kind == platform.AnnounceFailure {
 		s.channels.alert = n.Text
 	} else {

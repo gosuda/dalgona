@@ -24,6 +24,7 @@ interface Props {
 	onSelect: (threadId: string) => void;
 	onLoadMore: () => void;
 	onCloseDrawer?: () => void;
+	drawerOpen?: boolean;
 }
 
 const emptySet: ReadonlySet<string> = new Set();
@@ -43,8 +44,14 @@ let {
 	onSelect,
 	onLoadMore,
 	onCloseDrawer,
+	drawerOpen = false,
 }: Props = $props();
 
+const uid = $props.id();
+let closeButton = $state<HTMLButtonElement>();
+$effect(() => {
+	if (drawerOpen) closeButton?.focus();
+});
 let filter = $state("");
 let pasteError = $state("");
 let waitingOnly = $state(false);
@@ -94,7 +101,7 @@ function clearFilters(): void {
 }
 </script>
 
-<aside id="sidebar-nav" class="sidebar" aria-label="Thread navigation">
+<div id="sidebar-nav" class="sidebar" role={drawerOpen ? "dialog" : "complementary"} aria-modal={drawerOpen ? "true" : undefined} aria-label="Thread navigation">
 	<header class="brand">
 		<div class="brand-copy">
 			<p class="eyebrow">Agent workbench</p>
@@ -113,6 +120,7 @@ function clearFilters(): void {
 				<button
 					type="button"
 					class="quiet drawer-close"
+					bind:this={closeButton}
 					onclick={onCloseDrawer}
 				>Close</button>
 			{/if}
@@ -124,9 +132,10 @@ function clearFilters(): void {
 			type="search"
 			class="sidebar-filter"
 			bind:value={filter}
-			placeholder="Filter threads"
+			placeholder="Parser cleanup"
 			aria-label="Filter sidebar threads"
 			aria-invalid={filterError === "" ? undefined : "true"}
+			aria-describedby={filterError === "" ? undefined : `${uid}-error`}
 			oninput={() => (pasteError = "")}
 			{@attach oneLine((message) => (pasteError = message))}
 			{@attach clusterDeletion}
@@ -141,7 +150,7 @@ function clearFilters(): void {
 		</button>
 	</div>
 	{#if filterError !== ""}
-		<p class="filter-error">{filterError}</p>
+		<p id="{uid}-error" class="filter-error">{filterError}</p>
 	{/if}
 
 	<div class="thread-heading">
@@ -163,8 +172,8 @@ function clearFilters(): void {
 		</div>
 	{:else if !loading && visibleCount === 0 && filteredActive}
 		<div class="empty">
-			<p>{waitingOnly ? "No threads waiting" : "No matching threads"}</p>
-			<p>Waiting threads always remain visible when active.</p>
+			<p>{filter.trim() ? `No threads match “${filter}”` : "No threads waiting"}</p>
+			<p>Clear the filter to see all threads.</p>
 			<button type="button" class="quiet clear-filter" onclick={clearFilters}>
 				Clear filter
 			</button>
@@ -241,7 +250,7 @@ function clearFilters(): void {
 			{/if}
 		</nav>
 	{/if}
-</aside>
+</div>
 
 <style>
 	.sidebar {
@@ -397,9 +406,7 @@ function clearFilters(): void {
 	.project-name {
 		margin: 0;
 		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 		color: var(--dim);
 		font-family: var(--face-mono);
 		font-size: var(--size-caption);
@@ -568,7 +575,19 @@ function clearFilters(): void {
 
 	@media (max-width: 52rem) {
 		.sidebar {
-			padding: var(--space-4);
+			--safe-start: env(safe-area-inset-left, 0px);
+			padding-block-start: calc(var(--space-4) + env(safe-area-inset-top, 0px));
+			padding-block-end: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+			padding-inline: calc(var(--space-4) + var(--safe-start)) var(--space-4);
+		}
+
+		:global(html[dir="rtl"]) .sidebar {
+			--safe-start: env(safe-area-inset-right, 0px);
+		}
+
+		.brand {
+			flex-direction: column;
+			align-items: start;
 		}
 
 		.drawer-close {

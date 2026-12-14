@@ -106,7 +106,7 @@ func boxRun(ctx context.Context, r runner.Runner, argv ...string) (string, int, 
 		select {
 		case <-ctx.Done():
 			stopProcess(r, id)
-			return "", 0, ctx.Err()
+			return "", 0, fmt.Errorf("remote: %s interrupted: %w: %s", argv[0], ctx.Err(), strings.TrimSpace(out.String()))
 		case <-ticker.C:
 		}
 	}

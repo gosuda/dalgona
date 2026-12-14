@@ -45,8 +45,9 @@ func TestMarkdownFenceNeighborIndent(t *testing.T) {
 			item := &liveItem{turnID: "turn-1"}
 			item.ID = "a1"
 			m.finishAnswer("t1", item, sanitizeText(body))
+			wantRows := pendingText(m.out.pending)
 			for cut := 0; cut <= len(body); cut++ {
-				checkNestedSplit(t, body, cut, m.out.pending)
+				checkNestedSplit(t, body, cut, wantRows)
 			}
 		}
 	}
@@ -56,10 +57,7 @@ func TestMarkdownCodeMarkersAreLiteralCode(t *testing.T) {
 	bad := strings.Repeat(">", 33) + "tail"
 	key := mdKey{width: 120}
 	for _, source := range []string{"~~~~\n~~~\n" + bad + "\n~~~~", "```\n\n" + bad, "    " + bad, "\t" + bad, "> ```\n> " + bad + "\n> ```", "- ~~~\n  " + bad + "\n  ~~~", ">     " + bad} {
-		renderer, err := key.renderer()
-		if err != nil {
-			t.Fatal(err)
-		}
+		renderer := key.renderer()
 		if got, want := key.render(source), renderGlamour(renderer, source); got != want {
 			t.Errorf("code flattened: got %q, want %q", got, want)
 		}

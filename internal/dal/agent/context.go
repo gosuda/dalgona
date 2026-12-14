@@ -6,6 +6,7 @@ import (
 	"html"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -15,7 +16,7 @@ import (
 
 type transcript struct {
 	host        *Host
-	thread      *Thread
+	imageCache  *verifiedImages
 	pruned      map[string]bool
 	names       map[string]string
 	order       map[string]int
@@ -37,19 +38,29 @@ type userTurn struct {
 }
 
 func (t *Thread) messages(v view) ([]model.Message, error) {
+	return t.host.projectMessages(v, &t.images, nil)
+}
+
+func (h *Host) projectMessages(v view, images *verifiedImages, decisions *sync.Map) ([]model.Message, error) {
 	path := v.contextPath()
 	kept, summary := afterCompaction(path)
 	b := &transcript{
-		host: t.host, thread: t, pruned: prunedCalls(path), names: make(map[string]string), order: make(map[string]int),
+		host: h, imageCache: images, pruned: prunedCalls(path), names: make(map[string]string), order: make(map[string]int),
 		outstanding: make(map[string]bool),
 	}
 	if summary != "" {
+		summary += summaryPointer(path)
 		b.messages = append(b.messages, model.Message{Role: "user", Text: summary})
 	} else if v.state.ClearedAt != 0 {
 		b.carryPendingMail(kept, v.state.Mail)
 	}
 	late := lateInputs(kept)
 	for i, item := range kept {
+		if decisions != nil {
+			if private, ok := decisions.Load(item.Seq); ok {
+				item.Event = private.(event.Event)
+			}
+		}
 		if late[i] {
 			b.held = append(b.held, item.Event)
 			continue
@@ -175,7 +186,7 @@ func (b *transcript) user(e event.UserMessage) {
 }
 
 func (b *transcript) images(images []event.Image) []model.Image {
-	out, err := b.thread.imageParts(images)
+	out, err := b.imageParts(images)
 	b.keep(err)
 	return out
 }

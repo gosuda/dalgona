@@ -314,7 +314,7 @@ func TestToolJudgedCleanPrintsNothing(t *testing.T) {
 	before := len(m.out.entries)
 	m, command := drive(t, m, judgedToolNotification("clean", "No problems found"))
 	if command != nil || len(m.out.pending) != 0 || len(m.out.entries) != before {
-		t.Fatalf("clean review printed: command %v, pending %q", command, m.out.pending)
+		t.Fatalf("clean review printed: command %v, pending %v", command, m.out.pending)
 	}
 }
 

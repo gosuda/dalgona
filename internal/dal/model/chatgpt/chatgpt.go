@@ -104,6 +104,7 @@ func New(cfg Config) *Provider {
 		version:   provider.currentVersion,
 	}
 	provider.responses = openai.New(openai.Config{
+		ProviderID:     "chatgpt",
 		BaseURL:        baseURL,
 		APIKey:         accessToken(cfg.Token),
 		Client:         &client,
@@ -135,6 +136,11 @@ func loadToken(ctx context.Context, token func(context.Context) (oauth.Token, er
 		return oauth.Token{}, errors.New("chatgpt: token has no account id; run /login chatgpt")
 	}
 	return value, nil
+}
+
+func (p *Provider) WebSearch(ctx context.Context, id, query string) ([]model.WebHit, error) {
+	ctx = withRequestMeta(ctx, requestMeta{model: id})
+	return p.responses.WebSearch(ctx, id, query)
 }
 
 func (p *Provider) SendsImages() bool { return true }

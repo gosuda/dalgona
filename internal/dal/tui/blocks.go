@@ -319,8 +319,8 @@ func (l *liveItem) setPending(rest []byte) {
 func (l *liveItem) startControlDiscard(rest []byte) {
 	l.pendingCtl = controlKindOf(rest)
 	l.pending = nil
-	if l.pendingCtl == controlString && rest[len(rest)-1] == 0x1b {
-		l.pending = []byte{0x1b}
+	if l.pendingCtl == controlString {
+		l.holdStringPrefix(rest)
 	}
 }
 
@@ -371,37 +371,30 @@ func (l *liveItem) discardShort(raw []byte) []byte {
 }
 
 func (l *liveItem) discardString(raw []byte) []byte {
-	if len(l.pending) == 1 && l.pending[0] == 0x1b {
-		if len(raw) == 0 {
-			return nil
-		}
+	if len(raw) == 0 {
+		return nil
+	}
+	if len(l.pending) != 0 {
+		first := l.pending[0]
 		l.pending = l.pending[:0]
-		if raw[0] == '\\' {
+		if stringTerminator(first, raw[0]) {
 			l.pendingCtl = controlNone
 			return raw[1:]
 		}
 	}
-	end := controlStringEnd(raw)
-	if end >= 0 {
+	if end, ok := stringEnd(raw, 0); ok {
 		l.pendingCtl = controlNone
 		return raw[end:]
 	}
-	if len(raw) > 0 && raw[len(raw)-1] == 0x1b {
-		l.pending = []byte{0x1b}
-	}
+	l.holdStringPrefix(raw)
 	return nil
 }
 
-func controlStringEnd(raw []byte) int {
-	for i := 0; i < len(raw); i++ {
-		if raw[i] == 0x07 {
-			return i + 1
-		}
-		if raw[i] == 0x1b && i+1 < len(raw) && raw[i+1] == '\\' {
-			return i + 2
-		}
+func (l *liveItem) holdStringPrefix(raw []byte) {
+	last := raw[len(raw)-1]
+	if last == 0x1b || last == 0xc2 {
+		l.pending = append(l.pending[:0], last)
 	}
-	return -1
 }
 
 func streamSafeLen(buf []byte) int {
@@ -500,11 +493,15 @@ func stringEnd(buf []byte, j int) (int, bool) {
 		if buf[j] == 0x07 {
 			return j + 1, true
 		}
-		if buf[j] == 0x1b && j+1 < len(buf) && buf[j+1] == '\\' {
+		if j+1 < len(buf) && stringTerminator(buf[j], buf[j+1]) {
 			return j + 2, true
 		}
 	}
 	return 0, false
+}
+
+func stringTerminator(first, second byte) bool {
+	return first == 0x1b && second == 0x5c || first == 0xc2 && second == 0x9c
 }
 
 func paramEnd(buf []byte, j int) (int, bool) {

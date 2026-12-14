@@ -27,9 +27,9 @@ const (
 	loginProvidersHint = "Type to filter · ↑/↓ choose · Enter select · Esc close"
 	loginMethodsHint   = "↑/↓ choose · Enter select · Esc back"
 	loginKeyHint       = "Enter save · Esc back"
-	loginWaitingHint   = "Esc cancel the sign-in · waiting for the provider"
-	loginManualHint    = "Paste code or redirect URL · Enter submit · Esc cancel"
-	loginCancelHint    = "Cancelling sign-in…"
+	loginWaitingHint   = "Esc stop sign-in · waiting for the provider"
+	loginManualHint    = "Paste code or redirect URL · Enter submit · Esc stop sign-in"
+	loginCancelHint    = "Stopping sign-in…"
 )
 
 const (
@@ -304,6 +304,7 @@ func (m *model) appendGroupedProviderRows(view *panelView, items []rpc.AuthDescr
 			view.body = append(view.body, th.paint(roleDim, loginSectionTitle(group)))
 			lastGroup = group
 		}
+		view.target(&m.screen, i)
 		if i == selected {
 			view.cursor = len(view.body)
 		}
@@ -335,7 +336,8 @@ func (m *model) loginMethodsView() panelView {
 		return view
 	}
 	view.cursor = offset + panel.cursor
-	for _, method := range panel.methods {
+	for i, method := range panel.methods {
+		view.target(&m.screen, i)
 		view.body = append(view.body, method.label)
 	}
 	if len(panel.methods) == 1 && panel.methods[0].kind == signOutKind {
@@ -365,7 +367,7 @@ func (m *model) loginUnavailableNote(provider rpc.AuthDescriptor) string {
 	if provider.UnavailableReason != "" {
 		return sanitizeText(provider.UnavailableReason)
 	}
-	return "Run `" + cmp.Or(m.conn.product, "dalgona") + " login " + sanitizeText(provider.Target.ID) + "` in a shell to sign in."
+	return fmt.Sprintf("Run `%s login %s` in a shell to sign in.", cmp.Or(m.conn.product, "dalgona"), sanitizeText(provider.Target.ID))
 }
 
 func (m *model) loginKeyView() panelView {
@@ -391,6 +393,9 @@ func (m *model) loginBodyWidth() int {
 }
 
 func (m *model) loginURLRows(url string) []string {
+	if hasJoiningJamo(url) {
+		return m.screen.wrap(url, m.loginBodyWidth())
+	}
 	return strings.Split(m.screen.method.Hardwrap(m.screen.expand(url), m.loginBodyWidth(), true), "\n")
 }
 
@@ -726,7 +731,7 @@ func (m *model) applyLoginEndResult(msg resultMsg) {
 		return
 	}
 	if msg.err != nil {
-		m.errorf("Cancel sign-in failed: %s. Run /login again.", loginError(msg.err))
+		m.errorf("Could not stop sign-in: %s. Run /login again.", loginError(msg.err))
 	}
 }
 

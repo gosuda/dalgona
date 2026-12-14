@@ -8,6 +8,30 @@ import (
 	"strings"
 )
 
+type providerFailure struct {
+	cause   error
+	message string
+}
+
+func (e providerFailure) Error() string {
+	return e.message
+}
+
+func (e providerFailure) Unwrap() error {
+	return e.cause
+}
+
+func ProviderFailure(id, adapter string, err error) error {
+	if err == nil || id == "" || id == adapter {
+		return err
+	}
+	message := err.Error()
+	if strings.HasPrefix(message, id+": ") {
+		return err
+	}
+	return providerFailure{cause: err, message: id + ": " + strings.TrimPrefix(message, adapter+": ")}
+}
+
 const failureDetailRunes = 400
 
 func failureDetail(status int, body []byte) string {

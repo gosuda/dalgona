@@ -163,13 +163,13 @@ func (p *listPanel) resumeHint() string {
 	case search == nil:
 		return "Search with 3+ characters per word · " + listHint
 	case search.cancel != nil:
-		return "Searching conversations… · Enter open · Esc cancel"
+		return "Searching threads… · Enter open · Esc close"
 	case search.err != "":
 		return "Tab retry · Search failed: " + search.err
 	case search.nextCursor != "":
-		return "Tab more matches · ↑/↓ choose · Enter open"
+		return "Tab load more · ↑/↓ choose · Enter open"
 	case len(search.rows) == 0:
-		return "No conversation mentions this text. Esc clears the filter."
+		return "No thread mentions this text. Esc clears the filter."
 	default:
 		return listHint
 	}

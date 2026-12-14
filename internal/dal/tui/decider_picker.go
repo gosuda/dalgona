@@ -286,7 +286,7 @@ func (s *deciderState) applyCheck(msg resultMsg) {
 	}
 	s.checkReply = nil
 	if msg.err != nil {
-		reply = &rpc.DeciderCheckResponse{Error: &rpc.DeciderCheckError{Kind: "network", Message: "Decider check failed: " + failureCause(msg.err) + ". Retry in /preset"}}
+		reply = &rpc.DeciderCheckResponse{Error: &rpc.DeciderCheckError{Kind: "network", Message: fmt.Sprintf("Decider check failed: %s. Retry in /preset", failureCause(msg.err))}}
 	}
 	s.result = reply
 	s.resultSpec = s.checkSpec

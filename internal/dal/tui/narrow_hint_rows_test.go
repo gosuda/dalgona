@@ -15,13 +15,13 @@ func TestPanelHintsNeverLoseTrailingActions(t *testing.T) {
 		for _, hint := range []string{
 			listHint, modelHint, presetHint, queueHint, historyHint, settingsHint, helpHint,
 			loginProvidersHint, loginMethodsHint, loginKeyHint, loginWaitingHint, loginManualHint, loginCancelHint,
-			"Tab separate paths · Ctrl+U clear · Enter save · Esc close", "Tab more matches · ↑/↓ choose · Enter open",
-			"Search with 3+ characters per word · " + listHint, "Searching conversations… · Enter open · Esc cancel",
-			"Enter start · Esc cancel", "Enter clear · Esc cancel", "Enter compact · Esc cancel", "Enter restore · Esc cancel",
+			"Tab separate paths · Ctrl+U clear · Enter save · Esc close", "Tab load more · ↑/↓ choose · Enter open",
+			"Search with 3+ characters per word · " + listHint, "Searching threads… · Enter open · Esc close",
+			"Enter start · Esc keep", "Enter clear · Esc keep", "Enter compact · Esc keep", "Enter restore · Esc keep",
 			"Enter revert · Esc keep", "Enter rewind · Esc keep", "Enter ask · Esc close", "a ask again · Esc close",
-			"c copy · i insert quote · a ask again · Esc close", "c copy issue URL · Esc close", "Enter handoff · Esc cancel",
+			"c copy · i insert quote · a ask again · Esc close", "c copy issue URL · Esc close", "Enter hand off · Esc close",
 			"Enter submit GitHub issue · c copy bundle path · Esc close", "↑/↓ choose · Space toggle · r reconnect · Esc close",
-			"↑/↓ scroll · r refresh · Esc close", "Enter next · Esc cancel", "Enter confirm · Esc cancel", "Esc cancel setup",
+			"↑/↓ scroll · r refresh · Esc close", "Enter continue · Esc close", "Enter confirm · Esc close", "Esc stop setup",
 			"Tab cards/graph · ↑/↓ scroll · o full graph · r refresh · Esc close",
 		} {
 			checkWholePanelHints(t, s, []string{hint})

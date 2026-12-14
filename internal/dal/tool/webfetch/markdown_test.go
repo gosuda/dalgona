@@ -58,7 +58,7 @@ func TestFetchTruncationKeepsUTF8(t *testing.T) {
 	}
 	for limit := int64(1); limit < int64(len(full)); limit++ {
 		got := limitText(full, int64(len(full)), limit)
-		notice := fmt.Sprintf("\n[content truncated at %d bytes]", limit)
+		notice := fmt.Sprintf("\n[content truncated at %d bytes. Increase max_bytes up to 16777216 or use a smaller source.]", limit)
 		if !utf8.Valid(got) || !bytes.HasSuffix(got, []byte(notice)) {
 			t.Fatalf("limit %d: invalid UTF-8 or missing notice: %q", limit, got)
 		}
@@ -84,7 +84,7 @@ func TestFetchRenderingKinds(t *testing.T) {
 	}
 	_, err = renderBody([]byte(shellPage(`<script src="app.js"></script>`, `<div id="app"></div>`)), "text/html", u, u, defaultMaxBytes)
 	browser, ok := errors.AsType[*browserError](err)
-	if !ok || browser.Error() != "web_fetch: page needs a browser: https://example.com/article" || renderFailure(u.String(), err).OK {
+	if !ok || browser.Error() != "web_fetch: page needs a browser: https://example.com/article" {
 		t.Fatalf("shell: %v", err)
 	}
 }

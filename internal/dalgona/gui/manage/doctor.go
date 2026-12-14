@@ -202,9 +202,9 @@ func (d *Diagnostics) results(env scene) []layout.Widget {
 	r := d.run
 	switch {
 	case r.running:
-		return []layout.Widget{sayer(env, toneDim, fmt.Sprintf("Running %s checks for %s…", modeWord(r.online), r.endpoint)), buttons(env, action{click: &d.cancel, label: "Cancel checks", variant: quiet})}
+		return []layout.Widget{sayer(env, toneDim, fmt.Sprintf("Running %s checks for %s…", modeWord(r.online), r.endpoint)), buttons(env, action{click: &d.cancel, label: "Stop checks", variant: quiet})}
 	case errors.Is(r.err, context.Canceled) || kindOf(r.err) == "cancelled":
-		return []layout.Widget{sayer(env, toneWarning, "Checks were cancelled; no result is shown as complete.")}
+		return []layout.Widget{sayer(env, toneWarning, "Checks stopped; no result is shown as complete.")}
 	case r.err != nil:
 		return []layout.Widget{sayer(env, toneFailed, "Checks failed for "+string(r.endpoint)+": "+explain(r.err))}
 	case r.rows == nil:

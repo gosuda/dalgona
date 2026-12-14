@@ -40,7 +40,7 @@ func loginWithMode(ctx context.Context, store *auth.Store, provider string, env 
 		if err != nil {
 			return fmt.Errorf("login %s: %w", provider, err)
 		}
-		return saveStoreAPIKey(store, provider, key, add)
+		return saveStoreAPIKey(ctx, store, provider, key, add)
 	default:
 		return fmt.Errorf("unknown provider %q; known providers: %s", provider, strings.Join(auth.Providers(), ", "))
 	}
@@ -75,10 +75,10 @@ func saveStoreCredential(store *auth.Store, provider string, cred auth.Credentia
 	return store.SetCredential(provider, cred)
 }
 
-func saveStoreAPIKey(store *auth.Store, provider, key string, add bool) error {
-	if provider == auth.WorkersAI {
-		if _, _, err := auth.ParseWorkersAIKey(key); err != nil {
-			return auth.ErrInvalidWorkersAIKey
+func saveStoreAPIKey(ctx context.Context, store *auth.Store, provider, key string, add bool) error {
+	if vendor, ok := decide.LookupVendor(provider); ok && vendor.DecisionsOnly {
+		if err := vendor.CheckKey(ctx, key); err != nil {
+			return err
 		}
 	}
 	return saveStoreCredential(store, provider, auth.Credential{Type: "api_key", Key: key}, add)
@@ -251,14 +251,23 @@ func ignoreEOF(err error) error {
 	return err
 }
 
+func printBrowserLogin(out io.Writer, provider, url string) error {
+	if provider == "openrouter" {
+		if _, err := fmt.Fprintln(out, "OpenRouter sign-in enables both chat and the decision model."); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(out, "Open this URL to log in to %s:\n%s\n", provider, url)
+	return err
+}
+
 func oauthLogin(ctx context.Context, provider string, lines *bufio.Reader, out io.Writer, lookup func(string) (oauth.Provider, bool)) (oauth.Token, error) {
 	definition, ok := lookup(provider)
 	if !ok {
 		return oauth.Token{}, fmt.Errorf("no OAuth flow for %s", provider)
 	}
 	open := func(url string) error {
-		_, err := fmt.Fprintf(out, "Open this URL to log in to %s:\n%s\n", provider, url)
-		return err
+		return printBrowserLogin(out, provider, url)
 	}
 	if provider == "cursor" {
 		return oauth.CursorPoll(ctx, definition, open, nil)

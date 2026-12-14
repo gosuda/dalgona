@@ -16,6 +16,8 @@
 		rect.right <= frame.right + 0.5;
 	const check = (state) => {
 		const fail = (text) => failures.push(`${state}: ${text}`);
+		if (body.scrollWidth > body.clientWidth + 1)
+			fail(`panel body overflows: ${body.scrollWidth} > ${body.clientWidth}`);
 		const frame = dialog.getBoundingClientRect();
 		const view = { top: 0, bottom: innerHeight, left: 0, right: innerWidth };
 		if (!inside(frame, view))
@@ -50,6 +52,14 @@
 		}
 	};
 	check("open");
+	const save = foot?.querySelector("button.point");
+	if (save?.firstChild?.nodeType === Node.TEXT_NODE) {
+		const label = save.firstChild;
+		const original = label.nodeValue;
+		label.nodeValue = "Konfigurationseinstellungenübernehmen";
+		check("long label");
+		label.nodeValue = original;
+	}
 	const choices = [
 		...dialog.querySelectorAll(
 			'fieldset input[type="radio"][name$="-provider"]',

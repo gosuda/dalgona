@@ -114,7 +114,8 @@ The native renderer MUST use the [web Markdown contract](web.md#markdown) as its
 |---|---|
 | Paragraphs and breaks | Preserve paragraph boundaries, hard breaks, soft breaks, escapes, entities, and inline code. |
 | Headings | Keep all six source levels in the document model. Publish each heading to accessibility two levels below its source level, and use level six as the limit. Map the visual hierarchy through the shared design tokens. |
-| Emphasis | Draw emphasis, strong emphasis, and strikethrough without losing selection or link ranges. |
+| Emphasis | Draw emphasis in semibold and strong emphasis in bold. Preserve selection and link ranges across both weights and strikethrough. |
+| Code columns | Wide and fullwidth characters, including Hangul syllables, MUST occupy two monospace cells in code blocks, diffs, and inline code. |
 | Lists | Support ordered starts, nested lists, loose lists, task states, and continuation paragraphs. |
 | Quotations | Support nested quotations and their block children. |
 | Rules | Render a semantic separator using the shared line role. |

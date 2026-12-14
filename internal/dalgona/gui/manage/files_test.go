@@ -661,11 +661,11 @@ func TestManageCommitPanelsShowPinnedThreadContextAndCancel(t *testing.T) {
 	r := renameRig(t)
 	r.mustShow("Thread: Remote name on builder")
 	r.mustShow("Esc")
-	r.button("Cancel")
+	r.button("Close")
 	archive := r.panels.Archive
 	archive.Opened(shell.Route{Panel: "archive", Thread: remoteThread})
 	r.frame(archive)
 	r.mustShow("Thread: Remote name on builder")
 	r.mustShow("Esc")
-	r.button("Cancel")
+	r.button("Close")
 }

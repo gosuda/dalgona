@@ -117,6 +117,7 @@ type heldCommit struct {
 	key     string
 	lines   []string
 	waiting bool
+	root    string
 }
 
 func (m *model) diagramRenderer() *diagram.Renderer {
@@ -177,7 +178,7 @@ func (m *model) commitDiagram(key string, b block) {
 			mode:        diagramModeSource,
 		}
 	}
-	m.out.held = append(m.out.held, heldCommit{key: key, waiting: true})
+	m.out.held = append(m.out.held, heldCommit{key: key, waiting: true, root: m.linkRoot()})
 	m.out.launch = append(m.out.launch, m.renderDiagramBlock(key, b))
 }
 
@@ -273,7 +274,7 @@ func (m *model) applyRendered(msg renderedMsg) {
 	if i < 0 {
 		return
 	}
-	m.out.held[i] = heldCommit{lines: msg.lines}
+	m.out.held[i] = heldCommit{lines: msg.lines, root: m.out.held[i].root}
 	entries := m.out.entries
 	if j := slices.IndexFunc(entries, func(e entry) bool { return e.key == msg.key }); j >= 0 {
 		if msg.diagram != nil && msg.diagram.kittyUpload != "" {
@@ -289,7 +290,7 @@ func (m *model) applyRendered(msg renderedMsg) {
 	}
 	ready := 0
 	for ready < len(m.out.held) && !m.out.held[ready].waiting {
-		m.out.pending = append(m.out.pending, m.out.held[ready].lines...)
+		m.appendPending(m.out.held[ready].lines, m.out.held[ready].root)
 		ready++
 	}
 	m.out.held = slices.Delete(m.out.held, 0, ready)

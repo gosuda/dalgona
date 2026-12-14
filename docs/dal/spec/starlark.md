@@ -111,6 +111,8 @@ A `data` value that cannot decode MUST fail with status `failed`, code `invalid_
 
 A cell MUST NOT reach `eval` or `yield`. A cell MUST stop at its 1025th tool call with status `limit_exceeded` and code `limit_exceeded`. The first 1024 calls MUST run.
 
+The `eval` description MUST show a Starlark keyword call. For undefined bare dictionary keys matching tool parameters, Starlark cells MUST suggest keyword arguments. For undefined `undefined`, `null`, `true`, or `false`, they MUST suggest `None`, `True`, and `False`. Both hints MUST share one line after the parse diagnostics.
+
 The reply MUST be:
 
 ```json
@@ -203,11 +205,13 @@ Each `tool_call` hook and each `tool_result` hook MUST run under its own deadlin
 
 `internal/dal/scripthost` MUST provide the declarative DAG compiler and execution runtime for built-in recipes (`boost`, `teamwork`, `swarm`) and workspace `.star` files. `dal run <target> [--arg k=v ...]`, `dalgona run <target> [--arg k=v ...]`, and `/run <target> [prompt]` MUST dispatch through this shared engine.
 
+An absolute `.star` target MUST resolve its directory through symlinks and short names before the workspace check. A target whose directory cannot resolve MUST fail.
+
 Child spawning MUST enforce `maxChildren = 4` with FIFO slot parking when all slots are busy. The `"post"` tool MUST stay exempt from child tool ceilings. `Postbox` routing MUST stay scoped to threads within the same orchestration run.
 
 Persisted `script.started` and `script.completed` events and their blobs MUST mask registered secrets before writing to storage. Empty-writes DAG nodes MUST run with read-only child authority. Cancelled supervision MUST interrupt and drain the child thread before returning. External turn recovery MUST return the recorded failure error when `script.completed` has `OK == false`. Writing DAG nodes in `internal/dal/scripthost` MUST run inside isolated git worktrees and MUST verify every touched path against declared `writes` claims before atomic patch application. Non-git workspaces MUST fail closed when a recipe declares writing nodes.
 
-The built-in `boost` verifier MUST run checks in an isolated worktree and claim only `.dalgona-verify/**`. The runner MUST discard verifier scratch changes after checking the claims. Planning and critique nodes MUST remain read-only. A failed or interrupted child turn MUST fail its node before the runner accepts output, applies changes, or schedules dependants.
+The built-in `boost` verifier MUST run checks in an isolated worktree and claim only `.dalgona-verify/**`. The runner MUST discard verifier scratch changes after checking the claims. Planning and critique nodes MUST remain read-only. A failed or interrupted child turn MUST fail its node before the runner accepts output, applies changes, or schedules dependants. A failed child turn's node error MUST carry the same `child turn failed: <model>: <error>` text as the `task` result.
 
 Before spawning a writer, the standalone runner MUST record its worktree path, creation identity and base commit. Recovery of an unapplied wave MUST collect the patch from that same worktree against the recorded base and check the original write claims. Missing or mismatched worktrees MUST fail the run. A replacement at the same path and commit MUST NOT qualify as the original worktree. Recovery MUST NOT pair an earlier yield with a fresh worktree. The runner MUST record successful wave application before removing its worktrees so later recovery can reuse outputs without applying those patches again. If recording fails, the runner MUST retain the original worktrees.
 

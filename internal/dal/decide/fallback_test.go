@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -153,6 +154,54 @@ func TestFallbackAsksSmolAfterPrimaryError(t *testing.T) {
 	})
 }
 
+func serveDecisionByKey(w http.ResponseWriter, r *http.Request) {
+	switch r.Header.Get("Authorization") {
+	case "Bearer rejected":
+		w.WriteHeader(http.StatusUnauthorized)
+	case "Bearer forbidden":
+		w.WriteHeader(http.StatusForbidden)
+	case "Bearer limited":
+		w.WriteHeader(http.StatusTooManyRequests)
+	case "Bearer corrected":
+		_, _ = io.WriteString(w, `{"answers":{"ok":{"type":"noul","noul":1}}}`)
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+	}
+}
+
+func TestFallbackCorrectedKey(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(serveDecisionByKey))
+	defer server.Close()
+	for _, initial := range []string{"", "rejected", "forbidden", "limited"} {
+		t.Run("key="+initial, func(t *testing.T) {
+			now := time.Unix(0, 0)
+			key := initial
+			primary := NewDecisions(DecisionsConfig{
+				BaseURL: server.URL,
+				Model:   "typesafe/jev-latest",
+				Token:   func(context.Context) (string, error) { return key, nil },
+			})
+			client := WithFallback(Named{Client: primary, Model: "decisions:typesafe/jev-latest"},
+				NewCooldowns(func() time.Time { return now }), Named{Client: answeringClient("smol"), Model: "smol"})
+			first, err := client.Ask(t.Context(), askState(), fallbackQuestions())
+			if err != nil || first.Model != "smol" {
+				t.Fatalf("initial decision = %+v, %v", first, err)
+			}
+			key = "corrected"
+			now = now.Add(time.Second)
+			want := "jev-latest"
+			if initial == "limited" {
+				want = "smol"
+			}
+			next, err := client.Ask(t.Context(), askState(), fallbackQuestions())
+			if err != nil || next.Model != want {
+				t.Fatalf("next decision = %+v, %v, want %s", next, err, want)
+			}
+		})
+	}
+}
+
 func TestFallbackCooldown(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
@@ -238,11 +287,13 @@ func TestFallbackCooldownKeepsLaterExpiryAndSeparateKeys(t *testing.T) {
 	}
 }
 
-func TestFallbackAnswerAndRequestCategoriesNeverCoolDown(t *testing.T) {
+func TestFallbackNonAvailabilityErrorsNeverCoolDown(t *testing.T) {
 	t.Parallel()
 	for _, err := range []error{
 		errAnswer(errors.New("llm: invalid JSON: not-json")),
 		errRequest(errors.New("decide: encode request: bad question")),
+		&model.HTTPError{Status: http.StatusUnauthorized, Err: errors.New("unauthorized")},
+		&model.HTTPError{Status: http.StatusForbidden, Err: errors.New("forbidden")},
 	} {
 		primary := failingClient(err)
 		smol := answeringClient("smol-model")

@@ -29,6 +29,10 @@ A read that fails for another reason MUST log `rpc: read failure`. A transport t
 
 Every response and notification in the Codex subset MUST validate against the vendored schema in `internal/dal/rpc/testdata/codex-schema` (Codex commit `c9b4267c370a755da12ec1c8648c2451163212b7`). Extension methods and notifications under `dalgona/` MUST validate against `internal/dal/rpc/testdata/dalgona-schema`. The server encodes every message with `encoding/json/jsontext` or `encoding/json/v2`.
 
+Clients can read available features and limits with `dalgona/capabilities/read`.
+The [native protocol](../../dalgona/spec/native-protocol.md) specifies the `dalgona/` extensions for history, image reads, operation receipts, request details, MCP configuration, workspaces, and terminals.
+It also covers remote runners, diagnostics, failure records, and reporting.
+
 ## Text inputs
 
 [Input text](input-text.md) defines the shared input contract for GUI, TUI, web, and daemon callers.
@@ -146,6 +150,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 |---|---|
 | `thread/start {model?, modelProvider?, cwd?, approvalPolicy?, sandbox?, gate?, config?}` | `ThreadStartResponse`. The server also sends `thread/started`. A missing `model` takes the model from the current settings. A `model` without `/` is a Codex bare id: the server prefixes it with `modelProvider`, or else with the provider of the current settings model. A missing `approvalPolicy` or `sandbox` takes the current settings value. `config.model_reasoning_effort` sets the thread's default reasoning effort: every turn of the thread that sends no `effort` uses it, and a turn's own `effort` wins. It is journaled with the thread, so `thread/resume` and `thread/fork` keep it, and the response reports it as `reasoningEffort`. A non-empty value outside `auto`, `low`, `medium`, `high`, `xhigh`, `max` MUST give `-32602` `unsupported model_reasoning_effort <value>`. An explicit value outside the declared levels of the thread's model MUST give `-32602` `unsupported reasoning effort: <value>` before the server creates a thread. A model that declares no level MUST accept the value and send each request without one. An optional `gate` command runs on the server after each completed turn. |
 | `thread/resume {threadId, excludeTurns?}` | `ThreadResumeResponse` with all turns of the active path. The snapshot MUST replay the full active path, including history before a compaction marker. When `excludeTurns` is `true`, `thread.turns` MUST be `[]`. The `tokenUsage` member MUST still hold the totals of the full active path. |
+| `thread/unsubscribe {threadId}` | `{status}`. A nonempty `threadId` is required. Removing the calling connection's watch returns `unsubscribed`. Otherwise a known thread returns `notSubscribed` and an unknown thread returns `notLoaded`. |
 | `thread/list {cursor?, limit?, archived?}` | Threads ordered by `updatedAt`, newest first. `archived` selects archived threads. `limit` defaults to 50. `nextCursor` is the offset of the next page. |
 | `thread/read {threadId, includeTurns?}` | `{thread}`. Turns are present only with `includeTurns`. |
 | `thread/turns/list {threadId, cursor?, limit?, sortDirection?, itemsView?}` | `{data, nextCursor?, backwardsCursor?}`. `data` holds one page of turns of the active path. [Paged turns](#paged-turns) gives the rules. |
@@ -202,7 +207,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 | `dalgona/thread/handoff {threadId, goal?}` | `{newThreadId, brief}`. Creates a fresh thread seeded with a masked handoff brief from the source thread. |
 | `dalgona/topology/read {threadId}` | `{recipe?, activeCount, doneCount, failedCount, d2Source, nodes, edges}`. Returns thread topology merged with active daemon orchestration when present. |
 | `dalgona/recipe/run {threadId?, target, prompt?, args?, cwd?, operationId?}` | `{runId, threadId, target, status}`. Starts an asynchronous built-in recipe (`boost`, `teamwork`, `swarm`) or workspace-confined `.star` file without blocking the request. `status` is `started`, `running`, `completed`, or `failed`. |
-| `dalgona/thread/export {threadId, format?}` | `{content, filename}`. Exports the active path as `markdown` (default) or `json`. Another `format` MUST give `-32602`. |
+| `dalgona/thread/export {threadId, format?}` | `{content, filename}`. Exports the active path as `markdown` (default) or `json`, or the model context as `context`. The `context` format returns the masked system text and model messages at the named journal head. It includes recorded project memory only when enabled. It MUST NOT refresh memory or resume an unloaded thread. Freeform arguments are masked strings. Structured arguments retain their JSON types. It excludes pending input and any later compaction. It MUST NOT append a journal event, start a turn or call a model provider. Another `format` MUST give `-32602`. |
 | `dalgona/bug/bundle {threadId?, submit?, note?, bundlePath?, digest?}` | `{bundlePath, issueUrl?, redactedCount, digest?}`. Writes a secret-redacted and PII-redacted local bundle. When `submit` is `false`, the server MUST make no network call. When `bundlePath` and `digest` are set on submit, the server verifies the digest before submission. |
 | `dalgona/lsp/query {cwd?, op, path, line?, col?}` | `{available, hover?, locations?, diagnostics?}`. Runs read-only `hover`, `definition`, `references`, or `diagnostics`. Returns `{available:false}` when disabled or unavailable. |
 | `dalgona/mcp/health {threadId?, name?, probe?}` | `{version, servers}`. Reports MCP server configuration, auth status, health, tool count, and optional live probe latency. |
@@ -295,7 +300,12 @@ Decisions `accept`, `acceptForSession`, `decline`, and `cancel` map to the host 
 
 The server sends `item/tool/requestUserInput` for an `ask` call. The request `id` is a question request id that the host generates, and the host does not journal it. `itemId` is the call id. Question ids are `q1` to `q4` by position. Each question MAY carry the extensions `multiSelect` and `preview`. A client that ignores them still works. The server MUST replay an open question to a window that subscribes later, under the same request id. The server MUST count a resubscribed window as refused when that window refused the question before the host closed it as slow.
 
-A client MUST answer with `answers` that maps each question id to an object containing an `answers` list of strings.
+A client requests structured asks with `initialize.capabilities.structuredAsk: true`, independently of native delivery.
+Each successful `initialize` replaces this choice. Omitting the capability disables structured asks.
+For model asks on that connection, use the [structured offer and reply](ask.md#offer-and-reply).
+The server MUST NOT send unsupported questions to basic clients. It counts those clients as unable to answer.
+
+For basic requests, a client MUST answer with `answers` that maps each question id to an object containing an `answers` list of strings.
 For example, `{"answers":{"q1":{"answers":["chosen value"]}}}` answers the first question.
 An answer equal to an exact offered option label is that option. Any other string is typed text.
 
@@ -304,18 +314,19 @@ The transport MUST validate a typed answer response before removing its pending 
 A structurally valid response with invalid answer text MUST leave that waiter and the host question pending.
 The original request id, deadline, and subscriber set MUST remain unchanged.
 The server MUST NOT send a JSON-RPC error response to an answer response.
-A JSON result with the wrong answer shape retains the existing unreadable-answer failure outcome.
-The new correction path MUST NOT change that failure or the existing handling of client error responses.
+A basic request retains the unreadable-answer failure for a wrong answer shape.
+For a malformed structured answer, the server MUST warn only the sender and keep the waiter open.
+Client error responses retain their existing handling.
 
-Instead, it MUST send `warning` with `threadId`, `message`, `requestId`, `reason`, and `field` to the answering connection.
+For an answer correction, the server MUST send `warning` with `threadId`, `message`, `requestId`, `reason`, and `field` only to the answering connection.
 The last three members are optional extensions for other warning uses.
-The message and reason MUST follow the text error contract above.
-The `requestId` MUST name the same pending question.
-The field MUST identify the invalid answer, such as `answers.q1.answers[0]`, without exposing its text.
-The field has the form `answers.<questionId>.answers[<index>]`. The index counts from zero.
-All five members are strings. The `reason` is an input-text reason such as `disallowed_control` or `text_too_large`.
-The `message` is `invalid text: <field>: <reason>`. The `requestId` is the string id of the original `item/tool/requestUserInput` request.
-An exact offered option label skips text validation.
+All five members are strings. The `requestId` MUST name the same pending `item/tool/requestUserInput` request.
+The field MUST identify the invalid answer without exposing its text.
+For basic requests the field has the form `answers.<questionId>.answers[<index>]`, such as `answers.q1.answers[0]`. The index counts from zero.
+An exact offered option label skips text validation only on a basic request.
+A structured correction uses the invalid field path, such as `answers.q1.text`, `answers.q1.optionNotes.o2` or `answers`.
+For text errors, the `reason` MUST follow the input-text contract above and the `message` MUST be `invalid text: <field>: <reason>`.
+For invalid structured answer combinations, use `reason: "invalid_answer"` with a correction message instead of the text error format.
 This warning MUST NOT carry `serverRequest/resolved` or create a journal event.
 
 First-party clients MUST retain the draft and question card until `serverRequest/resolved`, including after sending an answer.
@@ -348,7 +359,12 @@ When the server closes the connection, a pending call with a buffered response r
 
 A client MUST answer `{"answers": {}}` to dismiss the questions. Any other error response MUST mean that the window cannot answer.
 
-The server MUST decline a question with the no-client result when every attached window cannot answer. The first valid answer MUST decide the question. Every subscriber receives `serverRequest/resolved` with a `resolution` of `answered`, `cancelled`, `interrupted`, `timedOut` or `declined`. A question that no window answers within 5 minutes MUST report `timedOut`.
+The server MUST decline a question with the no-client result when every attached window cannot answer. The first valid answer to an open question before its deadline MUST decide it. Every subscriber receives `serverRequest/resolved` with a `resolution` of `answered`, `cancelled`, `interrupted`, `timedOut` or `declined`. A question still open at the five-minute deadline MUST report `timedOut`, even if the timer callback has not run.
+
+On timeout, only the model's `ask` tool MAY use the original offer's [explicit recommendations](ask.md#results).
+An unmarked choice or boolean question yields no answer. Neither the first option nor Yes is an implicit default.
+A timeout MUST NOT approve an action, grant permission or select a sandbox policy.
+The server MUST NOT include private questions, answers, notes or defaults in `serverRequest/resolved`, tool disclosure or the journal.
 
 The sandbox choice uses `item/tool/requestUserInput` with the header `Sandbox`, the options `Accept` and `Dangerously accept`, and no Other row. The server sends a `warning` notification before the question. A cancelled question MUST decline the command, and the next command MUST ask again. After a choice is journaled, the server MUST send `dalgona/sandbox/chosen` with `threadId`, `cause`, and `choice`. `choice` is `accept` or `dangerouslyAccept`. For `Accept`, the notification MUST follow the answer to the approval request of the same call. For `Dangerously accept`, the notification MUST follow the answer to the sandbox question.
 
@@ -445,6 +461,6 @@ A `userMessage` item MUST carry `keywords` when its prompt fired notices. Each e
 - `--gate <command>` forwards a post-turn verification command on `thread/start` and exits non-zero when it fails.
 - `--worktree` starts the turn in a detached git worktree under `.outline/worktree`.
 - In `-p` mode the client declines every approval request and refuses every question, so the model receives `declined: no client could answer this question`.
-- `login [provider] [--device-auth]`, `logout <provider>`, `models`, and `export [--format markdown|json] <thread-id>` complete without the TUI. `login` without a provider lists the providers.
+- `login [provider] [--device-auth]`, `logout <provider>`, `models`, and `export [--format markdown|json|context] <thread-id>` complete without the TUI. The `context` format needs the daemon. `login` without a provider lists the providers.
 
 `app.TUIOptions.OnStatus` MUST receive `app.Status` values that `cmd/internal/tuiwire` converts from `tui.Status`. `internal/dal/app` MUST NOT import `internal/dal/tui`, so command entry points set `CLIEnv.TUI`.

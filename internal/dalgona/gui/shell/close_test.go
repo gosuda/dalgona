@@ -74,7 +74,7 @@ func TestExitUsesTypedCharactersOnFocusedButton(t *testing.T) {
 	}
 }
 
-func TestOnlyExactFilterTextExits(t *testing.T) {
+func TestFilterTreatsExitAsText(t *testing.T) {
 	h := newHarness(t)
 	v := waitingFilterSnapshot().View()
 	h.settle(v)
@@ -84,7 +84,7 @@ func TestOnlyExactFilterTextExits(t *testing.T) {
 		h.router.Queue(key.EditEvent{Range: key.Range{End: len(ed.Draft().Text)}, Text: text})
 		h.frame(v)
 		h.press(v, key.NameReturn, 0)
-		if ed.Draft().Text != text || (h.windows.closed == 1) != (text == "/exit") {
+		if ed.Draft().Text != text || h.windows.closed != 0 {
 			t.Fatalf("typed %q, got %q and %d closes", text, ed.Draft().Text, h.windows.closed)
 		}
 	}

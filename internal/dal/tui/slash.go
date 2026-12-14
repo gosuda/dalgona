@@ -153,9 +153,9 @@ func (m *model) executeTreeSlash(name string) tea.Cmd {
 }
 
 func (m *model) openNewConfirm() {
-	c := confirmation{kind: confirmNew, title: "Start a new thread?", action: "Enter start · Esc cancel"}
+	c := confirmation{kind: confirmNew, title: "Start a new thread?", action: "Enter start · Esc keep"}
 	if n := len(m.queue); n > 0 {
-		c.lines = []string{fmt.Sprintf("%d follow-ups move to it", n)}
+		c.lines = []string{fmt.Sprintf("The new thread receives %s.", pluralText(n, "follow-up"))}
 	}
 	m.openConfirm(c)
 }
@@ -169,12 +169,12 @@ func (m *model) openClearConfirm() {
 		id:     m.thread.id,
 		title:  "Clear the model context?",
 		lines:  []string{"Earlier messages stay visible.", "The model starts without them."},
-		action: "Enter clear · Esc cancel",
+		action: "Enter clear · Esc keep",
 	})
 }
 
 func (m *model) openCompactConfirm() {
-	c := confirmation{kind: confirmCompact, title: "Compact the context?", action: "Enter compact · Esc cancel"}
+	c := confirmation{kind: confirmCompact, title: "Compact the context?", action: "Enter compact · Esc keep"}
 	if fraction, ok := contextFraction(m.thread.usage); ok {
 		c.lines = []string{fmt.Sprintf("ctx %d%%", int(math.Round(fraction*100)))}
 	}
@@ -380,7 +380,7 @@ type command struct {
 
 var commands = []command{
 	{name: "model", args: "[id]", summary: "Choose a model, or set one by id"},
-	{name: "resume", args: "[id]", summary: "Search earlier conversations, or open a thread by id"},
+	{name: "resume", args: "[id]", summary: "Search threads or open a thread by id"},
 	{name: "machines", args: "[action]", summary: "Browse, connect, select, or add machines"},
 	{name: "rename", args: "<title>", summary: "Name this thread"},
 	{name: "new", summary: "Start a new thread"},
@@ -405,7 +405,7 @@ var commands = []command{
 	{name: "handoff", args: "[goal]", summary: "Hand off this thread to a new linked thread"},
 	{name: "mcp", summary: "Inspect, toggle, or reconnect MCP servers"},
 	{name: "keywords", summary: "Inspect active magic keywords"},
-	{name: "sandbox", args: "[read-only|workspace-write|off]", summary: "Inspect or switch thread sandbox mode"},
+	{name: "sandbox", args: "[mode]", summary: "Inspect or change the thread sandbox mode"},
 	{name: "settings", summary: "Show settings"},
 	{name: "help", summary: "Show keys"},
 	{name: "exit", summary: "Exit the terminal interface"},

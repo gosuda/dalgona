@@ -93,7 +93,7 @@ func TestModelPickerFilterAndEffort(t *testing.T) {
 	for _, r := range "gpt" {
 		m, _ = drive(t, m, press(r, 0, string(r)))
 	}
-	m, _ = drive(t, m, press(tea.KeyTab, 0, ""))
+	m, _ = drive(t, m, press(tea.KeyRight, 0, ""))
 	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = runPickCommand(t, m, command)
 	want := []string{"model", "model_reasoning_effort"}
@@ -101,6 +101,9 @@ func TestModelPickerFilterAndEffort(t *testing.T) {
 		t.Fatalf("config writes = %v, want %v", got, want)
 	}
 	assertModelPickerWriteValues(t, client)
+	if params := m.promptStart(nil); params.Model != "openai/gpt-test" || params.Effort != "high" {
+		t.Fatalf("turn/start model %q effort %q", params.Model, params.Effort)
+	}
 	if m.list != nil {
 		t.Fatal("model picker stayed open after both writes succeeded")
 	}

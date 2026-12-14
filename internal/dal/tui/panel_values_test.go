@@ -21,8 +21,8 @@ func TestNarrowPanelValues(t *testing.T) {
 					"model": {levels: []string{"medium", "high"}, base: "medium", current: "medium"},
 				},
 			})
-			m, _ = drive(t, m, press(tea.KeyTab, 0, ""))
-			assertContains(t, dockText(m), "effort high", "Enter select", "Esc cancel")
+			m, _ = drive(t, m, press(tea.KeyRight, 0, ""))
+			assertContains(t, dockText(m), "< high >", "Enter select", "Esc close")
 		})
 		t.Run(fmt.Sprintf("settings-%dx%d", size.Width, size.Height), func(t *testing.T) {
 			m := reviewModel(t, size.Width, 3)
@@ -47,7 +47,7 @@ func TestPanelValuesSurviveWidthCap(t *testing.T) {
 			detail := "default " + strings.Repeat("provider/model · ", 6) + "advisor last-model"
 			m.list = &listPanel{kind: presetKind, items: []listItem{{label: "Basic", detail: detail}, {label: "Other", detail: "other-model"}}}
 			view := dockText(m)
-			assertContains(t, view, "advisor", "last-model", "Esc cancel")
+			assertContains(t, view, "advisor", "last-model", "Esc close")
 			m.list.kind = deciderKind
 			m.list.items[0] = listItem{label: "Provider", detail: "decisions:" + strings.Repeat("remote/", 14) + "final-choice"}
 			view = strings.ReplaceAll(dockText(m), "\n"+panelSideRail+"  ", "")
@@ -84,7 +84,7 @@ func TestApprovalCardPreservesPathTailAndReviewKey(t *testing.T) {
 		m.approvals[0].reason = strings.Repeat("detail ", 18) + "reason-tail"
 		p := m.approvalPanel()
 		view := stripANSI(strings.Join(framePanel(&m.screen, p, 9), "\n"))
-		assertContains(t, view, "project-tail", "Ctrl+O full view", "a accept for thread", "n decline · Esc cancel · Tab steer")
+		assertContains(t, view, "cwd ...", "project-tail", "Ctrl+O full view", "a accept for thread", "n decline · Esc cancel · Tab steer")
 		if strings.Contains(stripANSI(p.title), "Waiting") {
 			t.Error("approval title repeats Waiting")
 		}

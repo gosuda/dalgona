@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
@@ -111,20 +111,12 @@ type hostExecCmds struct {
 	env, cap, fail, slow []string
 }
 
-func platformHostExecCmds() hostExecCmds {
-	if runtime.GOOS == "windows" {
-		return hostExecCmds{
-			env:  []string{"cmd", "/C", `echo %DAL_SET%|%DAL_DROP%|%CD%`},
-			cap:  []string{"cmd", "/C", "echo 0123456789abcdef"},
-			fail: []string{"cmd", "/C", "exit /B 7"},
-			slow: []string{"cmd", "/C", "ping -n 6 127.0.0.1 > NUL"},
-		}
-	}
+func portableHostExecCmds(t *testing.T) hostExecCmds {
 	return hostExecCmds{
-		env:  []string{"sh", "-c", `printf "%s|%s|%s\n" "$DAL_SET" "${DAL_DROP:-unset}" "$(pwd)"`},
-		cap:  []string{"sh", "-c", "printf '0123456789abcdef'"},
-		fail: []string{"sh", "-c", "exit 7"},
-		slow: []string{"sh", "-c", "sleep 5"},
+		env:  hosttest.Argv(t, "env", "DAL_SET", "env", "DAL_DROP", "cwd"),
+		cap:  hosttest.Argv(t, "print", "0123456789abcdef"),
+		fail: hosttest.Argv(t, "exit", "7"),
+		slow: hosttest.Argv(t, "sleep", "5s"),
 	}
 }
 
@@ -169,7 +161,7 @@ func requireHostExecCap(t *testing.T, h *harness, argv []string) {
 
 func TestHostExecEnvCapAndTimeout(t *testing.T) {
 	h := newHarness(t)
-	cmds := platformHostExecCmds()
+	cmds := portableHostExecCmds(t)
 	requireHostExecEnv(t, h, cmds.env)
 	requireHostExecCap(t, h, cmds.cap)
 

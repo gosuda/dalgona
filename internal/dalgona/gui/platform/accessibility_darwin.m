@@ -39,6 +39,7 @@ enum {
 	DalgonaRoleTable,
 	DalgonaRoleCell,
 	DalgonaRoleImage,
+	DalgonaRoleSplitter,
 };
 
 enum {
@@ -244,6 +245,8 @@ static NSAccessibilityRole roleFor(uint8_t role) {
 		return NSAccessibilityTableRole;
 	case DalgonaRoleCell:
 		return NSAccessibilityCellRole;
+	case DalgonaRoleSplitter:
+		return NSAccessibilitySplitterRole;
 	case DalgonaRoleImage:
 		return NSAccessibilityImageRole;
 	default:

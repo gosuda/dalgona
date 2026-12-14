@@ -86,7 +86,7 @@ func AlternateSelection(modelID string, signedIn func(string) bool) string {
 		}
 	case router.ID + "/" + router.Model:
 		if signedIn(direct.ID) {
-			return AdapterDecisions + ":" + router.Model + " or " + direct.Spec()
+			return direct.Spec()
 		}
 	}
 	return ""

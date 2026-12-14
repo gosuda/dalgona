@@ -1087,7 +1087,7 @@ export class Session {
 		} catch (error) {
 			this.notify(
 				"error",
-				`Could not run ${trimmedTarget}: ${errorMessage(error)}`,
+				`Could not run ${trimmedTarget}: ${errorSentence(error)} Check the recipe and try again.`,
 			);
 		}
 	}
@@ -1415,7 +1415,7 @@ export class Session {
 					if (!currentTurn()) return;
 					this.notify(
 						"warning",
-						`Message sent. Unable to refresh sandbox status: ${errorMessage(error)}`,
+						`Message sent. Unable to refresh sandbox status: ${errorSentence(error)} Open /sandbox to check it.`,
 					);
 				});
 			}
@@ -1569,6 +1569,7 @@ export class Session {
 				() => void this.loadConfig(generation),
 			);
 		}
+		await this.loadSettings(generation);
 		this.closePanelIf(opened);
 		return true;
 	}
@@ -1895,7 +1896,10 @@ export class Session {
 			this.reloadModels();
 			await this.loadLoginProviders();
 		} catch (error) {
-			this.notify("error", `Sign out failed: ${errorMessage(error)}`);
+			this.notify(
+				"error",
+				`Sign out failed: ${errorSentence(error)} Open /login and try again.`,
+			);
 		}
 	}
 

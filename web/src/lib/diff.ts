@@ -69,6 +69,33 @@ export function parseDiff(diff: string): readonly DiffLine[] {
 	return parsed;
 }
 
+export type QuoteSide = "old" | "new";
+
+export function quoteRange(
+	lines: readonly DiffLine[],
+	from: number,
+	to: number,
+	side: QuoteSide,
+): {
+	readonly side: QuoteSide;
+	readonly lines: readonly DiffLine[];
+} | null {
+	if (lines[from]?.[side] == null || !lines[to]) return null;
+	const selected: DiffLine[] = [];
+	let previous: number | undefined;
+	const end = Math.max(from, to);
+	for (let i = Math.min(from, to); i <= end; i++) {
+		const line = lines[i];
+		if (!line || line.kind === "hunk" || line.kind === "meta") return null;
+		const number = line[side];
+		if (number === null) continue;
+		if (previous !== undefined && number !== previous + 1) return null;
+		selected.push(line);
+		previous = number;
+	}
+	return { side, lines: selected };
+}
+
 export function numberDigits(lines: readonly DiffLine[]): number {
 	let top = 0;
 	for (const line of lines) {

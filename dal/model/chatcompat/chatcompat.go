@@ -18,6 +18,7 @@ import (
 )
 
 type Config struct {
+	ProviderID     string
 	BaseURL        string
 	APIKey         func(context.Context) (string, error)
 	APIKeyEnv      string
@@ -56,7 +57,9 @@ func APIKeyFromEnv(name string) func(context.Context) (string, error) {
 
 func (p *Provider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
 	return model.LaunchStream(ctx, p.cfg.Retry, func(attemptCtx context.Context, stream *model.EventStream) model.AttemptResult {
-		return p.attempt(attemptCtx, stream, req)
+		result := p.attempt(attemptCtx, stream, req)
+		result.Err = model.ProviderFailure(p.cfg.ProviderID, "chatcompat", result.Err)
+		return result
 	})
 }
 
@@ -85,7 +88,7 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return model.HTTPFailure("chatcompat", resp)
+		return model.HTTPFailure(cmp.Or(p.cfg.ProviderID, "chatcompat"), resp)
 	}
 	state := responseState{stream: stream, freeform: model.FreeformToolNames(req.Tools)}
 	return state.consume(gateCtx, gate, resp.Body, p.cfg.Retry)
@@ -267,6 +270,11 @@ func encodeTools(encoder *model.JSONEncoder, tools []model.Tool) {
 }
 
 func (p *Provider) Models(ctx context.Context) ([]model.Model, error) {
+	items, err := p.models(ctx)
+	return items, model.ProviderFailure(p.cfg.ProviderID, "chatcompat", err)
+}
+
+func (p *Provider) models(ctx context.Context) ([]model.Model, error) {
 	key, err := p.key(ctx)
 	if err != nil {
 		return nil, err

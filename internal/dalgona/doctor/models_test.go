@@ -129,7 +129,7 @@ func TestOnlineFailureIsOneMaskedFailRowWithoutRetry(t *testing.T) {
 	h.in.env.Online = true
 	got, code := h.run(t)
 	expectLines(t, only(got, "provider-models"), []string{
-		"fail provider-models: stub: chatcompat: models http 503: rejected {{secret:auth:stub}}",
+		"fail provider-models: stub: models http 503: rejected {{secret:auth:stub}}",
 	})
 	expectCode(t, code, 1)
 	if requests := server.seen(); len(requests) != 1 {
@@ -149,7 +149,7 @@ func TestOnlineTimeoutFailsTheRow(t *testing.T) {
 	h.in.timeout = 50 * time.Millisecond
 	got, code := h.run(t)
 	rows := only(got, "provider-models")
-	if len(rows) != 1 || !strings.HasPrefix(rows[0], "fail provider-models: stub: chatcompat: models request: ") || !strings.Contains(rows[0], "deadline exceeded") {
+	if len(rows) != 1 || !strings.HasPrefix(rows[0], "fail provider-models: stub: models request: ") || !strings.Contains(rows[0], "deadline exceeded") {
 		t.Fatalf("rows = %q", rows)
 	}
 	expectCode(t, code, 1)

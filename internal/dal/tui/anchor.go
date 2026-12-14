@@ -187,6 +187,9 @@ func (m model) inlineView(view tea.View) tea.View {
 	}
 	space := min(a.reserve, max(0, m.screen.height-lineCount(view.Content)))
 	view.Content = strings.Repeat("\n", space) + view.Content
+	if len(view.Images) != 0 {
+		view.Images[0].Y = space
+	}
 	if view.Cursor != nil {
 		cursor := *view.Cursor
 		cursor.Y += space
@@ -272,6 +275,9 @@ func (m *model) dockBusy() bool {
 }
 
 func (m *model) dockBlocked(anchor *dockAnchor) bool {
+	if m.out.welcomeMark != nil {
+		return true
+	}
 	return !anchor.needed || anchor.querying || anchor.moving || anchor.yielded || !m.out.started || m.dockBusy() || m.dockHeld(anchor)
 }
 

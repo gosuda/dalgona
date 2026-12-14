@@ -235,7 +235,7 @@ describe("file completion across threads", () => {
 					cancellationToken: "composer",
 				})),
 			);
-			await fireEvent.keyDown(field, { key: "Enter" });
+			expect(await fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
 			expect(submitted).toEqual([]);
 			expect(field.value).toBe("@mod");
 
@@ -1060,6 +1060,36 @@ describe("keyboard paths", () => {
 		},
 	);
 
+	test.each(["answer", "search", "handoff"])(
+		"keeps /exit literal in the %s field on Enter",
+		async (mode) => {
+			const { session, handlers } = connectedSession();
+			vi.spyOn(window, "close").mockImplementation(() => {});
+			render(App, { props: { session } });
+			if (mode === "answer") {
+				const request = sandboxQuestion("req-q", "sandbox-1");
+				handlers.onQuestion({
+					...request,
+					questions: request.questions.map((q) => ({ ...q, options: [] })),
+				});
+			} else if (mode === "search") {
+				await fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+			} else {
+				session.openPanel("handoff");
+			}
+			await tick();
+			const role = mode === "search" ? "searchbox" : "textbox";
+			const field = screen.getByRole<HTMLInputElement | HTMLTextAreaElement>(
+				role,
+				{ name: /^(Sandbox|Search transcript|Next goal)/ },
+			);
+			await userEvent.setup().type(field, "/exit{Enter}");
+			expect(session.connection).toBe("connected");
+			expect(field.value).toBe(mode === "handoff" ? "/exit\n" : "/exit");
+			session.stop();
+		},
+	);
+
 	test.each(["title", "body", "shifted"])(
 		"typing /exit from %s prevents browser find and disconnects",
 		async (mode) => {
@@ -1558,8 +1588,12 @@ describe("page live regions", () => {
 		const composer = liveNodes().filter(
 			(node) => node.closest(composerSelector) !== null,
 		);
-		expect(composer.map((node) => node.id)).toEqual(["composer-error"]);
-		expect(composer[0]?.textContent).toBe("Enter a message before sending.");
+		expect(
+			composer.map((node) => [node.getAttribute("role"), node.textContent]),
+		).toEqual([
+			["alert", "Enter a message before sending."],
+			["status", ""],
+		]);
 		expect(promptField().getAttribute("aria-describedby")).toContain(
 			"composer-error",
 		);
@@ -1733,7 +1767,9 @@ describe("page live regions", () => {
 		requireNoticeRegionsOnly();
 		expect(session.notices).toEqual(notices);
 		await fireEvent.click(panel.getByRole("button", { name: "Try again" }));
-		await panel.findByText("No model presets are configured.");
+		await panel.findByText(
+			"No presets yet. Add a model preset in config.toml.",
+		);
 		expect(list).toHaveBeenCalledTimes(2);
 		expect(panelRegions()).toEqual([]);
 		expect(session.notices).toEqual(notices);
@@ -1901,11 +1937,19 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 		await tick();
 		expect(shell?.classList.contains("drawer-open")).toBe(true);
 		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		expect(document.activeElement).toBe(
+			screen.getByRole("button", { name: "Close" }),
+		);
+		expect(container.querySelector("main")?.hasAttribute("inert")).toBe(true);
+		expect(container.querySelector(".skip-link")?.hasAttribute("inert")).toBe(
+			true,
+		);
 
 		await fireEvent.keyDown(window, { key: "Escape" });
 		await tick();
 		expect(shell?.classList.contains("drawer-open")).toBe(false);
 		expect(document.activeElement).toBe(toggle);
+		expect(container.querySelector("main")?.hasAttribute("inert")).toBe(false);
 
 		await fireEvent.click(toggle);
 		await tick();
@@ -1914,6 +1958,7 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 		);
 		await tick();
 		expect(select).toHaveBeenCalledWith("thread-1");
+		expect(document.activeElement).toBe(promptField());
 		expect(shell?.classList.contains("drawer-open")).toBe(false);
 		session.stop();
 	});

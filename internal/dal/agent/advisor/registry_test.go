@@ -177,11 +177,18 @@ func TestAttach_failureClosesTheAdvisorThreadsItOpened(t *testing.T) {
 	if err := rt.Close(); err != nil {
 		t.Fatal(err)
 	}
-	journalPath := filepath.Join(h.home, "sessions", ids["beta"], "journal.jsonl")
-	if err := os.Rename(journalPath, journalPath+".moved"); err != nil {
+	home := t.TempDir()
+	copyRegularFiles(t, h.home, home)
+	_, host := h.open(home)
+	primary, err := host.Resume(t.Context(), thread.ID())
+	if err != nil {
 		t.Fatal(err)
 	}
-	failed, err := Attach(t.Context(), h.host, thread, h.cfg)
+	journalPath := filepath.Join(home, "sessions", ids["beta"], "journal.jsonl")
+	if err = os.Rename(journalPath, journalPath+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := Attach(t.Context(), host, primary, h.cfg)
 	if err == nil {
 		_ = failed.Close()
 		t.Fatal("attach resumed an advisor thread whose journal is missing")
@@ -189,13 +196,13 @@ func TestAttach_failureClosesTheAdvisorThreadsItOpened(t *testing.T) {
 	if !strings.Contains(err.Error(), "advisor: resume beta") {
 		t.Fatalf("attach error = %v, want the beta resume failure", err)
 	}
-	if _, err := h.host.Resume(t.Context(), ids["alpha"]); !errors.Is(err, agent.ErrNeedsOverrides) {
+	if _, err := host.Resume(t.Context(), ids["alpha"]); !errors.Is(err, agent.ErrNeedsOverrides) {
 		t.Fatalf("resume alpha after the failed attach = %v, want %v: the failed attach left alpha open", err, agent.ErrNeedsOverrides)
 	}
 	if err := os.Rename(journalPath+".moved", journalPath); err != nil {
 		t.Fatal(err)
 	}
-	h.attach(h.host, thread)
+	h.attach(host, primary)
 }
 
 func reviewedChildren(h *harness, primary *agent.Thread, names ...string) map[string]string {

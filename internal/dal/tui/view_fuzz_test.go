@@ -157,7 +157,7 @@ func (s *viewSession) step(msg tea.Msg) {
 	s.assertView(msg)
 }
 
-func (s *viewSession) assertWaitingKept(msg tea.Msg, waiting, chunks []string) {
+func (s *viewSession) assertWaitingKept(msg tea.Msg, waiting []pendingRow, chunks []string) {
 	s.t.Helper()
 	pending := s.m.out.pending
 	if len(chunks) == 0 {
@@ -166,9 +166,9 @@ func (s *viewSession) assertWaitingKept(msg tea.Msg, waiting, chunks []string) {
 		}
 		return
 	}
-	before, after := s.content(waiting), s.content(chunks)+s.content(pending)
+	before, after := s.content(pendingText(waiting)), s.content(chunks)+s.content(pendingText(pending))
 	if !strings.HasPrefix(after, before) {
-		s.t.Logf("waiting: %q, printed: %q, pending: %q", waiting, chunks, pending)
+		s.t.Logf("waiting: %+v, printed: %q, pending: %+v", waiting, chunks, pending)
 		s.t.Fatalf("rows that waited before %T were lost or repeated at %dx%d:\nbefore: %q\nafter:  %q", msg, s.width, s.height, before, after)
 	}
 }

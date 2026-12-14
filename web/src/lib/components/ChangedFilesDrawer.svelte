@@ -58,7 +58,6 @@ let springLastMs = 0;
 let springVx = 0;
 let springTarget = 0;
 let springDismiss = false;
-let springDamping = 1;
 let velocitySamples: VelocitySample[] = [];
 
 const filtered = $derived(filterChangedFiles(files, query));
@@ -73,6 +72,7 @@ function flushSheetStyle(): void {
 	dragRafId = 0;
 	if (!sheetDialog) return;
 	const rounded = Math.round(sheetOffsetX * 100) / 100;
+	sheetDialog.style.transition = "none";
 	sheetDialog.style.transform = `translate3d(${rounded}px, 0px, 0)`;
 	sheetDialog.style.opacity = String(sheetOpacity(sheetOffsetX, sheetWidth));
 }
@@ -104,6 +104,7 @@ function resetSheetMotion(): void {
 	if (sheetDialog) {
 		sheetDialog.style.transform = "";
 		sheetDialog.style.opacity = "";
+		sheetDialog.style.transition = "";
 	}
 }
 
@@ -111,18 +112,11 @@ function stepSheetSpring(nowMs: number): void {
 	springRafId = 0;
 	const dtSec = springLastMs === 0 ? 1 / 60 : (nowMs - springLastMs) / 1000;
 	springLastMs = nowMs;
-	const next = stepSpring(
-		sheetOffsetX,
-		springVx,
-		springTarget,
-		dtSec,
-		springDamping,
-		0.3,
-	);
+	const next = stepSpring(sheetOffsetX, springVx, springTarget, dtSec, 0.3);
 	sheetOffsetX = next.position;
 	springVx = next.velocity;
 	flushSheetStyle();
-	if (!next.settled) {
+	if (!next.settled && !prefersReducedMotion()) {
 		springRafId = requestAnimationFrame(stepSheetSpring);
 		return;
 	}
@@ -216,7 +210,6 @@ function onSurfacePointerend(event: PointerEvent): void {
 	springTarget = shouldDismiss ? sheetWidth : 0;
 	springDismiss = shouldDismiss;
 	springVx = velocity.vx;
-	springDamping = Math.abs(velocity.vx) > 150 ? 0.8 : 1;
 	springLastMs = performance.now();
 	springRafId = requestAnimationFrame(stepSheetSpring);
 }
@@ -342,7 +335,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 	</header>
 
 	{#if files.length === 0}
-		<p class="empty">No changed files in this thread yet.</p>
+		<p class="empty">No files changed yet. Ask the agent to edit a file.</p>
 	{:else}
 		<div class="drawer-controls">
 			<input
@@ -350,7 +343,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 				type="search"
 				class="file-filter"
 				aria-label="Filter changed files"
-				placeholder="Filter files…"
+				placeholder="src/main.ts"
 				bind:value={query}
 				{@attach clusterDeletion}
 			/>
@@ -371,7 +364,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 		</div>
 
 		{#if filtered.length === 0}
-			<p class="empty">Clear the filter to see all changed files: none match.</p>
+			<p class="empty">No files match “{query}”. Clear the filter to see all changed files.</p>
 		{:else}
 			<div class="file-strip" role="group" aria-label="Changed file list">
 				{#if selectedPath !== null}
@@ -530,7 +523,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 		aside.files-drawer,
 		dialog.files-drawer.sheet[open],
 		dialog.files-drawer.sheet::backdrop {
-			transition: none;
+			transition: opacity var(--motion-fade) var(--ease);
 			transform: none;
 		}
 	}
@@ -558,9 +551,9 @@ function onSheetPointerdown(event: PointerEvent): void {
 		min-height: 0;
 		touch-action: pan-y;
 		padding-block-start: env(safe-area-inset-top, 0px);
-		padding-inline-end: env(safe-area-inset-right, 0px);
+		padding-right: env(safe-area-inset-right, 0px);
 		padding-block-end: env(safe-area-inset-bottom, 0px);
-		padding-inline-start: env(safe-area-inset-left, 0px);
+		padding-left: env(safe-area-inset-left, 0px);
 	}
 
 	.drawer-head {

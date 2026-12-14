@@ -3,6 +3,7 @@
 package composer
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 
@@ -310,9 +311,9 @@ func (d *Dock) help(gtx layout.Context, env frame) string {
 		return helpArmed
 	case d.entry().kind == entryShell:
 		if d.entry().excludeContext {
-			return "Enter runs the command locally in " + d.shellRoot(env) + ". Output is excluded from agent context."
+			return fmt.Sprintf("Enter runs the command locally in %s. Output is excluded from agent context.", d.shellRoot(env))
 		}
-		return "Enter runs the command in " + d.shellRoot(env) + ". It is not sent to the agent."
+		return fmt.Sprintf("Enter runs the command in %s. It is not sent to the agent.", d.shellRoot(env))
 	case running(env):
 		return helpRunning
 	}
@@ -432,7 +433,7 @@ func (d *Dock) primaryControl(env frame) control {
 		c.label, c.variant = "Run", variantSecondary
 		c.reason = d.refuseShellReason(env)
 	case d.primaryIsStop(env):
-		c.label, c.variant = "Stop", variantDestructive
+		c.label, c.variant = "Interrupt", variantDestructive
 		c.describe = "Interrupt active turn"
 	case running(env):
 		c.label, c.variant = "Steer", variantSecondary

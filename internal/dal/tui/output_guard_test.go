@@ -17,6 +17,18 @@ func (c testMachineCatalog) Endpoints() []Machine {
 	return c.endpoints
 }
 
+func TestGuardInlineOutputKeepsStyledFramesWithoutAllocating(t *testing.T) {
+	frame := strings.Repeat("\x1b[1;31mWorker 한글\x1b[0m \x1b[2;70Hrunning\n", 16)
+	allocs := testing.AllocsPerRun(100, func() {
+		if guardInlineOutput(frame) != frame {
+			t.Fatal("guard changed a permitted frame")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("guard allocated %.0f times for a permitted frame", allocs)
+	}
+}
+
 func TestGuardInlineOutputStripsClearsAndKeepsSGRAndMarks(t *testing.T) {
 	t.Parallel()
 	in := "\x1b[1;31mok\x1b[0m\x1b[2J\x1b[3J\x1bc\x1b[H\x1b[0H\x1b[0;0H\x1b[0;1H\x1b[1;0H\x1b[0;H\x1b[;0H\x1b[1;1H\x1b[0;0f\x1b[1;1f\x1b[?1049h\x1b[?1049l\x1b]8;;https://example.com\x07link\x1b]8;;\x07\x1b[s\x1b[2;70H\x1b[1;2H\x1b[10;1H\x1b[u"
@@ -116,7 +128,7 @@ func TestGuardCommitClonesAndDeduplicatesRows(t *testing.T) {
 	callerSlice := []string{"row \x1b[2Jclean\nmore"}
 	m.guardCommit("alias:1", callerSlice)
 	callerSlice[0] = "corrupted"
-	lastPending := m.out.pending[len(m.out.pending)-1]
+	lastPending := m.out.pending[len(m.out.pending)-1].text
 	if lastPending != "row clean more" {
 		t.Fatalf("committed row mutated or unguarded: %q", lastPending)
 	}
@@ -149,7 +161,7 @@ func TestDockHeightFixedAcrossTicksAndMachineSwitchBannerGuarded(t *testing.T) {
 		t.Fatal(err)
 	}
 	mm.selectMachine(second)
-	pending := strings.Join(mm.active.model.out.pending, "\n")
+	pending := strings.Join(pendingText(mm.active.model.out.pending), "\n")
 	if strings.Contains(pending, "\x1b[2J") || strings.Contains(pending, "\x1b[H") || strings.Count(pending, "\n") != 0 {
 		t.Fatalf("machine switch banner leaked unsafe escapes or newline: %q", pending)
 	}

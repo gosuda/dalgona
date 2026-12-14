@@ -45,6 +45,18 @@ The default approval mode is `auto`. The default `[sandbox]` table sets `mode = 
 The loader MUST reject `compaction_threshold` outside `[0, 1]`. Zero selects the default threshold.
 The loader MUST reject negative `compaction_keep_tokens` values.
 
+Dal and Dalgona accept two top-level stream timeouts as Go duration strings.
+`stream_start_timeout` limits the wait for the first provider event and defaults to `"1m"`.
+`stream_idle_timeout` limits inactivity on the provider stream and defaults to `"5m"`.
+The loader accepts zero and negative durations but rejects malformed strings and values outside the signed 64-bit nanosecond range.
+Providers can apply their own defaults or minimums.
+
+## herdr settings
+
+| Key | Type | Default | Product | Meaning |
+|---|---|---|---|---|
+| `herdr.subagent_panes` | Boolean | `false` | `dalgona` | Open a [herdr pane](herdr.md#subagent-panes) for each local subagent when herdr is active |
+
 ## Sandbox settings
 
 The `[sandbox]` table configures local harness confinement in both products.
@@ -345,6 +357,11 @@ The `[memory]` table configures project memory loading in `dalgona`. `dal` does 
 | `max_bytes` | `65536` | Maximum memory size in bytes |
 
 `[memory].max_bytes` MUST be a positive integer. Zero or negative values MUST fail configuration loading with the file and line. Disk reads clamp to the prompt injection ceiling so oversized files truncate cleanly.
+
+Edit tools MUST refuse a call that would leave `.dalgona/MEMORY.md` larger than the effective memory read limit.
+The refusal MUST leave the file unchanged and name both byte counts.
+Edits in `dal` and with `memory.enabled = false` carry no limit.
+The project memory block MUST appear whenever memory is enabled, even when the file is absent.
 
 ```toml
 [memory]

@@ -120,12 +120,22 @@ func (h *harness) crashAfterBoot(entry bootEntry, boot int) {
 
 func (h *harness) crashHost(host *Host) {
 	h.t.Helper()
+	h.stopHost(host)
+	h.reopenJournal()
+}
+
+func (h *harness) stopHost(host *Host) {
+	h.t.Helper()
 	if err := h.journal.Close(); err != nil {
 		h.t.Fatalf("close journal: %v", err)
 	}
 	if err := host.Close(); err != nil {
 		h.t.Fatalf("close host: %v", err)
 	}
+}
+
+func (h *harness) reopenJournal() {
+	h.t.Helper()
 	store, err := journal.Open(h.home)
 	if err != nil {
 		h.t.Fatal(err)

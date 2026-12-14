@@ -10,6 +10,15 @@ import (
 	"testing"
 )
 
+func resolvedHomeID(t *testing.T, home string) EndpointID {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return EndpointID(resolved)
+}
+
 func configuredHome(t *testing.T, configBody string) string {
 	t.Helper()
 	home := t.TempDir()
@@ -30,7 +39,7 @@ func TestOpenConfiguredListsTheHomeAndEveryConfiguredRemote(t *testing.T) {
 	}
 	defer func() { _ = set.Close() }()
 	want := []EndpointStatus{
-		{ID: EndpointID(home), Label: "local", Kind: EndpointLocal, Phase: PhaseIdle},
+		{ID: resolvedHomeID(t, home), Label: "local", Kind: EndpointLocal, Phase: PhaseIdle},
 		{ID: "box1", Label: "box1", Kind: EndpointBox, Phase: PhaseIdle},
 		{ID: "work", Label: "work", Kind: EndpointDaemon, Phase: PhaseIdle},
 	}

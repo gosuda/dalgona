@@ -1,3 +1,4 @@
+import { quote } from "#lib/text/display.ts";
 import type { JsonValue } from "./types";
 
 export const PASTE_CHIP_LINES: number = 10;
@@ -104,10 +105,27 @@ export function shellText(
 	exitCode: number,
 	output: string,
 ): string {
-	const longest = Array.from(output.matchAll(/`+/g)).reduce(
-		(most, run) => Math.max(most, run[0].length),
-		0,
-	);
-	const fence = "`".repeat(Math.max(3, longest + 1));
-	return `Output of \`${command}\` (exit ${exitCode}):\n${fence}\n${output}\n${fence}`;
+	const marker = fence(output);
+	return `Output of \`${command}\` (exit ${exitCode}):\n${marker}\n${output}\n${marker}`;
+}
+
+function fence(body: string): string {
+	let width = 3;
+	for (const run of body.matchAll(/`+/g)) {
+		width = Math.max(width, run[0].length + 1);
+	}
+	return "`".repeat(width);
+}
+
+export function quoteText(
+	path: string,
+	side: "old" | "new",
+	start: number,
+	end: number,
+	lines: readonly string[],
+): string {
+	const body = lines.join("\n");
+	const marker = fence(body);
+	const span = fence(path);
+	return `File ${span}${quote(path)}${span}:${start}-${end} (${side})\n${marker}diff\n${body}\n${marker}`;
 }

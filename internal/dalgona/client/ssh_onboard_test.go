@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -64,11 +65,11 @@ func TestCheckSSHArtifactAcceptsOnlyADalgonaCLIForTheProbedPlatform(t *testing.T
 		err        string
 	}{
 		{"matching CLI", cli, linux, ""},
-		{"CLI of another OS", cli, sshPlatform{os: "windows", arch: "amd64"}, `local SSH artifact "` + cli + `" is not a Dalgona CLI for windows/amd64`},
-		{"CLI of another architecture", cli, sshPlatform{os: "linux", arch: "arm64"}, `local SSH artifact "` + cli + `" is not a Dalgona CLI for linux/arm64`},
-		{"other Go program", other, sshPlatform{os: "linux", arch: "amd64"}, `local SSH artifact "` + other + `" is not a Dalgona CLI for linux/amd64`},
-		{"not a Go program", text, linux, `local SSH artifact "` + text + `" is not a Dalgona CLI for linux/amd64`},
-		{"directory", dir, linux, `local SSH artifact "` + dir + `" is not a regular file`},
+		{"CLI of another OS", cli, sshPlatform{os: "windows", arch: "amd64"}, `local SSH artifact ` + strconv.Quote(cli) + ` is not a Dalgona CLI for windows/amd64`},
+		{"CLI of another architecture", cli, sshPlatform{os: "linux", arch: "arm64"}, `local SSH artifact ` + strconv.Quote(cli) + ` is not a Dalgona CLI for linux/arm64`},
+		{"other Go program", other, sshPlatform{os: "linux", arch: "amd64"}, `local SSH artifact ` + strconv.Quote(other) + ` is not a Dalgona CLI for linux/amd64`},
+		{"not a Go program", text, linux, `local SSH artifact ` + strconv.Quote(text) + ` is not a Dalgona CLI for linux/amd64`},
+		{"directory", dir, linux, `local SSH artifact ` + strconv.Quote(dir) + ` is not a regular file`},
 	} {
 		file, err := checkSSHArtifact(test.path, test.platform)
 		if file != nil {

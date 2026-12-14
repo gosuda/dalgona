@@ -85,7 +85,7 @@ func TestCommittedRowPrintedOnce(t *testing.T) {
 	m = settleFrames(m)
 	m = rawUpdate(t, m, completed)
 	if len(m.out.pending) != 0 || m.out.printing {
-		t.Fatalf("second completion queued rows again: pending %q printing %v", m.out.pending, m.out.printing)
+		t.Fatalf("second completion queued rows again: pending %v printing %v", m.out.pending, m.out.printing)
 	}
 }
 
@@ -269,7 +269,7 @@ func TestNestedRowPrintsBeforeItsEvalRow(t *testing.T) {
 	m = notifyItem(t, m, "item/started", `{"type":"dynamicToolCall","id":"e1/1","tool":"read","arguments":{"path":"a.go"},"status":"inProgress"}`)
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1/1","tool":"read","arguments":{"path":"a.go"},"status":"completed"}`)
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"tools.read(path = 'a.go')"},"status":"completed"}`)
-	printed := stripANSI(strings.Join(m.out.pending, "\n"))
+	printed := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
 	nested, eval := strings.Index(printed, "Read a.go"), strings.Index(printed, "Eval")
 	if nested < 0 || eval < 0 || nested > eval {
 		t.Fatalf("nested row at %d, eval row at %d; want the nested row first:\n%s", nested, eval, printed)
@@ -305,7 +305,7 @@ func TestEvalRowAtMediumIsOneLine(t *testing.T) {
 	t.Parallel()
 	m := holdPrints(rowModel(t, 100))
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"a\nb\nc"},"status":"completed"}`)
-	text := strings.TrimSpace(stripANSI(strings.Join(m.out.pending, "\n")))
+	text := strings.TrimSpace(stripANSI(strings.Join(pendingText(m.out.pending), "\n")))
 	if text != "Done     Eval 3 lines of code" {
 		t.Fatalf("eval row = %q, want one line", text)
 	}
@@ -319,6 +319,43 @@ func TestNestedTodoWritesNoToolRow(t *testing.T) {
 		if entry.key == fixtureItemKey("e1/2") && entry.text != "" {
 			t.Fatalf("successful todo wrote a tool row: %q", entry.text)
 		}
+	}
+}
+
+func TestFailedEvalTranscript(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, output, body string
+	}{
+		{
+			"parse",
+			`{"invocation_id":"call_01a27386222173d8b78b0f261103eab8","status":"failed","error":{"code":"syntax","message":"eval:1:18: undefined: query\neval:1:41: undefined: allowed_domains\neval:1:58: undefined: undefined","stage":"parse"},"prints":{"lines":[],"truncated":false}}`,
+			"parse: eval:1:18: undefined: query\neval:1:41: undefined: allowed_domains\neval:1:58: undefined: undefined",
+		},
+		{
+			"nested",
+			`{"invocation_id":"call_01a273863bad73d0a134ae3041f8e524","status":"failed","error":{"code":"error","message":"web_fetch: HTTP 403 Forbidden","stage":"run"},"prints":{"lines":[],"truncated":false}}`,
+			"web_fetch: HTTP 403 Forbidden",
+		},
+		{
+			"prints",
+			`{"invocation_id":"call_3","status":"failed","error":{"code":"error","message":"lookup failed","stage":"run"},"prints":{"lines":["first","second"],"truncated":false}}`,
+			"first\nsecond\nlookup failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw, err := rpc.Marshal(rpc.Item{Type: rpc.KindDynamic, ID: "e1", Tool: "eval", Status: rpc.StatusFailed, Arguments: []byte(`{"code":"lookup()"}`), Output: tc.output})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := notifyItem(t, holdPrints(rowModel(t, 100)), "item/completed", string(raw))
+			got := strings.TrimSpace(stripANSI(strings.Join(pendingText(m.out.pending), "\n")))
+			want := "Failed   Eval 1 line of code\n           " + strings.ReplaceAll(tc.body, "\n", "\n           ")
+			if got != want {
+				t.Fatalf("row = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -396,7 +433,7 @@ func TestEmptyAgentMessageAndNilCommitPrintNothing(t *testing.T) {
 	}
 	m.commit(fixtureItemKey("empty"), nil)
 	if len(m.out.entries) != 0 || len(m.out.pending) != 0 {
-		t.Fatalf("empty commit recorded entries %d and pending %q", len(m.out.entries), m.out.pending)
+		t.Fatalf("empty commit recorded entries %d and pending %v", len(m.out.entries), m.out.pending)
 	}
 }
 
@@ -884,7 +921,7 @@ func TestShellReviewEntryHoldsWholeOutput(t *testing.T) {
 	t.Parallel()
 	m := rowModel(t, 100)
 	m.applyShell(shellResultMsg{n: 1, command: "echo one\nseq 30", result: rpc.CommandExecResponse{Stdout: countedLines("out", 30)}})
-	assertContains(t, stripANSI(strings.Join(m.out.pending, "\n")), "… 20 earlier lines")
+	assertContains(t, stripANSI(strings.Join(pendingText(m.out.pending), "\n")), "… 20 earlier lines")
 	entry := entryText(t, m, "shell:1")
 	assertContains(t, entry, "out 001", "out 030")
 	if strings.Contains(entry, "earlier line") {

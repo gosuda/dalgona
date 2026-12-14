@@ -142,7 +142,7 @@ func TestCloudUpShowsProgressAndCancelsOnlyOnRequest(t *testing.T) {
 		sleepBriefly()
 	}
 	r.mustShow("Cloud up: connecting (0 of 2)")
-	r.click(p, "Cancel Cloud up")
+	r.click(p, "Stop Cloud up")
 	r.settle(p, &p.work)
 	r.mustShow("Cloud up stopped on request.")
 }
@@ -175,7 +175,7 @@ var runningDaemon = client.Info{Build: "build-old", PID: 4242, Version: "1.2.3",
 
 const (
 	restartLocal   = "Restart local"
-	confirmRestart = "Stop turns and restart local"
+	confirmRestart = "Interrupt turns and restart local"
 	restartWarning = "Restart the daemon at /home/test/.dalgona? It runs build build-old as process 4242. Running turns on local stop and recover when the daemon starts again. Every window and client of this daemon reconnects."
 )
 

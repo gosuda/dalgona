@@ -136,10 +136,10 @@ func (v *verifiedImages) store(sha string, image verifiedImage) {
 	v.loads++
 }
 
-func (t *Thread) imageParts(images []event.Image) ([]model.Image, error) {
+func (b *transcript) imageParts(images []event.Image) ([]model.Image, error) {
 	out := make([]model.Image, 0, len(images))
 	for _, image := range images {
-		data, err := t.verifiedImage(image)
+		data, err := b.verifiedImage(image)
 		if err != nil {
 			return nil, err
 		}
@@ -148,22 +148,22 @@ func (t *Thread) imageParts(images []event.Image) ([]model.Image, error) {
 	return out, nil
 }
 
-func (t *Thread) verifiedImage(image event.Image) ([]byte, error) {
+func (b *transcript) verifiedImage(image event.Image) ([]byte, error) {
 	sha := image.Blob.Blob
-	if cached, ok := t.images.lookup(sha); ok {
+	if cached, ok := b.imageCache.lookup(sha); ok {
 		if err := checkImageRecord(image, cached.mime, len(cached.data)); err != nil {
 			return nil, err
 		}
 		return cached.data, nil
 	}
-	data, err := t.host.journal.Blob(sha)
+	data, err := b.host.journal.Blob(sha)
 	if err != nil {
 		return nil, fmt.Errorf("agent: load image blob %s: %w", sha, err)
 	}
 	if err := checkImageBlob(image, data); err != nil {
 		return nil, err
 	}
-	t.images.store(sha, verifiedImage{mime: image.Mime, data: data})
+	b.imageCache.store(sha, verifiedImage{mime: image.Mime, data: data})
 	return data, nil
 }
 

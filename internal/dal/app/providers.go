@@ -416,7 +416,7 @@ func (s providerBuildSpec) baseURL() string {
 
 func buildProvider(spec providerBuildSpec) (model.Provider, error) {
 	if decl, ok := spec.cfg.Providers[spec.id]; ok {
-		return buildDeclarativeProvider(decl, spec.keyFunc(decl.APIKeyEnv), spec.retry, spec.windows), nil
+		return buildDeclarativeProvider(decl, spec), nil
 	}
 	if provider, ok := buildSpecialProvider(spec); ok {
 		return provider, nil
@@ -558,6 +558,13 @@ func (p anthropicDispatchProvider) resolveClaudeSub(ctx context.Context) (auth.C
 	return cred, true
 }
 
+func (p anthropicDispatchProvider) WebSearch(ctx context.Context, id, query string) ([]model.WebHit, error) {
+	if _, ok := p.resolveClaudeSub(ctx); ok {
+		return nil, model.ErrNoWebSearch
+	}
+	return p.api.WebSearch(ctx, id, query)
+}
+
 func (p anthropicDispatchProvider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
 	if cred, ok := p.resolveClaudeSub(ctx); ok {
 		dir := claudesub.ResolveSlotConfigDir(p.baseDir, cred.IdentityKey())
@@ -611,14 +618,15 @@ func (c *credentials) build(cfg config.Config, cfgFn func() config.Config, onRet
 	return registry, nil
 }
 
-func buildDeclarativeProvider(spec config.ProviderSpec, apiKey func(context.Context) (string, error), retry model.RetryOptions, windows map[string]int) model.Provider {
+func buildDeclarativeProvider(spec config.ProviderSpec, build providerBuildSpec) model.Provider {
+	apiKey := build.keyFunc(spec.APIKeyEnv)
 	switch spec.Wire {
 	case config.WireOpenAIResponses:
-		return openai.New(openai.Config{BaseURL: spec.BaseURL, APIKey: apiKey, Retry: retry, ContextWindows: windows})
+		return openai.New(openai.Config{BaseURL: spec.BaseURL, APIKey: apiKey, ProviderID: build.id, Retry: build.retry, ContextWindows: build.windows})
 	case config.WireAnthropicMessages:
-		return anthropic.New(anthropic.Config{BaseURL: spec.BaseURL, APIKey: apiKey, Retry: retry, ContextWindows: windows})
+		return anthropic.New(anthropic.Config{BaseURL: spec.BaseURL, APIKey: apiKey, ProviderID: build.id, Retry: build.retry, ContextWindows: build.windows})
 	default:
-		return chatcompat.New(chatcompat.Config{BaseURL: spec.BaseURL, APIKey: apiKey, APIKeyEnv: spec.APIKeyEnv, Retry: retry, ContextWindows: windows})
+		return chatcompat.New(chatcompat.Config{BaseURL: spec.BaseURL, APIKey: apiKey, APIKeyEnv: spec.APIKeyEnv, ProviderID: build.id, Retry: build.retry, ContextWindows: build.windows})
 	}
 }
 

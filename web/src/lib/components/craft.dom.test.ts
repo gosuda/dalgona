@@ -103,6 +103,9 @@ describe("apple and emil visual craft", () => {
 			const src = img?.getAttribute("src") ?? "";
 			const alt = img?.getAttribute("alt") ?? "";
 			expect(img?.getAttribute("data-candy-state"), state).toBe(state);
+			expect(["", "transparent", "rgba(0, 0, 0, 0)"], state).toContain(
+				img && getComputedStyle(img).backgroundColor,
+			);
 			expect(src, state).toMatch(/^data:image\/svg\+xml/);
 			expect(alt.length, state).toBeGreaterThan(0);
 			sources.add(src);

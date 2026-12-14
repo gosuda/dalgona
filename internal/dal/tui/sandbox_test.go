@@ -82,8 +82,10 @@ func TestSandboxSlashInvalidModePreservesCurrentMode(t *testing.T) {
 	if m.thread.sandbox != "read-only" {
 		t.Fatalf("sandbox = %q, want read-only preserved", m.thread.sandbox)
 	}
-	if !strings.Contains(m.notice, "unknown sandbox mode") {
-		t.Fatalf("notice = %q, want unknown sandbox mode", m.notice)
+	for _, want := range []string{"unknown sandbox mode", "read-only", "workspace-write", "off"} {
+		if !strings.Contains(m.notice, want) {
+			t.Fatalf("notice = %q, want %q", m.notice, want)
+		}
 	}
 }
 

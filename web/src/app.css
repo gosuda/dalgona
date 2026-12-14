@@ -61,6 +61,25 @@ select {
 	min-height: var(--control-height);
 }
 
+::placeholder {
+	color: var(--dim);
+	opacity: 1;
+}
+
+:root[data-theme$="night"]
+	:is(.filter-field, .role-controls, .panel-body)
+	> input::placeholder {
+	color: var(--text);
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:is([data-theme="auto"], [data-theme="auto-soft"])
+		:is(.filter-field, .role-controls, .panel-body)
+		> input::placeholder {
+		color: var(--text);
+	}
+}
+
 summary {
 	min-height: var(--target-min);
 }
@@ -202,7 +221,8 @@ pre {
 	overflow-wrap: anywhere;
 }
 
-.prose {
+.prose,
+.markdown {
 	word-break: keep-all;
 	overflow-wrap: anywhere;
 	text-wrap-style: stable;
@@ -214,6 +234,20 @@ dd,
 .counts,
 .percent,
 .elapsed,
+.files-trigger,
+.jump,
+.tool-group,
+.cut,
+.request-card .kicker,
+.question-card .kicker,
+.chip .label,
+.provider-meta,
+.notice p,
+.full-item .meta,
+.tag,
+.band-more,
+.quota-meta,
+.mail-counts,
 .item-status {
 	font-variant-numeric: tabular-nums;
 }
@@ -254,7 +288,7 @@ dd,
 
 @media (prefers-reduced-motion: no-preference) {
 	button {
-		transition-property: background-color, border-color, color;
+		transition-property: background-color;
 		transition-duration: var(--motion-quick);
 		transition-timing-function: var(--ease);
 	}
@@ -265,13 +299,21 @@ dd,
 			var(--ease), var(--ease), var(--ease), var(--ease-out-curve);
 	}
 
-	button:not(.thread, .thread-choice, [role="option"]):active {
+	:root:not([data-keyboard])
+		button:not(
+			.thread,
+			.thread-choice,
+			[role="option"],
+			:disabled,
+			[aria-disabled="true"]
+		):active {
 		scale: var(--press-scale);
 	}
+}
 
-	button:is(:disabled, [aria-disabled="true"]):active {
-		scale: none;
-	}
+:root[data-keyboard] {
+	--motion-enter: 0s;
+	--motion-fade: 0s;
 }
 
 .frosted-chrome {
@@ -325,7 +367,7 @@ dialog.panel[open]:not(.instant)::backdrop {
 @media (prefers-reduced-motion: reduce) {
 	dialog.panel[open]:not(.instant),
 	dialog.panel[open]:not(.instant)::backdrop {
-		transition: none;
+		transition: opacity var(--motion-fade) var(--ease);
 		transform: none;
 	}
 }
@@ -366,11 +408,16 @@ dialog.panel[open]:not(.instant)::backdrop {
 .markdown h5,
 .markdown h6 {
 	margin: var(--space-4) 0 var(--space-2);
+	font-size: var(--size-body);
 	font-family: var(--face-title);
 	font-weight: var(--weight-title);
 	letter-spacing: var(--tracking-title);
 	line-height: var(--leading-card-title);
 	text-wrap-style: stable;
+}
+
+.markdown h3 {
+	font-size: var(--size-heading);
 }
 
 .markdown p {
@@ -435,6 +482,10 @@ dialog.panel[open]:not(.instant)::backdrop {
 .markdown .diagram-rendered {
 	max-width: 100%;
 	overflow-x: auto;
+}
+
+dialog :is(pre, .diagram-rendered) {
+	overscroll-behavior-x: contain;
 }
 
 .markdown .diagram-rendered svg {

@@ -41,7 +41,7 @@ func TestSemanticRolesFollowTheSpecifiedGioClassTable(t *testing.T) {
 		semantic.Editor:      {RoleTextField, RoleSecureField},
 		semantic.Unknown: {
 			RoleDocument, RoleHeading, RoleList, RoleListItem, RoleTable, RoleRow, RoleColumnHeader, RoleRowHeader, RoleCell,
-			RoleCode, RoleMath, RoleFigure, RoleImage, RoleTerminal, RoleDialog, RoleMenu, RoleStatus, RoleError,
+			RoleCode, RoleMath, RoleFigure, RoleImage, RoleTerminal, RoleDialog, RoleMenu, RoleStatus, RoleSeparator, RoleError,
 		},
 	}
 	var nodes []SemanticNode

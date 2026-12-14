@@ -136,9 +136,9 @@ func readImageFile(path string) ([]byte, error) {
 
 func imageReadError(path string, err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
-		return invalidParams("image file not found: " + path)
+		return invalidParams(fmt.Sprintf("image file not found: %s; check the path and attach the file again", path))
 	}
-	return internalError(fmt.Errorf("cannot read image %s: %w", path, err))
+	return internalError(fmt.Errorf("cannot read image %s: %w; check file permissions and attach it again", path, err))
 }
 
 type imageLoad func(admit func(int64) error) (agent.Image, error)

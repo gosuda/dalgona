@@ -1,5 +1,84 @@
 import { describe, expect, it } from "vitest";
-import { type DiffLine, numberDigits, parseDiff, toSplitDiff } from "./diff.js";
+import {
+	type DiffLine,
+	numberDigits,
+	parseDiff,
+	quoteRange,
+	toSplitDiff,
+} from "./diff.js";
+
+it("quoteRange never spans two hunks", () => {
+	let seed = 173;
+	const draw = (n: number) => {
+		seed = (seed * 16807) % 2147483647;
+		return seed % n;
+	};
+	for (let trial = 0; trial < 150; trial++) {
+		const raw: string[] = [];
+		const count = 2 + draw(5);
+		let next = 1;
+		for (let i = 0; i < count; i++) {
+			const size = 1 + draw(8);
+			raw.push(`@@ -0,0 +${next},${size} @@`);
+			next += size + draw(2);
+			for (let j = 0; j < size; j++) raw.push(`+${i}:${j}`);
+		}
+		const from = draw(raw.length);
+		const to = draw(raw.length);
+		const span = raw.slice(Math.min(from, to), Math.max(from, to) + 1);
+		const quote = quoteRange(parseDiff(raw.join("\n")), from, to, "new");
+		expect(quote === null).toBe(span.some((text) => text.startsWith("@@")));
+	}
+});
+
+it("quoted numbers are contiguous on one side", () => {
+	const body = [" a", "-b", "-c", "+d", "+e", " f", "-g", "+h"];
+	const lines = parseDiff(["@@ -11,5 +37,5 @@", ...body].join("\n"));
+	for (const side of ["old", "new"] as const) {
+		let number = side === "old" ? 11 : 37;
+		const numbered = body.map((line) => {
+			if (line.startsWith(side === "old" ? "+" : "-")) return null;
+			return { text: line, number: number++ };
+		});
+		for (const [anchor, start] of numbered.entries()) {
+			for (const end of body.keys()) {
+				const quote = quoteRange(lines, anchor + 1, end + 1, side);
+				if (start === null) {
+					expect(quote).toBeNull();
+					continue;
+				}
+				const expected = numbered
+					.slice(Math.min(anchor, end), Math.max(anchor, end) + 1)
+					.filter((line) => line !== null);
+				expect(quote?.side).toBe(side);
+				expect(
+					quote?.lines.map((line) => ({
+						text: line.text,
+						number: line[side],
+					})),
+				).toEqual(expected);
+			}
+		}
+	}
+});
+
+it("rejects a gap only in the selected column", () => {
+	const lines = [row("context", " a", 10, 21), row("context", " b", 12, 22)];
+	expect(quoteRange(lines, 1, 0, "old")).toBeNull();
+	expect(quoteRange(lines, 1, 0, "new")).toEqual({ side: "new", lines });
+});
+
+it("skips an unnumbered no-newline note between contiguous new lines", () => {
+	const lines = parseDiff(
+		"@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+c\n",
+	);
+	const quote = quoteRange(lines, 1, 4, "new");
+	expect(quote?.side).toBe("new");
+	expect(quote?.lines).toEqual([
+		{ text: " a", kind: "context", old: 1, new: 1 },
+		{ text: "+c", kind: "add", old: null, new: 2 },
+	]);
+});
 
 function row(
 	kind: DiffLine["kind"],

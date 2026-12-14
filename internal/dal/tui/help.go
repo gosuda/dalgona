@@ -37,7 +37,7 @@ var keyTable = []keyHelp{
 	{"Compose", "Backspace, Delete", "remove a whole paste or shell chip"},
 	{"Compose", "Ctrl+V", "pastes an image from the clipboard"},
 	{"Compose", "Ctrl+G", "opens the draft in $EDITOR"},
-	{"Compose", "Shift+Tab", "cycles reasoning effort or approval mode"},
+	{"Compose", "Shift+Tab", "cycles thinking effort or approval mode"},
 	{"Compose", "!, !!", "on an empty prompt, starts shell mode (! attaches output; !! excludes context); Esc leaves it"},
 	{"Compose", "/, //", "opens the slash palette; //text sends text that starts with /"},
 	{"Compose", "@", "ranks paths, symbols, and models. @m: lists active preset roles first, then models in catalog order"},
@@ -51,13 +51,15 @@ var keyTable = []keyHelp{
 	{"Turn", "Ctrl+O", "opens full output and diffs in review"},
 	{"Turn", "Alt+Q", "opens the queued follow-ups panel"},
 	{"Panels", "Up, Ctrl+P, Down, Ctrl+N", "move the list cursor"},
+	{"Panels", "F6", "toggles mouse capture. Turn it off for terminal selection and scrollback"},
 	{"Panels", "PgUp, PgDn", "move by a page"},
 	{"Panels", "Enter", "activates the highlighted row or confirms"},
 	{"Panels", "/", "closes a plain panel and starts a command."},
 	{"Panels", "/exit", "In a text field, type exactly /exit and press Enter to quit."},
 	{"Panels", "Ctrl+C", "At a decision prompt, use Ctrl+C twice"},
-	{"Panels", "Esc", "clears the filter, then closes the list; cancels a confirm; closes the help panel"},
-	{"Panels", "Tab, Shift+Tab", "cycle the efforts of the highlighted model"},
+	{"Panels", "Esc", "clears the filter, then closes the list; dismisses a confirmation; closes the help panel"},
+	{"Panels", "Left, Right", "change the highlighted model's fixed effort"},
+	{"Panels", "Ctrl+T", "toggles auto and the last fixed effort when available"},
 	{"Panels", "y, a, n", "accept, accept for this thread, decline (approval card)"},
 	{"Panels", "Up, Down", "scroll the approval card, settings rows and help lines; move the popup highlight"},
 	{"Panels", "Left, Right, Space", "settings: cycle a value, move between status items, toggle"},
@@ -176,7 +178,7 @@ func (m *model) legendLine(seg segment) string {
 func (m *model) legendIconValue(seg segment) (string, string) {
 	icons := m.iconSet()
 	switch seg.id {
-	case "machine", "model", "mark", "cost", "status":
+	case "machine", "model", "mark", "cost":
 		return "", strings.TrimSpace(seg.text)
 	case "effort":
 		return seg.text, m.thread.effort

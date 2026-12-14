@@ -76,6 +76,8 @@ git add -A && git diff --no-ext-diff --no-color --binary --cached <baseline> -- 
 
 The box writes the diff to `/workspace/.git/dalgona-pull.diff` and prints that path.
 
+An interrupted box command MUST report the output it printed before the interrupt.
+
 An empty diff MUST print `nothing to pull` and succeed. Otherwise the diff MUST apply in the local `cwd` with `git apply --3way`. When `cwd` is a repository subdirectory, apply MUST pass `--directory=<git rev-parse --show-prefix>`, because box paths are relative to `cwd`. Outside a git work tree it MUST apply with `git apply`. Files left unmerged MUST make the command exit 1 and print their paths relative to `cwd`, read with `git diff --name-only --relative -z --diff-filter=U`:
 
 ```text

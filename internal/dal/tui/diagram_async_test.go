@@ -222,7 +222,7 @@ func TestSuspendWaitsForALoneDiagram(t *testing.T) {
 			t.Fatal("suspend never returned after the diagram card printed")
 		}
 		if len(m.out.pending) != 0 || len(m.out.held) != 0 || m.out.printing {
-			t.Fatalf("suspend returned before the card printed: pending %q, held %d, printing %t", m.out.pending, len(m.out.held), m.out.printing)
+			t.Fatalf("suspend returned before the card printed: pending %v, held %d, printing %t", m.out.pending, len(m.out.held), m.out.printing)
 		}
 	})
 }
@@ -302,7 +302,7 @@ func pumpUntilSuspend(t *testing.T, m model, command tea.Cmd) (model, bool) {
 		case m.out.printing:
 			msg = printedMsg{}
 		default:
-			t.Fatalf("suspend still waits with nothing in flight: pending %q", m.out.pending)
+			t.Fatalf("suspend still waits with nothing in flight: pending %v", m.out.pending)
 		}
 		m, command = updateUnblocked(t, m, msg)
 	}
@@ -338,7 +338,7 @@ func TestSuspendFlushesRowsHeldBehindDiagram(t *testing.T) {
 			t.Fatal("suspend never returned after the held rows printed")
 		}
 		if m.anchorState().prints == prints || len(m.out.pending) != 0 || m.out.printing {
-			t.Fatalf("suspend returned before the held rows printed: prints %d to %d, pending %q, printing %t", prints, m.anchorState().prints, m.out.pending, m.out.printing)
+			t.Fatalf("suspend returned before the held rows printed: prints %d to %d, pending %v, printing %t", prints, m.anchorState().prints, m.out.pending, m.out.printing)
 		}
 	})
 }

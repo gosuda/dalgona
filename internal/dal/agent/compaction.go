@@ -207,10 +207,11 @@ func (w *worker) compact(ctx context.Context, method string) error {
 	if err != nil {
 		return fmt.Errorf("compaction failed: %w", err)
 	}
-	if len(summary) > event.MaxInlineBytes {
+	summaryBytes := len(summary) + pointerReserve
+	if summaryBytes > event.MaxInlineBytes {
 		return fmt.Errorf("%w (%d bytes)", ErrCompactionSummaryTooLarge, len(summary))
 	}
-	after := len(summary) / 4
+	after := summaryBytes / 4
 	for _, entry := range cv.entries[cut:] {
 		after += entry.Bytes / 4
 	}
@@ -319,7 +320,7 @@ func (w *worker) renderSpan(cv compactionView, cut int) string {
 	out.WriteString("<conversation>\n")
 	span := make([]event.Seqd, 0, cut-cv.prevIdx)
 	for i := cv.prevIdx; i < cut; i++ {
-		w.renderEvent(&out, cv.events[i])
+		w.logLoad(renderEvent(&out, cv.events[i], w.t.host.loadText))
 		span = append(span, event.Seqd{Seq: cv.entries[i].Seq, Event: cv.events[i]})
 	}
 	out.WriteString("</conversation>\n")
@@ -329,15 +330,16 @@ func (w *worker) renderSpan(cv compactionView, cut int) string {
 	return out.String()
 }
 
-func (w *worker) renderEvent(out *strings.Builder, item event.Event) {
+func renderEvent(out *strings.Builder, item event.Event, load func(string, *event.BlobRef) (string, error)) error {
+	var err error
 	switch value := item.(type) {
 	case event.UserMessage:
-		text, err := w.t.host.loadText(value.Text, value.TextBlob)
-		w.logLoad(err)
+		var text string
+		text, err = load(value.Text, value.TextBlob)
 		out.WriteString("[user] " + text + "\n")
 	case event.AssistantMessage:
-		text, err := w.t.host.loadText(value.Text, value.TextBlob)
-		w.logLoad(err)
+		var text string
+		text, err = load(value.Text, value.TextBlob)
 		out.WriteString("[assistant] " + text + "\n")
 		for _, call := range value.ToolCalls {
 			out.WriteString("[tool call " + call.Name + "] " + truncate(string(call.Args), renderedOutputLimit) + "\n")
@@ -347,6 +349,7 @@ func (w *worker) renderEvent(out *strings.Builder, item event.Event) {
 	case event.AdvisorNote:
 		out.WriteString("[advisor " + value.Severity + "] " + value.Note + "\n")
 	}
+	return err
 }
 
 func (w *worker) logLoad(err error) {

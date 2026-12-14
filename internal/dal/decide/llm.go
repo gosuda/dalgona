@@ -95,10 +95,15 @@ func consumeEvent(text *strings.Builder, event model.Event) error {
 	case model.ToolCall:
 		return errAnswer(errors.New("llm: model returned a tool call instead of JSON"))
 	case model.Error:
-		if value.Err != nil {
-			return fmt.Errorf("llm: provider: %w", value.Err)
+		cause := value.Err
+		if cause == nil {
+			cause = errors.New(value.Message)
 		}
-		return errors.New("llm: provider: " + value.Message)
+		failure := &HTTPError{Status: value.Status}
+		if failure.Is(ErrSignIn) {
+			return errors.Join(failure, cause)
+		}
+		return fmt.Errorf("llm: provider: %w", cause)
 	default:
 		return errors.New("llm: unknown model event")
 	}

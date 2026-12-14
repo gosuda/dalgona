@@ -44,7 +44,7 @@ func (t *Thread) withThreadTools(tools []tool.Tool) []tool.Tool {
 		return tools
 	}
 	if t.created.Parent != "" {
-		return append(tools, yieldTool{})
+		return t.registerBuiltinTools(append(tools, yieldTool{}))
 	}
 	tools = t.registerBuiltinTools(append(tools, asktool.New(t)))
 	if t.host.cfg.Product == config.ProductDalgona {
@@ -376,16 +376,22 @@ func (a *actor) childReport() childReport {
 	case history.prompts == 0:
 		return childReport{stage: stageNeedsPrompt}
 	case history.yield != nil:
-		return childReport{stage: stageYielded, result: a.t.yieldResult(*history.yield)}
+		return childReport{stage: stageYielded, result: a.t.yieldResult(*history.yield, history.label)}
 	case !history.nudged:
 		return childReport{stage: stageNeedsNudge}
+	case history.turn.Status == statusFailed:
+		return childReport{stage: stageGaveUp, result: tool.Result{Output: []byte(taskErrorText(history.failure()))}}
 	default:
-		text, err := a.t.host.loadText(history.last.Text, history.last.TextBlob)
-		if err != nil {
-			a.t.host.log.Warn("agent: load the last subagent message", "thread", a.t.id, "error", err)
-		}
-		return childReport{stage: stageGaveUp, result: tool.Result{Output: []byte(noYieldPrefix + previewRunes(text, lastMessageLength))}}
+		return a.noYieldReport(history.last)
 	}
+}
+
+func (a *actor) noYieldReport(last event.AssistantMessage) childReport {
+	text, err := a.t.host.loadText(last.Text, last.TextBlob)
+	if err != nil {
+		a.t.host.log.Warn("agent: load the last subagent message", "thread", a.t.id, "error", err)
+	}
+	return childReport{stage: stageGaveUp, result: tool.Result{Output: []byte(noYieldPrefix + previewRunes(text, lastMessageLength))}}
 }
 
 type childHistory struct {
@@ -395,10 +401,22 @@ type childHistory struct {
 	turn    event.TurnCompleted
 	last    event.AssistantMessage
 	yields  map[string]event.ToolStarted
+	models  map[string]string
+}
+
+func (h childHistory) label(turnID, text string) string {
+	if model := h.models[turnID]; model != "" {
+		return model + ": " + text
+	}
+	return text
+}
+
+func (h childHistory) failure() string {
+	return "child turn failed: " + h.label(h.turn.TurnID, h.turn.Error)
 }
 
 func scanChild(records []event.Seqd) childHistory {
-	history := childHistory{yields: make(map[string]event.ToolStarted)}
+	history := childHistory{yields: make(map[string]event.ToolStarted), models: make(map[string]string)}
 	for _, item := range records {
 		history.add(item.Event, records)
 	}
@@ -412,24 +430,34 @@ func (h *childHistory) add(e event.Event, records []event.Seqd) {
 		h.nudged = h.nudged || isYieldReminder(records, value)
 	case event.TurnCompleted:
 		h.turn = value
+	case event.TurnEffort:
+		if _, ok := h.models[value.TurnID]; !ok {
+			h.models[value.TurnID] = value.Model
+		}
 	case event.AssistantMessage:
 		h.last = value
+		if value.Model != "" {
+			h.models[value.TurnID] = value.Model
+		}
+	default:
+		h.trackYield(e)
+	}
+}
+
+func (h *childHistory) trackYield(e event.Event) {
+	switch value := e.(type) {
 	case event.ToolStarted:
 		if value.Tool == tool.YieldName {
 			h.yields[value.CallID] = value
 		}
 	case event.ToolCompleted:
-		h.completeYield(value)
+		if started, ok := h.yields[value.CallID]; ok && value.OK {
+			h.yield = &started
+		}
 	}
 }
 
-func (h *childHistory) completeYield(done event.ToolCompleted) {
-	if started, ok := h.yields[done.CallID]; ok && done.OK {
-		h.yield = &started
-	}
-}
-
-func (t *Thread) yieldResult(started event.ToolStarted) tool.Result {
+func (t *Thread) yieldResult(started event.ToolStarted, label func(string, string) string) tool.Result {
 	args, err := t.host.loadRaw(started.Args, started.ArgsBlob)
 	if err != nil {
 		return tool.Result{Output: []byte(taskErrorText(err.Error()))}
@@ -439,7 +467,7 @@ func (t *Thread) yieldResult(started event.ToolStarted) tool.Result {
 	case err != nil:
 		return tool.Result{Output: []byte(taskErrorText(err.Error()))}
 	case parsed.IsError:
-		return tool.Result{Output: []byte(taskErrorText(parsed.Error))}
+		return tool.Result{Output: []byte(taskErrorText(label(started.TurnID, parsed.Error)))}
 	default:
 		return tool.Result{Output: []byte(taskDataText(parsed.Data)), OK: true}
 	}

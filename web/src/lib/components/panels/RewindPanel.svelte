@@ -43,7 +43,7 @@ async function rewind(): Promise<void> {
 				name="rewind-turn"
 				turns={choice.turns}
 				selected={choice.selected}
-				emptyText="No turn on the active path can be rewound."
+				emptyText="No turns to rewind on this branch. Send a message first."
 				onSelect={(turnId) => (choice.selected = turnId)}
 			/>
 			<p class="confirm">
@@ -55,7 +55,7 @@ async function rewind(): Promise<void> {
 	{#snippet footer()}
 		{#if open}
 			<button type="button" class="point" disabled={choice.selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void rewind()}>Rewind</button>
-			<button type="button" class="quiet" onclick={() => session.closePanel()}>Keep</button>
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>Close</button>
 		{/if}
 	{/snippet}
 </Panel>

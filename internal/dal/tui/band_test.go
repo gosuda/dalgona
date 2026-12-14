@@ -339,7 +339,7 @@ func TestStatusBandFolderCutsAtSixteen(t *testing.T) {
 
 func TestBandGlyphsHaveNarrowWidth(t *testing.T) {
 	t.Parallel()
-	glyphs := []string{unicodeIcons.folder, unicodeIcons.queue, "\u203a", "\u25aa", "\u25ab"}
+	glyphs := []string{unicodeIcons.folder, unicodeIcons.queue, "\u203a", "\u25aa", "\u25ab", asciiRail, nerdRail, asciiMark, nerdMark, "o"}
 	glyphs = append(glyphs, unicodeIcons.effort[:]...)
 	for _, value := range unicodeIcons.approval {
 		glyphs = append(glyphs, value)
@@ -386,6 +386,18 @@ func TestNerdBandGlyphsCountOneCell(t *testing.T) {
 	for _, glyph := range glyphs {
 		if got := screen.cells(glyph); got != 1 {
 			t.Errorf("Nerd glyph U+%04X counts %d cells, want 1", []rune(glyph)[0], got)
+		}
+	}
+}
+
+func TestAutoDoesNotShiftEffortGlyphs(t *testing.T) {
+	t.Parallel()
+	m := bandModel("/work/ws")
+	m.thread.levels = map[string][]string{"gpt-test": {"auto", "low", "high"}}
+	for effort, want := range map[string]string{"low": "⣀", "high": "⣿"} {
+		m.thread.effort = effort
+		if row := bandRowOf(m); !strings.Contains(row, want) {
+			t.Errorf("%s effort lacks %s with auto available: %q", effort, want, row)
 		}
 	}
 }
@@ -649,19 +661,19 @@ func TestCandyStateMachineTransitionsAndPlainStatusWords(t *testing.T) {
 	m := bandModel("/work/ws")
 	m.queue = nil
 	m.screen.width = 120
-	assertCandyBand(t, m, "initial", candyIntact, "Ready")
+	assertCandyStatus(t, m, "initial", candyIntact, "")
 	m, _ = drive(t, m, newNotification("thread/tokenUsage/updated", []byte(`{"threadId":"t1","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":170000,"totalTokens":170000},"total":{"totalTokens":170000},"modelContextWindow":200000}}`)))
-	assertCandyBand(t, m, "high context", candyHairlineCrack, "High context · 85%+")
+	assertCandyStatus(t, m, "high context", candyHairlineCrack, "High context · 85%+")
 	m, _ = drive(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":5,"item":{"type":"contextCompaction","id":"cmp1","text":"compacted"}}`)))
-	assertCandyBand(t, m, "after compaction", candyIntact, "Ready")
+	assertCandyStatus(t, m, "after compaction", candyIntact, "")
 	for i := 1; i <= candyFailLimit; i++ {
 		m = driveCandyTurn(t, m, fmt.Sprintf("fail-%d", i), "failed", 1)
 	}
-	assertCandyBand(t, m, "after 3 failing turns", candyHairlineCrack, "Stuck · 3 fails")
+	assertCandyStatus(t, m, "after 3 failing turns", candyHairlineCrack, "Stuck · 3 fails")
 	m = driveCandyTurn(t, m, "pass-1", "completed", 0)
-	assertCandyBand(t, m, "after verified pass", candyStampedClean, "Verified")
+	assertCandyStatus(t, m, "after verified pass", candyStampedClean, "Verified")
 	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"next-1","items":[],"status":"inProgress"}}`)))
-	assertCandyBand(t, m, "next turn start", candyIntact, "Ready")
+	assertCandyStatus(t, m, "next turn start", candyIntact, "")
 }
 
 func driveCandyTurn(t *testing.T, m model, turnID, status string, exitCode int) model {
@@ -672,13 +684,20 @@ func driveCandyTurn(t *testing.T, m model, turnID, status string, exitCode int) 
 	return m
 }
 
-func assertCandyBand(t *testing.T, m model, label string, wantState candyState, wantWord string) {
+func assertCandyStatus(t *testing.T, m model, label string, wantState candyState, wantWord string) {
 	t.Helper()
-	if m.candyState() != wantState || m.candyStatusWord() != wantWord {
-		t.Fatalf("%s candy = (%v, %q), want (%v, %q)", label, m.candyState(), m.candyStatusWord(), wantState, wantWord)
+	word, _ := m.liveDiagnostic()
+	if m.candyState() != wantState || word != wantWord {
+		t.Fatalf("%s candy = (%v, %q), want (%v, %q)", label, m.candyState(), word, wantState, wantWord)
 	}
-	if row := bandRowOf(m); !strings.Contains(row, wantWord) {
-		t.Fatalf("%s band missing %q: %q", label, wantWord, row)
+	if wantWord == "" {
+		return
+	}
+	if row := stripANSI(m.liveRow()); !strings.Contains(row, wantWord) {
+		t.Fatalf("%s live row missing %q: %q", label, wantWord, row)
+	}
+	if row := bandRowOf(m); strings.Contains(row, wantWord) {
+		t.Fatalf("%s band repeats %q: %q", label, wantWord, row)
 	}
 	if strings.Contains(wantWord, "!") || strings.Contains(strings.ToLower(wantWord), "moon") {
 		t.Fatalf("%s status word %q violates plain status wording", label, wantWord)
@@ -699,7 +718,7 @@ func TestCandyFailStreakSurvivesPassingCommandInSameTurn(t *testing.T) {
 		if m.thread.candyFails != candyFailLimit {
 			t.Fatalf("passFirst=%v candyFails = %d, want %d", passFirst, m.thread.candyFails, candyFailLimit)
 		}
-		assertCandyBand(t, m, fmt.Sprintf("passFirst=%v turn 3", passFirst), candyHairlineCrack, "Stuck · 3 fails")
+		assertCandyStatus(t, m, fmt.Sprintf("passFirst=%v turn 3", passFirst), candyHairlineCrack, "Stuck · 3 fails")
 	}
 }
 
@@ -730,8 +749,8 @@ func TestCandyErrorAndTurnCompletedCountOncePerTurn(t *testing.T) {
 			t.Fatalf("after %s candyFails = %d, want %d", turnID, m.thread.candyFails, i)
 		}
 		if i < candyFailLimit {
-			assertCandyBand(t, m, turnID, candyIntact, "Ready")
+			assertCandyStatus(t, m, turnID, candyIntact, "")
 		}
 	}
-	assertCandyBand(t, m, "after 3 error+completed turns", candyHairlineCrack, "Stuck · 3 fails")
+	assertCandyStatus(t, m, "after 3 error+completed turns", candyHairlineCrack, "Stuck · 3 fails")
 }

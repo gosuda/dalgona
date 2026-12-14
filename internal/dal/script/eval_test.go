@@ -17,6 +17,7 @@ import (
 	readtool "github.com/gosuda/dalgona/internal/dal/tool/read"
 	rewritetool "github.com/gosuda/dalgona/internal/dal/tool/rewrite"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
+	"github.com/gosuda/dalgona/internal/dal/tool/webfetch"
 )
 
 func specs(names ...string) []tool.Spec {
@@ -94,6 +95,33 @@ func TestEvalSyntaxErrorStopsAtParseStage(t *testing.T) {
 	got := runEval(t.Context(), t, eval, "call-1", `{"code":"x = ("}`)
 	if got.Status != "failed" || errorCode(got) != "syntax" || got.Error.Stage != "parse" {
 		t.Fatalf("reply = %+v error = %+v", got, got.Error)
+	}
+}
+
+func TestEvalUndefinedNameHints(t *testing.T) {
+	eval := script.NewEval(newJournal(echoTool), script.EvalOptions{Tools: []tool.Spec{new(webfetch.SearchTool).Spec()}})
+	for _, tc := range []struct{ code, hint string }{
+		{`tools.websearch({query: 'maple', allowed_domains: undefined})`, "use keyword arguments and None, True, False"},
+		{`ctx.tools.websearch({allowed_domains: []})`, "use keyword arguments"},
+		{`tools['websearch']({query: 'maple'})`, "use keyword arguments"},
+		{`undefined`, "use None, True, False"},
+		{`null`, "use None, True, False"},
+		{`true`, "use None, True, False"},
+		{`false`, "use None, True, False"},
+		{`tools.websearch(query=missing)`, ""},
+		{`tools.websearch({missing: 'maple'})`, ""},
+		{`query`, ""},
+		{`tools.websearch(query=query)`, ""},
+	} {
+		got := runEval(t.Context(), t, eval, tc.code, `{"code":"`+tc.code+`"}`)
+		if errorCode(got) != "syntax" || got.Error.Stage != "parse" {
+			t.Fatalf("%s: %+v", tc.code, got)
+		}
+		msg := got.Error.Message
+		_, hint, _ := strings.Cut(msg, "\nuse ")
+		if hint != strings.TrimPrefix(tc.hint, "use ") || !strings.Contains(msg, "undefined: ") {
+			t.Errorf("%s: got %q, want hint %q", tc.code, msg, tc.hint)
+		}
 	}
 }
 

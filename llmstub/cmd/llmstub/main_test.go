@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -45,10 +46,34 @@ func (w *serveWatch) Write(p []byte) (int, error) {
 	}
 }
 
+func TestRunHelp(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	code := run(t.Context(), []string{"--help"}, &stdout, &stderr)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{"Usage of llmstub:", "-listen", "-script", "-key", "-record"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("missing %q in %q", want, stdout.String())
+		}
+	}
+}
+
+func TestRunVersion(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	code := run(t.Context(), []string{"--version"}, &stdout, &stderr)
+	fields := strings.Fields(stdout.String())
+	if code != 0 || stderr.Len() != 0 || len(fields) != 2 || fields[0] != "llmstub" {
+		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestRunRequiresKey(t *testing.T) {
 	t.Parallel()
 	var stderr bytes.Buffer
-	code := run(t.Context(), []string{"-script", scriptPath}, &stderr)
+	code := run(t.Context(), []string{"-script", scriptPath}, io.Discard, &stderr)
 	if code != 2 || !strings.Contains(stderr.String(), "-key") {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
 	}
@@ -57,7 +82,7 @@ func TestRunRequiresKey(t *testing.T) {
 func TestRunRequiresScript(t *testing.T) {
 	t.Parallel()
 	var stderr bytes.Buffer
-	code := run(t.Context(), []string{"-key", "dummy"}, &stderr)
+	code := run(t.Context(), []string{"-key", "dummy"}, io.Discard, &stderr)
 	if code != 2 || stderr.String() != "llmstub: -script is required\n" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
 	}
@@ -65,7 +90,7 @@ func TestRunRequiresScript(t *testing.T) {
 
 func TestListenDefaultsToTheLoopbackPort(t *testing.T) {
 	t.Parallel()
-	cfg, err := parseArgs([]string{"-script", scriptPath, "-key", "dummy"})
+	cfg, err := parseArgs([]string{"-script", scriptPath, "-key", "dummy"}, io.Discard)
 	if err != nil || cfg.listen != "127.0.0.1:18080" {
 		t.Fatalf("listen = %q, error = %v, want 127.0.0.1:18080", cfg.listen, err)
 	}
@@ -91,13 +116,13 @@ func TestRunExitsOneOnScriptRecordAndListenErrors(t *testing.T) {
 		{"missing script", []string{"-script", filepath.Join(dir, "none.json")}, "none.json"},
 		{"broken script", []string{"-script", broken}, "models needs 1 to 8 items, got 0"},
 		{"record in a missing directory", []string{"-script", scriptPath, "-record", filepath.Join(dir, "none", "requests.jsonl")}, "requests.jsonl"},
-		{"busy listen address", []string{"-script", scriptPath, "-listen", busy.Addr().String()}, "address already in use"},
+		{"busy listen address", []string{"-script", scriptPath, "-listen", busy.Addr().String()}, "listen tcp " + busy.Addr().String()},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			var stderr bytes.Buffer
-			code := run(t.Context(), append([]string{"-listen", "127.0.0.1:0", "-key", "dummy"}, c.args...), &stderr)
+			code := run(t.Context(), append([]string{"-listen", "127.0.0.1:0", "-key", "dummy"}, c.args...), io.Discard, &stderr)
 			text := stderr.String()
 			if code != 1 || !strings.HasPrefix(text, "llmstub: ") || !strings.Contains(text, c.want) || strings.Contains(text, servingPrefix) {
 				t.Fatalf("exit = %d, stderr = %q, want 1 and an error that holds %q", code, text, c.want)
@@ -111,7 +136,7 @@ func startRun(ctx context.Context, t *testing.T, args ...string) (string, <-chan
 	watch := &serveWatch{found: make(chan string, 1)}
 	result := make(chan int, 1)
 	go func() {
-		result <- run(ctx, append([]string{"-listen", "127.0.0.1:0", "-key", "dummy"}, args...), watch)
+		result <- run(ctx, append([]string{"-listen", "127.0.0.1:0", "-key", "dummy"}, args...), io.Discard, watch)
 	}()
 	return awaitAddress(t, watch.found), result
 }
@@ -159,8 +184,11 @@ func TestRunAppendsToARecordFileWithMode0600(t *testing.T) {
 		}
 	}
 	info, err := os.Stat(record)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("record mode = %v, error = %v, want 0600", info.Mode().Perm(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		t.Fatalf("record mode = %v, want a regular file with 0600 where supported", info.Mode())
 	}
 }
 

@@ -211,16 +211,7 @@ func (s *server) probeDecider(ctx context.Context, spec decide.Spec, signedIn fu
 	if err != nil {
 		return decide.Result{}, err
 	}
-	questions := map[string]decide.Question{"check": {Type: decide.TypeNoul, Instructions: "Is the color blue?"}}
-	result, err := client.Ask(ctx, jsontext.Value(`{"color":"blue"}`), questions)
-	if err != nil {
-		return decide.Result{}, err
-	}
-	answer := result.Answers["check"].Noul
-	if answer == nil || *answer < 0 || *answer > 1 {
-		return decide.Result{}, decide.ErrAnswer
-	}
-	return result, context.Cause(ctx)
+	return decide.Check(ctx, client)
 }
 
 func decisionStatus(err error) int {

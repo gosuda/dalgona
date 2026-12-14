@@ -11,6 +11,7 @@ import (
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
@@ -22,29 +23,32 @@ const (
 )
 
 type worker struct {
-	t              *Thread
-	turnID         string
-	turnEffort     event.TurnEffort
-	continuation   bool
-	registry       *model.Registry
-	conversationID string
-	inBand         *inBandCalls
-	settings       Settings
-	tools          *toolset
-	contextWindow  int
-	turnCtx        context.Context
-	round          *reviewRound
-	steerBaseline  uint64
-	attempt        *attemptGuard
-	eligible       bool
-	recovering     bool
-	reviewed       bool
-	reviewFailures int
-	gateAttempts   int
-	gatePassed     bool
-	requestContext requestContext
-	turnPinned     bool
-	turnOverlay    settingsOverlay
+	t                *Thread
+	turnID           string
+	turnEffort       event.TurnEffort
+	continuation     bool
+	registry         *model.Registry
+	servedModel      string
+	conversationID   string
+	inBand           *inBandCalls
+	settings         Settings
+	tools            *toolset
+	contextWindow    int
+	turnCtx          context.Context
+	round            *reviewRound
+	steerBaseline    uint64
+	attempt          *attemptGuard
+	eligible         bool
+	recovering       bool
+	reviewed         bool
+	reviewFailures   int
+	gateAttempts     int
+	gatePassed       bool
+	requestContext   requestContext
+	turnPinned       bool
+	turnOverlay      settingsOverlay
+	triggers         []prompt.TriggerRule
+	streamRecoveries int
 }
 
 func pathSettings(created event.SessionCreated, records []event.Seqd) Settings {
@@ -149,6 +153,26 @@ func (w *worker) runTurn(ctx context.Context) {
 	w.drive(ctx)
 }
 
+func (w *worker) loadTriggers(v view) {
+	cwd := w.t.created.Cwd
+	if w.t.created.UntrustedWorkspace {
+		cwd = ""
+	}
+	w.triggers = prompt.TriggerRules(w.t.host.Config().Home, cwd)
+	if len(w.triggers) == 0 {
+		return
+	}
+	fired := make(map[string]bool)
+	for _, item := range event.ActivePath(v.records) {
+		if action, ok := item.Event.(event.GuardAction); ok {
+			fired[action.Rule] = true
+		}
+	}
+	w.triggers = slices.DeleteFunc(w.triggers, func(rule prompt.TriggerRule) bool {
+		return fired["rule:"+rule.Name]
+	})
+}
+
 func (w *worker) prime(ctx context.Context) error {
 	w.turnCtx = ctx
 	if w.requestContext.baseGeneration == 0 {
@@ -163,6 +187,7 @@ func (w *worker) prime(ctx context.Context) error {
 	if err := w.use(ctx, v); err != nil {
 		return err
 	}
+	w.loadTriggers(v)
 	return w.openRegistry()
 }
 
@@ -264,7 +289,7 @@ func (w *worker) context(ctx context.Context) (view, []model.Message, error) {
 	if err = w.use(ctx, v); err != nil {
 		return v, nil, err
 	}
-	messages, err := w.t.messages(v)
+	messages, err := w.t.host.projectMessages(v, &w.t.images, &w.t.privateDecisions)
 	return v, messages, err
 }
 
@@ -391,6 +416,7 @@ func (a *actor) settleTurn(turnID string, o outcome, head uint64) bool {
 	if _, err := a.append(context.Background(), completed); err != nil {
 		a.t.host.log.Error("agent: journal turn.completed", "thread", a.t.id, "turn", turnID, "error", err)
 	}
+	a.t.privateDecisions.Clear()
 	clear(a.approvals)
 	a.cancelQuestions()
 	a.idle()

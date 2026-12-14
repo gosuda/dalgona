@@ -6,12 +6,16 @@ import {
 	hasStructuralDelta,
 	shouldCollapseAstDiff,
 } from "#lib/ast-diff.ts";
+import { quoteText } from "#lib/attachments.ts";
 import {
 	type DiffLine,
 	numberDigits,
 	parseDiff,
+	type QuoteSide,
+	quoteRange,
 	toSplitDiff,
 } from "#lib/diff.ts";
+import { countLabel } from "#lib/labels.ts";
 import type { FileChange } from "#lib/types.ts";
 import { diffLines } from "#lib/verbosity.ts";
 
@@ -21,6 +25,7 @@ interface Props {
 	readonly limit?: number;
 	readonly tail?: boolean;
 	readonly view?: "unified" | "split";
+	readonly onQuote?: ((text: string) => void) | undefined;
 	readonly onInspectFlow?:
 		| ((symbol?: string, path?: string) => void)
 		| undefined;
@@ -41,6 +46,7 @@ let {
 	limit = diffLines,
 	tail = false,
 	view = "unified",
+	onQuote,
 	onInspectFlow,
 }: Props = $props();
 
@@ -74,7 +80,7 @@ const kept = $derived(
 	tail ? lines.slice(Math.max(0, lines.length - limit)) : lines.slice(0, limit),
 );
 const hidden = $derived(lines.length - kept.length);
-const note = $derived(`… ${hidden} more ${hidden === 1 ? "line" : "lines"}`);
+const note = $derived(`… ${countLabel(hidden, "more line", "more lines")}`);
 const rows = $derived.by((): readonly DiffRow[] => {
 	if (hidden === 0) return kept;
 	const more: DiffRow = { kind: "more", text: note, old: null, new: null };
@@ -82,7 +88,58 @@ const rows = $derived.by((): readonly DiffRow[] => {
 });
 const splitRows = $derived(view === "split" ? toSplitDiff(rows) : []);
 const counted = $derived(change.additions !== undefined);
+let anchor = $state.raw<{ line: DiffLine; side: QuoteSide } | null>(null);
+let endpoint = $state.raw<DiffLine | null>(null);
+const selection = $derived(
+	anchor && endpoint
+		? quoteRange(
+				kept,
+				kept.indexOf(anchor.line),
+				kept.indexOf(endpoint),
+				anchor.side,
+			)
+		: null,
+);
+const marked = $derived(selection && new Set(selection.lines));
+
+function selectLine(line: DiffLine, side: QuoteSide, event: MouseEvent): void {
+	if (!event.shiftKey || !anchor || !kept.includes(anchor.line)) {
+		anchor = { line, side };
+	}
+	endpoint = line;
+}
+
+function insertQuote(): void {
+	if (!selection || !onQuote) return;
+	const { side, lines } = selection;
+	const start = lines[0]?.[side];
+	const end = lines.at(-1)?.[side];
+	if (start == null || end == null) return;
+	onQuote(
+		quoteText(
+			change.path,
+			side,
+			start,
+			end,
+			lines.map((line) => line.text),
+		),
+	);
+	anchor = null;
+	endpoint = null;
+}
 </script>
+
+{#snippet numberCell(line: DiffLine, side: QuoteSide)}
+	{@const value = line[side]}
+	{#if onQuote && value !== null}
+		<button type="button" class="number quiet" data-number={value}
+			aria-label={line.kind === "add" ? `Quote line ${value}` : `Quote line ${value} (${side})`}
+			aria-pressed={selection?.side === side && (marked?.has(line) ?? false)}
+			onclick={(event) => selectLine(line, side, event)}></button>
+	{:else}
+		<span class="number" data-number={value ?? ""}></span>
+	{/if}
+{/snippet}
 
 <details class="file-change" class:wide-card={view === "split"} bind:open={disclosed}>
 	<summary>
@@ -128,10 +185,11 @@ const counted = $derived(change.additions !== undefined);
 	{:else if !showDiffBody}
 		<p class="omitted">Structural summary shown. Expand diff for raw lines.</p>
 	{:else if disclosed && view === "split"}
-		<pre class="diff split" class:numbered={digits > 0} style:--diff-digits={digits}>{#each splitRows as row, index (index)}{#if row.kind === "wide"}<span class="line wide {row.lineKind}">{row.text}</span>{:else}<span class="split-row"><span class="split-cell {row.left?.kind ?? 'empty'}">{#if row.left !== null}{#if digits > 0}<span class="number" data-number={row.left.old ?? ""}></span>{/if}<svelte:element this={tags[row.left.kind] ?? "span"} class="body"><span class="sign">{row.left.text.slice(0, 1)}</span><span class="code">{row.left.text.slice(1)}</span></svelte:element>{/if}</span><span class="split-cell {row.right?.kind ?? 'empty'}">{#if row.right !== null}{#if digits > 0}<span class="number" data-number={row.right.new ?? ""}></span>{/if}<svelte:element this={tags[row.right.kind] ?? "span"} class="body"><span class="sign">{row.right.text.slice(0, 1)}</span><span class="code">{row.right.text.slice(1)}</span></svelte:element>{/if}</span></span>{/if}{/each}</pre>
+		<pre class="diff split" class:numbered={digits > 0} style:--diff-digits={digits}>{#each splitRows as row, index (index)}{#if row.kind === "wide"}<span class="line wide {row.lineKind}">{row.text}</span>{:else}<span class="split-row"><span class="split-cell {row.left?.kind ?? 'empty'}">{#if row.left !== null}{#if digits > 0}{@render numberCell(row.left, "old")}{/if}<svelte:element this={tags[row.left.kind] ?? "span"} class="body"><span class="sign">{row.left.text.slice(0, 1)}</span><span class="code">{row.left.text.slice(1)}</span></svelte:element>{/if}</span><span class="split-cell {row.right?.kind ?? 'empty'}">{#if row.right !== null}{#if digits > 0}{@render numberCell(row.right, "new")}{/if}<svelte:element this={tags[row.right.kind] ?? "span"} class="body"><span class="sign">{row.right.text.slice(0, 1)}</span><span class="code">{row.right.text.slice(1)}</span></svelte:element>{/if}</span></span>{/if}{/each}</pre>
 	{:else if disclosed}
-		<pre class="diff" class:numbered={digits > 0} style:--diff-digits={digits}>{#each rows as row, index (index)}{#if row.kind === "hunk" || row.kind === "meta" || row.kind === "more"}<span class="line wide {row.kind}">{row.text}</span>{:else}<span class="line {row.kind}">{#if digits > 0}<span class="number" data-number={row.old ?? ""}></span><span class="number" data-number={row.new ?? ""}></span>{/if}<svelte:element this={tags[row.kind] ?? "span"} class="body"><span class="sign">{row.text.slice(0, 1)}</span><span class="code">{row.text.slice(1)}</span></svelte:element></span>{/if}{/each}</pre>
+		<pre class="diff" class:numbered={digits > 0} style:--diff-digits={digits}>{#each rows as row, index (index)}{#if row.kind === "hunk" || row.kind === "meta" || row.kind === "more"}<span class="line wide {row.kind}">{row.text}</span>{:else}<span class="line {row.kind}">{#if digits > 0}{@render numberCell(row, "old")}{@render numberCell(row, "new")}{/if}<svelte:element this={tags[row.kind] ?? "span"} class="body"><span class="sign">{row.text.slice(0, 1)}</span><span class="code">{row.text.slice(1)}</span></svelte:element></span>{/if}{/each}</pre>
 	{/if}
+	{#if onQuote && selection}<button type="button" onclick={insertQuote}>Quote lines</button>{/if}
 </details>
 
 <style>
@@ -275,6 +333,20 @@ const counted = $derived(change.additions !== undefined);
 		text-align: end;
 		font-variant-numeric: tabular-nums;
 		user-select: none;
+	}
+
+	button.number {
+		min-height: var(--target-min);
+		min-width: var(--target-min);
+		padding: 0 var(--diff-padding) 0 0;
+		font: inherit;
+		align-self: start;
+	}
+
+	button.number[aria-pressed="true"] {
+		background: var(--tone);
+		color: var(--text);
+		text-decoration: underline;
 	}
 
 	.number::before {

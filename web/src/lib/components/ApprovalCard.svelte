@@ -103,7 +103,7 @@ function onKeydown(event: KeyboardEvent): void {
 	<p class="kicker">
 		Approval required{total > 1 ? ` · ${position} of ${total}` : ""}
 	</p>
-	<h2 id="request-title" tabindex="-1" bind:this={heading}>{title}</h2>
+	<h2 id="request-title" tabindex="-1" bind:this={heading} aria-describedby={request.escalated ? "request-escalation" : undefined}>{title}</h2>
 	<div
 		class="request-body"
 		role="region"
@@ -114,7 +114,7 @@ function onKeydown(event: KeyboardEvent): void {
 			<pre class="command">{approvalText(request.detail)}</pre>
 		{/if}
 		{#if request.escalated}
-			<p class="escalated" role="status">
+			<p class="escalated" id="request-escalation">
 				Escalated: this command runs outside the harness sandbox.
 			</p>
 		{/if}
@@ -124,13 +124,14 @@ function onKeydown(event: KeyboardEvent): void {
 		{#if subagent !== null}
 			<p class="subagent">From subagent {subagent}</p>
 		{/if}
+		<p class="reason">Accept for thread can approve matching requests without asking again. Thread grants survive restarts.</p>
 		{#each changes as change, index (`${index}:${change.path}`)}
 			<DiffCard change={{ ...change, path: approvalText(change.path) }} open={true} />
 		{/each}
 	</div>
 	<div class="request-actions">
 		<button class="point" onclick={() => decide("accept")}>Accept</button>
-		<button onclick={() => decide("acceptForSession")}>Accept for session</button>
+		<button onclick={() => decide("acceptForSession")}>Accept for thread</button>
 		<button class="quiet" onclick={() => decide("decline")}>Decline</button>
 		<button class="quiet" onclick={() => decide("cancel")}>Cancel and interrupt</button>
 	</div>

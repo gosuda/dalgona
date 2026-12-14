@@ -75,6 +75,7 @@ interface Props {
 	onAnnounce?: (text: string) => void;
 	panelOpen?: boolean;
 	onInspectFlow?: (symbol?: string, path?: string) => void;
+	onQuote?: (text: string) => void;
 }
 
 const rowComponents: Record<TranscriptItem["kind"], Component<RowProps>> = {
@@ -116,6 +117,7 @@ let {
 	onAnnounce,
 	panelOpen = false,
 	onInspectFlow,
+	onQuote,
 }: Props = $props();
 let viewport = $state<HTMLElement>();
 let inner = $state<HTMLElement>();
@@ -545,7 +547,7 @@ function jumpToLatest(): void {
 				type="search"
 				class="search-field"
 				aria-label="Search transcript"
-				placeholder="Search transcript…"
+				placeholder="build failed"
 				bind:value={searchQuery}
 				oninput={() => (searchIndex = 0)}
 				onkeydown={onSearchKeydown}
@@ -575,7 +577,7 @@ function jumpToLatest(): void {
 				<p class="kicker">No thread open</p>
 				<h2 id="empty-title">Pick a thread or start a new one</h2>
 				<p>{connected ? "Earlier threads appear in the list." : "Connect to dalgona to see your threads."}</p>
-				<button class={panelOpen ? "quiet" : "point"} type="button" aria-disabled={!connected || starting ? "true" : undefined} onclick={() => { if (connected && !starting) onStart(); }}>Start thread</button>
+				<button class={panelOpen ? "quiet" : "point"} type="button" aria-disabled={!connected || starting ? "true" : undefined} onclick={() => { if (connected && !starting) onStart(); }} {@attach handoffFocus(messageOrTranscript)}>Start thread</button>
 				{#if userAgent}
 					<p class="version">{userAgent}</p>
 				{/if}
@@ -677,7 +679,7 @@ function jumpToLatest(): void {
 		{/if}
 	</div>
 
-	<ReviewView target={reviewTarget} {readOutput} onClose={() => (reviewTarget = null)} />
+	<ReviewView target={reviewTarget} {readOutput} {onQuote} onClose={() => (reviewTarget = null)} />
 </section>
 {#if showJump}
 	<div class="jump-bar">

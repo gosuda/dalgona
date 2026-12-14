@@ -4,10 +4,12 @@ package panel
 
 import (
 	"cmp"
+	"image"
 
 	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -227,13 +229,31 @@ func (d *deciderPicker) summary(gtx layout.Context, s *scene) layout.Dimensions 
 		o.Description = d.checkError
 	}
 	start := len(s.frame.ring)
-	dims := layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return d.row.Item(gtx, s.frame, s.env, o) }),
-		layout.Rigid(layout.Spacer{Width: dpUnit(theme.Space2)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return d.change.Layout(gtx, s.frame, s.env, label, Quiet) }),
-	)
-	s.frame.footerLast(start, start+1)
-	return dims
+	child := gtx
+	child.Constraints.Min = image.Point{}
+	button, size := recordSize(child, func(gtx layout.Context) layout.Dimensions {
+		return d.change.Layout(gtx, s.frame, s.env, label, Quiet)
+	})
+	split := len(s.frame.ring)
+	gap := chrome.Dp(gtx, theme.Space2)
+	width := gtx.Constraints.Max.X
+	remaining := width - gap - size.X
+	if remaining >= width/2 {
+		child.Constraints.Max.X = remaining
+	}
+	row, status := recordSize(child, func(gtx layout.Context) layout.Dimensions {
+		return d.row.Item(gtx, s.frame, s.env, o)
+	})
+	s.frame.footerLast(start, split)
+	if remaining < width/2 {
+		row.Add(gtx.Ops)
+		chrome.Place(gtx, image.Pt(0, status.Y+gap), button)
+		return layout.Dimensions{Size: image.Pt(width, status.Y+gap+size.Y)}
+	}
+	height := max(status.Y, size.Y)
+	chrome.Place(gtx, image.Pt(0, (height-status.Y)/2), row)
+	chrome.Place(gtx, image.Pt(width-size.X, (height-size.Y)/2), button)
+	return layout.Dimensions{Size: image.Pt(width, height)}
 }
 
 func (d *deciderPicker) option(i int) Option {

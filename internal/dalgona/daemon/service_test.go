@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/testdir"
 )
 
 func nilRun(context.Context, string, ...string) error { return nil }
@@ -23,7 +25,7 @@ func envLookup(dalgonaHome string) func(string) string {
 
 func installLinuxUnit(t *testing.T, exe, dalgonaHome string) string {
 	t.Helper()
-	home := shortHome(t)
+	home := testdir.Short(t)
 	if err := InstallService(ServiceEnv{Home: home, GOOS: "linux", Run: nilRun, Env: envLookup(dalgonaHome)}, exe); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +38,7 @@ func installLinuxUnit(t *testing.T, exe, dalgonaHome string) string {
 
 func installDarwinPlist(t *testing.T, exe, dalgonaHome string) []byte {
 	t.Helper()
-	home := shortHome(t)
+	home := testdir.Short(t)
 	if err := InstallService(ServiceEnv{Home: home, GOOS: "darwin", Run: nilRun, Env: envLookup(dalgonaHome)}, exe); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +110,7 @@ func TestServiceInstallPinsDALGONAHomeWhenSet(t *testing.T) {
 
 func TestInstallServicePinsDALGONAHomeFromEnv(t *testing.T) {
 	run := func(context.Context, string, ...string) error { return nil }
-	home := shortHome(t)
+	home := testdir.Short(t)
 	lookup := func(key string) string {
 		if key == "DALGONA_HOME" {
 			return "/env home"
@@ -125,7 +127,7 @@ func TestInstallServicePinsDALGONAHomeFromEnv(t *testing.T) {
 	if want := `Environment="DALGONA_HOME=/env home"`; !strings.Contains(string(unit), want) {
 		t.Fatalf("unit %q lacks %q", unit, want)
 	}
-	empty := shortHome(t)
+	empty := testdir.Short(t)
 	if err = InstallService(ServiceEnv{Home: empty, GOOS: "linux", Run: run, Env: func(string) string { return "" }}, "/abs/dalgona"); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +147,7 @@ func TestUninstallRemovesTheServiceFileWhenTheServiceIsNotLoaded(t *testing.T) {
 		{"darwin", "darwin", `Could not find service "dev.dalgona.daemon" in gui/501`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := shortHome(t)
+			home := testdir.Short(t)
 			path := writeServiceStub(t, home, tc.goos)
 			run := func(context.Context, string, ...string) error { return errors.New(tc.notLoaded) }
 			uninstallErr := UninstallService(ServiceEnv{Home: home, GOOS: tc.goos, Run: run})
@@ -160,7 +162,7 @@ func TestUninstallRemovesTheServiceFileWhenTheServiceIsNotLoaded(t *testing.T) {
 }
 
 func TestUninstallStillRemovesTheFileWhenDisableFailsForAnotherReason(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	path := writeServiceStub(t, home, "linux")
 	run := func(context.Context, string, ...string) error { return errors.New("systemctl: connection refused") }
 	uninstallErr := UninstallService(ServiceEnv{Home: home, GOOS: "linux", Run: run})
@@ -208,7 +210,7 @@ func TestSystemdUnitRejectsControlCharacters(t *testing.T) {
 		{"home-nel", "/abs/dalgona", "/home/bad\u0085name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := shortHome(t)
+			home := testdir.Short(t)
 			called := false
 			failRun := func(context.Context, string, ...string) error {
 				called = true

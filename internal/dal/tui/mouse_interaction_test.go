@@ -1,0 +1,287 @@
+package tui
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+func clickText(t *testing.T, m model, text string) tea.MouseClickMsg {
+	t.Helper()
+	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+	for i, line := range lines {
+		if before, _, ok := strings.Cut(line, text); ok {
+			return tea.MouseClickMsg{Button: tea.MouseLeft, X: m.screen.cells(before), Y: m.screen.height - len(lines) + i}
+		}
+	}
+	t.Fatalf("cannot find %q in %q", text, lines)
+	return tea.MouseClickMsg{}
+}
+
+func TestMouseRenderedCells(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(17, 31))
+	for range 120 {
+		m := paletteModel(t)
+		m, _ = drive(t, m, tea.WindowSizeMsg{Width: 25 + rng.IntN(95), Height: 5 + rng.IntN(38)})
+		m.input.composer.SetValue(strings.Repeat("a\n", rng.IntN(10)))
+		list := longList(30)
+		m.openList(list)
+		list.cursor = rng.IntN(30)
+		list.scroll = rng.IntN(30)
+		h := m.mouseLayout()
+		lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+		for range 40 {
+			x, y := rng.IntN(m.screen.width), rng.IntN(m.screen.height)
+			got := h.hit(tea.Mouse{Button: tea.MouseLeft, X: x, Y: y})
+			want := renderedItem(lines, m.screen.height-y, x, min(78, m.screen.width-1))
+			if (got.kind == "item") != (want >= 0) || (want >= 0 && got.index != want) {
+				t.Fatalf("cell %d,%d got %+v want item %d in %q", x, y, got, want, lines)
+			}
+		}
+	}
+}
+
+func renderedItem(lines []string, fromBottom, x, width int) int {
+	if fromBottom > len(lines) || x >= width {
+		return -1
+	}
+	_, tail, ok := strings.Cut(lines[len(lines)-fromBottom], "item ")
+	if !ok {
+		return -1
+	}
+	var index int
+	if _, err := fmt.Sscanf(tail, "%d", &index); err != nil {
+		return -1
+	}
+	return index
+}
+
+func TestMouseCaretClusters(t *testing.T) {
+	t.Parallel()
+	m := paletteModel(t)
+	m.mouseEnabled = true
+	m.screen.method = ansi.GraphemeWidth
+	m.input.composer.SetValue(strings.Repeat("x", 77) + "한👩‍💻界z")
+	click := clickText(t, m, "한")
+	for _, tc := range []struct{ offset, want int }{{1, 77}, {3, 78}, {5, 81}, {6, 82}} {
+		click.X = promptCells + tc.offset
+		m, _ = drive(t, m, click)
+		if got := m.input.composer.cursor; got != tc.want {
+			t.Fatalf("offset %d: got %d want %d", tc.offset, got, tc.want)
+		}
+	}
+}
+
+func TestMouseCaretOnWrappedDiagnosticRow(t *testing.T) {
+	t.Parallel()
+	draft := strings.Repeat("x", 24) + "界山e\u0301z"
+	for _, target := range []string{"界", "z"} {
+		m, _ := drive(t, paletteModel(t), tea.WindowSizeMsg{Width: 24, Height: 2})
+		m.mouseEnabled = true
+		m.screen.method = ansi.GraphemeWidth
+		m.thread.candy = candyStampedClean
+		m.input.composer.SetValue(draft)
+		click := clickText(t, m, target)
+		if click.Y != clickText(t, m, "Verified").Y {
+			t.Fatal("expected the diagnostic on the wrapped input row")
+		}
+		m, _ = drive(t, m, click)
+		if caret := m.View().Cursor; caret == nil || caret.X != click.X {
+			t.Fatalf("clicked %q at column %d, got caret %v", target, click.X, caret)
+		}
+		m = typeKeys(t, m, "Q")
+		if got, want := m.input.composer.Value(), strings.Replace(draft, target, "Q"+target, 1); got != want {
+			t.Fatalf("clicked %q: got %q, want %q", target, got, want)
+		}
+	}
+}
+
+func TestMouseCaretAboveDiagnosticRow(t *testing.T) {
+	t.Parallel()
+	m, _ := drive(t, paletteModel(t), tea.WindowSizeMsg{Width: 24, Height: 6})
+	m.mouseEnabled = true
+	m.thread.candy = candyStampedClean
+	m.input.composer.SetValue("abcdefghijkl界山z\nnext\n")
+	m = typeKeys(t, m, "@")
+	click := clickText(t, m, "山")
+	if click.Y >= clickText(t, m, "Verified").Y {
+		t.Fatal("expected an unprefixed continuation above the diagnostic")
+	}
+	m, _ = drive(t, m, click)
+	m = typeKeys(t, m, "Q")
+	if got, want := m.input.composer.Value(), "abcdefghijkl界Q山z\nnext\n@"; got != want {
+		t.Fatalf("clicked above the diagnostic: got %q, want %q", got, want)
+	}
+}
+
+func TestMousePopup(t *testing.T) {
+	t.Parallel()
+	m := typeKeys(t, paletteModel(t), "/")
+	m.mouseEnabled = true
+	popup := m.input.popup
+	click := clickText(t, m, popup.items[2].label)
+	m, _ = drive(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: click.Y})
+	if popup.cursor != 1 {
+		t.Fatal("wheel did not advance completion")
+	}
+	m, _ = drive(t, m, click)
+	if popup.cursor != 2 || m.input.composer.Value() != "/" {
+		t.Fatal("first click did not just select")
+	}
+	want := "/" + popup.selected()
+	m, _ = drive(t, m, click)
+	if strings.TrimSpace(m.input.composer.Value()) != want {
+		t.Fatalf("got %q want %q", m.input.composer.Value(), want)
+	}
+}
+
+func TestMousePickerAndConfirm(t *testing.T) {
+	t.Parallel()
+	m := paletteModel(t)
+	m.mouseEnabled = true
+	list := longList(20)
+	list.kind = "revert"
+	m.openList(list)
+	m, _ = drive(t, m, clickText(t, m, "item 003"))
+	if m.confirm == nil || m.confirm.id != "3" {
+		t.Fatal("picker did not open confirmation for row 3")
+	}
+	m = armModel(m)
+	click := clickText(t, m, "Esc keep")
+	m, _ = drive(t, m, click)
+	if m.confirm == nil {
+		t.Fatal("one click confirmed")
+	}
+	m, _ = drive(t, m, click)
+	if m.confirm != nil {
+		t.Fatal("second click did not cancel")
+	}
+}
+
+func TestMouseApproval(t *testing.T) {
+	t.Parallel()
+	for label, want := range map[string]string{"y accept": "accept", "a accept for thread": "acceptForSession", "n decline": "decline", "Esc cancel": "cancel"} {
+		t.Run(label, func(t *testing.T) {
+			answer := make(chan requestAnswer, 1)
+			m := newTestModel(&fakeCaller{}, Options{})
+			m.mouseEnabled = true
+			m, _ = drive(t, m, commandApprovalRequest(answer))
+			m, _ = drive(t, m, clickText(t, m, label))
+			m = armModel(m)
+			click := clickText(t, m, label)
+			m, _ = drive(t, m, click)
+			if len(answer) != 0 {
+				t.Fatal("disarmed or single click answered")
+			}
+			_, _ = drive(t, m, click)
+			if got := answerJSON(t, answer); got != `{"decision":"`+want+`"}` {
+				t.Fatalf("got %s want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestMouseCompactApprovalCells(t *testing.T) {
+	t.Parallel()
+	const footer = "n decline Ctrl+O"
+	for cell := range len(footer) {
+		m := armModel(shortApprovalModel(t, 22, 4, longCommandApproval))
+		m.mouseEnabled = true
+		answer := m.approvals[0].answer
+		click := clickText(t, m, footer)
+		click.X += cell
+		m, _ = drive(t, m, click)
+		review := cell >= len("n decline ")
+		if (m.review != nil) != review || len(answer) != 0 {
+			t.Errorf("first click at cell %d: review=%t answers=%d", cell, m.review != nil, len(answer))
+		}
+		drive(t, m, click)
+		if cell < len("n decline") {
+			if len(answer) != 1 || answerJSON(t, answer) != `{"decision":"decline"}` {
+				t.Errorf("cell %d did not confirm decline", cell)
+			}
+			continue
+		}
+		if len(answer) != 0 {
+			t.Errorf("cell %d answered the approval", cell)
+		}
+	}
+}
+
+func TestMouseQuestionOptions(t *testing.T) {
+	t.Parallel()
+	m, answer := openQuestion(t, questionParamsJSON)
+	m.mouseEnabled = true
+	m, _ = drive(t, m, clickText(t, m, "Postgres"))
+	m, _ = drive(t, m, clickText(t, m, "Export"))
+	card := m.approvals[0].card
+	if !card.picked[0][1] || !card.picked[1][1] || card.index != 1 || len(answer) != 0 {
+		t.Fatal("wrong single or multiple selection")
+	}
+}
+
+func TestMouseBandAndSettings(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(&fakeCaller{}, Options{Model: "sample", Approval: "ask"})
+	m.mouseEnabled = true
+	m.input.composer.SetValue("draft")
+	m.thread.levels = map[string][]string{"sample": {"low", "high"}}
+	m.thread.effort = "high"
+	for _, label := range []string{"sample", m.effortText(m.iconSet())} {
+		next, _ := drive(t, m, clickText(t, m, label))
+		if next.listSeq != m.listSeq+1 {
+			t.Fatalf("%q did not request models", label)
+		}
+	}
+	m, _ = drive(t, m, clickText(t, m, "?"))
+	if m.settings == nil {
+		t.Fatal("approval did not open settings")
+	}
+	m, _ = drive(t, m, clickText(t, m, m.settings.rows[1].label))
+	if m.settings == nil || m.settings.focus != 1 {
+		t.Fatal("settings row did not take focus")
+	}
+	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+	m.conn.client = nil
+	m, _ = drive(t, m, clickText(t, m, "⊡"))
+	assertContains(t, lastEntry(t, m), "sandbox mode:")
+}
+
+func TestMouseScrollOnlyOverPanel(t *testing.T) {
+	t.Parallel()
+	m := paletteModel(t)
+	m.openHelp()
+	m.mouseEnabled = true
+	m, _ = drive(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: 0})
+	if m.help.scroll != 0 {
+		t.Fatal("transcript wheel scrolled help")
+	}
+	m, _ = drive(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: clickText(t, m, "Keys").Y})
+	if m.help.scroll != 1 {
+		t.Fatal("help did not scroll")
+	}
+}
+
+func TestMouseGroupedLogin(t *testing.T) {
+	t.Parallel()
+	m := openLoginPanel(t, &fakeCaller{}, "")
+	m.mouseEnabled = true
+	m, _ = drive(t, m, clickText(t, m, "openai"))
+	if m.login.phase != loginMethods || m.login.provider.Target.ID != "openai" {
+		t.Fatal("wrong provider after group heading")
+	}
+	click := clickText(t, m, "Sign out")
+	m, _ = drive(t, m, click)
+	if m.mousePending.login == nil {
+		t.Fatal("first click signed out")
+	}
+	_, cmd := drive(t, m, click)
+	if cmd == nil {
+		t.Fatal("second click did not sign out")
+	}
+}

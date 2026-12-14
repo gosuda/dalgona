@@ -9,8 +9,11 @@ The built-in chat roster MUST contain 19 providers. Those providers are `antigra
 `Providers` MUST also include `typesafe`, `subq`, `liquid`, `baseten`, `nace`, `perplexity`, `inception` and `cloudflare-workers-ai`.
 The first seven MUST accept `TYPESAFE_API_KEY`, `SUBQ_API_KEY`, `LIQUID_API_KEY`, `BASETEN_API_KEY`, `NACE_API_KEY`, `PERPLEXITY_API_KEY` and `INCEPTION_API_KEY`, respectively.
 Each MUST offer API key sign-in.
+Sign-in MUST check each decision-only key once with the vendor's default decision model before saving it.
+A failed check MUST leave stored credentials unchanged and explain how to retry.
 Decision vendor API key prompts MUST show the vendor display name and sign-in hint.
 Gemini, OpenAI and OpenRouter prompts MUST explain that one sign-in enables both chat and the decision model.
+The OpenRouter browser prompt MUST explain this shared access without asking users to paste a key.
 Workers AI MUST accept one value containing 32 lowercase hexadecimal account digits, a colon and a nonempty API token.
 It MUST also accept `CLOUDFLARE_ACCOUNT_ID` with `CLOUDFLARE_API_TOKEN`.
 The server MUST NOT accept either variable alone or a `cloudflare` runner credential for Workers AI.
@@ -34,7 +37,7 @@ Each entry MUST take its client identifiers, scopes, endpoints, and parameter na
 | Browser login methods plus paste normalization | `senpi` subscription login and provider modules |
 | Muse Code, xAI Grok, Z.AI, and Devin seat identity flows | `oh-my-pi` catalog auth rules and OAuth registry |
 
-Senpi provides browser login methods plus paste normalization. It MUST NOT imply a Senpi subscription OAuth flow. `dal/model/anthropic` and `internal/dal/auth/oauth` MUST remain pure-Go HTTP without subprocesses for API keys and `sk-ant-oat01-` setup-tokens. Anthropic subscription sign-in MUST route through the isolated `internal/dal/model/claudesub` bridge. That bridge uses `claude auth login --claudeai` in a `0700` `CLAUDE_CONFIG_DIR`, `claude --print --output-format stream-json`, and an ephemeral `127.0.0.1:0` per-turn-nonce HTTP JSON-RPC MCP tool bridge. `/login` MUST expose at most one `Sign in` action and one `API key` action per provider.
+Senpi provides browser login methods plus paste normalization. It MUST NOT imply a Senpi subscription OAuth flow. `dal/model/anthropic` and `internal/dal/auth/oauth` MUST remain pure-Go HTTP without subprocesses for API keys and `sk-ant-oat01-` setup-tokens. Anthropic subscription sign-in MUST route through the isolated `internal/dal/model/claudesub` bridge. That bridge uses `claude auth login --claudeai` in a `0700` `CLAUDE_CONFIG_DIR`, `claude --print --output-format stream-json`, and an ephemeral `127.0.0.1:0` per-turn-nonce HTTP JSON-RPC MCP tool bridge. The bridge MUST refuse a symbolic link at its configuration root or at any component below that root. The bridge follows symbolic links above the root, so a linked home directory and `/var` on macOS both work. `/login` MUST expose at most one `Sign in` action and one `API key` action per provider.
 
 In noninteractive mode, the Claude CLI MUST allow only the Dalgona MCP tools advertised for the current request.
 Built-in tools MUST remain disabled. Dalgona MUST apply its normal approval rules to each call.
@@ -103,7 +106,7 @@ Z.AI MUST use the authorization-code flow without PKCE using client id `client_P
 
 `internal/dal/auth/pool` MUST resolve credentials in `a/b/c` order. It MUST call `AdoptExternalChanges` before slot selection. Before any stream delta, a 401 or revoked 403 MUST refresh the current slot once before rotating to a sibling slot. Pre-delta 429, 529, 402, quota exhaustion, `subscription_expired`, `plan_expired`, `billing_not_active`, and `invalid_grant` responses MUST mark the slot cooled down or expired and rotate.
 
-The pool MUST attempt each slot at most once per turn. Exhausted pools MUST return a per-slot status summary without raw secrets. Non-lead roles MUST respect a 10 percent `usage_reserve_pct` reserve on the lead slot. External re-login of a cooled-down slot MUST clear its block automatically. Rotation MUST NOT occur after any stream delta emits.
+The pool MUST attempt each slot at most once per turn. Exhausted pools MUST return a per-slot status summary without raw secrets. Non-lead roles MUST respect the configured `usage_reserve_pct` on the lead slot. The default is 10 percent. A value of `0` disables the reserve. External re-login of a cooled-down slot MUST clear its block automatically. Rotation MUST NOT occur after any stream delta emits.
 
 ## Cursor deep link
 

@@ -40,14 +40,14 @@ async function startHandoff(): Promise<void> {
 	{#snippet children()}
 		{#if open}
 			<p class="dim">
-				Summarize the current thread into a clean brief and open a fresh thread with full context room.
+				Start a new thread with a summary of this one.
 			</p>
 			<label class="field">
 				<span>Next goal (optional)</span>
 				<textarea
 					rows="3"
 					bind:value={goal}
-					placeholder="What should the new thread focus on next?"
+					placeholder="Finish the parser tests"
 				></textarea>
 			</label>
 		{/if}
@@ -56,7 +56,7 @@ async function startHandoff(): Promise<void> {
 	{#snippet footer()}
 		{#if open}
 			<button type="button" class="quiet" onclick={() => session.closePanel()}>
-				Cancel
+				Close
 			</button>
 			<button
 				type="button"

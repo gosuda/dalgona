@@ -93,7 +93,7 @@ const mergedNames = $derived.by(() => {
 			{#if loading && mergedNames.length === 0}
 				<p class="dim">Loading MCP servers…</p>
 			{:else if mergedNames.length === 0 && error === ""}
-				<p class="dim">No MCP servers configured for this workspace.</p>
+				<p class="dim">No MCP servers yet. Add a server in config.toml.</p>
 			{:else if mergedNames.length > 0}
 				<ul class="mcp-list">
 					{#each mergedNames as name (name)}
@@ -148,7 +148,7 @@ const mergedNames = $derived.by(() => {
 				{busy ? "Reconnecting…" : "Reconnect servers"}
 			</button>
 			<button type="button" class="point" onclick={() => session.closePanel()}>
-				Done
+				Close
 			</button>
 		{/if}
 	{/snippet}

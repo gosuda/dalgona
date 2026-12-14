@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -103,10 +104,83 @@ func TestMergeBlockLedgersAlgebraicProperties(t *testing.T) {
 
 func TestPrunedOutputThreeLineStubAndLosslessRecallBlock(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(h *harness) {
+	h := pruningHarness(t)
+	checkPrunedRecall(t, h, h.start())
+}
+
+func TestChildRecallPrunedOutputRejectsSibling(t *testing.T) {
+	t.Parallel()
+	h := pruningHarness(t)
+	h.model.push(spawnTwo(), yieldData("ya", `"A"`), yieldData("yb", `"B"`), text("parent done"))
+	parent := h.idleThread("spawn")
+	children := spawnedChildren(h.events(parent.ID()))
+	if len(children) != 2 {
+		t.Fatalf("spawned children = %v", children)
+	}
+	child, err := h.host.Resume(t.Context(), children[0].ChildID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := h.host.Resume(t.Context(), children[1].ChildID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, original := checkPrunedRecall(t, h, child)
+	args := `{"sha256":"` + sha + `"}`
+	if got := readBuiltin(t, parent, "recall_block", args); got != original {
+		t.Fatal("root could not recover the child's persisted output")
+	}
+	h.model.push(calls(
+		call{id: "foreign", name: "recall_block", args: args},
+		call{id: "absent", name: "recall_block", args: `{"sha256":"` + strings.Repeat("0", 64) + `"}`},
+	), text("finished"))
+	h.submit(sibling, "recall by digest")
+	h.waitIdle(sibling)
+	results := completedOutputs(h.events(sibling.ID()))
+	foreign, absent := results["foreign"], results["absent"]
+	if foreign.OK || absent.OK || foreign.Output == "" || foreign.Output != absent.Output {
+		t.Fatalf("sibling and absent digests must have the same refusal: %q, %q", foreign.Output, absent.Output)
+	}
+}
+
+func TestChildRecallFollowsReadableSpawnPath(t *testing.T) {
+	t.Parallel()
+	child := transcriptChild(t, newHarness(t).start())
+	descendant := transcriptChild(t, child)
+	body := strings.Repeat("full output\n", 6000)
+	ref, err := descendant.PutBlob([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spill := &event.Spill{Path: "blobs/" + ref.Blob, Bytes: ref.Bytes, SHA256: ref.Blob}
+	appendTranscript(t, descendant, event.TurnStarted{TurnID: "prune"},
+		event.ToolStarted{CallID: "r", TurnID: "prune", Tool: "read", Args: jsontext.Value(`{}`), Class: "read"},
+		event.ToolCompleted{CallID: "r", Recovered: "none", OK: true, Output: body[:2000], Spill: spill},
+		event.ContextPruned{TurnID: "prune", CallIDs: []string{"r"}})
+	page := readBuiltin(t, child, "thread_read", fmt.Sprintf(`{"id":%q,"limit":256}`, descendant.ID()))
+	if !strings.Contains(page, ref.Blob) {
+		t.Fatalf("descendant transcript did not cite its spill: %q", page)
+	}
+	args := fmt.Sprintf(`{"sha256":%q,"offset":70000,"limit":32}`, ref.Blob)
+	if got := readBuiltin(t, child, "recall_block", args); got != body[70000:70032] {
+		t.Fatalf("descendant spill page = %q", got)
+	}
+	appendTranscript(t, child, event.Branch{})
+	if got := readBuiltin(t, child, "recall_block", args); got == body[70000:70032] {
+		t.Fatal("recalled a descendant after rewinding its spawn")
+	}
+}
+
+func pruningHarness(t *testing.T) *harness {
+	t.Helper()
+	return newHarness(t, func(h *harness) {
 		h.cfg.Config.CompactionKeepTokens = 100000
 		h.cfg.Config.Models = map[string]config.ModelSpec{"openai/gpt-test": {ContextWindow: 100_000_000}}
 	})
+}
+
+func checkPrunedRecall(t *testing.T, h *harness, thread *Thread) (string, string) {
+	t.Helper()
 	var body strings.Builder
 	body.WriteString("HEADER_UNIQUE_FIRST_LINE\n")
 	for i := range 200 {
@@ -127,7 +201,6 @@ func TestPrunedOutputThreeLineStubAndLosslessRecallBlock(t *testing.T) {
 		failing(400, overflowBody),
 		text("after prune"),
 	)
-	thread := h.start()
 	h.submit(thread, "read big and tail")
 	h.waitIdle(thread)
 
@@ -146,7 +219,7 @@ func TestPrunedOutputThreeLineStubAndLosslessRecallBlock(t *testing.T) {
 		t.Fatal("missing r_old output")
 	}
 	wantSHA := snapshot.Digest([]byte(original))
-	assertThreeLinePrunedStub(t, callOutputs(h.model.request(4))["r_old"], original, wantSHA)
+	assertThreeLinePrunedStub(t, callOutputs(h.model.request(h.model.count() - 1))["r_old"], original, wantSHA)
 
 	h.model.push(
 		calls(call{id: "rc1", name: "recall_block", args: `{"sha256":"` + wantSHA + `"}`}),
@@ -157,6 +230,7 @@ func TestPrunedOutputThreeLineStubAndLosslessRecallBlock(t *testing.T) {
 	if recalled := callOutputs(h.model.request(h.model.count() - 1))["rc1"]; recalled != original {
 		t.Fatalf("recall_block output mismatch: len=%d want=%d", len(recalled), len(original))
 	}
+	return wantSHA, original
 }
 
 func assertThreeLinePrunedStub(t *testing.T, stub, original, wantSHA string) {

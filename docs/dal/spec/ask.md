@@ -1,93 +1,72 @@
 # Ask tool
 
-The `ask` tool lets the working model put questions to the user and wait for the answers.
-
 ## Tool
 
-The tool name MUST be `ask`.
-
-The tool MUST be a read-class tool.
-
-The tool MUST NOT journal an event of its own. The question is the `tool.started` arguments, and the answer is the `tool.completed` output.
-
-The description of the tool MUST be the text below.
-
-```text
-Ask the user 1 to 4 questions and wait for the answers. Use it only when the choice belongs to the user and the code, the docs and the conversation cannot settle it: a preference, a trade-off, or a missing requirement. Do not use it to ask permission to run a tool or to report progress.
-
-Each question has a `header` (a tab label of at most 30 characters) and a `question` (one sentence). Give 2 to 6 `options`, each with a `label` of a few words and a `description` of what that choice means. Put the option you recommend first; the user sees it marked as recommended. Add `preview` (plain text, at most 40 lines, shown in monospace) when the user must compare concrete output such as code or a layout. Set `multi_select` to true when several options can apply. Omit `options` for a free-text question.
-
-Every question with options gets an Other row where the user can type an answer, so never add an option named Other. The result lists one line per question; a typed answer appears in quotes after `Other:`. When the user skips, dismisses, or cannot be reached, the result says so; continue with your best judgment and state the assumptions you made.
-
-If the user does not answer within 5 minutes, the result says so and uses the first option of each question that has options, so make the first option one that is safe to use without an answer.
-```
+Every model receives one serial, read-class `ask` tool in top-level `dal` and `dalgona` threads.
+Child and advisor tool lists exclude `ask`.
+A child calling it receives `Tool ask not found`.
+The description MUST explain safe recommendations, the five-minute timeout and the difference between answers and defaults.
+It MUST include choice and boolean examples and prohibit permission requests.
 
 ## Arguments
 
-The arguments MUST be an object with one required member, `questions`.
+Only `questions`, an ordered array of one to four objects, is allowed at the root.
+All objects reject unknown and duplicate members.
+Null is invalid throughout.
+Limit encoded model arguments and structured reply results to 1 MiB each.
+An unknown member fails with `ask: unknown field "<name>"`.
+Other schema errors name the violated constraint.
+Question and option positions in validation errors start at one.
 
-In this specification, `characters` means Unicode scalar values.
-Cursor movement and deletion MUST use extended grapheme clusters under [Input text](input-text.md).
-Argument limits MUST count accepted decoded text before any display projection.
+Count decoded Unicode scalars before display projection.
+Reject rather than truncate overlong values.
+Each question has these fields:
 
-The arguments MUST match the schema below. The schema sets `additionalProperties` to false at every level.
-
-```json
-{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"header":{"type":"string","maxLength":30},"question":{"type":"string","maxLength":500},"options":{"type":"array","minItems":2,"maxItems":6,"items":{"type":"object","properties":{"label":{"type":"string","maxLength":80},"description":{"type":"string","maxLength":300},"preview":{"type":"string","maxLength":2000}},"required":["label","description"],"additionalProperties":false}},"multi_select":{"type":"boolean"}},"required":["header","question"],"additionalProperties":false}}},"required":["questions"],"additionalProperties":false}
-```
-
-The tool MUST accept from 1 to 4 questions per call.
-
-A question MUST have a `header` of 1 to 30 characters.
-
-A question MUST have a `question` of 1 to 500 characters.
-
-A question MAY have `options`. A question without `options` is a free-text question.
-
-A question with `options` MUST have from 2 to 6 options.
-
-A question MUST NOT set `multi_select` to true unless it has `options`.
-
-An option MUST have a `label` of 1 to 80 characters and a `description` of 1 to 300 characters.
-
-An option MAY have a `preview` of at most 2000 characters and at most 40 lines.
-
-Required headers, questions, option labels, and descriptions MUST also pass a nonblank eligibility check before the host offers the question.
-That check MUST ignore complete escapes in the profile below, Unicode `White_Space`, `General_Category=Cc`, and `Default_Ignorable_Code_Point` scalars.
-If no scalar remains, validation MUST use the existing empty-field error for that field.
-The eligibility projection MUST NOT replace accepted source text or change the scalar count used for its upper limit.
-Optional previews and submitted user answers retain their separate empty-value rules.
-
-Two options of one question MUST NOT have the same label, compared without case.
-
-No option MUST have the label `Other`, in any case. The user always gets an Other row.
-
-Two questions of one call MUST NOT have the same text, compared without case.
-
-An unknown member at any level MUST fail the call with `ask: unknown field "<name>"`.
-
-The tool MUST fail the call with the messages below when a limit is broken. The number after `question` or `option` is the 1-based position.
-
-| Condition | Message |
+| Field | Contract |
 |---|---|
-| Question count outside 1 to 4 | `ask: questions needs 1 to 4 items, got <n>` |
-| Empty or ineligible blank header | `ask: question <i>: header is empty` |
-| Header over 30 characters | `ask: question <i>: header is longer than 30 characters` |
-| Empty or ineligible blank question | `ask: question <i>: question is empty` |
-| Question over 500 characters | `ask: question <i>: question is longer than 500 characters` |
-| Option count outside 2 to 6 | `ask: question <i>: options needs 2 to 6 items, or none for a free-text question, got <n>` |
-| `multi_select` without options | `ask: question <i>: multi_select needs options` |
-| Empty or ineligible blank label | `ask: question <i> option <j>: label is empty` |
-| Label over 80 characters | `ask: question <i> option <j>: label is longer than 80 characters` |
-| Empty or ineligible blank description | `ask: question <i> option <j>: description is empty` |
-| Description over 300 characters | `ask: question <i> option <j>: description is longer than 300 characters` |
-| Preview over 2000 characters or 40 lines | `ask: question <i> option <j>: preview is longer than 2000 characters or 40 lines` |
-| NUL in a header or question | `ask: question <i>: <field> contains NUL` |
-| NUL in a label, description, or preview | `ask: question <i> option <j>: <field> contains NUL` |
-| Repeated label | `ask: question <i> option <j>: label "<label>" repeats option <k>` |
-| Label `Other` | `ask: question <i> option <j>: the user always gets an Other row; remove this option` |
-| Repeated question | `ask: question <i> repeats question <k>` |
-| Arguments of the wrong shape | `ask: arguments do not match the schema: <error>` |
+| `header` | Required, 1 to 30 characters. Prefer 12 or fewer. |
+| `question` | Required, 1 to 500 characters. Text must be unique within the batch under Unicode simple case folding. |
+| `context` | Optional plain text preceding controls, at most 2000 characters and 40 lines. |
+| `options` | Optional array of two to six choices. |
+| `multi_select` | Optional boolean, false by default. True requires ordinary choices. |
+| `input` | Optional `text`, `textarea`, `number`, `range`, `date`, `email`, `url` or `boolean`. |
+| `placeholder` | Optional editor hint of at most 80 characters. |
+| `value` | Optional editor recommendation of at most 2000 characters. |
+| `min`, `max` | Optional inclusive finite numeric bounds for number and range only. |
+
+Each option requires `label` of 1 to 80 characters and `description` of 1 to 300 characters.
+Optional `preview` follows the context limits.
+Count lines as one plus the number of LF characters in nonempty text.
+Optional `recommended` is boolean and defaults to false.
+Labels within one question MUST differ under Unicode simple case folding and cannot equal `Other` under that comparison.
+Required text MUST remain nonblank after ignoring complete escapes, Unicode whitespace, controls and default-ignorable code points.
+The host MUST reject masked labels that collide and masked defaults that fail validation.
+
+### Choices and editors
+
+Without `input`, options mean ordinary choice and no options mean text.
+Each ordinary choice gets one automatic Other editor.
+Other replaces a single pick or accompanies multiple picks.
+Clearing Other removes it without restoring defaults.
+Only options marked `recommended: true` supply choice defaults.
+Option order MUST NOT imply a recommendation.
+Only multiple choice allows several marks.
+
+A boolean question requires exactly two options, true then false.
+All questions in that batch MUST be boolean.
+Boolean questions forbid Other and multiple selection.
+Only an explicit `recommended: true` mark supplies a boolean default. The host MUST NOT assume Yes.
+Choices forbid `value` and `placeholder`.
+All other inputs forbid options.
+A nonempty `value` supplies the editor default.
+
+A range requires both bounds with `min < max`.
+Numbers permit either bound and require `min <= max` when both exist.
+Numeric values use finite JSON number syntax and preserve their spelling.
+Dates MUST parse as calendar dates in `YYYY-MM-DD` form.
+Email and URL are keyboard hints only.
+The host applies these checks to defaults and submitted text.
+Empty strings mean absent and whitespace remains data.
 
 ## Text validation and display
 
@@ -124,10 +103,8 @@ An accepted required field MUST remain visible after projection, using source-pr
 
 Two distinct offered labels MUST remain distinguishable after projection.
 When a projection hides their difference, the display MUST expose the differing code points with visible escapes.
-Selecting either row MUST submit its exact offered label, never its display projection.
-
-Counting limits before projection and preserving offered values tighten the previous cleaning behavior.
-The host keeps each accepted source. Results and terminal displays project it with `DisplayLine` and `DisplayBlock` from `internal/dal/textinput`.
+Structured clients MUST submit the option ID. Basic clients MUST submit the exact offered label.
+Neither may submit the display projection.
 
 ### Escape recognition profile
 
@@ -165,150 +142,103 @@ These rules do not interpret command payloads, execute terminal actions, or chan
 The profile uses control forms from [XTerm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html) and the [DEC VT510 manual](https://www.zx.net.nz/documentation/mds-199909/cd3/term/vt510rmb.pdf).
 The DCS header is the selected DEC form, not a requirement for every device-defined control string in ECMA-48.
 
+## Offer and reply
+
+Clients negotiate `initialize.capabilities.structuredAsk: true` under [Protocol](protocol.md#server-requests).
+The host sends `item/tool/requestUserInput` with `threadId`, `turnId`, `itemId`, `isBlocking: true`, `expiresAt`, `serverTime` and ordered `questions`.
+`expiresAt` and `serverTime` are Unix milliseconds on the host clock.
+Sample `serverTime` for each delivery, including replay.
+At receipt, start the countdown at `max(0, expiresAt - serverTime)` milliseconds and subtract monotonic elapsed time.
+The request ID identifies one batch.
+Assign `q1` through `q4` and option IDs `o1` through `o6` by position within each offer.
+Each question carries its masked header, question, options, `isOther`, `isSecret`, `multiSelect` and applicable `input`, `context`, `placeholder`, `min`, `max`.
+Each `default` contains `picks` with option IDs, `text` with the editor recommendation, or neither.
+Clients MUST display the remaining countdown and preselect only these defaults. Only the host decides expiry. Clients MUST NOT submit defaults or drafts when the countdown reaches zero.
+Basic windows receive only ordinary choices and free text without editor fields, context or explicit recommendations.
+Unsupported windows count as unable to answer.
+Host prompts retain their own reply formats. A timeout outside the `ask` tool MUST mean no answer.
+A recommendation or timeout MUST NOT authorize an action, grant permission or select a sandbox policy.
+
+A structured reply has this form:
+
+```json
+{"answers":{"q1":{"picks":["o2"],"other":"Custom","note":"Local only","optionNotes":{"o2":"Keep this"}},"q2":{"text":"7"}}}
+```
+
+An empty answers object dismisses the batch.
+Otherwise include every offered question ID exactly once and no others.
+An empty question object skips that question.
+Only an editor accepts `text`.
+Only ordinary choices accept `other`.
+Picks must be distinct offered IDs.
+Only multi-select allows multiple picks or combining picks with Other.
+A question accepts one `note` even when skipped and one `optionNotes` entry per picked ID.
+Each text, Other or note field accepts up to 2000 characters.
+Apply [Input text](input-text.md) newline conversion once to newly entered text and edit by extended grapheme cluster.
+Never match typed text to labels.
+Clients MUST confirm dismissal by Esc when the person typed text, including notes.
+Without typing, Esc MAY dismiss immediately.
+Navigation MUST NOT submit a draft.
+
 ## Results
 
-The tool result MUST start with the line `User answers:` when the user answered at least one question.
+An answered batch returns successful JSON text:
 
-An answered question MUST appear as one line in the form `- <header> (<question>): <answers>`.
+```json
+{"outcome":"answered","answers":{"q1":{"selected":["Disk"],"optionNotes":[{"label":"Disk","note":"Local only"}]},"q2":{"status":"skipped","note":"Undecided"}}}
+```
 
-Answers MUST be joined with `; `.
+Return selected labels and option notes in offer order.
+A boolean returns `verdict` as true or false instead of `selected`.
+Preserve `text`, `other` and `note` separately.
+Escape controls, line breaks and directional formatting in JSON strings.
+Never echo question bodies or previews.
+A skipped question has `status: "skipped"` and may include a note.
+An all-skipped batch without notes uses the fixed text below.
 
-An answer that equals an option label MUST appear as the label.
+On timeout, return successful JSON text with `defaults` only, never user answers or unfinished drafts.
+Use only explicitly marked options or a nonempty editor `value` from the original offer.
+Include every question. Each question without an explicit recommendation MUST return `status: "no answer"`, even when it has options.
 
-An answer that is typed text MUST appear in double quotes. On a question with options, the quoted text MUST follow `Other: `.
-
-Quoted answers MUST escape line breaks and control characters without changing their decoded scalar sequence.
-The quote MUST decode as a JSON string to the exact answer. It escapes controls, line breaks, and directional controls as `\uXXXX`.
-Option labels with unsafe display characters MUST use their safe escaped projection in the result.
-A picked label MUST use its `DistinctLines` projection among the offered labels of its question.
-Two labels that look alike then stay apart in the result.
-The host MUST match the original offered label before projecting it.
-
-A question with no answer MUST show `no answer`.
-
-A question MUST NOT show more answers than one, unless it is a multi-select question. A multi-select question MUST NOT show more answers than its options plus one.
-
-An answer MUST NOT exceed 2000 Unicode scalar values, which bounds its decoded UTF-8 size to 8000 bytes.
-This limit is independent of encoded JSON frame limits and grapheme counts.
-An over-limit answer MUST fail validation whole.
-The host MUST NOT truncate it, split a grapheme cluster, clean it, or silently discard a suffix.
-Interactive clients MUST apply the shared newline policy once to newly entered free-form answer text before checking and submitting it.
-Selecting an offered option MUST preserve its exact value, including line endings, without passing through the free-form input adapter.
-The daemon MUST preserve the accepted answer, including leading and trailing whitespace.
-Empty strings retain the existing no-answer meaning.
-Whitespace-only strings MUST NOT become empty through cleanup.
-
-Option matching and answer deduplication MUST use exact decoded scalar sequences.
-They MUST NOT use display projections, normalized search keys, or case folding.
-
-When every question has no answer, the result MUST be the skipped text below.
-
-A cancelled question MUST return plain text. It MUST NOT return an error.
-
-The recommended option of a question MUST be its first option. A timed-out result MUST use it for each question that has options.
-
-The fixed result texts MUST be these.
+```json
+{"outcome":"timed_out","defaults":{"q1":{"selected":["Disk"]},"q2":{"status":"no answer"}}}
+```
 
 | Case | Text | Success |
 |---|---|---|
-| Every question skipped | The user skipped the questions and has no preference. Choose for yourself and say which choice you made. | yes |
+| Every question skipped without notes | The user skipped the questions and has no preference. Choose for yourself and say which choice you made. | yes |
 | Dismissed | The user dismissed the questions without answering. Continue with your best judgment, or stop and say what you need if you cannot continue. | yes |
 | No client | declined: no client could answer this question | no |
 | Interrupted | interrupted: the user interrupted the turn before answering | no |
 | Host restarted | interrupted: the host restarted before the user answered | no |
-| Timed out with options | No answer before the timeout. The recommended options were used instead of the user's answers: | yes |
-| Timed out without options | No answer before the timeout. The user has not chosen. Choose for yourself and say which choice you made. | yes |
 | Other failure | declined: followed by the failure detail | no |
 
 ## Host path
 
-The host MUST offer each question to every subscribed client.
+Mask every question, option and editor string before publication.
+Mask answer text and notes before model delivery.
+Reject structured answers whose formatted result exceeds 64 KiB and invite the sender to shorten the answer.
+If masking leaves more than 64 KiB, give the model a size notice instead of partial JSON.
+Never spill an ask result to disk.
+Publish once to each eligible subscriber and count each open batch in thread status.
+Start the fixed five-minute timer at first publication.
+Replay open batches oldest first to new subscribers with unchanged IDs and deadlines.
+At or after the deadline, timeout wins even before the timer callback runs.
+Before expiry the first valid answer, dismissal, interrupt or last subscriber loss wins.
+No subscribers at publication, or every window refusing, ends the batch immediately with no client.
+Count each refusing window once until departure.
+Replacing a slow connection does not count as departure.
 
-A question with no subscribed client MUST end at once with the no-client result.
+Validate the whole reply before claiming the waiter.
+A malformed structured answer sends a correction only to its sender and leaves the batch open for all windows.
+A field error sends only the sender a correction warning and preserves the waiter, ID, draft and deadline.
+Keep the card until resolution and permit resubmission only after a matching warning.
+Stop the timer on resolution and publish one `serverRequest/resolved` per subscriber.
+Reject later answers as unknown requests and never publish a resolved offer again.
+An interrupt applies no defaults.
 
-A subscriber that joins MUST receive every open question, oldest first.
-
-When the last subscriber leaves, the host MUST end every open question with the no-client result.
-
-A window that cannot answer MUST count once for each question. The host MUST stop counting a window when it leaves.
-
-A subscriber that the host closes as slow MUST NOT end the open questions, because the server subscribes again and receives them.
-
-The first valid answer to a question MUST decide it. A later answer MUST fail with an unknown request error.
-
-The host MUST validate the entire answer text before claiming that decision.
-The correction rules below apply to text-validation failures in an otherwise structurally valid answer result.
-A result with the wrong answer shape retains the existing unreadable-answer failure outcome.
-A text-validation failure MUST NOT become a declined, cancelled, skipped, or answered outcome.
-It MUST NOT change the question's request id, original deadline, or other subscribers.
-The transport MUST keep the response waiter pending and send the correction warning defined in [Protocol](protocol.md#server-requests).
-The user MAY correct the draft and answer the same pending request.
-After a first-party client sends a response that carries answers, it MUST retain its question card until `serverRequest/resolved`.
-A dismissal sends empty answers. A client MAY close the card when it sends a dismissal, before `serverRequest/resolved`.
-Their typed question lifecycle MUST retain the ability to send a corrected response after that first send.
-Each correction MUST use the original request id and follow a matching correction warning.
-Sending a response MUST NOT release the draft, card, or response sender while the question remains pending.
-The host MUST NOT reset the five-minute timeout when validation fails.
-
-These retry rules require typed response validation before the transport removes its pending response waiter.
-They also require migrating the current one-response callback path to the typed question lifecycle in [Protocol](protocol.md#server-requests).
-Retaining the server waiter alone does not implement client correction.
-Older clients MAY lack a correction interface after sending an invalid answer.
-That text-validation failure MUST NOT decide the host question.
-The existing last-subscriber, interruption, and timeout rules still apply.
-Reconnecting or reopening MUST NOT be promised as recovery, because losing the last subscriber can resolve the question.
-
-An interrupt of the turn MUST end the question as interrupted. A cancellation that races the question offer MUST also end the question as interrupted and MUST resolve its update as resolved. A question already decided MUST keep its outcome. The host MUST NOT send a request whose outcome it already sent.
-
-The host MUST end an open question with the timed-out outcome when 5 minutes have passed since it published the question to its first subscriber.
-
-A later subscriber MUST NOT restart the timer.
-
-The host MUST stop the timer when it ends the question for any other cause.
-
-The timeout MUST NOT be configurable.
-
-A consumer other than the `ask` tool MUST read a timeout as no answer and MUST NOT use a recommended option.
-
-The host MUST mask the header, question, label, description and preview of each question before it offers the question.
-
-The host MUST NOT journal a question or its answer.
-
-The thread status MUST count the open questions.
-
-## Scope
-
-The `ask` tool MUST be available in top-level threads of `dal` and `dalgona`.
-
-A subagent MUST NOT get the `ask` tool, because no user reads a subagent's questions.
-
-An advisor thread MUST NOT get the `ask` tool, because an advisor waits for no person.
-
-A call to `ask` in a subagent MUST complete with the error `Tool ask not found`.
-
-Recovery MUST NOT ask an open question again. It MUST complete the call as interrupted, as the recovery table of [recovery.md](recovery.md) states.
-
-The subagent rule MUST be enforced by `withThreadTools` in `internal/dal/agent/spawn.go`. `TestAskToolOnlyOnTopLevelThreads` and `TestAskToolInDal` in `internal/dal/agent/ask_tool_test.go` check it.
-
-An advisor thread MUST run only on its fixed tool set. `Host.Start` MUST reject an advisor thread without `Tools` with `ErrNeedsOverrides`. `Thread.buildTools` MUST NOT call `withThreadTools` for a fixed tool set. `TestAskToolAbsentFromAdvisorThread` in `internal/dal/agent/ask_tool_test.go` checks this rule.
-
-## Input acceptance cases
-
-These cases are required implementation evidence, not results recorded by this documentation change.
-
-|Case|Required observation|
-|---|---|
-|Required field containing only U+0020, U+00A0, U+3000, TAB, or LF|The host rejects it with that field's empty-value error before publishing a question.|
-|Required field containing only terminal escape sequences, directional controls, U+200D, or U+FE0F|The nonblank check rejects it without creating an empty visible question or option.|
-|Valid required text surrounded by spaces or formatting scalars|Its full accepted source is preserved and counted against its upper limit.|
-|Valid required text whose glyph is unavailable|The field remains visible and inspectable through source-preserving fallback.|
-|ESC followed by U+D55C, a supplementary scalar, a combining sequence, or a private-use scalar|ESC is visibly escaped. Following scalars remain intact, visible, and mapped to their original source.|
-|An incomplete CSI or control-string prefix before valid text|The prefix cannot swallow the field or split UTF-8. No display emits an executable control.|
-|DCS followed by U+D55C before an ASCII final byte, then ST|The candidate is invalid. The visible fallback preserves the ordinary scalars.|
-|OSC followed by U+D55C instead of a decimal selector, then BEL|The candidate is invalid. The visible fallback preserves the ordinary scalars.|
-|A valid DCS header before its payload, or OSC with a decimal selector and payload|The complete recognized span is removed only from the derived eligibility or display projection.|
-|A valid DCS header or OSC selector and semicolon followed immediately by its terminator|The empty payload is valid. Eligibility and display recognize the same complete span.|
-|CAN, SUB, or a non-ST ESC inside a candidate before a later ST|The first candidate is invalid. Later text and independently valid controls are scanned without borrowing that ST.|
-|An offered option containing CRLF and leading spaces|Selection returns its exact offered value without draft newline conversion or trimming.|
-|A whitespace-only user answer|It follows the answer contract and is not rewritten to an empty answer.|
-|A 2001-scalar answer followed by a valid correction|The same pending request accepts the correction once without changing its original deadline.|
+Keep call identity and lifecycle events, but never journal question arguments, answers, notes, drafts or request IDs.
+Generic tool disclosure MUST NOT expose private arguments or answers.
+Release private questions and answers when the turn ends or the thread closes.
+After restart, the model sees empty arguments and `Private question closed.` for a completed ask, never the original answer.
+[Recovery](recovery.md) completes a started ask as interrupted without another offer.

@@ -138,7 +138,7 @@ async function choose(threadId: string): Promise<void> {
 	{#snippet children()}
 		{#if open}
 			<input
-				type="search" bind:this={filterField} bind:value={filter} placeholder="Filter threads" aria-label="Filter threads"
+				type="search" bind:this={filterField} bind:value={filter} placeholder="Parser cleanup" aria-label="Filter threads"
 				aria-invalid={filterError === "" ? undefined : "true"}
 				aria-describedby="{uid}-error"
 				oninput={() => (pasteError = "")}
@@ -151,7 +151,7 @@ async function choose(threadId: string): Promise<void> {
 		<p class="error" role="alert">{error === "" ? "" : `Unable to list threads: ${error}`}</p>
 		{#if open}
 			{#if shown.length === 0 && !loading && error === ""}
-				<p class="empty">{threads.length === 0 ? "No threads yet." : "No threads match this filter."}</p>
+				<p class="empty">{threads.length === 0 ? "No threads yet. Start one with /new." : `No threads match “${filter}”. Clear the filter.`}</p>
 			{:else if shown.length > 0}
 				<ul class="threads">
 					{#each shown as thread (thread.id)}
@@ -182,7 +182,7 @@ async function choose(threadId: string): Promise<void> {
 				{#if searchError !== ""}
 					<button type="button" class="quiet" onclick={() => retry += 1}>Try again</button>
 				{:else if hits.length === 0}
-					<p class="empty">No conversation mentions this text.</p>
+					<p class="empty">No conversations match “{filter}”. Try another search.</p>
 				{:else}
 					<ul class="threads">
 						{#each hits as hit (hit.threadId)}

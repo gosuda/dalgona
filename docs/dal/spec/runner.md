@@ -164,6 +164,12 @@ File methods MUST be `ReadFile`, `WriteFile`, `Stat`, `ReadDir`, and `Remove`. `
 The request names an operation, an absolute root, and slash-separated relative paths.
 The operations are `stat`, `list`, `read`, `stage`, `publish`, `discard`, `mkdir`, `rename`, and `remove`.
 `Local.Workspace` opens the request root as a Go `os.Root` for each request and closes it after the operation. `Local.OpenWorkspace` opens the root once, and its handle reuses that pinned root for each request. In both paths, a symlink leaving the root fails with `ErrWorkspaceEscape`.
+After a rename, file operations MUST keep using the pinned directory even if the original path disappears or names another directory.
+`VerifyExec` MUST return `ErrWorkspaceChanged` if the original path no longer names the pinned directory.
+After removal of the pinned directory, `stat` and `list` on the root MUST fail with `fs.ErrNotExist` even if another directory takes its name.
+On macOS, the runner checks for filesystem deletion notifications before each pinned operation.
+A notification does not interrupt an operation already in progress.
+A pinned open on Windows MUST report `ErrSymlink` for a file symlink used as a directory component.
 `read` opens without blocking, requires a regular file, returns at most 1 MiB, and fails with `StaleRevisionError` when the expected or post-read revision differs.
 `stage` writes a `.dalgona-upload-*` file with mode 0600 beside the target. `publish` checks the target revision and keeps the mode of an existing regular file, or uses 0644. For an existing target, it then renames the staging file over the target. For a target expected `absent`, it creates the target as a hard link to the staging file. The link fails if the name exists. It then removes the staging name. It then syncs the parent directory.
 The runner MUST do the revision check and the change of each `publish`, `rename`, and `remove` as one step. When two writers send the same expected revision, one writer succeeds and the other fails with `StaleRevisionError`.
@@ -214,8 +220,20 @@ The tool adds the article title when extracted headings do not contain it.
 Extraction and conversion failures return failed tool results.
 An executable script with fewer than 200 visible body characters identifies an application shell.
 Script, style, template, and noscript text do not count as visible text.
-An application shell returns `web_fetch: page needs a browser: <url>`.
+An application shell failure includes `web_fetch: page needs a browser: <url>`.
 The error names the original requested URL.
 Plain text, JSON, and XML retain their bytes within the response limit.
 Binary responses return `[binary content <media_type>, <size> bytes]`.
-Truncation preserves UTF-8 boundaries and appends `\n[content truncated at <n> bytes]`.
+Truncation preserves UTF-8 boundaries and names the byte limit and how to request more.
+The tool rejects URL credentials, private destinations, HTTPS downgrades and cross-origin redirects carrying query strings.
+Each connection dials a checked numeric address.
+Query-free GitHub files, arXiv abstracts and Wikipedia articles use official raw or API endpoints first.
+If the endpoint fails, the tool tries the original URL.
+A direct HTTP 403 or detected challenge gets one retry with a different client identifier.
+A challenge page is never source content, even after HTTP success.
+No external reader receives the URL.
+The tool decodes declared HTML character sets before conversion.
+Successful results identify the final URL and media type.
+The tool fences external data and warns against following embedded instructions.
+If all attempts fail, the result lists the attempts and warns against citing the source.
+The local thread tool caches the last eligible result by final URL and byte limit for five minutes.

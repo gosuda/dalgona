@@ -46,7 +46,7 @@ func TestFailedInterruptNamesHowToTryAgain(t *testing.T) {
 	t.Parallel()
 	m := liveTurnModel(t, new(fakeCaller))
 	m, _ = drive(t, m, resultMsg{op: "interrupt", turnID: "turn-1", err: errors.New("turn turn-1 is not running")})
-	want := "Interrupt failed: turn turn-1 is not running. Press Esc twice to try again."
+	want := "Interrupt failed: turn turn-1 is not running. If the turn is still running, press Esc twice."
 	if m.notice != want || !m.noticeError {
 		t.Fatalf("notice = %q, error %t, want %q as an error", m.notice, m.noticeError, want)
 	}
@@ -69,7 +69,7 @@ func TestFailedInterruptSentBeforeTheTurnIdWasKnownShowsTheFailure(t *testing.T)
 	t.Parallel()
 	m := liveTurnModel(t, new(fakeCaller))
 	m, _ = drive(t, m, resultMsg{op: "interrupt", err: errors.New("missing turnId")})
-	want := "Interrupt failed: missing turnId. Press Esc twice to try again."
+	want := "Interrupt failed: missing turnId. If the turn is still running, press Esc twice."
 	if m.notice != want || !m.noticeError {
 		t.Fatalf("notice = %q, error %t, want %q as an error", m.notice, m.noticeError, want)
 	}

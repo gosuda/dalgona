@@ -179,7 +179,7 @@ func TestTurnImageErrors(t *testing.T) {
 		text string
 	}{
 		{"relative path", map[string]string{"type": "localImage", "path": "shot.png"}, "image path must be absolute: shot.png"},
-		{"missing file", map[string]string{"type": "localImage", "path": missing}, "image file not found: " + missing},
+		{"missing file", map[string]string{"type": "localImage", "path": missing}, "image file not found: " + missing + "; check the path and attach the file again"},
 		{"directory", map[string]string{"type": "localImage", "path": dir}, "image path must be a regular file: " + dir},
 		{"https url", map[string]string{"type": "image", "url": "https://example.test/shot.png"}, "image url must be a data: URL with base64 data"},
 		{"webp", map[string]string{"type": "image", "url": "data:image/webp;base64," + webp}, "unsupported image type image/webp; send PNG, JPEG or GIF"},

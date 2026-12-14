@@ -23,6 +23,23 @@ func (s *screenState) expandDisplay(text string) string {
 	return s.expandFrom(displayText(text), 0)
 }
 
+func hasJoiningJamo(text string) bool {
+	return strings.IndexFunc(text, func(r rune) bool { return r >= 0x1160 && r <= 0x11ff || r >= 0xd7b0 && r <= 0xd7fb }) >= 0
+}
+
+func (s *screenState) measure(text string) int {
+	if s.method == ansi.GraphemeWidth || !hasJoiningJamo(text) {
+		return s.method.StringWidth(text)
+	}
+	cells := 0
+	for text != "" {
+		seq, width := s.step(text)
+		cells += width
+		text = text[len(seq):]
+	}
+	return cells
+}
+
 func (s *screenState) expandFrom(text string, col int) string {
 	if strings.IndexByte(text, '\t') < 0 {
 		return text
@@ -35,7 +52,7 @@ func (s *screenState) expandFrom(text string, col int) string {
 			out.WriteString(text)
 			break
 		}
-		col += s.method.StringWidth(text[:i])
+		col += s.measure(text[:i])
 		out.WriteString(text[:i])
 		if text[i] == '\n' {
 			out.WriteByte('\n')
@@ -55,7 +72,7 @@ func (s *screenState) cells(text string) int {
 }
 
 func (s *screenState) cellsFrom(text string, col int) int {
-	return s.method.StringWidth(s.expandFrom(text, col))
+	return s.measure(s.expandFrom(text, col))
 }
 
 func (s *screenState) fit(text string, n int) string {
@@ -78,11 +95,24 @@ func (s *screenState) head(text string, n int) string {
 	}
 }
 
-func (s *screenState) truncate(text string, n int, tail string) string {
-	if s.method.StringWidth(text) <= n {
+func (s *screenState) fitSuffix(text string, room int) string {
+	excess := s.cells(text) - room
+	if excess <= 0 {
 		return text
 	}
-	keep := n - s.method.StringWidth(tail)
+	for skip := excess + 3; skip > 0 && text != ""; {
+		seq, width := s.step(text)
+		text = text[len(seq):]
+		skip -= width
+	}
+	return "..." + text
+}
+
+func (s *screenState) truncate(text string, n int, tail string) string {
+	if s.measure(text) <= n {
+		return text
+	}
+	keep := n - s.measure(tail)
 	var out strings.Builder
 	used := 0
 	cut := false
@@ -108,16 +138,23 @@ func (s *screenState) step(text string) (string, int) {
 		return text[:8], s.method.StringWidth(text[:8])
 	}
 	if c := text[0]; c >= ' ' && c < 0x7f || c >= 0xc0 {
-		if cluster, width := ansi.FirstGraphemeCluster(text, s.method); cluster != "" {
-			return cluster, width
-		}
-		return text[:1], 0
+		return s.clusterStep(text)
 	}
 	seq, _, _, _ := s.method.DecodeSequenceInString(text, 0, nil)
 	if seq == "" {
 		return text[:1], 0
 	}
 	return seq, 0
+}
+
+func (s *screenState) clusterStep(text string) (string, int) {
+	if cluster, width := ansi.FirstGraphemeCluster(text, s.method); cluster != "" {
+		if len(cluster) >= 3 && s.method == ansi.WcWidth && hasJoiningJamo(cluster) {
+			width = ansi.GraphemeWidth.StringWidth(cluster)
+		}
+		return cluster, width
+	}
+	return text[:1], 0
 }
 
 func plainPrefix(text string, bound int) string {
@@ -151,7 +188,7 @@ func (s *screenState) wrapExpanded(text string, n int, space breakSpace) []strin
 		return strings.Split(s.method.Wrap(text, n, ""), "\n")
 	}
 	wrap := s.wrapLine
-	if strings.Contains(text, "<U+") {
+	if strings.Contains(text, "<U+") || s.method == ansi.WcWidth && hasJoiningJamo(text) {
 		wrap = s.greedyRows
 	}
 	var rows []string
@@ -206,7 +243,7 @@ func fitsWhole(line string, n int) bool {
 
 func (s *screenState) rowsFit(rows []string, n int) bool {
 	for i, row := range rows {
-		if s.method.StringWidth(row) > n {
+		if s.measure(row) > n {
 			return false
 		}
 		if i > 0 && row != "" && s.startsInsideCluster(row) {
@@ -387,7 +424,7 @@ func (w *sourceWalk) advance(flat int) int {
 		}
 		shown := controlDisplay(cluster)
 		w.flat += len(shown)
-		w.col += w.screen.method.StringWidth(shown)
+		w.col += w.screen.measure(shown)
 		w.at += len(cluster)
 	}
 	return w.at

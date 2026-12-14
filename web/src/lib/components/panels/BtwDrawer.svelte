@@ -56,6 +56,28 @@ $effect(() => {
 	}
 });
 
+function revealFocus(event: FocusEvent): void {
+	const target = event.target;
+	if (
+		!dialog?.open ||
+		!(target instanceof HTMLElement) ||
+		dialog.contains(target) ||
+		!target.matches(":focus-visible")
+	)
+		return;
+	const box = target.getBoundingClientRect();
+	const drawer = dialog.getBoundingClientRect();
+	if (
+		box.left < drawer.left ||
+		box.right > drawer.right ||
+		box.top < drawer.top ||
+		box.bottom > drawer.bottom
+	)
+		return;
+	opener = target;
+	session.closePanel();
+}
+
 function onKey(event: KeyboardEvent): void {
 	if (event.key !== "Escape") return;
 	event.preventDefault();
@@ -99,11 +121,12 @@ async function submitQuestion(): Promise<void> {
 }
 
 async function copyAnswer(text: string): Promise<void> {
+	error = "";
 	try {
-		await navigator.clipboard?.writeText(text);
+		await navigator.clipboard.writeText(text);
 		session.notify("info", "Copied side answer");
 	} catch {
-		error = "Unable to copy to clipboard.";
+		error = "Unable to copy the answer. Select the text and copy it manually.";
 	}
 }
 
@@ -112,6 +135,8 @@ function insertAnswer(text: string): void {
 	session.closePanel();
 }
 </script>
+
+<svelte:window onfocusin={revealFocus} />
 
 <dialog
 	bind:this={dialog}
@@ -182,7 +207,7 @@ function insertAnswer(text: string): void {
 				bind:this={input}
 				type="text"
 				aria-label="Side question"
-				placeholder="Ask without modifying the thread…"
+				placeholder="What does this function return?"
 				bind:value={question}
 			/>
 			<button

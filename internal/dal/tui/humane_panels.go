@@ -216,7 +216,7 @@ func (m *model) applyUndoFilesDryRun(msg resultMsg) {
 		id:     result.TurnID,
 		title:  fmt.Sprintf("Restore %s from last turn?", pluralText(len(result.Files), "file")),
 		lines:  lines,
-		action: "Enter restore · Esc cancel",
+		action: "Enter restore · Esc keep",
 	})
 }
 
@@ -305,7 +305,7 @@ func (m *model) bugKey(key string) tea.Cmd {
 		if target == "" {
 			return nil
 		}
-		p.status = "Copied " + label + " to clipboard"
+		p.status = fmt.Sprintf("Copied %s to clipboard", label)
 		return tea.SetClipboard(target)
 	case "enter":
 		if p.bugSubmitted || p.loading || !m.decisionArmed(p.armedAt) {
@@ -335,7 +335,7 @@ func (m *model) handoffCommand(argument string) tea.Cmd {
 		inputActive: true,
 		inputLabel:  "goal: ",
 		body:        []string{m.screen.dockTheme().paint(roleDim, "Enter the goal for the new linked thread, or press Enter for a summary handoff.")},
-		actions:     []string{"Enter handoff · Esc cancel"},
+		actions:     []string{"Enter hand off · Esc close"},
 	})
 	return nil
 }

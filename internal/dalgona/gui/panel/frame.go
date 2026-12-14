@@ -13,6 +13,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
@@ -267,7 +268,7 @@ func (f *Frame) scrimClicked(gtx layout.Context) bool {
 
 func (f *Frame) paintScrim(gtx layout.Context, env shell.Env, size image.Point) {
 	bounds := image.Rectangle{Max: size}
-	chrome.Scrim(gtx, env.Theme, false, bounds)
+	chrome.Scrim(gtx, env.Theme, env.Opaque, bounds)
 	stack := clip.Rect(bounds).Push(gtx.Ops)
 	f.scrim.Add(gtx.Ops)
 	stack.Pop()
@@ -311,20 +312,29 @@ func (f *Frame) card(gtx layout.Context, env shell.Env, c Content) {
 	margin := clearance(gtx, size)
 	pad := chrome.Dp(gtx, theme.Space4)
 	spacing := chrome.Dp(gtx, theme.Space3)
+	if size.Y < gtx.Sp(unit.Sp(compactSpan)) {
+		margin = chrome.Dp(gtx, theme.Space1)
+		pad, spacing = margin, margin
+	}
 	border := chrome.Dp(gtx, theme.BorderWidth)
 	width := min(chrome.Dp(gtx, modalMaxWidth(c)), size.X-2*margin)
 	innerWidth := max(0, width-2*pad)
 	inner := gtx
 	inner.Constraints = layout.Constraints{Max: image.Pt(innerWidth, size.Y)}
 	var parts cardParts
-	parts.title, parts.titleSize = recordSize(inner, func(gtx layout.Context) layout.Dimensions {
-		return f.header(gtx, env, c)
-	})
-	room := size.Y - 2*margin - 2*pad - parts.titleSize.Y - 2*spacing - 2*border
 	start := len(f.ring)
 	parts.footer, parts.footSize = recordSize(inner, func(gtx layout.Context) layout.Dimensions { return f.footer(gtx, env, c) })
 	split := len(f.ring)
-	parts.body, parts.bodySize = f.layoutBody(inner, p, c, room-parts.footSize.Y)
+	room := size.Y - 2*margin - 2*pad - parts.footSize.Y - 2*spacing - 2*border
+	parts.title, parts.titleSize = recordSize(inner, func(gtx layout.Context) layout.Dimensions {
+		return f.header(gtx, env, c, 0)
+	})
+	if room-parts.titleSize.Y < 2*chrome.Dp(gtx, theme.ControlHeight) {
+		parts.title, parts.titleSize = recordSize(inner, func(gtx layout.Context) layout.Dimensions {
+			return f.header(gtx, env, c, 1)
+		})
+	}
+	parts.body, parts.bodySize = f.layoutBody(inner, p, c, room-parts.titleSize.Y)
 	f.footerLast(start, split)
 	height := 2*pad + parts.titleSize.Y + parts.bodySize.Y + parts.footSize.Y + 2*spacing + 2*border
 	origin := image.Pt((size.X-width)/2, max(0, (size.Y-height)/2))
@@ -367,11 +377,11 @@ func (f *Frame) drainCardGuard(gtx layout.Context, box image.Rectangle) {
 	stack.Pop()
 }
 
-func (f *Frame) header(gtx layout.Context, env shell.Env, c Content) layout.Dimensions {
+func (f *Frame) header(gtx layout.Context, env shell.Env, c Content, maxLines int) layout.Dimensions {
 	p := env.Theme.Palette()
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return f.headerText(gtx, env, p, c)
+			return f.headerText(gtx, env, p, c, maxLines)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: dpUnit(theme.Space3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -381,17 +391,19 @@ func (f *Frame) header(gtx layout.Context, env shell.Env, c Content) layout.Dime
 	)
 }
 
-func (f *Frame) headerText(gtx layout.Context, env shell.Env, p theme.Palette, c Content) layout.Dimensions {
+func (f *Frame) headerText(gtx layout.Context, env shell.Env, p theme.Palette, c Content, maxLines int) layout.Dimensions {
+	title, note := titleText(p), noteText(p)
+	title.MaxLines, note.MaxLines = maxLines, maxLines
 	if c.Context == "" {
-		return chrome.DrawText(gtx, env.Shaper, titleText(p), c.Title)
+		return chrome.DrawText(gtx, env.Shaper, title, c.Title)
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.DrawText(gtx, env.Shaper, titleText(p), c.Title)
+			return chrome.DrawText(gtx, env.Shaper, title, c.Title)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: dpUnit(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return chrome.DrawText(gtx, env.Shaper, noteText(p), c.Context)
+				return chrome.DrawText(gtx, env.Shaper, note, c.Context)
 			})
 		}),
 	)

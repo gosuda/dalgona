@@ -10,6 +10,45 @@ type panelModelEdit struct{}
 
 func (panelModelEdit) SelectorSetting() string { return "model" }
 
+func TestPanelAndQuickModelWritesDispatchInSubmitOrder(t *testing.T) {
+	for _, panelFirst := range []bool{true, false} {
+		m, ep := selectorMachine()
+		panel := Call{ID: "panel", Endpoint: ep.id, Method: "config/batchWrite", Params: panelModelEdit{}, Operation: true}
+		quick := approvalWrite("quick")
+		quick.Selector.Setting = "model"
+		first, last := panel, quick
+		if !panelFirst {
+			first, last = quick, panel
+		}
+		first.apply(m)
+		last.apply(m)
+		checkModelWrites(t, m, first, last)
+		for _, e := range m.takeEffects() {
+			if read, ok := e.(callEffect); ok && read.method == methodConfigRead {
+				m.resume(resultMsg{endpoint: ep.id, ticket: read.ticket, raw: mustMarshalRPC(t, rpc.ConfigReadResponse{Config: rpc.ConfigValues{Model: string(last.ID)}})})
+			}
+		}
+		if got := ep.shared.config.Model; got != string(last.ID) {
+			t.Errorf("model after %s then %s = %q", first.ID, last.ID, got)
+		}
+	}
+}
+
+func checkModelWrites(t *testing.T, m *machine, writes ...Call) {
+	t.Helper()
+	for _, want := range writes {
+		effects := m.takeEffects()
+		if len(effects) != 1 {
+			t.Fatalf("expected only %s before its reply, got %v", want.ID, effects)
+		}
+		write, ok := effects[0].(callEffect)
+		if !ok || write.method != want.Method || write.params != want.Params {
+			t.Fatalf("expected %s, got %+v", want.ID, effects[0])
+		}
+		m.resume(resultMsg{endpoint: want.Endpoint, ticket: write.ticket, raw: []byte(`{"status":"ok"}`)})
+	}
+}
+
 func TestDismissedPanelCannotLeaveSharedModelStale(t *testing.T) {
 	for _, queued := range []bool{false, true} {
 		m, ep := selectorMachine()

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/testdir"
 )
 
 func TestRunCommandSurfacesStderrSoNotLoadedIsDetected(t *testing.T) {
@@ -19,7 +21,7 @@ func TestRunCommandSurfacesStderrSoNotLoadedIsDetected(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	home := shortHome(t)
+	home := testdir.Short(t)
 	unitPath := writeServiceStub(t, home, "linux")
 	if err := UninstallService(ServiceEnv{Home: home, GOOS: "linux"}); err != nil {
 		t.Fatalf("UninstallService with not-loaded stderr = %v, want nil", err)
@@ -31,7 +33,7 @@ func TestRunCommandSurfacesStderrSoNotLoadedIsDetected(t *testing.T) {
 
 func TestNotLoadedToleranceStillReportsAMissingExecutable(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	home := shortHome(t)
+	home := testdir.Short(t)
 	err := UninstallService(ServiceEnv{Home: home, GOOS: "linux"})
 	if !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("UninstallService without systemctl = %v, want exec.ErrNotFound", err)

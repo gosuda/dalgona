@@ -58,7 +58,7 @@ func replayJournalRecords(store *journal.Store, threadID string) ([]event.Seqd, 
 		}
 	}
 	if len(records) == 0 {
-		return nil, fmt.Errorf("export: thread %s not found", threadID)
+		return nil, fmt.Errorf("export: thread %s not found; choose an existing thread", threadID)
 	}
 	return records, nil
 }
@@ -93,7 +93,7 @@ func RenderThreadExport(thread rpc.Thread, format string) (string, string, error
 	case "markdown":
 		return formatMarkdownTranscript(thread), ".md", nil
 	default:
-		return "", "", fmt.Errorf("export: unsupported format %q", format)
+		return "", "", fmt.Errorf("export: unsupported format %q; choose markdown or json", format)
 	}
 }
 
@@ -128,7 +128,7 @@ func writeExportItem(b *strings.Builder, item rpc.Item) {
 	case rpc.KindAgent:
 		fmt.Fprintf(b, "\n### Assistant\n\n%s\n", item.Text)
 	case rpc.KindReasoning:
-		fmt.Fprintf(b, "\n### Reasoning\n\n%s\n", item.Text)
+		fmt.Fprintf(b, "\n### Thinking\n\n%s\n", item.Text)
 	case rpc.KindCommand:
 		writeExportCommand(b, item)
 	case rpc.KindFileChange:

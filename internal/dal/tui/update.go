@@ -87,10 +87,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	suspend := m.finishSuspend()
 	renders := m.takeRenderCommands()
 	reviewImage := m.takeReviewImage()
-	markOverlay := m.takeMarkOverlay()
 	watchdog := m.watchOutputProgress()
 	m.recordUpdateTiming(entered)
-	return m, tea.Batch(command, tick, arm, settle, printCommand, anchor, quit, suspend, renders, reviewImage, markOverlay, watchdog)
+	return m, tea.Batch(command, tick, arm, settle, printCommand, anchor, quit, suspend, renders, reviewImage, watchdog)
 }
 
 func (m *model) reduce(msg tea.Msg) tea.Cmd {
@@ -112,17 +111,6 @@ func (m *model) reduce(msg tea.Msg) tea.Cmd {
 	return command
 }
 
-func (m *model) wheel(msg tea.MouseWheelMsg) {
-	switch {
-	case m.review != nil:
-		m.scrollReview(msg)
-	case m.list != nil:
-		m.wheelList(msg)
-	case m.info != nil:
-		m.wheelInfo(msg)
-	}
-}
-
 func (m *model) updateTerminal(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -135,8 +123,8 @@ func (m *model) updateTerminal(msg tea.Msg) (tea.Cmd, bool) {
 		m.updateDockEvent(msg)
 	case tea.FocusMsg, tea.BlurMsg:
 		m.applyFocus(msg)
-	case tea.MouseWheelMsg:
-		m.wheel(msg)
+	case tea.MouseWheelMsg, tea.MouseClickMsg:
+		return m.mouseEvent(msg), true
 	case tea.ModeReportMsg:
 		m.applyModeReport(msg)
 	default:
@@ -146,6 +134,9 @@ func (m *model) updateTerminal(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
+	if msg.Width != m.screen.width || msg.Height != m.screen.height {
+		m.out.welcomeMark = nil
+	}
 	m.accountForDockReflow(msg)
 	m.screen.width = max(msg.Width, 0)
 	m.screen.height = max(msg.Height, 0)
@@ -206,7 +197,7 @@ func (m *model) updateFrame(msg tea.Msg) bool {
 		}
 	case tea.ResumeMsg:
 		m.leaving = false
-		m.out.markEpoch++
+		m.out.welcomeMark = nil
 	default:
 		return false
 	}
@@ -475,6 +466,11 @@ func (m *model) promptShortcutKey(key string) (tea.Cmd, bool) {
 }
 
 func (m *model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
+	m.mousePending = mouseChoice{}
+	if msg.String() == "f6" {
+		m.mouseEnabled = !m.mouseEnabled
+		return nil
+	}
 	abandon := m.input.panelDraft != nil && msg.String() == "esc" && !m.panelOpen() && m.review == nil
 	var command tea.Cmd
 	if !abandon {
@@ -606,7 +602,7 @@ func (m *model) quit() {
 	m.quitting = true
 	m.clearActiveTimers()
 	if seq := m.kittyCleanupSequence(); seq != "" {
-		m.out.pending = append(m.out.pending, seq)
+		m.out.pending = append(m.out.pending, pendingRow{text: seq})
 	}
 	m.guardCommit("exit", []string{m.exitLine()})
 }
@@ -806,13 +802,14 @@ func (m model) liveFrame() tea.View {
 			view.Cursor = nil
 		}
 		view.Content = guardInlineOutput(m.screen.emit(view.Content))
+		m.placeWelcomeMark(&view)
 		return view
 	}
 }
 
 func (m model) withFrameMeta(view tea.View) tea.View {
 	view.MouseMode = tea.MouseModeNone
-	if !m.leaving && (m.review != nil || m.list != nil || m.info != nil) {
+	if !m.leaving && m.mouseEnabled {
 		view.MouseMode = tea.MouseModeCellMotion
 	}
 	view.ReportFocus = true

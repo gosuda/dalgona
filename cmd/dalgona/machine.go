@@ -160,15 +160,15 @@ func readPairingCard(std stdio) (rpc.PairingCard, string, error) {
 	}
 	var card rpc.PairingCard
 	if err = json.Unmarshal(line, &card, json.RejectUnknownMembers(true)); err != nil {
-		return card, "", errors.New("invalid pairing card JSON")
+		return card, "", errors.New("invalid pairing card JSON; paste the complete card on the first line")
 	}
 	line, err = input.ReadSlice('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
-		return card, "", errors.New("invalid pairing code input")
+		return card, "", errors.New("cannot read the pairing code; paste it on the second line")
 	}
 	code := strings.TrimSpace(string(line))
 	if code == "" || len(code) > 64 {
-		return card, "", errors.New("pairing code is missing or invalid")
+		return card, "", errors.New("pairing code is missing or invalid; paste the separate code on the second line")
 	}
 	return card, code, nil
 }

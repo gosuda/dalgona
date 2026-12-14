@@ -134,6 +134,8 @@ Motion durations MUST map to `time.Duration`.
 Tactile scale ratios and layer opacities MUST map to unitless `float32` constants.
 Translucent backdrop blur values MUST map one-to-one from CSS pixels to `unit.Dp`.
 Under reduced transparency or increased contrast, native translucent chrome MUST fall back to opaque `Surface` (`1`) with `0` blur.
+Native bars and scrims MUST become opaque when macOS reduces transparency or Windows disables transparency effects.
+Linux MUST follow the application's own transparency setting. A missing Windows transparency setting MUST leave the application default unchanged.
 The implementation MUST NOT reinterpret component-showcase geometry as application-shell geometry.
 
 The native client MUST register these shared motion, tracking, and chrome bindings from [Scale](../../../DESIGN.md#scale).
@@ -241,11 +243,13 @@ Quiet controls MUST have no fill or edge at rest.
 Destructive controls MUST use a failed-text label and edge.
 Disabled controls MUST use `tone`, `line`, and `dim`.
 Every focusable control MUST draw the registered focus ring.
+When the transcript itself has keyboard focus, its viewport MUST show the full focus ring inside all four edges.
 The client MUST paint each focus ring outside its control clip boundary so focus outlines never clip.
 Full-width rows MUST keep the entire focus ring inside the scroll viewport and clear of the scrollbar and option mark.
 
 Shared native chrome MUST render through `internal/dalgona/gui/chrome`.
 Elevated cards MUST pair the `surface` fill and `line` hairline border with a top highlight edge when high contrast is inactive.
+Rounded borders MUST paint their full width inside the bounds and preserve the declared color along straight edges.
 Frosted chrome bars MUST apply `chromeOpacity` over `surface` and MUST fall back to opaque `surface` with `0` blur under reduced transparency or high contrast.
 The `/btw` zero-journal side modal MUST render its header and controls through `chrome.FrostedBar` under those same fallback rules.
 Hover highlights on buttons and rows MUST preserve V13 contrast without adding fills outside the registered palette.
@@ -260,6 +264,11 @@ Overflowing native scroll containers MUST show a thin draggable scrollbar with z
 Native approval commands MUST use regular body-size monospace and prefer word and path boundaries when wrapping.
 Scrollbars MUST use `line` at rest and `strong` when hovered or dragged.
 Interactive controls MUST emit native pointer cursors: pointer hand on buttons and rows, text beam on editors, and column resize on dividers.
+The sidebar and inspection drawer MUST expose named, focusable separators with visible focus rings and current widths in dp.
+Left and Right MUST move the divider by 8 dp, or 32 dp with Shift. Home and End MUST select minimum and maximum widths.
+Keyboard focus MUST reveal tooltips immediately. Escape MUST dismiss the tooltip until focus and hover leave.
+A tooltip MUST NOT take Escape from an open dialog.
+Divider limits MUST reflect available space. At maximum width, the separator MUST report that limit to assistive technology.
 Delayed hover tooltips MUST use a 700 ms one-shot wakeup timer and MUST stop scheduling frames once shown or hidden.
 Multiline tooltips MUST use body leading.
 Bounded enter and slide animations MUST settle within `motionEnter` (180 ms) with zero idle frames and MUST complete immediately under reduced motion.
@@ -274,6 +283,9 @@ Modal panels MUST animate entry with `enterScale` over `motionEnter` (disabled u
 Desktop modal panels, the palette and decision cards MUST stop painting and release input immediately on dismissal.
 Clicking the backdrop scrim outside a clean or read-only modal MAY dismiss it through the unified dismiss callback.
 At minimum window dimensions, clearance MUST shrink before required controls become unreachable.
+At 320 by 320 dp with 200 percent text, panels MUST keep footer actions visible and reserve a scrollable body for overflowing lists.
+The decider status and its action MUST stack when the action would leave less than half the row for status.
+Decision cards MUST show a scrollbar when the card exceeds the viewport.
 A panel MUST retain its close action while an operation runs.
 Closing a panel MUST follow the cancellation contract of that operation.
 Dismiss button activation, panel `Escape`, and editor cancellation MUST route through one unified panel dismiss callback.
@@ -429,6 +441,7 @@ Point ink MUST reach 4.5:1 against its fill.
 High-contrast settings MUST preserve visible edges, selection cues, and focus rings.
 Text scaling MUST preserve every action and label through wrapping or scrolling.
 Screen readers MUST receive discrete turn and request announcements.
+Each distinct event MUST be announced once, even when consecutive events have identical wording.
 They MUST NOT receive every streamed token as an announcement.
 The [platform contract](native-platform.md) defines the required operating-system bridges.
 The [verification contract](native-verification.md) defines the assistive-technology checks.

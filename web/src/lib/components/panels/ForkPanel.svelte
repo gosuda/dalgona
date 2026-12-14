@@ -43,7 +43,7 @@ async function fork(): Promise<void> {
 				name="fork-turn"
 				turns={choice.turns}
 				selected={choice.selected}
-				emptyText="This thread has no turns to fork from."
+				emptyText="No turns to fork from yet. Send a message first."
 				onSelect={(turnId) => (choice.selected = turnId)}
 			/>
 		{/if}
@@ -52,7 +52,7 @@ async function fork(): Promise<void> {
 	{#snippet footer()}
 		{#if open}
 			<button type="button" class="point" disabled={choice.selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void fork()}>Fork here</button>
-			<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>Close</button>
 		{/if}
 	{/snippet}
 </Panel>

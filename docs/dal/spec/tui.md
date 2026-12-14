@@ -31,7 +31,7 @@ Startup runs these requests in order: `initialize` with client name `dalgona`, t
 When startup `initialize` succeeds, the client MUST immediately print one welcome row showing the product, version and working directory. The row MUST include the model only if a concrete model is already known. It MUST NOT substitute a role name such as `default`. Connecting another machine MUST NOT print another welcome row. On startup failure, the client MUST report the error. The welcome row does not repeat the key hint, because the composer placeholder shows it. A home directory MUST show as `~`. The welcome row MUST use only bold and dim text. When `initialize` fails, the client MUST print the welcome entry as one row with the error. Quit MUST print one exit row. The exit row MUST name the thread and the `--resume` command, or say that no thread was started. The client MUST print the exit row before it returns `tea.Quit`, unless the window height is 0. While the client leaves, the view MUST be one blank row.
 The welcome row MUST fit the terminal width minus one cell. A shortened directory MUST start with `...` and retain its trailing components. The client MUST omit separators for absent fields.
 
-The client MUST paint the product mark at the lower right of the screen when the terminal can show images. Detection MUST read only the terminal environment. `TMUX` or `STY` set selects no mark. An empty or `dumb` `TERM` selects no mark. A `TERM` that names kitty or ghostty, a set `KITTY_WINDOW_ID`, or a set `WEZTERM_PANE` selects the kitty graphics protocol. A `TERM_PROGRAM` of `iTerm.app`, or a set `ITERM_SESSION_ID`, selects inline images. When both apply, the kitty graphics protocol wins. Every other environment MUST show no mark and MUST emit zero control bytes for it. The mark MUST come from the rasterized brand assets embedded in the binary, at 8 rows with aspect preserved. An unknown product MUST show no mark. A terminal without image support shows only the product wordmark in the band.
+The welcome surface MAY show one [trademark logo](#trademark-logo). Image detection MUST read only the terminal environment. `TMUX`, `STY`, an empty `TERM` or `TERM=dumb` disables graphics. A `TERM` naming kitty or ghostty, `KITTY_WINDOW_ID` or `WEZTERM_PANE` selects kitty graphics. Otherwise `TERM_PROGRAM=iTerm.app` or `ITERM_SESSION_ID` selects iTerm2 inline images. Other environments MUST show only the text mark.
 
 ## Screen
 
@@ -41,7 +41,7 @@ Before invoking Glamour, the terminal MUST limit combined quote and list nesting
 
 Streamed text MUST print each final block once, and the live row MUST show one tail row. The live tail MUST keep the newest 64 KiB of stream text, cut on a UTF-8 boundary. It MUST show the last line of that tail. An incomplete trailing terminal control sequence MUST stay in at most 4 KiB of pending state until its terminator, and MUST NOT reach visible text. Text after the terminator MUST show.
 
-The dock holds, from the top, an optional faint hairline, the composer, an open panel, the live row, and the status band. The live row MUST be one row. From the left, it shows the state tag, elapsed time, running calls, plan progress, and queued count, each in a fixed field. One space MUST separate each field after the elapsed time from the field before it. Free text MUST fit the cells left after the fixed fields, without cutting those fields. Its free text shows the hint, else the settings error. Otherwise it shows the rate-limit countdown while a retry wait runs, else the notice, else the activity.
+The dock holds, from the top, an optional faint hairline, the composer, an open panel, the live row, and the status band. The live row MUST be one row. From the left, fixed fields show the state tag, optional diagnostic, elapsed time, running calls, plan progress, and queued count. One space MUST separate each field after the elapsed time from the field before it. Free text MUST fit the cells left after the fixed fields, without cutting those fields. Its free text shows the hint, else the settings error. Otherwise it shows the rate-limit countdown while a retry wait runs, else the notice, else the activity.
 
 While a key hint shows, it MUST cover the calls, plan and queued cells, and the counts MUST return when the hint ends.
 
@@ -67,7 +67,12 @@ The composer shows `› ` in the thread hue, then the typed text. The terminal c
 
 States are `idle`, `running`, `awaiting approval`, `awaiting input`, `interrupted`, `failed`, and `disconnected`. Each state MUST appear as text. Color MUST NOT be the only signal. Live text MUST be cut to one row, and a cut text MUST end with `...`, except where fewer than 3 cells remain. At 40 columns no line may exceed 39 cells.
 
-The state words are `Working`, `Waiting`, `Stopped`, `Failed`, `Offline`, `Ready`, and `Done`. `running` shows `Working`, `awaiting approval` and `awaiting input` show `Waiting`, `interrupted` shows `Stopped`, `disconnected` shows `Offline`, and `idle` is named `Ready`, or `Done` after a completed turn. An idle live row MUST show no state word.
+The state words are `Working`, `Waiting`, `Stopped`, `Failed`, `Offline`, `Ready`, and `Done`. `running` shows `Working`, `awaiting approval` and `awaiting input` show `Waiting`, `interrupted` shows `Stopped`, `disconnected` shows `Offline`, and `idle` is named `Ready`, or `Done` after a completed turn. An idle live row MUST show its state in `dim` unless a diagnostic replaces it.
+The state tag starts at cell zero and its word starts at cell two.
+The client MUST show one diagnostic when applicable, in priority order: `High context · 85%+`, `Stuck · <n> fails`, then `Verified`.
+A diagnostic replaces the idle word or follows the ten-cell activity tag and one space in a twenty-cell field.
+When both cannot fit, the diagnostic MUST take the tag position.
+Hints MUST NOT cover a diagnostic.
 
 A notice or a settings error cut in the live row MUST also print once as a row with its full text. That row MUST be bold in the failed-text role for an error notice and a settings error. A notice that a hint, a settings error or a retry wait covers MUST print only once it shows and is cut.
 
@@ -87,15 +92,16 @@ When the connection of `dal` ends, the TUI MUST enter `disconnected` and show `c
 
 The status band is one row of fixed fields at the bottom of the dock.
 
-The band MUST show these items in this order: `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `status`, `cost`, `context`, and `mark`. The left group holds `model` through `status`. The right group holds `cost`, `context`, and `mark`.
+The band MUST show these items in order: `machine`, `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `agents`, `cost`, `context`, and `mark`. The left group holds `machine` through `agents` when present. State words MUST NOT appear in the band. The right group holds `cost`, `context`, and `mark`.
 
+- `machine` shows the selected Dalgona machine as `<label> [<phase>]`. Dal omits this item.
 - `model` shows the model name as text. The client MUST NOT hide it.
 - `effort` shows one glyph for the effort rank. It is hidden when the model has fewer than two effort levels.
 - `approval` shows one glyph for `ask`, `auto`, or `yolo`.
 - `sandbox` shows one glyph for `read-only`, `workspace-write`, or `off`. When the harness sandbox is unavailable or in fallback, the client MUST show the `off` glyph and MUST NOT paint a confined glyph.
 - `folder` shows the folder name, cut to 16 cells with `...`.
 - `queue` shows `+` and the count of queued follow-ups. It is shown only when a follow-up is queued.
-- `status` shows plain state words paired with the candy state: `Ready`, `High context · 85%+`, `Stuck · <n> fails`, or `Verified`. The client MUST NOT hide it.
+- `agents` shows waiting and working subagent counts and any nonzero failure count. The client MUST omit it when all three counts are zero.
 - `cost` shows the thread cost in US dollars, with no glyph. It is shown only when `tokenUsage.costUsdMicros` is present.
 - `context` shows the percent of the context window in use. In `nerd` mode, a moon gauge comes before the percent.
 - `mark` shows the product name.
@@ -125,7 +131,7 @@ A superseded `thread/start` or `thread/fork` result or error MUST NOT change the
 The client MUST discard a queued startup open if a newer thread start, resume, or fork has begun on that machine.
 If the buffer exceeds its limit, the resume MUST fail and keep the current thread.
 
-The setting `status_hide` lists items to hide. Its default is empty. The client MUST NOT hide `model` or `status`.
+The setting `status_hide` lists items to hide. Its default is empty. The setting MUST NOT hide `machine`, `model`, `agents`, or live diagnostics.
 An attempt to hide the model MUST show `The model segment cannot be hidden.`
 
 The percent of `context` MUST keep four cells, and the count of `queue` MUST keep three cells. The text of `cost` MUST keep seven cells, aligned to the right. A changed value MUST NOT move any other item.
@@ -136,7 +142,7 @@ The next provider usage report MUST replace the estimate.
 
 The client MUST round the cost to whole cents, half up, before it picks the form of the text. Below 100 dollars, the text MUST read `$<d>.<cc>`. From 100 dollars to below 10000 dollars, it MUST read `$<whole>`. From 10000 dollars, it MUST read `$9999+`. A partial cost MUST add `+` to the first two forms.
 
-When the row is too narrow, the client MUST drop whole items in this order: `status`, `folder`, `queue`, `cost`, `effort`, and `mark`. It MUST NOT drop `model`, `context`, `approval`, or `sandbox`, except as the `machine` rule below states. When those still do not fit, it MUST cut the `model` text with `...`. The `machine` item of [Machines](#machines) outranks every other item. When the row still does not fit after that cut, the client MUST show the `machine` item alone, cut to the row.
+When the row is too narrow, the client MUST drop whole items in this order: `folder`, `queue`, `agents`, `cost`, `effort`, and `mark`. It MUST NOT drop `model`, `context`, `approval`, or `sandbox`, except as the `machine` rule below states. When those still do not fit, it MUST cut the `model` text with `...`. The `machine` item of [Machines](#machines) outranks every other item. When the row still does not fit after that cut, the client MUST show the `machine` item alone, cut to the row.
 
 ## Machines
 
@@ -201,7 +207,7 @@ The dock MUST have at most the window height minus one rows. The client MUST sho
 
 The composer MUST show at most six rows, or one row while a modal panel is open. While a `/` or `@` popup is open, the composer MUST preserve multiline rows up to the dock height budget minus the popup rows. With no panel open, the composer MUST also show at most the window height minus three rows, and at least one row. Thus the live row and the status band keep their rows from window height 4. A panel MUST have a fixed height for its kind, capped at the window height minus four rows. That cap MUST NOT leave the approval panel or the question card fewer than three rows from window height 5. At window height 4, each MUST have two rows.
 
-When the dock is too tall, the client MUST drop the hairline first, then the status band, then the live row. The input line MUST NOT drop.
+When the dock is too tall, the client MUST drop the hairline first, then the status band, then the live row. The input line MUST NOT drop. When the live row drops, the composer MUST prefix the input with the diagnostic. It MUST shorten the diagnostic to preserve the prompt and editable space.
 
 Every dock row MUST be at most the window width minus one cell. In a window of one column, a dock row MAY hold one cell.
 
@@ -266,6 +272,7 @@ Page movement MUST count only visible item rows, excluding the preview and hints
 The list MUST filter its items by the text of the input line.
 The list MUST rank items with the shared completion ranker.
 The ranker MUST order matches as exact, prefix, substring, subsequence, then trigram overlap of at least half the query trigrams.
+The ranker MUST compare NFC text and retry misses with decomposed text. Highlights MUST cover complete graphemes in the original field.
 Command, model, file and symbol completions MUST mark matched spans in the winning field with the keyword mark style.
 Model completions MUST rank sanitized labels and display names and mark only matching characters in the displayed text.
 From window height 5, the completion popup MUST keep the selected result visible.
@@ -290,7 +297,7 @@ Recent title matches stay first. Other hits follow in server order. Each thread 
 Search hits keep the date and state from the recent list when available. Other hits show their update date.
 The panel shows the highlighted hit's masked excerpt below the list when a row fits. Enter opens that thread.
 Tab loads the next page when more matches exist. A failed page keeps the selection and offers Tab to retry.
-An empty result shows `No conversation mentions this text.`
+An empty result shows `No thread mentions this text.`
 Changing the search or leaving the panel MUST cancel a queued search and discard stale replies.
 A call already sent to the daemon may finish after the panel closes.
 A paste over 1 MiB MUST leave the filter and its results intact and show the paste limit notice.
@@ -299,7 +306,7 @@ A list panel MUST lose its filter when another panel opens above it.
 A reply that opens a list panel MUST be dropped when another panel or the review is open. It MUST be dropped when a newer list request was sent.
 The input line MUST show the filter while a list panel is open.
 The input line MUST show the first line of the draft while another panel is open, with the caret at its end.
-A confirm panel MUST show its title, its body, and its action row. The action row is a hint row, such as `Enter compact · Esc cancel`. It MUST NOT send a request before Enter.
+A confirm panel MUST show its title, its body, and its action row. The action row is a hint row, such as `Enter compact · Esc keep`. It MUST NOT send a request before Enter.
 The revert and rewind confirm panels MUST wrap their notice at the panel body width. Up and Down MUST scroll a confirm body that does not fit by one row.
 A panel body that does not fit MUST end with the row `↓ <n> more lines · Ctrl+O full view · ↑/↓ scroll`, where `<n>` counts the body rows below the window. A panel with one body row MUST show that row and no such row.
 If the full cue cannot fit beside one item, the panel MUST keep the count alone when two body rows fit.
@@ -329,7 +336,14 @@ The input line MUST show the mode of the top panel, as the table below gives.
 | help | 14 |
 
 The model picker MUST list every visible model.
-Tab and Shift+Tab MUST cycle the effort of the highlighted model.
+Up and Down MUST choose a model. With at least two fixed levels, Left and Right MUST step through them without wrapping. Otherwise, Left and Right MUST move the filter caret.
+Tab and Shift+Tab MUST leave the effort unchanged.
+The highlighted row MUST show the effort word and one stop per fixed level in provider order, marking the selected stop.
+With fewer than two fixed levels, the row MUST omit the bar. Narrow rows MAY replace it with angle brackets around the word.
+Ctrl+T MUST toggle between auto and the last fixed effort only when both exist. Only then MUST the hint name Ctrl+T.
+Without a previous fixed choice, use the fixed default or the first fixed level.
+Auto MUST dim the bar and show a separate mark beside the word auto. With at least two fixed levels, Left or Right from auto MUST restore the fixed choice.
+The bar MUST use narrow glyphs and fall back to ASCII outside the Nerd icon set.
 The model picker MUST cut the model label and details before cutting the selected effort.
 The model panel MUST offer `auto` exactly as `model/list` supplies it and MUST NOT add it.
 Enter MUST write `model` with `config/value/write`, and MUST write `model_reasoning_effort` after it when the effort changed.
@@ -344,6 +358,7 @@ The detail area MUST show no text on the Approval, Verbosity, Theme, and Notific
 Both products MUST keep the settings panel at 17 rows.
 Settings MUST reserve rows only for visible details.
 Settings values MUST start two cells after the widest label.
+A changed setting MUST show `*` immediately after its label without moving the value.
 Each settings row MUST show its label in the first column and its value after it. The focused row MUST show its label and its value in bold. A value that differs from the saved value MUST use the accent colour. The Status row MUST show `all shown` or `<n> hidden` for its value. Detail lines MUST use dim text.
 Up and Down MUST move between rows. Left and Right MUST change the value of a row. On Status, they MUST move between the status items.
 The detail area of Status MUST list the status items in columns of seven rows. A new column MUST start when a column holds seven items.
@@ -385,9 +400,9 @@ The hint MUST NOT change the dock height, and an empty `keyHint` MUST leave the 
 Enter on the API key field MUST start an `apiKey` transaction via `dalgona/auth/start` and submit the key via `dalgona/auth/submit` with UUIDv7 `operationId` values. The panel MUST close when the provider accepts the key.
 A refused key MUST keep the field open with the error in the panel. Esc on the field MUST clear it, cancel any open transaction via `dalgona/auth/cancel`, and return to the methods.
 An approval request MUST NOT clear the API key field. A question with option rows MUST NOT clear it. A free-text question MUST take the input line from the API key field. Closing that question MUST leave the field empty.
-A browser, manual-code, device, or Cursor sign-in MUST show the whole link in the panel body, wrapped at the row width. Up and Down MUST scroll the body by one row while the link does not fit. A window with no body row MUST show the link in the review that `ctrl+o` opens. A device sign-in MUST show the user code in the first body row. The panel MUST NOT cut the user code. When `Enter code <code> at` does not fit the row width, the body MUST start with the code alone, wrapped at the row width. While a browser, device, or Cursor sign-in waits, the hint row MUST read `Esc cancel the sign-in · waiting for the provider`. Sign-in hint continuations MUST NOT displace the user code or link. A manual-code sign-in MUST accept a pasted redirect URL or authorization code and submit it with `dalgona/auth/submit`.
+A browser, manual-code, device, or Cursor sign-in MUST show the whole link in the panel body, wrapped at the row width. Up and Down MUST scroll the body by one row while the link does not fit. A window with no body row MUST show the link in the review that `ctrl+o` opens. A device sign-in MUST show the user code in the first body row. The panel MUST NOT cut the user code. When `Enter code <code> at` does not fit the row width, the body MUST start with the code alone, wrapped at the row width. While a browser, device, or Cursor sign-in waits, the hint row MUST read `Esc stop sign-in · waiting for the provider`. Sign-in hint continuations MUST NOT displace the user code or link. A manual-code sign-in MUST accept a pasted redirect URL or authorization code and submit it with `dalgona/auth/submit`.
 The client MUST print one history row `Sign-in URL: <url>` for each sign-in. The review entry of a device sign-in MUST add the row `User code: <code>` under that row, and the printed row MUST NOT hold the code. The notice line MUST NOT repeat the link while the panel is open. A sign-in MUST wait for `dalgona/auth/completed`.
-Esc during a sign-in MUST send `dalgona/auth/cancel` with its `transactionId`, and MUST close the panel. Esc before the start call answers MUST keep the panel open with `Cancelling sign-in…`. When the answer arrives, the client MUST send `dalgona/auth/cancel` with its `transactionId`, MUST show no sign-in link, and MUST close the panel.
+Esc during a sign-in MUST send `dalgona/auth/cancel` with its `transactionId`, and MUST close the panel. Esc before the start call answers MUST keep the panel open with `Stopping sign-in…`. When the answer arrives, the client MUST send `dalgona/auth/cancel` with its `transactionId`, MUST show no sign-in link, and MUST close the panel.
 A multiline paste into the API key field MUST fail atomically with a visible error and MUST NOT make a chip.
 The field MUST preserve the key's exact accepted text, including leading and trailing whitespace. Provider validation MUST report invalid keys without rewriting them.
 
@@ -400,6 +415,12 @@ The client MUST start a print only after the dock height, the window size, and t
 The client MUST keep the view frozen while a print is in flight. A window resize MUST rebuild the frozen frame at the new size.
 Inline frame output MUST strip screen-clear, cursor-home, and alternate-screen control sequences while preserving SGR formatting and terminal marks.
 Committed transcript rows MUST remain immutable after they enter scrollback.
+Printed transcript rows MUST enclose each http or https URL in an OSC 8 hyperlink.
+A printed path MUST link only to a regular file inside the workspace of the thread that produced the row.
+A printed path MAY use forward or back slashes and a drive letter, and UNC or network paths MUST stay plain.
+Paths MUST stay plain on a remote machine and when `SSH_CONNECTION` or `SSH_TTY` is set.
+Each wrapped row MUST open and close its own link, and link bytes MUST NOT change row text or width.
+A target over 1024 bytes MUST stay plain, and link bytes per logical line MUST NOT exceed 4096.
 Events for an ended or inactive turn MUST NOT append transcript rows or alter committed output.
 
 A print MUST hold at most the window rows minus the dock rows.
@@ -438,11 +459,21 @@ The review of a live answer of more than 2 KiB MUST show the source text of the 
 
 ## Mouse
 
-The client MUST enable mouse reporting only while the review or a list panel is open. Otherwise the terminal keeps its own selection and scrollback.
-The wheel MUST scroll the review. With a list panel open, the wheel MUST move its window three rows.
-A list panel MUST move its cursor to the nearest visible row when the wheel leaves that row out of view.
-Other panels MUST ignore the wheel.
-A click MUST select nothing, because the client cannot learn the screen row of the dock.
+Mouse capture starts off in both terminal clients. F6 toggles cell-motion reporting for the whole terminal, including review and panels.
+
+Reporting can replace native selection, link clicks and wheel scrollback even outside the dock. Use Shift while dragging where supported, or press F6 to restore native input. The client never opens terminal links.
+
+Only unmodified left clicks on visible targets act. Clicking the composer MUST place the caret at an editable cluster boundary on the clicked row.
+The client MUST measure the clicked cell from the start of the text, after the diagnostic and prompt on that row.
+Click a completion to select it and click it again to complete as Tab does.
+
+The wheel scrolls review or the panel under the pointer. A picker moves its window three rows and keeps its cursor on the nearest visible item. Other panels use their navigation keys.
+
+Clicking a picker row selects it and invokes Enter. Settings rows take focus without saving. Question options use Enter for single selection and Space for multiple selection.
+
+Approval decisions and confirmation actions require two clicks on the same armed action within two seconds. The first click cannot grant permission. Keyboard guards also apply to clicks. Signing out and removing a provider slot also require two clicks.
+
+At the prompt, model and effort open /model, approval opens /settings, and sandbox invokes /sandbox. Capture stops on suspend and exit and resumes with the client.
 
 ## Editor
 
@@ -458,6 +489,7 @@ Supported terminal and IME pairs MUST pass the composition gates in [input-text.
 A terminal without composition metadata cannot expose preedit ownership to the TUI.
 
 The composer MUST wrap text to the window width minus three cells.
+When a diagnostic prefixes the composer, its width and separating space MUST also reduce the wrap width of every row.
 With no panel open, each row of the wrapped text MUST take one composer row.
 With no panel open, the composer MUST show the caret row. When the caret row is past the last row that fits, the composer MUST show the rows that end with it.
 Enter MUST send the prompt, except after a backslash and while the command palette lists a command.
@@ -561,7 +593,8 @@ With no matching command, the palette MUST keep its rows and MUST show `No match
 The palette MUST show the command descriptions in one column.
 Up and Down MUST move the highlight. With no matching command, Up and Down MUST act on the composer. Tab MUST complete the highlighted command to `/name `, and it MUST keep the text after the token. It MUST keep each chip of the draft. The palette MUST end the first token at a chip.
 Enter on a draft whose first token touches a chip MUST read the token as the command and the chip as its argument.
-Enter MUST run a highlighted command only when the draft is only its first token and the command takes no argument. Otherwise, Enter MUST complete the command and keep the rest of the draft.
+Enter MUST run the highlighted command when the draft contains only its first token and the command requires no argument.
+Otherwise, Enter MUST complete the command and keep the rest of the draft.
 For `/exit` and `/clear`, Enter on a partial match MUST complete the command without running it.
 An argument or attachment MUST keep the draft and show `usage: /exit` or `usage: /clear`.
 Esc MUST close the palette and keep the draft. Typing a character MUST reopen it.
@@ -608,7 +641,7 @@ Completion MUST match the draft revision, field, caret range, and original query
 Its replacement range MUST use extended grapheme boundaries and MUST preserve the selected path's original scalar sequence.
 Completion MUST NOT modify text while its terminal IME owns composition.
 A file palette with no rows MUST consume Enter and MUST NOT send the draft.
-When the file search is missing on the server, the first such palette MUST show `File search is unavailable on this server`.
+Without server file search, the first palette MUST show `File search is unavailable on this server. Type the path instead.`.
 The file search MUST use the open thread's directory as its only root.
 Before a thread opens, the file search MUST use the launch directory.
 Enter in shell mode MUST run the line with `command/exec`, MUST add its output to the prompt as a chip, and MUST keep shell mode.
@@ -626,23 +659,22 @@ Ctrl+G at the local prompt MUST open the draft in `$VISUAL` or `$EDITOR` via a p
 Non-empty prompt drafts in an existing workspace MUST persist atomically per workspace and restore on the next startup.
 Submitting or clearing a draft MUST remove its saved workspace draft file.
 A draft save or removal failure MUST show a recovery notice even when the external editor returns unchanged text.
-Shift+Tab at the prompt MUST cycle the active model's reasoning effort levels, or cycle the approval mode when fewer than two effort levels exist.
+Repeated draft save failures MUST preserve other notices until the error changes or a save or removal succeeds.
+Shift+Tab at the prompt MUST cycle the active model's thinking effort levels, or cycle the approval mode when fewer than two effort levels exist.
 The folder item, its help legend and the welcome details MUST show the open thread's directory.
 Before a thread opens, they MUST show the launch directory.
 
 ## Trademark logo
 
-When the terminal supports an inline image protocol, the client MUST paint the product's trademark logo.
-The mark MUST sit at the lower right of the screen, under text, at reduced opacity.
-The client MUST use the kitty graphics protocol on kitty, ghostty, and WezTerm, and the iTerm2 inline image on iTerm2.
-A `dalgona` session MUST show static three-state candy assets (`intact`, `hairline-crack`, `stamped-clean`) on graphic slots of at least 24 px. Core `dal` MUST retain its one-color moon-and-rabbit mark tinted to the accent colour.
+The client MUST reserve blank rows below the welcome text, aligned with its left edge, for one transparent product mark.
+The mark MUST preserve its aspect ratio and fit its cell box without covering the dock or any printed row.
+The client MUST round 40 pixels up to whole rows and derive columns from the reported cell dimensions.
+Without reported dimensions, the client MUST assume 10 by 20 pixels per cell.
+If the box cannot fit or the product is unknown, the client MUST omit the image.
+The client MUST remove the placement on resize and before printing the first transcript row. It MUST NOT repaint the mark over later output.
+The `dal` mark MUST use the accent colour. The `dalgona` mark MUST use the candy artwork.
 The candy state MUST switch to `hairline-crack` at 85 percent context or three consecutive failing verification turns. Compaction, `/new`, or a passing verification command MUST heal `hairline-crack`. A verified passing turn MUST show `stamped-clean` until the next turn starts.
-The mark MUST be translucent so text stays readable over it. Kitty MUST draw the mark below text with a negative z index.
-TMUX or STY set selects no logo. A terminal without image support MUST show the product name through the band `mark` item instead.
-Kitty emission MUST hold the cursor with `C=1`, reuse one image id across repaints, and chunk base64 at 4096 bytes.
-The mark MUST preserve the source aspect ratio and anchor at the lower right.
-Brand marks MUST emit out-of-band through `tea.Raw` only when product, state, theme, geometry, print count, or screen epoch changes, at 0 FPS while idle. Graphic marks MUST never render inside `1x1` ASCII cells.
-The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `width` and `height`.
+Kitty and iTerm2 MUST receive PNG images with alpha. Kitty MUST delete the image by ID. iTerm2 MUST clear the reserved cells.
 
 ## Keys and commands
 
@@ -663,12 +695,18 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | Esc, with no turn to interrupt | After a stopped turn the notice reads `stopped; nothing to interrupt`. After a failed turn it reads `failed; nothing to interrupt`. After a lost connection Esc shows the `connection lost` notice again. In an idle prompt with a draft it reads `idle, draft kept; nothing to interrupt`, the draft stays, and no rewind hint shows. In these states Esc sends no `turn/interrupt`, also during a rate-limit wait |
 | Ctrl+C twice | Quits. With a draft that holds no text, the first press keeps the draft and shows `Ctrl+C again to exit` in the live row. With a draft that holds text, the first press moves the draft into history and shows `Draft saved to history · Ctrl+C again to exit`. When that draft holds an image, the live row shows `Draft saved to history, images dropped · Ctrl+C again to exit`. A second press within 2000 ms quits |
 | Ctrl+R | Opens the history panel of sent prompts. Enter loads the highlighted prompt into the editor. Delete removes it. Shell mode ignores Ctrl+R |
+| `/machines [action]` | Opens the [Machines](#machines) panel in Dalgona, even offline. Actions are `status`, `add`, `connect`, `disconnect`, and `select`. Dal runs locally without machine management. |
+| `/settings` | Opens the settings panel for the connected machine |
+| `/sandbox [mode]` | Shows sandbox status or sets the requested mode for this thread to `read-only`, `workspace-write`, or `off`. An unknown mode MUST show an error that names the three modes. |
+| `/run <target> [prompt]` | Calls `dalgona/recipe/run` on an idle, open thread. The target is `boost`, `teamwork`, `swarm`, or a workspace `.star` file. |
 | `/model [id]` | `model/list` list panel, or `config/value/write` key `model` |
+| Left, Right in the model picker | Step through two or more fixed levels, otherwise move the filter caret |
+| Ctrl+T in the model picker | Toggle auto and the last fixed effort when available |
 | `/resume [id]` | `thread/list` list panel, or `thread/resume` with turns included |
 | `/rename <title>` | `thread/name/set` with the title as `name`. The notice reads `thread renamed to <title>`. Without a title, the TUI MUST send nothing and MUST show `usage: /rename <title>` |
-| `/new` | Opens a confirm panel titled `Start a new thread?`. Its body reads `<n> follow-ups move to it` when the queue holds follow-ups. Enter calls `thread/start`. Esc cancels |
-| `/clear` | Opens `Clear the model context?` for the current thread. Enter calls `thread/clear` with its `threadId`. Esc cancels. Success shows `context cleared; thread history kept` |
-| `/compact` | Opens a confirm panel titled `Compact the context?`. Its body reads `ctx <pct>% of <window> tokens` when the window is known. Enter calls `thread/compact/start`. Esc cancels |
+| `/new` | Opens a confirm panel titled `Start a new thread?`. Its body reads `The new thread receives 1 follow-up.` or `The new thread receives <n> follow-ups.` for a nonempty queue. Enter calls `thread/start`. Esc keeps the current thread unchanged |
+| `/clear` | Opens `Clear the model context?` for the current thread. Enter calls `thread/clear` with its `threadId`. Esc keeps the current thread unchanged. Success shows `context cleared; thread history kept` |
+| `/compact` | Opens a confirm panel titled `Compact the context?`. Its body reads `ctx <pct>% of <window> tokens` when the window is known. Enter calls `thread/compact/start`. Esc keeps the current thread unchanged |
 | `/login [provider]` | Login panel. `dalgona/auth/providers` loads the providers. Its methods call `dalgona/auth/start`, `dalgona/auth/submit`, `dalgona/auth/cancel`, and `dalgona/auth/logout` |
 | `/tree` | `dalgona/thread/tree` list panel that shows the branch structure. Enter calls `dalgona/thread/leaf/set` |
 | `/revert` | Active-path turns from `dalgona/thread/tree`. Enter opens a confirm panel, and its Enter calls `thread/revert`. Esc keeps the turn |
@@ -691,7 +729,7 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | `/mcp` | `dalgona/mcp/health`, `dalgona/mcp/toggle`, and `dalgona/mcp/reconnect` panel to inspect, toggle, or reconnect MCP servers |
 | `/keywords` | Inspector showing loaded magic keywords and active matches in the current draft |
 | Ctrl+G | Opens the prompt draft in `$VISUAL` or `$EDITOR` on local sessions without machine management |
-| Shift+Tab | Cycles reasoning effort at the prompt, or cycles approval mode when fewer than two effort levels exist |
+| Shift+Tab | Cycles thinking effort at the prompt, or cycles approval mode when fewer than two effort levels exist |
 | `//text` | Sends `/text` as a prompt. A first token that holds a second `/`, such as a path, sends the whole text as a prompt |
 
 Each item of the `/tree`, `/revert`, `/fork`, and rewind lists MUST take one row. It MUST show the turn preview after the sanitizer runs, with each run of whitespace collapsed to one space.
@@ -737,10 +775,15 @@ The body holds at most six rows and scrolls with `up` and `down`. `up` and `down
 - `reason: <reason>` when the request has a reason.
 - For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. Its diff lines use the columns of Transcript rows. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
 
+The card MUST wrap commands across available body rows with a two-cell continuation indent.
+When rows overflow, the card MUST mark hidden lines and show Ctrl+O for full view when space permits.
+
 Approval action rows MUST follow the same wrapping rule as other hints.
 The first row MUST read `y accept · a accept for thread`. During the 500 ms arming window it MUST read `y accept · arming… · a accept for thread` in dim text without fill. The second row MUST read `n decline · Esc cancel · Tab steer · Ctrl+O full view`. Steering MUST show `Enter steer · Tab card` and `Esc back to card · Ctrl+O full view`. Once armed, `y accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, armed `y accept` MUST be bold reverse video with no colour.
 
 A card with too few rows MUST drop body rows first, then the `y accept` row. The `n decline` row MUST be the last action row to drop. A window of four rows shows the title and the `n decline` row. A window of five or more rows MUST show both action rows.
+
+When approval hints overflow, the card MUST drop Tab steer before Esc cancel, then shorten Ctrl+O full view to Ctrl+O. If decline and review cannot fit together, the card MUST keep Ctrl+O. Decision keys MUST NOT answer when the card or Ctrl+O cannot fit.
 
 Ctrl+O opens the full review of the card, with the same lines and the full diff. Full review MUST preserve the complete working directory and reason.
 
@@ -789,8 +832,8 @@ At `low`, the `task` call MUST be counted in the open group line instead.
 The row MUST show the first line of the `data` member, or `error: <text>` from the `error` member, of the call result.
 Rows loaded from thread history MUST NOT list child IDs, because the thread read carries none.
 
-While subagents are active, the dock MUST show one fixed-height subagent summary row above the live row.
-That row MUST batch rapid worker updates on a 150 ms timer and MUST schedule zero timers when no subagent is active.
+While subagents are active, the status band MUST show a subagent summary when space permits.
+That summary MUST batch rapid worker updates on a 150 ms timer and MUST schedule zero timers when no subagent is active.
 A worker entering `Waiting` attention MUST flush immediately ahead of the 150 ms batch timer.
 Subagent dock updates MUST NOT rewrite committed transcript rows or vary dock height across ticks.
 In the `/agents` panel, pressing `o` or `Ctrl+O` MUST open the full-screen topology viewer in review.
@@ -852,15 +895,16 @@ Every error notice MUST name a recovery action.
 - A settings save rejected with `-32602` shows `Could not save settings: <cause>; check your edits before saving again` in the open panel.
 - Any other failed settings save, except a version conflict, shows `Could not save settings: <cause>; press Enter to try again` in the open panel.
 - After the panel closed, a failed settings save shows `Could not save settings: <cause>; run /settings and save again`.
-- A failed `dalgona/auth/cancel` shows `Cancel sign-in failed: <cause>. Run /login again.`. A start call that fails after Esc shows `Login failed: <cause>. Run /login again.`.
+- A failed `dalgona/auth/cancel` shows `Could not stop sign-in: <cause>. Run /login again.`. A start call that fails after Esc shows `Login failed: <cause>. Run /login again.`.
 - A failed `turn/start` or `turn/steer` returns its text to the composer ahead of any newer draft. A returned text that starts with `/` is sent unchanged until the user edits it. A failed follow-up returns to the head of the queue. A failed `turn/start` sets `failed`. A failed steer keeps the turn state. The next item gives the one exception.
 - On a remote machine, a `turn/start`, `turn/steer` or follow-up call that fails with no JSON-RPC error reply has an unknown outcome. The TUI MUST NOT return its text to the composer or to the queue, because the server can have applied it. The TUI MUST set `failed` for all three. The notice MUST read `<op> outcome unknown; inspect the thread before sending again. The text is in history.`, where `<op>` is `send`, `steer` or `followup`.
 - A tool declined because of a new instruction MUST report `Declined: replaced by your new instruction`.
 - A prompt sent before a thread exists stays in the composer with `thread is not ready; wait for startup or use /new to retry`.
 - A failed keyword list MUST NOT block prompting.
 - An interrupt result for an earlier turn MUST NOT change the current state, and it MUST show no notice.
-- A failed `turn/interrupt` shows `Interrupt failed: <cause>. Press Esc twice to try again.`. The state stays as it was.
+- A failed `turn/interrupt` shows `Interrupt failed: <cause>. If the turn is still running, press Esc twice.`. The state stays as it was.
 - Unless another message is specified, operation errors MUST name the action, cause and recovery without an RPC code or internal operation identifier. A failed resume MUST show `Resume failed: <cause>. Run /resume to pick a thread, or /new.`
+- When a global preset fails for missing credentials, show only the provider’s sign-in command as recovery: `/login <provider>`.
 - An unknown preset MUST show `Preset failed: unknown preset <name>. Run /preset to list presets.`
 - If the turn ID is unknown, the TUI MUST defer the interrupt until `turn/start` returns the ID, then send it once. If the start fails, the TUI MUST discard the deferred interrupt.
 - A lost connection MUST end a rate-limit wait and MUST clear a pending key hint. It MUST keep the follow-up queue and the composer draft.
@@ -877,6 +921,7 @@ Private-use scalars, noncharacters, combining marks, variation selectors, joiner
 Missing glyphs MUST use the shared display fallback without deleting or replacing the source scalars.
 The presentation layer MUST suppress terminal escape sequences in streamed command and model output.
 It MUST remove only the escape sequence, and the text after the sequence MUST show.
+A terminal control string MUST end at BEL, ESC followed by backslash, or UTF-8 U+009C, even across deltas.
 A carriage return directly before a line feed MUST show as that one line break.
 This MUST also apply when the two characters arrive in different deltas.
 It MUST NOT normalize rendered text after the editor has measured source positions.
@@ -908,6 +953,7 @@ Rune counts, UTF-8 lengths, and grapheme counts MUST NOT substitute for terminal
 The profile MUST cover ambiguous width, joined emoji, combining sequences, tabs, and visible control escapes.
 The profile has two width methods, the scalar method and the cluster method.
 The scalar method MUST add the `wcwidth` cells of each Unicode scalar. In this method, a joined emoji takes the cells of all its parts.
+Both methods MUST count a conjoining Hangul syllable as two cells, including decomposed syllables.
 The cluster method MUST divide text into extended grapheme clusters under Unicode Standard Annex 29 and MUST give each cluster one width. In this method, a joined emoji takes two cells.
 The client MUST start with the scalar method and MUST query terminal mode 2027.
 When the terminal reports mode 2027 as set, reset, or permanently set, the client MUST change to the cluster method.
@@ -940,7 +986,10 @@ Until that reply arrives, `auto` and `auto-soft` MUST show the night theme.
 A terminal that reports the `ANSI256`, `ANSI`, or `ASCII` colour profile MUST also turn colour off.
 With colour off, the client MUST keep bold, dim, and reverse video, and MUST NOT emit colour.
 Without colour, Markdown MUST use the no-TTY style.
-Emphasis MUST keep its `*` markers, strong text its `**` markers, and inline code no marker.
+Without colour, emphasis and strong text MUST use bold without visible markers.
+Asterisks MUST allow punctuation inside emphasis beside Chinese, Japanese, or Korean characters.
+Only runs of exactly two tildes MAY mark strikethrough.
+Inline code MUST use no marker.
 The client MUST paint text in the text, dim, accent-text, and failed-text roles.
 An error notice MUST be bold in the failed-text role.
 The client MUST paint the `Offline` state word in the warning-text role.
@@ -997,6 +1046,8 @@ A successful `todo` call MUST NOT print a tool row.
 At `medium` and `high`, a nested tool call MUST print its own row under its `<run>/<n>` item ID.
 At `medium`, an `eval` item MUST print one line with its code line count and its state word.
 At `high`, an `eval` item MUST print its first code line as its subject and its output as body lines.
+A failed `eval` row MUST show printed lines followed by the error message without the JSON envelope.
+The message MUST preserve line breaks and include the stage unless it is `run` or absent.
 A file change MUST print one row for each file, with its added and removed counts.
 A declined file change MUST show each known proposed path as the row subject.
 The row MUST include the decision reason when supplied, even without a diff.
@@ -1031,7 +1082,7 @@ The client MUST run at most two diagram workers at a time, of every kind togethe
 A render that waits for a worker slot MUST count the wait in its 2 second limit.
 The client MUST cache rendered diagrams by content hash in a bounded LRU cache so repeated renders and review mode switches are instant.
 When the terminal supports Kitty graphics or iTerm2 inline images, the worker MUST rasterize PNGs at `20x40` HiDPI cell geometry through `internal/dal/svgrender`. Mermaid and D2 renders MUST map strictly to the four active design palettes (`night`, `soft-night`, `day`, `soft-day`) with no purple or mauve fallback.
-Kitty diagram images MUST use Unicode placeholders (`U=1`) with quiet mode (`q=2`) and atomic upload. Their image IDs MUST be `10000` or greater, disjoint from the brand mark ID (`2141`).
+Kitty diagram images MUST use Unicode placeholders (`U=1`) with quiet mode (`q=2`) and atomic upload. Their image IDs MUST be `10000` or greater.
 On exit, the client MUST emit Kitty `d=i` deletion commands for every uploaded diagram image ID.
 A source of more than 16384 bytes MUST NOT reach a worker. It MUST print `diagram <kind>: too large to draw · source shown` followed by the source.
 The client MUST run each render outside the update loop. A key, a tick, or any other message MUST NOT wait for a render.
@@ -1208,7 +1259,7 @@ The sandbox choice is an ask card with the options Accept and Dangerously accept
 ## Presets, usage, agents, and run
 
 - `/login` MUST group rows under `Signed in`, `Providers`, and `Runners`.
-- `/model` MUST select a single model and reasoning effort without duplicating Presets.
+- `/model` MUST select a single model and thinking effort without duplicating Presets.
 - `/preset` MUST support `global` and `thread` scopes, with `Reset` restoring `Inherited` global values.
 - Preset and decider lists MUST wrap the highlighted row’s clipped detail in the preview below the items. A candidate row MUST drop `decisions:` before cutting an overlong detail.
 - `/preset` MUST end with a fixed `Decider` row, so the row count never changes.
@@ -1234,5 +1285,5 @@ The sandbox choice is an ask card with the options Accept and Dangerously accept
 - `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.
 - `/run <target> [prompt]` and `dal run` MUST start built-in recipes (`boost`, `teamwork`, `swarm`) or workspace `.star` files.
 - The agent loop MUST enforce a deterministic 64-call `loop_guard` ring (`loopRingCap = 64`).
-- The bottom subagent dock MUST hold a fixed-slot `Agents · N waiting · M working` capsule. Viewing a child thread MUST show a `Back to <parent>` navigation bar.
+- The status band MUST show `Agents · N waiting · M working` when subagent counts are present and space permits. Viewing a child thread MUST show a `Back to <parent>` navigation bar.
 - `/agents` MUST show Wave-grouped agent cards and an opt-in 4-palette D2 `Graph` tab.

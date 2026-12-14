@@ -114,7 +114,7 @@ async function save(): Promise<void> {
 		>
 			{#if open}
 				{#if groups.length === 0}
-					<p class="empty">Loading settings.</p>
+					<p class="empty">Loading settings…</p>
 				{:else}
 					{#each groups as group (group.id)}
 						{@const headingId = `${groupName}-group-${group.id}`}
@@ -300,7 +300,7 @@ async function save(): Promise<void> {
 		<div class="actions">
 			<p id={problemId} class="problem" role="alert">{problem?.message ?? ""}</p>
 			<button type="button" class="quiet" onclick={() => onClose()}>
-				Cancel
+				Close
 			</button>
 			{#each session.settingsFailure?.actions ?? [] as action (action.label)}
 				<button type="button" class="quiet" onclick={action.run}>{action.label}</button>
@@ -313,6 +313,7 @@ async function save(): Promise<void> {
 <style>
 	.settings {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-4);
 	}
 
@@ -338,6 +339,7 @@ async function save(): Promise<void> {
 
 	.settings-group {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-2);
 	}
 
@@ -352,6 +354,7 @@ async function save(): Promise<void> {
 
 	.settings-list {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		border: var(--border-width) solid var(--line);
 		border-radius: var(--radius-card);
 		padding: var(--space-3) var(--space-4);
@@ -384,7 +387,7 @@ async function save(): Promise<void> {
 	}
 
 	select {
-		min-width: 11rem;
+		min-width: min(11rem, 100%);
 		max-width: 100%;
 	}
 
@@ -398,7 +401,7 @@ async function save(): Promise<void> {
 		width: 6rem;
 		font-family: var(--face-mono);
 		font-variant-numeric: tabular-nums;
-		text-align: right;
+		text-align: end;
 	}
 
 	.unit {
@@ -450,8 +453,15 @@ async function save(): Promise<void> {
 
 	.actions {
 		display: flex;
+		min-width: 0;
 		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-3);
+	}
+
+	.actions button {
+		max-width: 100%;
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 </style>

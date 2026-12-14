@@ -734,6 +734,9 @@ func (m *model) writableRootsValue() string {
 func (m *model) settingLine(row settingRow, focused, changed bool) string {
 	value := m.settingValue(row)
 	rowTheme := m.screen.dockTheme()
+	if changed {
+		row.label += "*"
+	}
 	head := m.screen.pad(row.label, settingsLabelCells)
 	if focused {
 		head = rowTheme.paintBold(roleText, head)

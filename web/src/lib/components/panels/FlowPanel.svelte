@@ -62,19 +62,19 @@ $effect(() => {
 				}}
 			>
 				<label class="field">
-					<span>Symbol</span>
+					<span>Symbol (optional)</span>
 					<input
 						type="text"
 						bind:value={symbol}
-						placeholder="Optional symbol name"
+						placeholder="parseConfig"
 					/>
 				</label>
 				<label class="field">
-					<span>File path</span>
+					<span>File path (optional)</span>
 					<input
 						type="text"
 						bind:value={path}
-						placeholder="Optional file path"
+						placeholder="src/config.ts"
 					/>
 				</label>
 				<button type="submit" class="point" aria-disabled={loading ? "true" : undefined}>

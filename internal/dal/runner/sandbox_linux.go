@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
@@ -48,15 +49,19 @@ func detectHostCapabilities() Capabilities {
 	}
 }
 
+const socketFloorSupported = runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64"
+
+var errSocketFloorArch = errors.New("network deny requires seccomp on amd64 or arm64")
+
 func landlockNetworkCapability(abi int) (string, string) {
 	v := strconv.Itoa(abi)
-	if abi >= 10 {
-		return "full", "Landlock ABI v" + v + " denies TCP and UDP (MPTCP not covered)"
+	if !socketFloorSupported {
+		return "none", errSocketFloorArch.Error()
 	}
-	if abi >= 4 {
-		return "tcp-only", "Landlock ABI v" + v + " denies TCP only (UDP requires ABI v10+; MPTCP not covered)"
+	if abi < 4 {
+		return "none", "Landlock ABI v" + v + " does not enforce network rules (requires ABI v4+)"
 	}
-	return "none", "Landlock ABI v" + v + " does not enforce network rules (requires ABI v4+)"
+	return "full", "Landlock ABI v" + v + " plus seccomp deny direct creation of non-UNIX sockets"
 }
 
 func configureSandbox(cmd *exec.Cmd, dir string, sandbox Sandbox) error {
@@ -73,6 +78,9 @@ func wrapLinuxShim(cmd *exec.Cmd, dir string, sandbox Sandbox) error {
 	network, err := normalizeNetworkMode(sandbox.Network)
 	if err != nil {
 		return err
+	}
+	if network == NetworkDeny && !socketFloorSupported {
+		return errSocketFloorArch
 	}
 	if !HostCapabilities().Available {
 		if network == NetworkDeny {
@@ -142,6 +150,9 @@ func applySandbox(sandbox Sandbox) error {
 	rules := buildLandlockRules(abi, sandbox)
 	if restrictErr := cfg.Restrict(rules...); restrictErr != nil {
 		return fmt.Errorf("restrict landlock: %w", restrictErr)
+	}
+	if network == NetworkDeny {
+		return installSocketFloor()
 	}
 	return nil
 }

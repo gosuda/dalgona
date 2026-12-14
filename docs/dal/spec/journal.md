@@ -48,6 +48,8 @@ On Linux, when `DALGONA_SYNCFS` is set, the journal `fsync` MUST be followed by 
 
 The store MUST treat a missing active manifest, malformed `CURRENT`, or an unknown or malformed format major version as mirror damage. For open errors unrelated to damage, including permission failures, the store MUST return the error without quarantining the mirror.
 
+Before it moves a damaged mirror, the store MUST close every handle that its failed open left inside `state.db`. On Windows the move MUST retry a sharing violation for at most one second.
+
 When the mirror lock wait expires, open MUST return a typed ownership error stating `another dalgona process owns <home>`. A busy or locked mirror MUST NOT cause any file to be moved, renamed, or truncated.
 
 `Replay` MUST return every valid prefix event before it returns a damage error. A damaged thread MUST remain read-only across later opens. The store MUST NOT silently discard a committed event.
@@ -116,11 +118,17 @@ A summarizing compaction MUST keep each tool result with the assistant message t
 
 The agent MUST NOT append a summarizing compaction whose `tokens_after` is not smaller than `tokens_before`. An automatic compaction that does not shrink MUST leave the turn running without a marker. After an automatic compaction that does not shrink, the agent MUST NOT run another automatic compaction until a compaction marker is appended. A manual or overflow compaction MUST fail with `compaction: the summary is not smaller than the context it replaces (<before> tokens before, <after> after)`.
 
-A compaction whose summary is larger than 64 KiB MUST fail with `compaction: the summary exceeds 64 KiB (<n> bytes)`. `<n>` is the byte count of the summary. This rule applies to automatic, manual, and overflow compaction. An automatic compaction that fails this way MUST fail the turn.
+A compaction whose summary plus the reserved 82-byte pointer exceeds 64 KiB MUST fail with `compaction: the summary exceeds 64 KiB (<n> bytes)`. The not-smaller check MUST count the same 82 bytes in `tokens_after`. `<n>` is the byte count of the summary. This rule applies to automatic, manual, and overflow compaction. An automatic compaction that fails this way MUST fail the turn.
 
 Below 80% context occupancy, the agent MUST make zero summarizer LLM calls. It MAY project an unbounded algebraic block ledger from the active path. The block ledger MUST track read files, modified files, command exit statuses, error signatures, todos, and content-addressed blob references without truncating file lists.
 
 When overflow pruning selects inline tool outputs, the agent MUST persist each pruned output in the content-addressed blob store before appending `context.pruned`. Prompt projection MUST replace each pruned output with a 3-line stub containing the SHA-256 digest, byte count, line count, and first line. The `recall_block` tool MUST verify the SHA-256 digest before returning exact bytes.
+
+A child MUST receive `recall_block` only if its `child.spawned.tools` ceiling includes it. The tool MUST recall inline and spilled tool results from the child's active path after the last clear. It MUST also accept results from descendant paths that pass the same checks as `thread_read`. A digest alone MUST NOT grant access to other blobs. An inaccessible digest and an unknown digest MUST produce the same refusal.
+
+The `thread_read` tool MUST read only the active path after the clear boundary of the target thread. A self read MUST return only events before `first_kept_seq` of the last summarizing compaction. A descendant read MUST check each hop against a `child.spawned` event on the readable path of its parent. It MUST refuse any other id with one text that does not reveal whether the id exists. When the token limit is reached, it MUST elide tool result bodies before it drops any message. Prompt projection MUST end a summary with a sentence naming `thread_read` and the last dropped seq, when that span holds a message or tool event. The sentence MUST NOT be stored in the journal.
+
+If the first line cannot fit with its continuation, `thread_read` MUST mark a truncated prefix with `[truncated]` and advance beyond that event.
 
 Compaction summarization MUST fold stripped prior prose and handoff briefs with the newly compacted span. The summarizer input MUST strip any trailing block ledger.
 

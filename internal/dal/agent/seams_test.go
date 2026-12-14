@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dal/tool/read"
 )
@@ -254,7 +255,7 @@ func TestAdvisorChildSessionsStayHidden(t *testing.T) {
 	}
 	h.submit(child, "review")
 	h.waitIdle(child)
-	if got := h.model.request(0)["instructions"]; got != "advisor prompt" {
+	if got := h.model.request(0)["instructions"]; got != "advisor prompt"+prompt.MemoryHeading {
 		t.Fatalf("child system prompt = %v", got)
 	}
 }

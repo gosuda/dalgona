@@ -51,6 +51,7 @@ func New(cfg Config) *Provider {
 	}
 	return &Provider{
 		openai: openai.New(openai.Config{
+			ProviderID:         "muse-code",
 			BaseURL:            baseURL,
 			APIKey:             keyFn,
 			Client:             cfg.Client,
@@ -76,6 +77,10 @@ func apiKeyFromEnv(ctx context.Context, loginHint string) (string, error) {
 }
 
 func (p *Provider) SendsImages() bool { return true }
+
+func (p *Provider) WebSearch(ctx context.Context, id, query string) ([]model.WebHit, error) {
+	return p.openai.SearchResponses(ctx, id, query, openai.SearchTool{Type: "web_search", Include: "web_search_call.results"})
+}
 
 func (p *Provider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
 	outbound, unprefix := prefixRequest(req)

@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -92,7 +93,7 @@ func TestDenialMetaMasksSecretsBeforeJournaling(t *testing.T) {
 		}
 	})
 	thread := h.start()
-	h.model.push(calls(call{id: "c-secret", name: "exec", args: `{"command":"touch ` + secretPath + `"}`}), text("done"))
+	h.model.push(calls(call{id: "c-secret", name: "exec", args: `{"command":` + strconv.Quote("touch "+secretPath) + `}`}), text("done"))
 	h.submit(thread, "trigger secret denial")
 	h.waitIdle(thread)
 	done := completedOutputs(h.events(thread.ID()))["c-secret"]

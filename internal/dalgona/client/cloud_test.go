@@ -324,7 +324,7 @@ func TestSaveRemoteAddsThenEditsAnEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []EndpointStatus{
-		{ID: EndpointID(home), Label: "local", Kind: EndpointLocal, Phase: PhaseIdle},
+		{ID: resolvedHomeID(t, home), Label: "local", Kind: EndpointLocal, Phase: PhaseIdle},
 		{ID: "work", Label: "work", Kind: EndpointDaemon, Phase: PhaseIdle},
 	}
 	if got := set.Endpoints(); !slices.Equal(got, want) {

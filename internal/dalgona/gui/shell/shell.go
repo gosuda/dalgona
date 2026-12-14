@@ -88,6 +88,7 @@ type Frame struct {
 	View     *state.View
 	Still    bool
 	Inactive bool
+	Opaque   bool
 }
 
 type frame struct {
@@ -96,6 +97,7 @@ type frame struct {
 	view     *state.View
 	still    bool
 	inactive bool
+	opaque   bool
 	lanes    []lane
 	open     *state.ThreadView
 	endpoint state.EndpointView
@@ -115,6 +117,7 @@ type Shell struct {
 	exitText      string
 	commands      platform.WindowCommands
 	commandValues map[string]any
+	tooltips      []*chrome.Tooltip
 	parts         Parts
 	view          *state.View
 
@@ -203,7 +206,7 @@ func (s *Shell) prepare(fr Frame) frame {
 	s.view = fr.View
 	s.still = fr.Still
 	s.settleSwitch()
-	f := frame{theme: fr.Theme, palette: fr.Theme.Palette(), view: fr.View, still: fr.Still, inactive: fr.Inactive, lanes: projectLanes(fr.View)}
+	f := frame{theme: fr.Theme, palette: fr.Theme.Palette(), view: fr.View, still: fr.Still, inactive: fr.Inactive, opaque: fr.Opaque, lanes: projectLanes(fr.View)}
 	s.clearMissing(f)
 	if s.open.Thread != "" {
 		f.open, _ = fr.View.Thread(s.open)
@@ -220,6 +223,7 @@ func (s *Shell) prepare(fr Frame) frame {
 		Clipboard:   s.clipboard,
 		Wake:        s.wake,
 		Still:       fr.Still,
+		Opaque:      fr.Opaque,
 		Inactive:    fr.Inactive,
 		Deciding:    s.requestShowing(),
 	}
@@ -229,7 +233,6 @@ func (s *Shell) prepare(fr Frame) frame {
 
 func (s *Shell) withWindowCommands(gtx layout.Context) layout.Context {
 	if s.commandValues == nil {
-		s.commands.Exit = s.exit
 		s.commandValues = map[string]any{platform.WindowCommandsKey: &s.commands}
 	}
 	if gtx.Values == nil {
@@ -237,11 +240,9 @@ func (s *Shell) withWindowCommands(gtx layout.Context) layout.Context {
 	} else {
 		gtx.Values[platform.WindowCommandsKey] = &s.commands
 	}
+	gtx.Values[chrome.TooltipsKey] = &s.tooltips
 	if s.commands.Focus == nil {
 		s.commands.Focus = s.focus.focusedNow
-	}
-	if s.parts.Composer != nil {
-		s.commands.Composer = s.parts.Composer.FocusTag()
 	}
 	return gtx
 }
@@ -278,12 +279,26 @@ func (s *Shell) Layout(gtx layout.Context, fr Frame) bool {
 	}
 	s.drawerEscape(gtx)
 	s.overlay(gtx, f)
+	if len(s.tooltips) > 0 {
+		s.dismissTooltips(gtx)
+	}
 	s.focus.end(gtx, s.restoreTarget(), f.env.Modal)
 	s.flushAnnouncements()
 	if due := s.nextWakeup(gtx.Now); due.After(gtx.Now) {
 		gtx.Execute(op.InvalidateCmd{At: due})
 	}
 	return confirmed
+}
+
+func (s *Shell) dismissTooltips(gtx layout.Context) {
+	if readEscape(gtx) {
+		for _, tip := range s.tooltips {
+			tip.Dismiss()
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	clear(s.tooltips)
+	s.tooltips = s.tooltips[:0]
 }
 
 func (s *Shell) nextWakeup(now time.Time) time.Time {
@@ -479,7 +494,7 @@ func (s *Shell) workspaceColumn(gtx layout.Context, f frame) layout.Dimensions {
 	dockGtx := gtx
 	dockGtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-header.Size.Y-chrome.Dp(gtx, theme.IdleDockClearance)))}
 	dockCall, dock := chrome.Record(dockGtx, func(gtx layout.Context) layout.Dimensions {
-		return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarTop}, func(gtx layout.Context) layout.Dimensions {
+		return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarTop, Opaque: f.opaque}, func(gtx layout.Context) layout.Dimensions {
 			return s.dockRegion(gtx, f, color.NRGBA{})
 		})
 	})
@@ -505,7 +520,7 @@ func (s *Shell) layoutNarrow(gtx layout.Context, f frame) {
 	dockGtx := gtx
 	dockGtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-header.Size.Y-chrome.Dp(gtx, theme.IdleDockClearance)))}
 	dockCall, dockDims := chrome.Record(dockGtx, func(gtx layout.Context) layout.Dimensions {
-		return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarTop}, func(gtx layout.Context) layout.Dimensions {
+		return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarTop, Opaque: f.opaque}, func(gtx layout.Context) layout.Dimensions {
 			return s.dockRegion(gtx, f, color.NRGBA{})
 		})
 	})

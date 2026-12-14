@@ -35,6 +35,8 @@ var (
 	appearancePreferences   = []desktopPreference{reducedMotionPreference, highContrastPreference, darkPreference}
 )
 
+func ReducedTransparency(ctx context.Context) (bool, error) { return false, ctx.Err() }
+
 func ReducedMotion(ctx context.Context) (bool, error) {
 	return readSessionPreference(ctx, reducedMotionPreference)
 }

@@ -5,7 +5,7 @@ package herdr
 import (
 	"context"
 	"errors"
-	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,7 +65,7 @@ func TestWaitDelayStopsDescendantAfterLeaderExits(t *testing.T) {
 	if !errors.Is(err, exec.ErrWaitDelay) {
 		t.Fatalf("expected inherited stdout timeout: %v", err)
 	}
-	data, err := io.ReadAll(result)
+	data, err := readFIFOUntilEOF(t, result)
 	if err != nil || len(data) != 0 {
 		t.Fatalf("descendant survived inherited stdout timeout: %q, %v", data, err)
 	}
@@ -82,4 +82,55 @@ func openFIFO(t *testing.T, path string, flags int) *os.File {
 	}
 	t.Cleanup(func() { _ = file.Close() })
 	return file
+}
+
+func readFIFOUntilEOF(t *testing.T, file *os.File) ([]byte, error) {
+	t.Helper()
+	conn, err := file.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var data []byte
+	var readErr error
+	if err := conn.Control(func(fd uintptr) { data, readErr = drainFD(fdInt32(fd), pollTimeout(t)) }); err != nil {
+		return nil, err
+	}
+	return data, readErr
+}
+
+func drainFD(fd int32, timeout int) ([]byte, error) {
+	var data []byte
+	buf := make([]byte, 512)
+	for {
+		ready, err := unix.Poll([]unix.PollFd{{Fd: fd, Events: unix.POLLIN}}, timeout)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil || ready == 0 {
+			return data, errors.Join(err, os.ErrDeadlineExceeded)
+		}
+		n, err := unix.Read(int(fd), buf)
+		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil || n == 0 {
+			return data, err
+		}
+		data = append(data, buf[:n]...)
+	}
+}
+
+func pollTimeout(t *testing.T) int {
+	deadline, ok := t.Deadline()
+	if !ok {
+		return -1
+	}
+	return int(max(time.Until(deadline).Milliseconds(), 1))
+}
+
+func fdInt32(fd uintptr) int32 {
+	if fd > math.MaxInt32 {
+		return -1
+	}
+	return int32(fd)
 }

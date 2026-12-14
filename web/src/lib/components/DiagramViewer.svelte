@@ -53,7 +53,6 @@ let springLastMs = 0;
 let springVx = 0;
 let springVy = 0;
 let springTarget: DiagramPoint = { x: 0, y: 0 };
-let springDamping = 1;
 let velocitySamples: VelocitySample[] = [];
 const pointers = new Map<number, DiagramPoint>();
 
@@ -166,24 +165,14 @@ function zoomBy(factor: number): void {
 
 function stepMomentumSpring(nowMs: number): void {
 	springRafId = 0;
+	if (prefersReducedMotion()) {
+		applyTransformImmediate(clampDiagramToBounds(transform, measureBounds()));
+		return;
+	}
 	const dtSec = springLastMs === 0 ? 1 / 60 : (nowMs - springLastMs) / 1000;
 	springLastMs = nowMs;
-	const nextX = stepSpring(
-		transform.x,
-		springVx,
-		springTarget.x,
-		dtSec,
-		springDamping,
-		0.35,
-	);
-	const nextY = stepSpring(
-		transform.y,
-		springVy,
-		springTarget.y,
-		dtSec,
-		springDamping,
-		0.35,
-	);
+	const nextX = stepSpring(transform.x, springVx, springTarget.x, dtSec);
+	const nextY = stepSpring(transform.y, springVy, springTarget.y, dtSec);
 	transform = {
 		x: nextX.position,
 		y: nextY.position,
@@ -222,7 +211,6 @@ function launchMomentum(vx: number, vy: number): void {
 	}
 	springVx = vx;
 	springVy = vy;
-	springDamping = !outOfBounds && speed > 150 ? 0.85 : 1;
 	springLastMs = performance.now();
 	springRafId = requestAnimationFrame(stepMomentumSpring);
 }
@@ -451,7 +439,7 @@ $effect(() => () => {
 			<button
 				type="button"
 				class="quiet zoom-readout"
-				aria-label="Reset zoom"
+				aria-label="{zoomPercent}% Reset zoom"
 				onclick={resetView}
 			>{zoomPercent}%</button>
 			<button

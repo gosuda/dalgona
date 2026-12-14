@@ -6,7 +6,7 @@ The harness sandbox applies only to the local runner and to an `exec-server` con
 
 ## Modes and profiles
 
-`workspace-write` MUST be the default mode. `read-only` MUST block all filesystem writes outside safe devices. `off` MUST disable harness confinement. Unknown sandbox modes MUST fail closed. Approval mode `yolo` disables confinement only after mandatory checks and sandbox choice.
+`workspace-write` MUST be the default mode. `read-only` MUST block all filesystem writes outside safe devices. `off` MUST disable harness confinement. Unknown sandbox modes MUST fail closed. The shim MUST read an unset `DALGONA_SANDBOX_MODE` as `workspace-write` on every system. Approval mode `yolo` disables confinement only after mandatory checks and sandbox choice.
 
 Network mode `allow` MUST be the default. Network mode `deny` MUST fail closed when the host backend cannot enforce network denial.
 
@@ -50,7 +50,17 @@ The shim (`dalgona __shim` re-exec) MUST query `LandlockGetABIVersion()` and bui
 
 In `workspace-write`, the shim MUST add `/dev/shm` and `WritableRoots`, enabling `WithRefer()` only when ABI >= 2. In `read-only`, the shim MUST add neither `/dev/shm` nor `WritableRoots`.
 
-For `network = "deny"`, ABI >= 4 MUST set `V4.HandledAccessNet` (TCP only) and ABI >= 10 MUST set `V10.HandledAccessNet` (TCP and UDP). MPTCP is not covered and MUST be stated in `NetworkDetail`. Kernels below ABI v4 or without Landlock MUST fail closed on `network = "deny"`.
+For `network = "deny"`, ABI >= 4 MUST set `V4.HandledAccessNet` (TCP only) and ABI >= 10 MUST set `V10.HandledAccessNet` (TCP and UDP). Kernels below ABI v4 or without Landlock MUST fail closed on `network = "deny"`.
+
+For `network = "deny"` on amd64 and arm64, the shim MUST install a seccomp filter after Landlock with `SECCOMP_FILTER_FLAG_TSYNC`.
+The filter MUST refuse `socket` for every family except `AF_UNIX` with `EAFNOSUPPORT` and refuse `io_uring_setup` with `EPERM`.
+A foreign audit arch MUST kill the process. On amd64 an x32 syscall MUST return `ENOSYS`.
+This covers direct socket creation only. Loopback TCP and UDP, MPTCP, netlink, packet and vsock sockets are refused too.
+If the filter cannot be installed, the shim MUST fail before exec.
+Other Linux arches MUST fail closed on `network = "deny"`.
+`NetworkDetail` MUST read `Landlock ABI vN plus seccomp deny direct creation of non-UNIX sockets` on supported kernels and architectures.
+The filter MUST NOT restrict ptrace.
+For `network = "allow"`, the shim MUST omit the socket filter and Landlock network rules.
 
 `encodeRoots` and root decoding MUST fail closed on invalid JSON. Linux denies no socket path in Landlock. On Linux the daemon refuses a sandboxed peer instead.
 

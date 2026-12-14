@@ -99,6 +99,9 @@ func (w *worker) markSideEffect() {
 func (w *worker) callModel(ctx context.Context, v view, messages []model.Message) (*reply, error) {
 	overflowed := false
 	for {
+		if len(w.triggers) != 0 {
+			w.streamRecoveries = streamRecoveryCount(v.contextPath())
+		}
 		result, err := w.requestWithEmptyRetries(ctx, v, messages)
 		if trip, ok := errors.AsType[*ttsrTripError](err); ok {
 			v, messages, err = w.handleTTSRTrip(ctx, v, result, trip)
@@ -145,20 +148,24 @@ func (w *worker) handleTTSRTrip(ctx context.Context, v view, partial *reply, tri
 	if !eligible {
 		return view{}, nil, trip
 	}
+	corrective, err := w.t.host.ttsrCorrectivePrompt(trip)
+	if err != nil {
+		return view{}, nil, err
+	}
 	action := event.GuardAction{
 		TurnID: w.turnID,
 		Kind:   event.GuardActionStreamRecovery,
 		Rule:   trip.rule,
 		Reason: event.CutText(trip.Error(), event.MaxInlineBytes),
 	}
-	if _, err := w.t.appendEvents(context.WithoutCancel(ctx), action); err != nil {
+	if _, err = w.t.appendEvents(context.WithoutCancel(ctx), action); err != nil {
 		return view{}, nil, err
 	}
 	nextView, nextMessages, err := w.context(ctx)
 	if err != nil {
 		return view{}, nil, err
 	}
-	nextMessages = append(nextMessages, model.Message{Role: "user", Text: ttsrCorrectivePrompt(trip)})
+	nextMessages = append(nextMessages, model.Message{Role: "user", Text: corrective})
 	return nextView, nextMessages, nil
 }
 
@@ -204,7 +211,7 @@ func (w *worker) request(ctx context.Context, v view, messages []model.Message) 
 	if err != nil {
 		return model.Request{}, err
 	}
-	if err = w.resolveTurnEffort(ctx, path, caps); err != nil {
+	if err = w.resolveTurnEffort(ctx, path, v.records, caps); err != nil {
 		return model.Request{}, err
 	}
 	return model.Request{
@@ -354,6 +361,7 @@ func (w *worker) stream(ctx context.Context, req model.Request, contextSeq uint6
 	if chosen, ok := served.Load().(string); ok && chosen != "" && chosen != w.settings.Model {
 		result.model = chosen
 	}
+	w.servedModel = result.model
 	return result, err
 }
 
@@ -383,6 +391,7 @@ func (w *worker) consume(ctx context.Context, stream model.Stream, result *reply
 	watchdog := startSemanticWatchdog(semanticProgressTimeout(ctx), w.inBand, cancelWatch)
 	defer watchdog.stop()
 	guard := newTTSRGuard()
+	guard.triggers = newPhraseMatcher(w.triggers)
 	for {
 		next, err := stream.Next(watchCtx)
 		if errors.Is(context.Cause(watchCtx), errStreamSemanticStall) {
@@ -409,6 +418,11 @@ func (w *worker) applyWithTTSR(result *reply, next model.Event, guard *ttsrGuard
 		w.markDelta(value.Text)
 		if trip := guard.feedText(value.Text); trip != nil {
 			return trip
+		}
+		if w.streamRecoveries == 0 && !w.attempt.hasSideEffects() {
+			if trip := guard.triggers.feed(value.Text); trip != nil {
+				return trip
+			}
 		}
 		result.text.WriteString(value.Text)
 		w.t.publish(Update{Kind: UpdateTextDelta, ItemID: result.itemID, Delta: value.Text})
@@ -495,6 +509,10 @@ func (w *worker) storeCallArgs(calls []event.ToolCall) error {
 	for i, call := range calls {
 		if len(call.Args) == 0 {
 			call.Args = jsontext.Value("{}")
+		}
+		if call.Name == "ask" {
+			calls[i].Args = call.Args
+			continue
 		}
 		args, blob, err := w.t.host.rawPayload(call.Args)
 		if err != nil {

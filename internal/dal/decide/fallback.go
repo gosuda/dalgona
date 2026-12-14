@@ -240,7 +240,10 @@ func (f *fallbackClient) recordCooldown(name string, err error) {
 	if _, skipped := errors.AsType[*CooldownError](err); skipped {
 		return
 	}
-	if errors.Is(err, ErrAnswer) || errors.Is(err, ErrRequest) {
+	if errors.Is(err, ErrAnswer) || errors.Is(err, ErrRequest) || errors.Is(err, ErrSignIn) {
+		return
+	}
+	if provider, ok := errors.AsType[*model.HTTPError](err); ok && model.Classify(provider.Status, nil) == model.Auth {
 		return
 	}
 	wait := retryAfterOf(err)

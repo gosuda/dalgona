@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -68,6 +69,9 @@ func TestListSortsByNameAndSkipsInvalidUTF8(t *testing.T) {
 	}
 	want := []string{"C", "_", "a", "ab", "b", "é"}
 	planted := os.WriteFile(filepath.Join(root, "bad\xffname"), nil, 0o644)
+	if runtime.GOOS == "windows" && planted == nil {
+		want = slices.Insert(want, 5, "bad\uFFFDname")
+	}
 	if planted != nil {
 		t.Logf("this file system refuses a name that is not UTF-8: %v", planted)
 	}

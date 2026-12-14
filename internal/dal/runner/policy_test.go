@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 )
 
 func TestCompilePolicy_validatesEnumsFailClosed(t *testing.T) {
@@ -99,8 +101,7 @@ func TestCompilePolicy_workspaceExpandsTildeAndRelativeAndSkipsMissing(t *testin
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	hosttest.SetDirs(t, hosttest.Dirs{Home: home, Cache: filepath.Join(home, "cache")})
 	compiled, err := CompilePolicy(PolicyInput{
 		Mode:       SandboxWorkspaceWrite,
 		Cwd:        work,
@@ -362,8 +363,9 @@ func TestClassifyDenial_formatsPOSIXWin32AndMXC(t *testing.T) {
 			if got == nil {
 				t.Fatalf("ClassifyDenial returned nil for %q", tc.output)
 			}
-			if got.Kind != tc.wantKind || got.BlockedDir != tc.wantDir || !strings.Contains(got.Hint, tc.wantSubstr) {
-				t.Fatalf("diagnosis = %+v, want kind=%q dir=%q hint~=%q", got, tc.wantKind, tc.wantDir, tc.wantSubstr)
+			wantDir := filepath.FromSlash(tc.wantDir)
+			if got.Kind != tc.wantKind || got.BlockedDir != wantDir || !strings.Contains(got.Hint, tc.wantSubstr) {
+				t.Fatalf("diagnosis = %+v, want kind=%q dir=%q hint~=%q", got, tc.wantKind, wantDir, tc.wantSubstr)
 			}
 		})
 	}
@@ -406,5 +408,30 @@ func TestClassifyDenial_MXCRejectsMalformedReports(t *testing.T) {
 		if got := ClassifyDenial(1, []byte(line), policy); got != nil {
 			t.Errorf("ClassifyDenial(%q) = %+v, want nil", line, got)
 		}
+	}
+}
+
+func TestShimSandboxModeMatchesPolicyDefault(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want SandboxMode
+	}{
+		{raw: "", want: SandboxWorkspaceWrite},
+		{raw: string(SandboxReadOnly), want: SandboxReadOnly},
+		{raw: string(SandboxOff), want: SandboxOff},
+	} {
+		t.Setenv(sandboxModeEnvironment, tc.raw)
+		got, err := currentSandbox()
+		if err != nil || got.Mode != tc.want {
+			t.Fatalf("mode %q: got %q, %v, want %q", tc.raw, got.Mode, err, tc.want)
+		}
+		compiled, err := CompilePolicy(PolicyInput{Mode: SandboxMode(tc.raw), Cwd: t.TempDir()})
+		if err != nil || compiled.Mode != got.Mode {
+			t.Fatalf("mode %q: policy %q, %v, shim %q", tc.raw, compiled.Mode, err, got.Mode)
+		}
+	}
+	t.Setenv(sandboxModeEnvironment, "bogus")
+	if _, err := currentSandbox(); err == nil {
+		t.Fatal("currentSandbox accepted an unknown mode")
 	}
 }

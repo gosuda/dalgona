@@ -21,6 +21,7 @@ const (
 )
 
 func NewXAI(cfg ProviderConfig) *Router {
+	const id = "xai"
 	baseURL := resolveBaseURL(cfg.BaseURL, xaiBaseURLEnv, DefaultXAIBaseURL)
 	keyFn := resolveKeyFunc(cfg.APIKey, xaiAPIKeyEnv)
 	retry := normalizeRetry(cfg.Retry, 0)
@@ -29,6 +30,7 @@ func NewXAI(cfg ProviderConfig) *Router {
 		TransformBody: transformXAIBody,
 	})
 	backend := openai.New(openai.Config{
+		ProviderID:           id,
 		BaseURL:              baseURL,
 		APIKey:               keyFn,
 		Client:               client,
@@ -38,7 +40,7 @@ func NewXAI(cfg ProviderConfig) *Router {
 		OmitReasoningSummary: true,
 	})
 	return NewRouter(RouterConfig{
-		ProviderID:  "xai",
+		ProviderID:  id,
 		DefaultWire: WireOpenAI,
 		OpenAI:      backend,
 		ListWire:    WireOpenAI,

@@ -13,7 +13,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/decide"
 )
 
-func (w *worker) resolveTurnEffort(ctx context.Context, path []event.Seqd, caps model.Model) error {
+func (w *worker) resolveTurnEffort(ctx context.Context, path, records []event.Seqd, caps model.Model) error {
 	if w.turnEffort.TurnID != "" {
 		return nil
 	}
@@ -32,12 +32,27 @@ func (w *worker) resolveTurnEffort(ctx context.Context, path []event.Seqd, caps 
 			return err
 		}
 		pick.Effort = level
+		pick.CacheWarning = prompt.Effort != "" && !caps.CacheSafeEffort && needsCacheWarning(path, records, pick)
 	}
 	if _, err := w.t.appendEvents(ctx, pick); err != nil {
 		return err
 	}
 	w.turnEffort = pick
 	return nil
+}
+
+func needsCacheWarning(path, records []event.Seqd, pick event.TurnEffort) bool {
+	for _, item := range slices.Backward(effortWindow(path)) {
+		previous, ok := item.Event.(event.TurnEffort)
+		if !ok || previous.Model != pick.Model {
+			continue
+		}
+		return previous.Effort != pick.Effort && !slices.ContainsFunc(records, func(record event.Seqd) bool {
+			effort, ok := record.Event.(event.TurnEffort)
+			return ok && effort.CacheWarning
+		})
+	}
+	return false
 }
 
 func replayedEffort(path []event.Seqd, turnID string) event.TurnEffort {

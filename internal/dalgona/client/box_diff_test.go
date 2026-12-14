@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/runner"
 )
@@ -101,7 +102,7 @@ func (c clampedBoxRunner) Start(ctx context.Context, spec runner.ProcessSpec) er
 	spec.Dir = c.workspace
 	if len(spec.Argv) >= 3 && spec.Argv[0] == "sh" && spec.Argv[1] == "-c" {
 		spec.Argv = slices.Clone(spec.Argv)
-		spec.Argv[2] = strings.ReplaceAll(spec.Argv[2], boxWorkspace, c.workspace)
+		spec.Argv[2] = strings.ReplaceAll(spec.Argv[2], boxWorkspace, filepath.ToSlash(c.workspace))
 	}
 	return c.Runner.Start(ctx, spec)
 }
@@ -125,7 +126,9 @@ func TestBoxDiffStaysInsideExecServerRoot(t *testing.T) {
 	}
 	defer func() { _ = local.Close() }()
 
-	diff, err := BoxDiff(t.Context(), clampedBoxRunner{Runner: local, workspace: workspace}, baseline)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	diff, err := BoxDiff(ctx, clampedBoxRunner{Runner: local, workspace: workspace}, baseline)
 	if err != nil {
 		t.Fatalf("BoxDiff failed under exec-server root clamp: %v", err)
 	}

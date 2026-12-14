@@ -4,6 +4,8 @@ The model package MUST expose one normalized stream for every provider. A provid
 
 ## Requests
 
+Request, stream, and model listing errors MUST name the configured provider id rather than the vendor of its wire adapter.
+
 A request MUST contain a model id, messages, and optional tools. A model id MUST use `<provider>/<model>`. Tool schemas MUST disable strict-mode validation. Missing context windows MUST default to 128000 tokens. Adapters MUST NOT select behavior with model-name conditionals.
 
 The OpenAI provider MUST use `POST /responses`. `OPENAI_BASE_URL` MAY override its base URL. OpenAI function tools MUST use `type:function` with `strict:false`. An OpenAI freeform tool MUST use `type:custom`. Function history MUST use `function_call` and `function_call_output` items. Custom history MUST use `custom_tool_call` with text input and `custom_tool_call_output` for its result. Reasoning effort MUST use `reasoning.effort`, with summary `auto` and `reasoning.encrypted_content` included. The OpenAI adapter MUST send each image as an `input_image` item with a data URL. The OpenAI adapter MUST send `detail` as `auto`.
@@ -190,6 +192,7 @@ An automatic yield reminder MUST reuse the delegated task's recorded automatic e
 A thread MUST keep the same level throughout a turn, including tool calls, retries and recovery.
 Models with `CacheSafeEffort` MUST pick again on each user turn.
 Other models MUST keep their first automatic pick until compaction or clear starts a new context.
+On those models, the first explicit turn override that changes effort within a context MUST warn once per thread about prompt cache loss.
 A retry after compaction MUST start the new context with the current turn's unchanged level.
 The server MUST reconstruct the initial effort and changes from the active journal path for the current model and context.
 It MUST replay each change before the corresponding user message and keep the initial top-level value unchanged.
@@ -264,6 +267,18 @@ The spend ledger in `internal/dal/app` MUST aggregate journal `assistant.message
 Stream liveness MUST enforce four layers. `NewHTTPClient(nil)` MUST clone `http.DefaultTransport` when it is an `*http.Transport` to preserve configured TLS roots. Layer 1 MUST set dial, TLS handshake, response header, idle connection, and expect-continue timeouts while keeping `Client.Timeout` at zero. Layer 2 MUST enforce `StartGate` until the first SSE event. Layer 3 MUST enforce `IdleTimeout` on received bytes. Layer 4 MUST run a semantic progress watchdog during stream consumption to abort keepalive-only stalls. Layer 4 MUST pause while an in-band tool call executes.
 
 The agent stream consumer MUST run chunk-boundary-safe `control-token-leak` and O(delta) `collapse-repetition` detectors over text and reasoning deltas. `control-token-leak` MUST ignore control tokens inside Markdown fenced code blocks and MUST catch leaks outside fenced blocks. `collapse-repetition` MUST abort sustained periodic repetition without tripping on plain dividers or normal prose.
+
+A rule file with frontmatter key `trigger` MUST be a trigger rule, and its value MUST be one literal phrase of at most 128 bytes.
+The runtime MUST load at most 8 trigger rules per turn, and MUST skip a trigger rule that also has `paths`.
+A trigger rule body MUST NOT enter the system prompt or path rules.
+An untrusted thread MUST load trigger rules from `<home>/rules` only.
+
+The consumer MUST match trigger phrases as exact bytes on visible answer text only, independent of chunk boundaries.
+A trigger match MUST trip as rule `rule:<name>` only when the attempt has zero side effects and the prompt has no `stream_recovery` yet.
+A match that cannot recover MUST NOT abort the stream.
+Before retrying, the host MUST mask the entire corrective prompt, including the matched phrase and the trigger rule body.
+If masking fails, the runtime MUST NOT send the corrective request.
+A trigger rule MUST fire at most once per thread, judged from journaled `guard.action` rules.
 
 When a TTSR detector trips, the consumer MUST abort the stream immediately with zero tool calls executed. A tripped stream MUST NOT switch credentials or models mid-stream. The runtime MUST close the partial `assistant.message` append-only with the same `item_id` and `stop_reason` set to `ttsr_aborted`. The runtime MUST emit a plain status notice to clients.
 

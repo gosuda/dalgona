@@ -241,8 +241,9 @@ The method MUST skip `.git` and every path that `.gitignore` excludes. It MUST N
 A root MUST hold at most 100000 file paths. A root list MUST be reused for 5 seconds after it is walked.
 
 The server MUST rank each base name and root-relative path with the shared completion ranker.
+The ranker MUST compare NFC text and retry misses with decomposed text.
 The server MUST prefer higher scores, then earlier fields, then ascending paths, then ascending roots.
-The `indices` MUST identify matched characters in the relative path, counting from zero.
+The `indices` MUST cover complete matched graphemes as zero-based Unicode scalar positions in the original relative path.
 The server MUST return at most 50 hits.
 
 A query MUST NOT be empty or longer than 256 bytes. Each root MUST be an absolute directory, and the method MUST take 1 to 8 roots.

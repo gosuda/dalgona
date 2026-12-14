@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -600,6 +601,9 @@ func (h *Host) maskedBlob(data []byte) (*event.BlobRef, error) {
 }
 
 func (w *worker) maskStartedArgs(p *prepared) (jsontext.Value, error) {
+	if p.call.Name == "ask" {
+		return jsontext.Value("{}"), nil
+	}
 	if p.call.Name != "post" {
 		return p.args, nil
 	}
@@ -812,9 +816,25 @@ func toolNeedsSandbox(class tool.Class, name string) bool {
 }
 
 func (w *worker) baseEnv(sandbox runner.Sandbox) tool.Env {
+	cwd := w.t.created.Cwd
+	var memory tool.MemoryCap
+	if limit := w.t.host.memoryReadLimit(); limit > 0 {
+		if resolved, err := canonicalDir(cwd); err == nil {
+			cwd = resolved
+		}
+		memory = tool.MemoryCap{Path: filepath.Join(cwd, ".dalgona", "MEMORY.md"), MaxBytes: limit}
+	}
+	var search model.WebSearcher
+	provider, id, err := model.ParseModelID(cmp.Or(w.servedModel, w.settings.Model))
+	if err == nil && w.registry != nil {
+		adapter, _ := w.registry.Provider(provider)
+		search, _ = adapter.(model.WebSearcher)
+	}
 	return tool.Env{
-		Runner: w.t.runner, Cwd: w.t.created.Cwd, Home: w.t.host.Config().Home,
+		Runner: w.t.runner, Cwd: cwd, Home: w.t.host.Config().Home,
 		Sandbox: sandbox, Masker: w.t.host.masker(), Snapshots: w.t.snapshots,
+		Memory:    memory,
+		WebSearch: search, WebModel: id,
 	}
 }
 
@@ -989,6 +1009,12 @@ func (w *worker) projectResult(ctx context.Context, p *prepared, result tool.Res
 	masked, err := w.t.host.mask(output)
 	if err != nil {
 		return "", nil, err
+	}
+	if p.call.Name == "ask" {
+		if len(masked) > event.MaxInlineBytes {
+			return "The private answer exceeded 64 KiB. Ask for a shorter answer.", nil, nil
+		}
+		return masked, nil, nil
 	}
 	return w.project(p.tool.Spec().Keep, masked)
 }
@@ -1287,11 +1313,13 @@ func (t *Thread) registerBuiltinTools(tools []tool.Tool) []tool.Tool {
 	for _, item := range tools {
 		present[item.Spec().Name] = struct{}{}
 	}
-	builtins := []tool.Tool{recallBlockTool{thread: t}}
-	if !t.created.ReadOnly && !t.created.DisableThreadSearch {
-		builtins = append(builtins, threadSearchTool{host: t.host})
+	builtins := []tool.Tool{threadReadTool{thread: t}, recallBlockTool{thread: t}}
+	if t.created.Parent == "" {
+		if !t.created.ReadOnly && !t.created.DisableThreadSearch {
+			builtins = append(builtins, threadSearchTool{host: t.host})
+		}
+		builtins = append(builtins, webfetch.NewSearch())
 	}
-	builtins = append(builtins, webfetch.NewSearch())
 	for _, item := range builtins {
 		if _, ok := present[item.Spec().Name]; !ok {
 			tools = append(tools, item)

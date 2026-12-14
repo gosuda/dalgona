@@ -65,6 +65,7 @@ var atspiRoles = [...]atspiRoleInfo{
 	RoleDialog:       {16, "dialog", nil},
 	RoleMenu:         {33, "menu", nil},
 	RoleStatus:       {54, "status bar", map[string]string{"live": "polite", "container-live": "polite", "container-live-role": "status"}},
+	RoleSeparator:    {50, "separator", nil},
 	RoleError:        {2, "alert", nil},
 }
 

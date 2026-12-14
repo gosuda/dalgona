@@ -66,10 +66,10 @@ func TestDiagnosticsCancelShowsNoResultAndARerunReplacesIt(t *testing.T) {
 	r.click(p, "Run online checks")
 	r.frame(p)
 	r.mustShow("Running Online checks for builder")
-	r.click(p, "Cancel checks")
+	r.click(p, "Stop checks")
 	r.settle(p, &p.work)
-	r.mustShow("Checks were cancelled; no result is shown as complete.")
-	for _, absent := range []string{"Exit code", "Copy diagnostics", "Export diagnostics", "slow answer", "Cancel checks"} {
+	r.mustShow("Checks stopped; no result is shown as complete.")
+	for _, absent := range []string{"Exit code", "Copy diagnostics", "Export diagnostics", "slow answer", "Stop checks"} {
 		r.mustHide(absent)
 	}
 	if len(r.life.diags) != 0 {
@@ -80,7 +80,7 @@ func TestDiagnosticsCancelShowsNoResultAndARerunReplacesIt(t *testing.T) {
 	r.settle(p, &p.work)
 	r.mustShow("Warning · provider · slow answer")
 	r.mustShow("Exit code 0")
-	r.mustHide("Checks were cancelled")
+	r.mustHide("Checks stopped")
 	if runs := r.daemon.sent(rpc.MethodDiagnosticsRun); len(runs) != 2 || runs[1].link.Endpoint != remoteEndpoint {
 		t.Fatalf("diagnostic runs %+v; want the cancelled run and one rerun on builder", runs)
 	}
@@ -355,7 +355,7 @@ func TestFailedDisableStaysVisibleAndIsNotShownAsOff(t *testing.T) {
 	if n := len(r.daemon.sent(rpc.MethodReportingDisable)); n != 1 {
 		t.Fatalf("disable sent %d times, want 1", n)
 	}
-	r.mustShow("Permission was declined or revoked.")
+	r.mustShow("Permission was declined or revoked. Request access before retrying.")
 	r.mustShow("Reporting is on with method gh.")
 	r.mustHide("Reporting is off")
 	for _, a := range r.announced {

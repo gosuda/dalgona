@@ -13,12 +13,27 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
+
+func TestExportContextNeedsDaemon(t *testing.T) {
+	var stderr bytes.Buffer
+	env := CLIEnv{
+		Product: config.ProductDalgona,
+		Home:    t.TempDir(),
+		Stdout:  io.Discard,
+		Stderr:  &stderr,
+	}
+	if code := RunCLI(t.Context(), env, []string{"export", "--format", "context", "th-exp"}); code != 2 || !strings.Contains(stderr.String(), "export: format context needs the daemon") {
+		t.Fatalf("exit %d stderr %q", code, stderr.String())
+	}
+}
 
 func TestCLIExportFromJournalMarkdownAndJSON(t *testing.T) {
 	home := seedExportJournal(t)
@@ -382,7 +397,7 @@ func checkPrepareWorktree(t *testing.T) {
 
 func initTempGitRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testdir.Canonical(t)
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("seed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

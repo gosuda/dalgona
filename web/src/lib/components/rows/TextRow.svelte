@@ -23,7 +23,7 @@ let { item }: RowProps = $props();
 		color: var(--dim);
 		font-size: var(--size-caption);
 		font-weight: 650;
-		letter-spacing: 0.05em;
+		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
 	}
 
@@ -37,7 +37,6 @@ let { item }: RowProps = $props();
 		margin: 0;
 		line-height: var(--leading-body);
 		white-space: pre-wrap;
-		text-wrap: pretty;
 	}
 
 	.compaction {

@@ -31,9 +31,7 @@ import (
 const WindowCommandsKey = "dalgona.windowCommands"
 
 type WindowCommands struct {
-	Focus    event.Tag
-	Composer event.Tag
-	Exit     func()
+	Focus event.Tag
 }
 
 type EditorEventKind uint8
@@ -417,7 +415,7 @@ func (e *Editor) press(gtx layout.Context, k key.Event) {
 	e.settle()
 	switch {
 	case k.Name == key.NameReturn || k.Name == key.NameEnter:
-		e.enter(gtx, k)
+		e.enter(k)
 	case k.Name == key.NameEscape:
 		e.emit(EditorEvent{Kind: EditorCancel, Name: k.Name, Modifiers: k.Modifiers})
 	case slices.Contains(e.claimed, k.Name):
@@ -427,13 +425,9 @@ func (e *Editor) press(gtx layout.Context, k key.Event) {
 	}
 }
 
-func (e *Editor) enter(gtx layout.Context, k key.Event) {
+func (e *Editor) enter(k key.Event) {
 	if e.policy.Lines == textinput.MultiLine && k.Modifiers == key.ModShift {
 		e.insert("\n")
-		return
-	}
-	if commands, ok := gtx.Values[WindowCommandsKey].(*WindowCommands); ok && commands.Composer != e.Tag() && k.Modifiers == 0 && e.Draft().Text == "/exit" {
-		commands.Exit()
 		return
 	}
 	e.emit(EditorEvent{Kind: EditorSubmit, Name: k.Name, Modifiers: k.Modifiers})

@@ -91,6 +91,12 @@ func programOptions(ctx context.Context, opts Options, paste *terminalPasteReade
 		tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithFPS(framesPerSecond),
 		tea.WithInput(opts.Input), tea.WithOutput(opts.Output), tea.WithFilter(paste.restore),
 	}
+	switch detectImageProto(os.Getenv) {
+	case "kitty":
+		options = append(options, tea.WithImageProtocol(tea.ImageProtocolKitty))
+	case "iterm":
+		options = append(options, tea.WithImageProtocol(tea.ImageProtocolITerm2))
+	}
 	if opts.Width > 0 && opts.Height > 0 {
 		options = append(options, tea.WithWindowSize(opts.Width, opts.Height))
 	}

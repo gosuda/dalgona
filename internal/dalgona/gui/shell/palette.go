@@ -517,7 +517,7 @@ func paletteThreadDetail(r laneRow, epName string, multi bool) string {
 func (s *Shell) layoutPalette(gtx layout.Context, f frame) {
 	size := gtx.Constraints.Max
 	scrim := image.Rectangle{Max: size}
-	chrome.Scrim(gtx, f.theme, false, scrim)
+	chrome.Scrim(gtx, f.theme, f.opaque, scrim)
 	scrimStack := clip.Rect(scrim).Push(gtx.Ops)
 	s.palette.scrim.Add(gtx.Ops)
 	scrimStack.Pop()
@@ -821,6 +821,7 @@ func (s *Shell) paletteTriggerButton(gtx layout.Context, p theme.Palette) layout
 	hint := shortcutText("Mod+K")
 	return s.palette.tip.Layout(gtx, chrome.TooltipSpec{
 		Shaper: s.shaper, Palette: p, Text: "Command palette (" + hint + ")", Hovered: s.palette.trigger.Hovered(),
+		Focused: gtx.Focused(&s.palette.trigger),
 	}, func(gtx layout.Context) layout.Dimensions {
 		return s.control(gtx, p, button{
 			click:   &s.palette.trigger,

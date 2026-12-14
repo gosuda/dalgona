@@ -14,7 +14,7 @@ import (
 
 const (
 	discardLabel = "Discard follow-ups and open"
-	cancelLabel  = "Cancel"
+	cancelLabel  = "Keep thread"
 )
 
 type switchAsk struct {
@@ -188,7 +188,7 @@ func (s *Shell) switchSpec(f frame) cardSpec {
 			}
 		}
 	}
-	body := fmt.Sprintf("%s has %s. Opening %s discards them after it opens; Cancel keeps this thread and its queue.", s.openTitle(f), queuedPhrase(ask.count), target)
+	body := fmt.Sprintf("%s has %s. Opening %s discards them after it opens. Choose Keep thread to keep its queue.", s.openTitle(f), queuedPhrase(ask.count), target)
 	return cardSpec{
 		title: "Discard queued follow-ups?",
 		lines: []string{body},

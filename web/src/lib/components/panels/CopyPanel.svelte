@@ -35,10 +35,10 @@ async function copyText(text: string, label: string): Promise<void> {
 	if (text === "") return;
 	error = "";
 	try {
-		await navigator.clipboard?.writeText(text);
+		await navigator.clipboard.writeText(text);
 		session.notify("info", `Copied ${label}`);
-	} catch (failure) {
-		error = errorMessage(failure);
+	} catch {
+		error = "Unable to copy. Allow clipboard access and try again.";
 	}
 }
 
@@ -102,7 +102,7 @@ function downloadExport(): void {
 			</div>
 
 			{#if lastReply === ""}
-				<p class="dim">No assistant reply is available in this thread yet.</p>
+				<p class="dim">No reply to copy yet. Send a message and wait for a reply.</p>
 			{/if}
 
 			{#if loading}
@@ -163,6 +163,7 @@ function downloadExport(): void {
 	.export-preview {
 		max-height: 18rem;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 		padding: var(--space-3);
 		border: var(--border-width) solid var(--line);
 		border-radius: var(--radius-tag);

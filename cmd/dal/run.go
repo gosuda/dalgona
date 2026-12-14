@@ -73,7 +73,7 @@ func parseDalRunInvocation(args []string) (dalRunInvocation, error) {
 			continue
 		}
 		if strings.HasPrefix(args[i], "-") {
-			return dalRunInvocation{}, fmt.Errorf("unexpected argument %q", args[i])
+			return dalRunInvocation{}, fmt.Errorf("unexpected argument %q; pass each value as --arg k=v", args[i])
 		}
 		promptParts = append(promptParts, args[i])
 	}
@@ -143,7 +143,7 @@ func compileDalRecipe(inv dalRunInvocation) (scripthost.CompiledPlan, error) {
 	}
 	src, err := os.ReadFile(inv.target)
 	if err != nil {
-		return scripthost.CompiledPlan{}, fmt.Errorf("read recipe: %w", err)
+		return scripthost.CompiledPlan{}, fmt.Errorf("cannot read recipe: %w; check the path and file permissions", err)
 	}
 	input.Recipe = strings.TrimSuffix(filepath.Base(inv.target), ".star")
 	input.Source = src

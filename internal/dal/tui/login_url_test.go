@@ -116,9 +116,9 @@ func assertOneURLEntry(t *testing.T, m model, url, code string) {
 func assertPrintedRowsHideTheCode(t *testing.T, response *rpc.AuthStatus) {
 	t.Helper()
 	m := rawUpdate(t, startingLoginPanel(t, 20, 6), resultMsg{op: "login", value: response})
-	printed := strings.Join(m.out.pending, "")
+	printed := strings.Join(pendingText(m.out.pending), "")
 	if !strings.Contains(printed, response.Challenge.VerificationURL) || strings.Contains(printed, response.Challenge.UserCode) {
-		t.Fatalf("printed rows = %q, want the sign-in URL without the user code %q", m.out.pending, response.Challenge.UserCode)
+		t.Fatalf("printed rows = %v, want the sign-in URL without the user code %q", m.out.pending, response.Challenge.UserCode)
 	}
 }
 
@@ -152,7 +152,7 @@ func TestLoginURLShownWholeKeepsTheCodeAndTheWaitingState(t *testing.T) {
 		t.Fatalf("rows after the code joined = %q, want %q", got, url)
 	}
 	frame := ansi.Strip(strings.Join(m.dockLines(), "\n"))
-	assertContains(t, frame, "Esc cancel the sign-in", "waiting for the provider")
+	assertContains(t, frame, "Esc stop sign-in", "waiting for the provider")
 	assertOneURLEntry(t, m, url, "ABCD-1234")
 }
 

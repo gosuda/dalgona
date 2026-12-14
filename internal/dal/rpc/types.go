@@ -389,6 +389,8 @@ type (
 		ItemID     string                         `json:"itemId"`
 		IsBlocking bool                           `json:"isBlocking"`
 		Questions  []ToolRequestUserInputQuestion `json:"questions"`
+		ExpiresAt  int64                          `json:"expiresAt,omitzero"`
+		ServerTime int64                          `json:"serverTime,omitzero"`
 	}
 	ToolRequestUserInputQuestion struct {
 		ID          string                       `json:"id"`
@@ -399,6 +401,16 @@ type (
 		IsSecret    bool                         `json:"isSecret"`
 		MultiSelect bool                         `json:"multiSelect"`
 		Options     []ToolRequestUserInputOption `json:"options"`
+		Input       string                       `json:"input,omitzero"`
+		Context     string                       `json:"context,omitzero"`
+		Placeholder string                       `json:"placeholder,omitzero"`
+		Min         *float64                     `json:"min,omitzero"`
+		Max         *float64                     `json:"max,omitzero"`
+		Default     *QuestionDefault             `json:"default,omitzero"`
+	}
+	QuestionDefault struct {
+		Picks []string `json:"picks,omitzero"`
+		Text  string   `json:"text,omitzero"`
 	}
 	ToolRequestUserInputOption struct {
 		ID          string `json:"id,omitzero"`

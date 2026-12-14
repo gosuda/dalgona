@@ -348,6 +348,13 @@ func (m *model) answerApprovalKey(msg tea.KeyPressMsg) tea.Cmd {
 	if !ok || !m.decisionArmed(open.armedAt) {
 		return nil
 	}
+	return m.answerVisibleApproval(key, decision)
+}
+
+func (m *model) answerVisibleApproval(key, decision string) tea.Cmd {
+	if m.screen.height < decisionMinWindow || panelRowWidth(&m.screen) < len(approvalReviewKey) {
+		return nil
+	}
 	current := m.approvals[0]
 	current.answer <- requestAnswer{value: rpc.CommandExecutionRequestApprovalResponse{Decision: decision}}
 	m.dropApproval(0)
@@ -418,20 +425,37 @@ func (m *model) approvalLines(current approval, full bool) []string {
 	return lines
 }
 
+func (m *model) wrappedApprovalCommandRows(text string) []string {
+	width := max(1, panelBodyWidth(&m.screen)-2)
+	var rows []string
+	for line := range strings.SplitSeq(text, "\n") {
+		wrapped := m.screen.method.Hardwrap(m.screen.expand(line), width, true)
+		first, rest, more := strings.Cut(wrapped, "\n")
+		rows = append(rows, first)
+		for more {
+			first, rest, more = strings.Cut(rest, "\n")
+			rows = append(rows, "  "+first)
+		}
+	}
+	rows[0] = "$ " + rows[0]
+	return rows
+}
+
 func (m *model) approvalDetails(current approval, full bool) []string {
 	var lines []string
 	if current.command != "" {
-		cmdLines := strings.Split(textinput.ApprovalText(current.command), "\n")
-		cmdLines[0] = "$ " + cmdLines[0]
-		lines = append(lines, cmdLines...)
+		text := textinput.ApprovalText(current.command)
+		if full {
+			lines = strings.Split("$ "+text, "\n")
+		} else {
+			lines = m.wrappedApprovalCommandRows(text)
+		}
 	}
 	if current.cwd != "" {
 		path := textinput.Escaped(current.cwd)
 		if !full {
 			room := panelBodyWidth(&m.screen) - len("cwd ")
-			if excess := m.screen.cells(path) - room; excess > 0 {
-				path = m.screen.method.TruncateLeft(path, excess+3, "...")
-			}
+			path = m.screen.fitSuffix(path, room)
 		}
 		lines = append(lines, "cwd "+path)
 	}
@@ -484,6 +508,23 @@ func (m *model) approvalChangeLinesMode(change rpc.FileChange, full bool) []stri
 		lines = append(lines, m.diffRowText(r, width))
 	}
 	return lines
+}
+
+const approvalReviewKey = "Ctrl+O"
+
+func (s *screenState) compactApprovalHint(action string) string {
+	if strings.HasPrefix(action, "Esc back to card") {
+		if panelRowWidth(s) >= len("Ctrl+O full view") {
+			return "Ctrl+O full view"
+		}
+		return approvalReviewKey
+	}
+	for _, hint := range [...]string{"n decline · Esc cancel · Ctrl+O full view", "n decline · Ctrl+O full view", "n decline Ctrl+O"} {
+		if s.cells(hint) <= panelRowWidth(s) {
+			return hint
+		}
+	}
+	return approvalReviewKey
 }
 
 func approvalChoices(screen *screenState, hue int, armed bool) []string {

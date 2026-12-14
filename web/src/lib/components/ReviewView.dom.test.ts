@@ -6,6 +6,7 @@ import {
 	within,
 } from "@testing-library/svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import ReviewView from "#lib/components/ReviewView.svelte";
 import Transcript from "#lib/components/Transcript.svelte";
 import type { OutputPage, TranscriptItem } from "#lib/types.ts";
 
@@ -218,7 +219,7 @@ describe("review view", () => {
 		await openRow(0);
 		await waitFor(() =>
 			expect(dialog().textContent).toContain(
-				"Could not load the full output: disk gone",
+				"Could not load the full output: disk gone. Reopen this row to try again.",
 			),
 		);
 		expect(dialog().textContent).not.toContain("Loading the full output");
@@ -273,6 +274,41 @@ describe("review view", () => {
 		expect(document.activeElement).toBe(document.body);
 		await fireEvent.keyDown(document.body, { key: "o", ctrlKey: true });
 		expect(document.querySelector("dialog")?.open ?? false).toBe(false);
+	});
+
+	test("quote is frozen after the diff changes", async () => {
+		const target = (diff: string): TranscriptItem => ({
+			id: "fc-quote",
+			kind: "fileChange",
+			changes: [{ path: "a.ts", kind: "update", diff, diffOmitted: false }],
+			status: "completed",
+			review: null,
+		});
+		const onQuote = vi.fn();
+		const original = "@@ -0,0 +2,4 @@\n+two\n+three\n+four\n+five";
+		const { rerender } = render(ReviewView, {
+			props: {
+				target: target(original),
+				onQuote,
+				readOutput: vi.fn(),
+				onClose: vi.fn(),
+			},
+		});
+		const controls = within(dialog());
+		await fireEvent.click(
+			controls.getByRole("button", { name: "Quote line 3" }),
+		);
+		await fireEvent.click(
+			controls.getByRole("button", { name: "Quote line 5" }),
+			{ shiftKey: true },
+		);
+		await fireEvent.click(
+			controls.getByRole("button", { name: "Quote lines" }),
+		);
+		await rerender({ target: target(original.replace("four", "changed")) });
+		expect(onQuote.mock.calls).toEqual([
+			['File ```"a.ts"```:3-5 (new)\n```diff\n+three\n+four\n+five\n```'],
+		]);
 	});
 
 	test("toggles between unified and split diff layout when reviewing a file change", async () => {

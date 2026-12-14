@@ -459,13 +459,16 @@ func (a *AuthService) oauthDefinition(id string) (oauth.Provider, bool) {
 
 func saveProviderKey(host *agent.Host, store *auth.Store, id string) func(context.Context, string) error {
 	return func(ctx context.Context, key string) error {
-		if id == auth.WorkersAI {
-			if _, _, err := auth.ParseWorkersAIKey(key); err != nil {
-				return auth.ErrInvalidWorkersAIKey
-			}
-		}
 		vendor, _ := decide.LookupVendor(id)
-		if !vendor.DecisionsOnly && slices.Contains(auth.APIKeyProviders(), id) && host.VerifyAPIKey(ctx, id, key) != nil {
+		if vendor.DecisionsOnly {
+			if _, busy := activeDeciderProbes.LoadOrStore(host, &deciderProbe{selected: vendor.Spec()}); busy {
+				return errors.New("another decision check is running, try again")
+			}
+			defer activeDeciderProbes.Delete(host)
+			if err := vendor.CheckKey(ctx, key); err != nil {
+				return err
+			}
+		} else if slices.Contains(auth.APIKeyProviders(), id) && host.VerifyAPIKey(ctx, id, key) != nil {
 			return errors.New(id + " did not accept the API key; it was not saved")
 		}
 		return store.AddSlot(id, auth.Credential{Type: "api_key", Key: key})

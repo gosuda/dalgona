@@ -676,7 +676,7 @@ func TestConfiguredEndpointsKeyLocalByHomeAndRemotesByName(t *testing.T) {
 		got = append(got, spec)
 	}
 	want := []EndpointSpec{
-		{ID: EndpointID(home), Label: "local", Kind: EndpointLocal},
+		{ID: resolvedHomeID(t, home), Label: "local", Kind: EndpointLocal},
 		{ID: "box", Label: "box", Kind: EndpointBox},
 		{ID: "work", Label: "work", Kind: EndpointDaemon},
 	}

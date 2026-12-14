@@ -23,7 +23,7 @@ const (
 	popupCommand    = "command"
 	popupFile       = "file"
 	fileDebounce    = 120 * time.Millisecond
-	fileSearchGone  = "File search is unavailable on this server"
+	fileSearchGone  = "File search is unavailable on this server. Type the path instead."
 	noCommand       = "No matching command: try /help."
 	fileRPCNotFound = -32601
 
@@ -100,20 +100,30 @@ func (c *completion) selected() string {
 	return c.items[c.cursor].id
 }
 
-func commandItems(query string, machines bool) []listItem {
-	offered := make([]command, 0, len(commands))
-	candidates := make([]ranker.Candidate, 0, len(commands))
+var machineCommands, localCommands = commandCandidates()
+
+func commandCandidates() ([]ranker.Candidate, []ranker.Candidate) {
+	all := make([]ranker.Candidate, 0, len(commands))
+	local := make([]ranker.Candidate, 0, len(commands))
 	for _, c := range commands {
-		if c.name == "machines" && !machines {
-			continue
+		candidate := ranker.Candidate{ID: c.name, Fields: []string{c.name}}
+		all = append(all, candidate)
+		if c.name != "machines" {
+			local = append(local, candidate)
 		}
-		offered = append(offered, c)
-		candidates = append(candidates, ranker.Candidate{ID: c.name, Fields: []string{c.name}})
+	}
+	return all, local
+}
+
+func commandItems(query string, machines bool) []listItem {
+	candidates := localCommands
+	if machines {
+		candidates = machineCommands
 	}
 	matches := ranker.Rank(query, candidates, popupItems)
 	items := make([]listItem, len(matches))
 	for i, match := range matches {
-		c := offered[match.Index]
+		c := commandNamed(candidates[match.Index].ID)
 		items[i] = listItem{id: c.name, label: commandLabel(c), detail: c.summary, match: match, matchOffset: 1}
 	}
 	return items
@@ -707,7 +717,7 @@ func (m *model) runPopup() tea.Cmd {
 		return m.submitPrompt()
 	}
 	e := &m.input.composer
-	if exactCommands[name] || commandNamed(name).args != "" || e.slashEnd(e.slashStart()) < len(e.text) || len(e.chips) > 0 {
+	if exactCommands[name] || strings.HasPrefix(commandNamed(name).args, "<") || e.slashEnd(e.slashStart()) < len(e.text) || len(e.chips) > 0 {
 		m.completePopup()
 		return nil
 	}
@@ -738,6 +748,9 @@ func (m *model) popupLines() []string {
 			}
 			lines = append(lines, m.screen.fit(panelRowPrefix(th, false)+line, width))
 			continue
+		}
+		if h := m.screen.hits; h != nil {
+			h.item(row, i)
 		}
 		item := popup.items[i]
 		selected := i == popup.cursor

@@ -94,16 +94,28 @@ func capabilityMethods() map[string]method {
 }
 
 func (s *server) negotiate(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
-	requested, err := nativeRequest(params)
-	if err != nil {
-		return nil, err
+	var p struct {
+		Capabilities struct {
+			DalgonaNative *rpc.NativeCapability `json:"dalgonaNative"`
+			StructuredAsk bool                  `json:"structuredAsk"`
+		} `json:"capabilities"`
 	}
+	if len(params) != 0 {
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, invalidParams("invalid dalgonaNative capability: " + err.Error())
+		}
+	}
+	requested := p.Capabilities.DalgonaNative
 	if requested != nil && (requested.Version != rpc.NativeVersion || requested.Delivery != rpc.NativeDelivery) {
 		return nil, rpc.NativeKind(rpc.ErrorIncompatible)
 	}
 	base, err := s.initialize(ctx, params)
-	if err != nil || requested == nil {
-		return base, err
+	if err != nil {
+		return nil, err
+	}
+	s.structuredAsk.Store(p.Capabilities.StructuredAsk)
+	if requested == nil {
+		return base, nil
 	}
 	session := s.openNative()
 	member, err := json.Marshal(rpc.NativeSession{Version: rpc.NativeVersion, Delivery: rpc.NativeDelivery, DaemonInstanceID: daemonInstance(), StreamID: session.streamID})
@@ -112,24 +124,6 @@ func (s *server) negotiate(ctx context.Context, params jsontext.Value) (jsontext
 	}
 	trimmed := bytes.TrimSuffix(bytes.TrimSpace(base), []byte("}"))
 	return slices.Concat(trimmed, []byte(`,"dalgonaNative":`), member, []byte("}")), nil
-}
-
-func nativeRequest(params jsontext.Value) (*rpc.NativeCapability, error) {
-	if len(params) == 0 {
-		return nil, nil
-	}
-	var p struct {
-		Capabilities *struct {
-			DalgonaNative *rpc.NativeCapability `json:"dalgonaNative"`
-		} `json:"capabilities"`
-	}
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, invalidParams("invalid dalgonaNative capability: " + err.Error())
-	}
-	if p.Capabilities == nil {
-		return nil, nil
-	}
-	return p.Capabilities.DalgonaNative, nil
 }
 
 func (s *server) openNative() *nativeSession {

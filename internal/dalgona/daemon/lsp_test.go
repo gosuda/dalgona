@@ -20,6 +20,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/app"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -759,7 +761,7 @@ func TestLSPPoolRefreshesEditedAndClosedOpenDocsBeforeReusingSession(t *testing.
 	}
 	tmp := t.TempDir()
 	logPath := filepath.Join(tmp, "lsp.log")
-	cwd := t.TempDir()
+	cwd := testdir.Canonical(t)
 	fileA := filepath.Join(cwd, "a.go")
 	fileB := filepath.Join(cwd, "b.go")
 	writeFileStrict(t, fileA, "package main\nfunc A() int { return 1 }\n")

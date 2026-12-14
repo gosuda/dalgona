@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 func literalKind(format Format) Kind {
@@ -139,6 +140,15 @@ func (d *Document) literalBlocks(kept []Block, resume *Block, patch patchScan) [
 	}
 }
 
+func nonASCIISuffix(text string) string {
+	for i := 0; i < len(text); i++ {
+		if text[i] >= utf8.RuneSelf {
+			return text[i:]
+		}
+	}
+	return ""
+}
+
 func (d *Document) scanLine(s *literalScan, line Span) {
 	if d.header.Format == FormatPatch {
 		text := d.source[line.Start:line.End]
@@ -154,7 +164,7 @@ func (d *Document) scanLine(s *literalScan, line Span) {
 			s.patch = s.patch.next(text)
 		}
 	}
-	if s.section.escaped || strings.IndexFunc(d.source[line.Start:line.End], bidiControl) >= 0 {
+	if s.section.escaped || strings.IndexFunc(nonASCIISuffix(d.source[line.Start:line.End]), bidiControl) >= 0 {
 		s.section.escaped = true
 		return
 	}

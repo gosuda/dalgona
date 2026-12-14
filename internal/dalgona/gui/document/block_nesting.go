@@ -2,13 +2,49 @@ package document
 
 import (
 	"bytes"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/extension"
+	east "github.com/yuin/goldmark/v2/extension/ast"
 	"github.com/yuin/goldmark/v2/parser"
 	"github.com/yuin/goldmark/v2/text"
 	"github.com/yuin/goldmark/v2/util"
 )
+
+func cjkNeighbor(r rune) bool {
+	return unicode.In(r, unicode.Hangul, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Bopomofo) || r >= 0x3000 && r <= 0x303f || r >= 0xff01 && r <= 0xffef
+}
+
+func parseEmphasis(block text.Reader, minimum int, processor parser.DelimiterProcessor, pc parser.Context) ast.Node {
+	line, _ := block.PeekLine()
+	after, _ := utf8.DecodeRune(bytes.TrimLeft(line, "*"))
+	if line[0] == '*' && (cjkNeighbor(block.PrecedingCharacter()) || cjkNeighbor(after)) {
+		return parser.ParseDelimiterSimple(block, minimum, processor, pc)
+	}
+	return parser.ParseDelimiter(block, minimum, processor, pc)
+}
+
+type doubleTilde struct{}
+
+func (doubleTilde) Trigger() []byte { return []byte{'~'} }
+
+func (doubleTilde) IsDelimiter(b byte) bool { return b == '~' }
+
+func (doubleTilde) CanOpenCloser(opener, closer *parser.Delimiter) bool {
+	return opener.Char == closer.Char
+}
+
+func (doubleTilde) OnMatch(int) ast.Node { return east.NewStrikethrough() }
+
+func (s doubleTilde) Parse(_ ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	line, _ := block.PeekLine()
+	if block.PrecedingCharacter() == '~' || bytes.HasPrefix(line, []byte("~~~")) {
+		return nil
+	}
+	return parser.ParseDelimiter(block, 2, s, pc)
+}
 
 func newMarkdownParser() parser.Parser {
 	blocks := []util.PrioritizedValue[parser.BlockParser]{
@@ -32,7 +68,8 @@ func newMarkdownParser() parser.Parser {
 			util.Prioritized(parser.NewLinkParser(), 200),
 			util.Prioritized(parser.NewAutoLinkParser(), 300),
 			util.Prioritized(parser.NewRawHTMLParser(), 400),
-			util.Prioritized(parser.NewEmphasisParser(), 500),
+			util.Prioritized(parser.NewEmphasisParser(parser.WithParseDelimiterFunc(parseEmphasis)), 500),
+			util.Prioritized[parser.InlineParser](doubleTilde{}, 500),
 		),
 		parser.WithParagraphTransformers(
 			util.Prioritized(parser.LinkReferenceParagraphTransformer, 100),
@@ -40,7 +77,6 @@ func newMarkdownParser() parser.Parser {
 		parser.WithExtensions(
 			extension.NewLinkifyParser(),
 			extension.NewTableParser(),
-			extension.NewStrikethroughParser(),
 			mathExtension{},
 		),
 	)

@@ -62,6 +62,15 @@ describe("apple fluid physics primitives", () => {
 		});
 	});
 
+	test("a fast release cannot carry a sheet or diagram through its snap point", () => {
+		for (const direction of [-1, 1]) {
+			const target = direction * 360;
+			const start = target - direction * 8;
+			const next = stepSpring(start, direction * 2000, target, 1 / 60);
+			expect(next).toEqual({ position: target, velocity: 0, settled: true });
+		}
+	});
+
 	test("stepSpring hands off live velocity and converges smoothly to target", () => {
 		let state = { position: 100, velocity: 1500, settled: false };
 		const firstStep = stepSpring(
@@ -69,13 +78,12 @@ describe("apple fluid physics primitives", () => {
 			state.velocity,
 			0,
 			1 / 60,
-			1,
 			0.3,
 		);
 		expect(firstStep.position).toBeGreaterThan(100);
 		state = firstStep;
 		for (let frame = 0; frame < 180 && !state.settled; frame += 1) {
-			state = stepSpring(state.position, state.velocity, 0, 1 / 60, 1, 0.3);
+			state = stepSpring(state.position, state.velocity, 0, 1 / 60, 0.3);
 		}
 		expect(state.settled).toBe(true);
 		expect(state.position).toBe(0);

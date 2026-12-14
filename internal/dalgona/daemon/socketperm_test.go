@@ -6,11 +6,13 @@ import (
 	"os"
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 )
 
 func TestListenSetsOwnerOnlyPermissions(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	t.Setenv("DALGONA_HOME", home)
 	if err := os.Chmod(home, 0o755); err != nil { //nolint:gosec // deliberate loose permissions to test tightening
 		t.Fatal(err)

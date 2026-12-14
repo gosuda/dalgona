@@ -812,12 +812,12 @@ func TestSendHoldsThePointOnlyInAnIdleUndecidedThread(t *testing.T) {
 	}
 	h.env.Deciding = false
 	h.view.threads[testThreadKey].ActiveTurn = "turn-1"
-	if c := h.dock.primaryControl(h.env); c.variant != variantDestructive || c.label != "Stop" {
-		t.Fatalf("running empty primary = %q %v, want destructive Stop", c.label, c.variant)
+	if c := h.dock.primaryControl(h.env); c.variant != variantDestructive || c.label != "Interrupt" {
+		t.Fatalf("running empty primary = %q %v, want destructive Interrupt", c.label, c.variant)
 	}
 	h.dock.draft.chips = []state.Attachment{{ID: "paste-1", Kind: state.AttachmentText, Name: "Pasted text · 10 lines", Text: tenLines()}}
-	if c := h.dock.primaryControl(h.env); c.variant != variantDestructive || c.label != "Stop" {
-		t.Fatalf("running chips-only primary = %q %v, want Stop while steering text is empty", c.label, c.variant)
+	if c := h.dock.primaryControl(h.env); c.variant != variantDestructive || c.label != "Interrupt" {
+		t.Fatalf("running chips-only primary = %q %v, want Interrupt while steering text is empty", c.label, c.variant)
 	}
 	h.typeText("adjust course")
 	if c := h.dock.primaryControl(h.env); c.variant == variantPoint || c.label != "Steer" {
@@ -829,10 +829,10 @@ func TestSmartStopButtonInterruptsRunningTurnWhenEmpty(t *testing.T) {
 	h := newHarness(t, Host{})
 	h.view.openThread("turn-1")
 	h.focus()
-	h.click("Stop")
+	h.click("Interrupt")
 	got := intentsOf[state.Interrupt](h)
 	if len(got) != 1 || got[0].Thread != testThreadKey {
-		t.Fatalf("Stop intents = %+v, want one Interrupt", got)
+		t.Fatalf("Interrupt intents = %+v, want one Interrupt", got)
 	}
 }
 

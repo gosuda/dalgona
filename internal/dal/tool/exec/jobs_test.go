@@ -14,13 +14,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/dal/hosttest"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 )
 
 func TestExecBackgroundJobPollRenewAndStop(t *testing.T) {
 	env, et := setupBackgroundExecTest(t)
-	started := mustExecCall(t, et, env, "bg-1", `{"command":"echo started-bg; sleep 10","background":true,"lease_ms":2000}`)
+	started := mustExecCall(t, et, env, "bg-1", fmt.Sprintf(`{"command":%q,"background":true,"lease_ms":2000}`, hosttest.Command(t, "print", "started-bg", "sleep", "10s")))
 	if !started.OK || !strings.Contains(string(started.Output), "job_id=bg-1") {
 		t.Fatalf("start bg = %+v", started)
 	}
@@ -115,7 +116,7 @@ func TestExecBackgroundJobExpiresWhenLeaseElapses(t *testing.T) {
 func TestExecBackgroundConcurrentPollListStopNoDeadlock(t *testing.T) {
 	env, et := setupBackgroundExecTest(t)
 	for _, id := range []string{"bg-a", "bg-b", "bg-c"} {
-		args := fmt.Sprintf(`{"command":"echo %s; sleep 10","background":true,"job_id":%q,"lease_ms":5000}`, id, id)
+		args := fmt.Sprintf(`{"command":%q,"background":true,"job_id":%q,"lease_ms":5000}`, hosttest.Command(t, "print", id, "sleep", "10s"), id)
 		if res := mustExecCall(t, et, env, id, args); !res.OK {
 			t.Fatalf("start %s = %+v", id, res)
 		}

@@ -47,7 +47,8 @@ Further slashes MUST remain part of the model.
 OpenRouter Jev MUST use `decisions:openrouter/typesafe/jev-1.14`.
 A `typesafe` prefix MUST route directly to TypeSafe.
 When the selected vendor lacks credentials, sign-in guidance MUST also name any signed-in vendor's selection that routes the same model.
-For sign-in guidance, TypeSafe's `jev-latest` and `jev-1.14` MUST both count as routes to OpenRouter's `typesafe/jev-1.14`.
+For either TypeSafe input `jev-latest` or `jev-1.14`, guidance MUST suggest OpenRouter's `typesafe/jev-1.14` when signed in there.
+For OpenRouter Jev, guidance MUST suggest only `decisions:typesafe/jev-latest` when signed in to TypeSafe.
 Failed checks and approval requests MUST identify the failure and give a recovery step.
 Sign-in failures MUST include `/login <provider>` when the provider is known.
 Checks and approval declines MUST distinguish missing credentials from rejected credentials.
@@ -104,6 +105,8 @@ HTTP 429 MUST preserve `Retry-After` for cooldown.
 
 ## LLM adapter
 
+Provider errors with HTTP 401 or 403 MUST report rejected credentials and keep provider details in the masked product log.
+
 The LLM adapter MUST use the supplied `model.Provider` and model identifier. It MUST place the state and questions in one user message. It MUST set a system prompt that requires only one JSON object and no other text. The prompt MUST define the score scale as the expected zero-based index into the criteria.
 
 The response object MUST map each question name to its direct value. It MUST contain every requested name and no other name. Duplicate names MUST fail. Choice values MUST be strings. Noul and score values MUST be numbers. A score outside `0` through `len(criteria)-1` MUST fail. The adapter MUST NOT accept Markdown fences, prose, explanations, tool calls, and separate answer objects.
@@ -153,7 +156,10 @@ An expired attempt is normalized to its context cause. A typed HTTP error keeps 
 
 A successful primary result returns its answering model and an empty `Fallback` string. A parent cancellation or deadline returns the parent cause without fallback.
 
-A primary availability, credential, provider resolution, HTTP, transport or timeout failure records a cooldown of `max(60 s, Retry-After)`. `ErrAnswer` and `ErrRequest` record no cooldown. Parent cancellation records no cooldown.
+Sign-in failures (`ErrSignIn`, HTTP 401 or HTTP 403) MUST NOT start a cooldown.
+The next decision MUST try the primary with the current credentials.
+Other primary availability, provider resolution, HTTP, transport or timeout failures record a cooldown of `max(60 s, Retry-After)`.
+`ErrAnswer` and `ErrRequest` record no cooldown. Parent cancellation records no cooldown.
 
 The cooldown map is host owned, mutex protected and memory only. It is keyed by the primary model identity. An update keeps the later expiry. Expired entries are removed on lookup and insertion.
 

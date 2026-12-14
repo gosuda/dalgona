@@ -217,7 +217,7 @@ func (s *Shell) header(gtx layout.Context, f frame) layout.Dimensions {
 	if compact {
 		block, inline = logical(theme.Space2), logical(theme.Space4)
 	}
-	return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarBottom}, func(gtx layout.Context) layout.Dimensions {
+	return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarBottom, Opaque: f.opaque}, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return layout.Inset{Top: block, Bottom: block, Left: inline, Right: inline}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return s.headerContent(gtx, f, compact)
@@ -368,7 +368,7 @@ func (s *Shell) titleText(gtx layout.Context, f frame) layout.Dimensions {
 		tipText = full + " · Click to rename"
 	}
 	return s.titleTip.Layout(gtx, chrome.TooltipSpec{
-		Shaper: s.shaper, Palette: p, Text: tipText, Hovered: s.titleBtn.Hovered(),
+		Shaper: s.shaper, Palette: p, Text: tipText, Hovered: s.titleBtn.Hovered(), Focused: gtx.Focused(&s.titleBtn),
 	}, func(gtx layout.Context) layout.Dimensions {
 		return s.titleBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			padX, padY := chrome.Dp(gtx, theme.Space1), chrome.Dp(gtx, theme.Space1)/2

@@ -439,7 +439,7 @@ func searchStatus(fs state.FileSearch, query string) string {
 	case state.SearchSearching:
 		return "Searching files…"
 	case state.SearchFailed:
-		return fmt.Sprintf("File search failed: %v", fs.Err)
+		return fmt.Sprintf("File search failed: %v. Type the file path instead.", fs.Err)
 	case state.SearchDone:
 	}
 	return resultStatus(fs, query)

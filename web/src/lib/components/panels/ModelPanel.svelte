@@ -121,7 +121,7 @@ async function save(): Promise<void> {
 	{/snippet}
 	{#snippet footer()}
 		{#if visible.length > 0}
-			<button type="button" class="quiet" onclick={() => onClose()}>Cancel</button>
+			<button type="button" class="quiet" onclick={() => onClose()}>Close</button>
 			<button type="submit" form={groupName} class="point" aria-disabled={saving ? "true" : undefined}>Use model</button>
 		{/if}
 	{/snippet}

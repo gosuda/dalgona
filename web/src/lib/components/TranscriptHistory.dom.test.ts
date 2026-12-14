@@ -16,7 +16,9 @@ test("a render failure leaves a visible reload action", async () => {
 	}));
 	render(Layout, { props: { children } });
 	await tick();
-	expect(screen.getByRole("alert").textContent).toBe("Failed");
+	expect(screen.getByRole("alert").textContent).toBe(
+		"Unable to display this page. Reload to try again.",
+	);
 	expect(screen.getByRole("button", { name: "Reload" })).toBeDefined();
 });
 

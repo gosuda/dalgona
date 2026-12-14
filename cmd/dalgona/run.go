@@ -83,7 +83,7 @@ func parseWorkflowInvocation(args []string) (workflowInvocation, error) {
 			continue
 		}
 		if strings.HasPrefix(args[i], "-") {
-			return workflowInvocation{}, fmt.Errorf("unexpected argument %q", args[i])
+			return workflowInvocation{}, fmt.Errorf("unexpected argument %q; pass each value as --arg k=v", args[i])
 		}
 		promptParts = append(promptParts, args[i])
 	}
@@ -107,7 +107,7 @@ func loadWorkflowSource(entry string) (string, error) {
 	}
 	raw, err := os.ReadFile(entry)
 	if err != nil {
-		return "", fmt.Errorf("read workflow: %w", err)
+		return "", fmt.Errorf("cannot read workflow: %w; check the path and file permissions", err)
 	}
 	return string(raw), nil
 }

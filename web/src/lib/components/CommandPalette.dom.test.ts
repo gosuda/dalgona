@@ -50,6 +50,21 @@ function baseProps(
 }
 
 describe("global command palette", () => {
+	test("the palette describes a refused multiline paste until correction", async () => {
+		render(CommandPalette, { props: baseProps() });
+		await tick();
+		const input = screen.getByRole("combobox");
+		await fireEvent.paste(input, {
+			clipboardData: { getData: () => "one\ntwo" },
+		});
+		const error = screen.getByText(
+			"This field takes one line. Nothing was pasted.",
+		);
+		expect(input.getAttribute("aria-describedby")).toBe(error.id);
+		await fireEvent.input(input, { target: { value: "one" } });
+		expect(input.hasAttribute("aria-describedby")).toBe(false);
+	});
+
 	test("renders instant modal with grouped Commands and Threads, keycaps, and matched-character highlights", async () => {
 		const { container } = render(CommandPalette, { props: baseProps() });
 		await tick();

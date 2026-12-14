@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -557,7 +558,7 @@ func openReason(h *workspaceHandle) string {
 	if h.rights&rightTerminal != 0 {
 		parts = append(parts, "run commands")
 	}
-	return "Allow this window to " + strings.Join(parts, ", ") + " in " + h.root + " on runner " + h.runnerID + "."
+	return fmt.Sprintf("Allow this window to %s in %s on runner %s.", strings.Join(parts, ", "), h.root, h.runnerID)
 }
 
 func (s *server) askWorkspace(ctx context.Context, p workspacePermission) error {

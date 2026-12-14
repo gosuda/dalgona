@@ -124,6 +124,21 @@ func TestVerbosityTableAndLowGrouping(t *testing.T) {
 	}
 }
 
+func TestGroupingUnchangedMessagesAllocatesNothing(t *testing.T) {
+	entries := make([]Entry, 5000)
+	for i := range entries {
+		entries[i].Kind = KindAssistant
+	}
+	allocs := testing.AllocsPerRun(10, func() {
+		if got := groupTools(entries); len(got) != len(entries) || got[0].Kind != KindAssistant {
+			t.Fatal("grouping changed assistant messages")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("grouping assistant messages allocated %v times, want zero", allocs)
+	}
+}
+
 func TestThinkingShowsOnlyTheLatestLineWhileStreaming(t *testing.T) {
 	live := Entry{Kind: KindThinking, Item: state.ItemView{Provisional: true}}
 	done := Entry{Kind: KindThinking}

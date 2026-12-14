@@ -40,6 +40,7 @@ let pickedMode = $state<"signIn" | "apiKey" | null>(null);
 let pickedSignInFlow = $state<AuthFlowKind | null>(null);
 let apiKey = $state("");
 let pastedCode = $state("");
+let loginField = $state<HTMLInputElement>();
 let formError = $state<string | null>(null);
 
 const product = $derived(session.userAgent?.split("/")[0] || "dalgona");
@@ -174,18 +175,23 @@ function selectProvider(id: string): void {
 	}
 }
 
+function rejectField(message: string): void {
+	formError = message;
+	loginField?.focus();
+}
+
 function submitKey(event: SubmitEvent): void {
 	event.preventDefault();
 	if (keyBusy) return;
 	const provider = picked;
 	if (provider === null) return;
 	if (isBlank(apiKey)) {
-		formError = "Enter the API key.";
+		rejectField("Enter the API key.");
 		return;
 	}
 	const fault = textFault(apiKey);
 	if (fault !== null) {
-		formError = faultNotices[fault];
+		rejectField(faultNotices[fault]);
 		return;
 	}
 	formError = null;
@@ -196,12 +202,12 @@ function submitManual(event: SubmitEvent): void {
 	event.preventDefault();
 	if (manualBusy) return;
 	if (isBlank(pastedCode)) {
-		formError = "Paste the redirect URL or authorization code.";
+		rejectField("Paste the redirect URL or authorization code.");
 		return;
 	}
 	const fault = textFault(pastedCode);
 	if (fault !== null) {
-		formError = faultNotices[fault];
+		rejectField(faultNotices[fault]);
 		return;
 	}
 	formError = null;
@@ -248,6 +254,8 @@ function close(): void {
 									autocomplete="off"
 									spellcheck="false"
 									bind:value={pastedCode}
+									bind:this={loginField}
+									aria-invalid={formError !== null || undefined}
 									readonly={manualBusy}
 									aria-describedby="{uid}-error"
 									oninput={() => (formError = null)}
@@ -261,7 +269,7 @@ function close(): void {
 						<p>Starting sign-in…</p>
 					{/if}
 					<p>Waiting for sign-in…</p>
-					<button type="button" class="quiet" id="{uid}-cancel" onclick={() => session.cancelLogin()}>Cancel</button>
+					<button type="button" class="quiet" id="{uid}-cancel" onclick={() => session.cancelLogin()}>End login</button>
 				</div>
 			{:else}
 				<div class="login-shell">
@@ -272,7 +280,7 @@ function close(): void {
 								id="{uid}-filter"
 								type="search"
 								bind:value={filterQuery}
-								placeholder="Name, id, or alias"
+								placeholder="OpenAI"
 								autocomplete="off"
 								spellcheck="false"
 							/>
@@ -280,8 +288,8 @@ function close(): void {
 						{#if groupedSections.length === 0}
 							<p class="dim">
 								{session.loginProviders.length === 0
-									? "No login targets available."
-									: "No matching providers."}
+									? "No providers available. Check your provider configuration and reopen /login."
+									: `No providers match “${filterQuery}”. Clear the filter.`}
 							</p>
 						{:else}
 							<div class="login-groups">
@@ -425,6 +433,8 @@ function close(): void {
 										autocomplete="off"
 										spellcheck="false"
 										bind:value={apiKey}
+										bind:this={loginField}
+										aria-invalid={formError !== null || undefined}
 										readonly={keyBusy}
 										aria-describedby={chosen.keyHint ? `${uid}-hint ${uid}-error` : `${uid}-error`}
 										oninput={() => (formError = null)}

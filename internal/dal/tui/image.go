@@ -91,7 +91,7 @@ func pastedImage(text string, at int, raw string) tea.Cmd {
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return imageMsg{text: text, err: imageError("cannot read image %s: %v", name, err)}
+			return imageMsg{text: text, err: imageError("cannot read image %s: %v; check the path and permissions", name, err)}
 		}
 		msg := decodeImage(name, data)
 		msg.text, msg.at = text, at
@@ -110,13 +110,13 @@ func decodeImage(name string, data []byte) imageMsg {
 	case "image/png", "image/jpeg", "image/gif":
 		config, _, err := image.DecodeConfig(bytes.NewReader(data))
 		if err != nil {
-			return imageMsg{err: imageError("cannot read image %s: %v", name, err)}
+			return imageMsg{err: imageError("cannot read image %s: %v; check the path and permissions", name, err)}
 		}
 		return imageMsg{mime: mime, data: base64.StdEncoding.EncodeToString(data), width: config.Width, height: config.Height}
 	case "image/webp":
 		w, h, err := decodeWebPDimensions(data)
 		if err != nil {
-			return imageMsg{err: imageError("cannot read image %s: %v", name, err)}
+			return imageMsg{err: imageError("cannot read image %s: %v; check the path and permissions", name, err)}
 		}
 		return imageMsg{mime: mime, data: base64.StdEncoding.EncodeToString(data), width: w, height: h}
 	default:
@@ -233,14 +233,14 @@ func clipboardRead(argv []string, decode func([]byte) ([]byte, error)) tea.Cmd {
 		defer cancel()
 		out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
 		if err != nil {
-			return imageMsg{err: imageError("cannot read image clipboard: %v", err)}
+			return imageMsg{err: imageError("cannot read image clipboard: %v; paste the image path instead", err)}
 		}
 		data, err := decode(out)
 		if err != nil {
-			return imageMsg{err: imageError("cannot read image clipboard: %v", err)}
+			return imageMsg{err: imageError("cannot read image clipboard: %v; paste the image path instead", err)}
 		}
 		if len(data) == 0 {
-			return imageMsg{err: imageError("cannot read image clipboard: the clipboard holds no image")}
+			return imageMsg{err: imageError("the clipboard holds no image; copy an image or paste its path")}
 		}
 		return decodeImage("clipboard", data)
 	}

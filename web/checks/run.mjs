@@ -62,13 +62,24 @@ const scenarios = [
 		view: tablet,
 		forced: false,
 		settings: false,
-		checks: ["layout-320.js", "band-rows.js", "target-size.js"],
+		checks: [
+			"layout-320.js",
+			"band-rows.js",
+			"target-size.js",
+			"sidebar width cap",
+		],
 	},
 	{
 		view: landscape,
 		forced: false,
 		settings: false,
 		checks: ["layout-320.js", "band-rows.js", "sidebar width cap"],
+	},
+	{
+		view: { ...landscape, rtl: true },
+		forced: false,
+		settings: false,
+		checks: ["sidebar width cap"],
 	},
 	{
 		view: phone,
@@ -384,6 +395,8 @@ async function scenario(tab, url, plan) {
 	const results = [];
 	try {
 		await prepare(tab, url, plan);
+		if (plan.view.rtl)
+			await evaluate(tab, 'document.documentElement.dir = "rtl"');
 		if (plan.view === landscape) {
 			await act(tab, "show status band", () => {
 				const more = document.querySelector('[popovertarget="thread-actions"]');
@@ -423,12 +436,19 @@ async function measure(tab, name) {
 	}
 	if (name !== "state-tags.js" && name !== "sidebar width cap")
 		return check(tab, name);
+	if (name === "sidebar width cap") {
+		await tab.send("Emulation.setSafeAreaInsetsOverride", {
+			insets: { left: 12, right: 24 },
+		});
+	}
 	await act(tab, "show threads", showThreads);
 	await act(tab, "settle", settle);
 	const failures =
 		name === "sidebar width cap"
 			? await evaluate(tab, `(${sidebarWidth})()`)
 			: await check(tab, name);
+	if (name === "sidebar width cap")
+		await tab.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
 	await act(tab, "dismiss drawer", () => {
 		const scrim = document.querySelector(".drawer-scrim");
 		if (!scrim) return true;
@@ -440,7 +460,7 @@ async function measure(tab, name) {
 }
 
 function sidebarWidth() {
-	const sidebar = document.querySelector("aside.sidebar");
+	const sidebar = document.querySelector("#sidebar-nav");
 	const box = sidebar?.getBoundingClientRect();
 	const rem = Number.parseFloat(
 		getComputedStyle(document.documentElement).fontSize,
@@ -449,9 +469,34 @@ function sidebarWidth() {
 	const cap = drawer ? Math.min(20 * rem, innerWidth - 2 * rem) : 19 * rem;
 	if (!box || box.width <= 0 || box.left < 0 || box.right > innerWidth)
 		return ["sidebar is not fully visible"];
-	return box.width <= cap + 0.5
-		? []
-		: [`sidebar width ${box.width} exceeds ${cap}`];
+	const failures = [];
+	if (box.width > cap + 0.5)
+		failures.push(`sidebar width ${box.width} exceeds ${cap}`);
+	if (!drawer) return failures;
+	const style = getComputedStyle(sidebar);
+	const outer = rem + (style.direction === "rtl" ? 24 : 12);
+	if (Number.parseFloat(style.paddingInlineStart) !== outer)
+		failures.push(
+			`outer drawer padding ${style.paddingInlineStart}, want ${outer}px`,
+		);
+	if (Number.parseFloat(style.paddingInlineEnd) !== rem)
+		failures.push(
+			`inner drawer padding ${style.paddingInlineEnd}, want ${rem}px`,
+		);
+	const wordmark = document.createRange();
+	wordmark.selectNodeContents(sidebar.querySelector(".brand h1"));
+	const title = wordmark.getBoundingClientRect();
+	const start = sidebar
+		.querySelector(".brand-actions button")
+		.getBoundingClientRect();
+	if (
+		title.left < start.right &&
+		start.left < title.right &&
+		title.top < start.bottom &&
+		start.top < title.bottom
+	)
+		failures.push("Start thread overlaps the wordmark");
+	return failures;
 }
 
 async function check(tab, name) {
@@ -496,6 +541,7 @@ function mismatches(page, view, forced) {
 function describe({ view, forced }) {
 	let label = `${view.width}x${view.height}`;
 	if (view.touch) label += " coarse";
+	if (view.rtl) label += " rtl";
 	if (forced) label += " forced-colors";
 	return label;
 }
@@ -551,7 +597,7 @@ function snapshot() {
 		word: (tag?.querySelector(".word") ?? tag)?.textContent.trim() ?? "",
 		ready: start instanceof HTMLButtonElement && enabled,
 		initialized: one("#transcript .empty-state .version") !== null,
-		loading: one("aside.sidebar > p.loading")?.textContent !== "",
+		loading: one("#sidebar-nav > p.loading")?.textContent !== "",
 		current: one("nav button.thread[aria-current=true]") !== null,
 		fresh: one("#new-thread-title") !== null,
 		composer: prompt instanceof HTMLTextAreaElement && !prompt.disabled,
@@ -568,7 +614,7 @@ function snapshot() {
 }
 
 function startThread() {
-	for (const button of document.querySelectorAll("aside.sidebar button")) {
+	for (const button of document.querySelectorAll("#sidebar-nav button")) {
 		if (button.textContent.trim() !== "Start thread") continue;
 		button.click();
 		return true;
@@ -707,11 +753,69 @@ async function liveChecks(tab, url) {
 	console.log("ok 375x812 coarse decline pending call");
 	await reducedMotion(tab);
 	await settingsReload(tab, url);
+	await controlEdges(tab);
 	await modelEffort(tab);
 	await modelMentions(tab);
 	await runningExit(tab);
 	if (tab.errors.length > 0)
 		throw new Error(`page errors: ${tab.errors.join("; ")}`);
+}
+
+async function controlEdges(tab) {
+	await act(tab, "focus prompt", focusComposer);
+	const keys = {
+		key: "r",
+		code: "KeyR",
+		modifiers: 2,
+		windowsVirtualKeyCode: 82,
+	};
+	await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...keys });
+	await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...keys });
+	await checkEdges(tab, ".history-search-input");
+	await say(tab, "/preset");
+	await checkEdges(
+		tab,
+		'.scope-btn[aria-pressed="false"]',
+		'.preset-row[aria-pressed="false"]',
+	);
+	await say(tab, "/sandbox");
+	await checkEdges(tab, '.mode[aria-checked="false"]');
+}
+
+async function checkEdges(tab, ...selectors) {
+	for (const selector of selectors) {
+		const query = `document.querySelector(${JSON.stringify(selector)})`;
+		await poll(selector, stateLimit, () => evaluate(tab, `Boolean(${query})`));
+		await act(tab, "settle control", settle);
+		const result = await evaluate(tab, `(${strongEdge})(${query})`);
+		if (result !== true) throw new Error(`${selector}: ${result}`);
+	}
+	for (const type of ["keyDown", "keyUp"]) {
+		await tab.send("Input.dispatchKeyEvent", {
+			type,
+			key: "Escape",
+			code: "Escape",
+			windowsVirtualKeyCode: 27,
+		});
+	}
+	await act(
+		tab,
+		"close control",
+		() => !document.querySelector("dialog[open], .history-search-input"),
+	);
+}
+
+function strongEdge(control) {
+	const style = getComputedStyle(control);
+	const context = document.createElement("canvas").getContext("2d");
+	context.fillStyle = style.getPropertyValue("--strong");
+	const expected = context.fillStyle;
+	context.fillStyle = style.borderTopColor;
+	return (
+		(Number.parseFloat(style.borderTopWidth) > 0 &&
+			context.fillStyle === expected) ||
+		`border ${style.borderTopWidth} ${context.fillStyle} (want strong ${expected})`
+	);
 }
 
 function settingsValues() {
@@ -880,9 +984,9 @@ async function reducedMotion(tab) {
 	const failures = await check(tab, "reduced-motion.js");
 	await act(tab, "stop slow turn", () => {
 		const stop = [...document.querySelectorAll(".dock button")].find(
-			(button) => button.textContent.trim() === "Stop",
+			(button) => button.textContent.trim() === "Interrupt",
 		);
-		if (!stop) return "Stop button missing";
+		if (!stop) return "Interrupt button missing";
 		stop.click();
 		return true;
 	});

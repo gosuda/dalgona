@@ -26,37 +26,28 @@ const (
 	MaxAnswer       = 2000
 )
 
-const description = "Ask the user 1 to 4 questions and wait for the answers. " +
-	"Use it only when the choice belongs to the user and the code, the docs and the conversation cannot settle it: " +
-	"a preference, a trade-off, or a missing requirement. " +
-	"Do not use it to ask permission to run a tool or to report progress.\n\n" +
-	"Each question has a `header` (a tab label of at most 30 characters) and a `question` (one sentence). " +
-	"Give 2 to 6 `options`, each with a `label` of a few words and a `description` of what that choice means. " +
-	"Put the option you recommend first; the user sees it marked as recommended. " +
-	"Add `preview` (plain text, at most 40 lines, shown in monospace) when the user must compare concrete output such as code or a layout. " +
-	"Set `multi_select` to true when several options can apply. " +
-	"Omit `options` for a free-text question.\n\n" +
-	"Every question with options gets an Other row where the user can type an answer, so never add an option named Other. " +
-	"The result lists one line per question; a typed answer appears in quotes after `Other:`. " +
-	"When the user skips, dismisses, or cannot be reached, the result says so; " +
-	"continue with your best judgment and state the assumptions you made.\n\n" +
-	"If the user does not answer within 5 minutes, the result says so and uses the first option of each question that has options, " +
-	"so make the first option one that is safe to use without an answer."
+const description = `Ask 1 to 4 short questions only for a preference or missing requirement the user owns. Never ask for permission to run tools. Prefer a 12-character header. Describe each choice's consequence. Use context or option preview for plain-text comparisons. Ordinary choices always include Other, so never add it. Use multi_select for several picks. Omit options for free text or an editor. Range needs min < max. A boolean deck contains only two-option boolean questions, true first and false second. Users can skip and add notes.
+After 5 minutes, timed_out reports defaults, not user answers or permission. Mark safe defaults with recommended: true (several only for multi_select), or supply an editor value. Unmarked choices, including boolean questions, and empty editors get no answer. Answered JSON uses q1, q2 in order. State assumptions after skips, dismissal or no client.
+Choice: {"questions":[{"header":"Storage","question":"Where?","options":[{"label":"Disk","description":"Survives restart."},{"label":"Memory","description":"Clears on exit.","recommended":true}]}]}
+Deck: {"questions":[{"header":"Cleanup","question":"Remove drafts?","input":"boolean","options":[{"label":"Yes","description":"Delete drafts."},{"label":"No","description":"Keep drafts."}]}]}`
 
-const schema = `{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"header":{"type":"string","maxLength":30},"question":{"type":"string","maxLength":500},"options":{"type":"array","minItems":2,"maxItems":6,"items":{"type":"object","properties":{"label":{"type":"string","maxLength":80},"description":{"type":"string","maxLength":300},"preview":{"type":"string","maxLength":2000}},"required":["label","description"],"additionalProperties":false}},"multi_select":{"type":"boolean"}},"required":["header","question"],"additionalProperties":false}}},"required":["questions"],"additionalProperties":false}`
+const schema = `{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"header":{"type":"string","minLength":1,"maxLength":30},"question":{"type":"string","minLength":1,"maxLength":500},"context":{"type":"string","maxLength":2000},"input":{"type":"string","enum":["text","textarea","number","range","date","email","url","boolean"]},"placeholder":{"type":"string","maxLength":80},"value":{"type":"string","maxLength":2000},"min":{"type":"number"},"max":{"type":"number"},"options":{"type":"array","minItems":2,"maxItems":6,"items":{"type":"object","properties":{"label":{"type":"string","minLength":1,"maxLength":80},"description":{"type":"string","minLength":1,"maxLength":300},"preview":{"type":"string","maxLength":2000},"recommended":{"type":"boolean"}},"required":["label","description"],"additionalProperties":false}},"multi_select":{"type":"boolean"}},"required":["header","question"],"additionalProperties":false}}},"required":["questions"],"additionalProperties":false}`
 
 type Option struct {
 	Label       string
 	Description string
 	Preview     string
+	Recommended bool
 }
 
 type Question struct {
+	Editor
 	Header      string
 	Text        string
 	Options     []Option
 	MultiSelect bool
 	NoOther     bool
+	ModelAsk    bool
 }
 
 type Outcome int
@@ -71,9 +62,11 @@ const (
 )
 
 type Reply struct {
-	Outcome Outcome
-	Answers [][]string
-	Detail  string
+	Outcome   Outcome
+	Answers   [][]string
+	Detail    string
+	Decisions []Decision
+	Offered   []Question
 }
 
 type Asker interface {
@@ -97,9 +90,15 @@ func (t Tool) Run(ctx context.Context, call tool.Call, _ tool.Env) (tool.Result,
 	if err != nil {
 		return tool.Result{}, err
 	}
+	for i := range questions {
+		questions[i].ModelAsk = true
+	}
 	reply, err := t.asker.Ask(ctx, call.ID, questions)
 	if err != nil {
 		return tool.Result{Failure: tool.MachineryFailure(ctx, err)}, err
+	}
+	if reply.Offered != nil {
+		questions = reply.Offered
 	}
 	return Format(questions, reply), nil
 }

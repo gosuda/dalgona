@@ -31,7 +31,7 @@ func TestSlashExitFlushesLocallyWithoutSendingOrQueuing(t *testing.T) {
 			}
 			m = typeKeys(t, m, "/exit")
 			m, _ = updateWithCommand(t, m, press(tea.KeyEnter, test.mod, ""))
-			assertContains(t, strings.Join(m.out.pending, "\n"), test.row)
+			assertContains(t, strings.Join(pendingText(m.out.pending), "\n"), test.row)
 			m = rawUpdate(t, m, dockQueryTimeoutMsg{query: m.anchorState().query})
 			m = rawUpdate(t, m, settledMsg{n: m.out.settleN})
 			m, cmd := updateWithCommand(t, m, printedMsg{})
@@ -90,7 +90,7 @@ func TestQuitWaitsForExitRow(t *testing.T) {
 		t.Fatal("quit did not return tea.Quit after the exit row printed")
 	}
 	if len(m.out.pending) != 0 {
-		t.Fatalf("pending rows after the exit print = %q, want none", m.out.pending)
+		t.Fatalf("pending rows after the exit print = %v, want none", m.out.pending)
 	}
 }
 
@@ -142,6 +142,6 @@ func TestQuitWithPendingRowsQuitsAfterPrint(t *testing.T) {
 		t.Fatal("quit with pending rows did not return tea.Quit after the last print")
 	}
 	if len(m.out.pending) != 0 {
-		t.Fatalf("pending rows after quit = %q, want none", m.out.pending)
+		t.Fatalf("pending rows after quit = %v, want none", m.out.pending)
 	}
 }

@@ -259,7 +259,7 @@ func TestThreadExportMarkdownAndJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(js.Content), &decoded); err != nil || decoded.ID != threadID {
 		t.Fatalf("json export decode = %+v, err=%v", decoded, err)
 	}
-	c.fails(rpc.MethodThreadExport, map[string]any{"threadId": threadID, "format": "yaml"}, rpc.CodeInvalidParams, "format must be markdown or json")
+	c.fails(rpc.MethodThreadExport, map[string]any{"threadId": threadID, "format": "yaml"}, rpc.CodeInvalidParams, "format must be markdown, json or context")
 }
 
 func TestBugBundleRedactsAndRespectsSubmitConsent(t *testing.T) {

@@ -282,7 +282,7 @@ func (r *reviewer) titleBar(gtx layout.Context, env shell.Env) layout.Dimensions
 	st := caption(r.t.palette.Text)
 	st.Size = theme.SizeHeading
 	st.Tracking = theme.TrackingTitle
-	return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: env.Theme, Edge: chrome.BarBottom}, func(gtx layout.Context) layout.Dimensions {
+	return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: env.Theme, Edge: chrome.BarBottom, Opaque: env.Opaque}, func(gtx layout.Context) layout.Dimensions {
 		inset := layout.Inset{Top: unit.Dp(theme.Space3), Bottom: unit.Dp(theme.Space3), Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}
 		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -393,7 +393,7 @@ func (r *reviewer) footer(gtx layout.Context, env shell.Env) layout.Dimensions {
 	r.mu.Lock()
 	status := r.status
 	r.mu.Unlock()
-	return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: env.Theme, Edge: chrome.BarTop}, func(gtx layout.Context) layout.Dimensions {
+	return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: env.Theme, Edge: chrome.BarTop, Opaque: env.Opaque}, func(gtx layout.Context) layout.Dimensions {
 		inset := layout.Inset{Top: unit.Dp(theme.Space3), Bottom: unit.Dp(theme.Space3), Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}
 		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,

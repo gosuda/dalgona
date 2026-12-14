@@ -204,11 +204,18 @@ func (m *model) commitFull(key string, lines, full []string) {
 }
 
 func (m *model) queueRows(lines []string) {
+	root := m.linkRoot()
 	if len(m.out.held) > 0 {
-		m.out.held = append(m.out.held, heldCommit{lines: lines})
+		m.out.held = append(m.out.held, heldCommit{lines: lines, root: root})
 		return
 	}
-	m.out.pending = append(m.out.pending, lines...)
+	m.appendPending(lines, root)
+}
+
+func (m *model) appendPending(lines []string, root string) {
+	for _, line := range lines {
+		m.out.pending = append(m.out.pending, pendingRow{text: line, root: root})
+	}
 }
 
 func (m *model) keepEntry(key string, full []string) bool {
@@ -423,6 +430,9 @@ func (m *model) drain() tea.Cmd {
 	if bound < 1 {
 		return nil
 	}
+	if m.out.started || len(m.out.pending) > 1 {
+		m.out.welcomeMark = nil
+	}
 	text, ok := m.nextChunk(bound)
 	if !ok {
 		return nil
@@ -453,19 +463,23 @@ func (m *model) takeChunk(bound int) []string {
 	var rows []string
 	width := terminalWidth(m.screen.width)
 	for len(m.out.pending) > 0 && len(rows) < bound {
-		if strings.HasPrefix(m.out.pending[0], "\x1b_G") {
+		row := m.out.pending[0]
+		if strings.HasPrefix(row.text, "\x1b_G") {
 			if len(rows) > 0 {
 				return rows
 			}
-			row := m.out.pending[0]
 			m.out.pending = m.out.pending[1:]
-			return []string{row}
+			return []string{row.text}
 		}
-		wrapped := m.screen.wrap(m.out.pending[0], width)
+		wrapped := m.screen.printRows(row, width)
 		m.out.pending = m.out.pending[1:]
 		room := bound - len(rows)
 		if len(wrapped) > room {
-			m.out.pending = append(slices.Clone(wrapped[room:]), m.out.pending...)
+			rest := make([]pendingRow, 0, len(wrapped)-room+len(m.out.pending))
+			for _, text := range wrapped[room:] {
+				rest = append(rest, pendingRow{text: text, wrapped: true})
+			}
+			m.out.pending = append(rest, m.out.pending...)
 			wrapped = wrapped[:room]
 		}
 		rows = append(rows, wrapped...)

@@ -33,7 +33,7 @@ let { plan }: Props = $props();
 		color: var(--dim);
 		font-size: var(--size-caption);
 		font-weight: 650;
-		letter-spacing: 0.05em;
+		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
 	}
 

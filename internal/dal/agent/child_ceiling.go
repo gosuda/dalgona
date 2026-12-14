@@ -50,7 +50,7 @@ func childAllowed(name string, item tool.Tool) bool {
 }
 
 func isParentOnlyTool(name string) bool {
-	return name == asktool.Name || name == taskName || name == recallBlockToolName || name == threadSearchToolName || name == webfetch.SearchName
+	return name == asktool.Name || name == taskName || name == threadSearchToolName || name == webfetch.SearchName
 }
 
 func (t *Thread) confine(ctx context.Context, tools []tool.Tool) ([]tool.Tool, error) {

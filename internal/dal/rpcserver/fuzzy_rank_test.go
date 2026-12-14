@@ -62,6 +62,29 @@ func TestFileRankingPreservesFieldsTiesAndHighlights(t *testing.T) {
 	}
 }
 
+func TestFileRankingReportsOriginalGraphemeIndices(t *testing.T) {
+	for _, tc := range []struct {
+		query, path string
+		want        []int
+	}{
+		{"c", "é/Çfg", []int{2}},
+		{"한", "a/한.go", []int{2, 3, 4}},
+		{"한", "한/other", []int{0}},
+	} {
+		hits, err := fuzzyResponse(nil).rankFiles(t.Context(), tc.query, "/root", []string{tc.path}, fuzzyResultLimit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 1 || hits[0].path != tc.path {
+			t.Errorf("%q: want original path %q, got %+v", tc.query, tc.path, hits)
+			continue
+		}
+		if got := hits[0].indices(); !slices.Equal(got, tc.want) {
+			t.Errorf("%q in %q: indices %v, want %v", tc.query, tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestFileRankingDoesNotAllocatePerMiss(t *testing.T) {
 	ctx := t.Context()
 	paths := slices.Repeat([]string{"internal/state.go"}, 1024)

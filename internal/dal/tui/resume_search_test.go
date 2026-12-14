@@ -192,7 +192,7 @@ func TestResumeSearchDiscardsLateReplyForSameQuery(t *testing.T) {
 			t.Fatalf("obsolete reply replaced the new search:\n%s", view)
 		}
 		m = runResumeInput(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
-		assertContains(t, stripANSI(m.View().Content), "No conversation mentions this text.")
+		assertContains(t, stripANSI(m.View().Content), "No thread mentions this text.")
 		if len(started) != 1 || <-started != "need" || len(client.calls) != 0 {
 			t.Fatalf("obsolete search or empty selection sent another request: %+v", client.calls)
 		}

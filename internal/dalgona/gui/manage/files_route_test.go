@@ -109,7 +109,7 @@ func holdDiffRouteUnsavedDraft(t *testing.T, f *diffRouteFixture) {
 	f.p.Opened(shell.Route{Panel: "files", Thread: f.diffThread, Context: "c.txt"})
 	f.r.frame(f.p)
 	f.r.mustShow("has unsaved changes")
-	f.r.click(f.p, "Cancel")
+	f.r.click(f.p, "Keep editing")
 	f.r.settle(f.p, &f.p.work)
 	if got := f.p.doc.text.text(); got != "unsaved draft" {
 		t.Fatalf("cancel left editor text %q; want the unchanged draft", got)

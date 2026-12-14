@@ -120,7 +120,7 @@ func (n *newThreadPanel) layout(gtx layout.Context, s *scene) layout.Dimensions 
 	}
 	rowsN, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["new"], Context: EndpointContext(s.env.View, n.endpoint), Rows: rowsN, Row: row, Dismiss: "Cancel",
+		Title: titles["new"], Context: EndpointContext(s.env.View, n.endpoint), Rows: rowsN, Row: row, Dismiss: "Close",
 		Actions: []layout.Widget{n.op.button(s, label, "Starting", Point)},
 	})
 }

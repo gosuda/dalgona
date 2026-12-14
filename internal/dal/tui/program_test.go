@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -35,11 +36,10 @@ func startRecorded(width, height int, out *recordedOutput) *emulatedRun {
 	return startRecordedWith(new(fakeCaller), width, height, out)
 }
 
-func startRecordedWith(client caller, width, height int, out *recordedOutput) *emulatedRun {
+func startRecordedWith(client caller, width, height int, out io.Writer, options ...tea.ProgramOption) *emulatedRun {
 	var program *tea.Program
 	output := newDockOutput(out, nil, func(msg dockWrittenMsg) { program.Send(msg) })
-	program = tea.NewProgram(
-		noInit{model: newModel(client, Options{}, nil)},
+	options = append(options,
 		tea.WithInput(nil),
 		tea.WithOutput(output),
 		tea.WithWindowSize(width, height),
@@ -47,6 +47,7 @@ func startRecordedWith(client caller, width, height int, out *recordedOutput) *e
 		tea.WithoutSignalHandler(),
 		tea.WithFPS(framesPerSecond),
 	)
+	program = tea.NewProgram(noInit{model: newModel(client, Options{}, nil)}, options...)
 	run := &emulatedRun{program: program, done: make(chan struct{})}
 	go func() {
 		defer close(run.done)

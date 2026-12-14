@@ -1,5 +1,7 @@
 # Secret masking
 
+Context exports MUST mask each string value before JSON encoding, including decoded strings inside tool arguments and results.
+
 Credentials, configured secret-pattern matches, and built-in secret matches MUST be masked before tool output or prompts enter the journal or a model request. Values shorter than eight bytes MUST NOT be masked. Workspace MCP approval prompts MUST show only env keys as `KEY=<redacted>` with no raw values in the summary, reason, commands, or RPC log (see [mcp.md](../../dalgona/spec/mcp.md)).
 The host MUST mask approval decider state before sending it.
 If approval state masking fails, the host MUST decline the action without calling any decider.

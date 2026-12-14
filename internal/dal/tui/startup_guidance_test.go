@@ -8,6 +8,24 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
+func TestWelcomeReservesLastCell(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(nil, Options{})
+	m.screen.width = 40
+	long := strings.Repeat("界", 20)
+	for _, fields := range [][3]string{
+		{long, "v1", "model"},
+		{"dal", long, "model"},
+		{"dal", "v1", long},
+	} {
+		m.conn.product, m.conn.version = fields[0], fields[1]
+		row := stripANSI(m.welcomeLines(fields[2])[0])
+		if got := m.screen.cells(row); got > 39 {
+			t.Errorf("welcome used %d of 40 cells: %q", got, row)
+		}
+	}
+}
+
 func TestWelcomeDoesNotSplitDirectoryComponents(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(nil, Options{})

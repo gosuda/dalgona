@@ -353,11 +353,11 @@ func TestNoticeShowsDuringTurn(t *testing.T) {
 	}
 }
 
-func TestIdleLiveRowIsBlank(t *testing.T) {
+func TestIdleLiveRowNamesState(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(nil, Options{})
-	if got := strings.TrimSpace(stripANSI(m.liveRow())); got != "" {
-		t.Fatalf("idle live row = %q, want blank", got)
+	if got := strings.TrimSpace(stripANSI(m.liveRow())); got != "Ready" {
+		t.Fatalf("idle live row = %q, want Ready", got)
 	}
 	m.thread.state = stateInterrupted
 	if !strings.Contains(stripANSI(m.liveRow()), "Stopped") {
