@@ -162,6 +162,7 @@ No real browser or IME evidence is recorded.
 - At 52rem or narrower the Jump to latest button MUST sit above the dock, whatever the dock's height. The client MUST measure the dock and publish its height to the button.
 - The skip link MUST name the transcript and target `#transcript`.
 - At 52rem or narrower the dock (notices, request card, composer) MUST stay at the bottom of the viewport at every scroll position. At the end of the document the dock MUST NOT cover the last transcript row. The dock MUST span the width of the viewport. While no request is open, the dock MUST leave at least 6rem of the viewport above it. The dock MUST scroll inside itself when its content is taller than that. Form text is at least 16px.
+- With an idle composer, the header and dock MUST leave at least 96 CSS pixels for the transcript.
 
 ### Theme
 
@@ -194,6 +195,7 @@ The thread header shows the open thread title and its state tag on one compact r
 Each state tag MUST follow the Status tag, Live tag, and Failed tag rows of `DESIGN.md`. It MUST take the colour that the State words table of `DESIGN.md` gives its word. `web/checks/state-tags.js` checks these rules for each tag in view.
 The visible thread title MUST use at most two lines.
 The header MUST retain the full title as text and as a `title` attribute.
+Status MUST disclose the full thread title by touch and keyboard. The heading MUST show at least twelve characters or the whole title when shorter.
 The client MUST map thread status `notLoaded` to idle and display `Ready` when no completed turn is known.
 A `turn/started` notification for a turn already shown as `Done`, `Stopped`, or `Failed` MUST NOT replace that status or clear its error.
 
@@ -210,7 +212,7 @@ The client MUST NOT render an item whose id is in `statusHide`. The client MUST 
 - Folder shows one glyph, and its title is the folder name.
 - Queue shows one glyph and the count, only when a follow-up is queued.
 - Context shows a moon gauge and the percent of the context window in use. It MUST NOT show when the window is unknown. It MUST NOT show token counts. The percent MUST use the temporary context estimate while one is present, even at zero, until a provider usage report supersedes it.
-- Mark shows a static pre-baked Dalgona candy SVG at 24px or larger paired with a plain status word. The asset MUST embed without external fetches and MUST use zero animation frames. The intact state pairs with `Ready`. Context at 85 percent or above switches to `hairline-crack` with `High context · 85%+`. Three consecutive verification failures switch to `hairline-crack` with `Stuck · <n> fails`. A clean verified turn displays `stamped-clean` with `Verified`. Compaction, a new thread, or a clean verification MUST heal `hairline-crack`. The header MUST NOT show raw token counts.
+- Mark shows a static pre-baked Dalgona candy SVG at 24px or larger paired with a plain status word. The asset MUST embed without external fetches and MUST use zero animation frames. The intact state pairs with `Ready`. Context at 85 percent or above switches to `hairline-crack` with `High context · 85%+`. Three consecutive verification failures switch to `hairline-crack` with `Stuck · <n> fails`. A clean verified turn displays `stamped-clean` with `Verified`. Compaction, a new thread, or a clean verification MUST heal `hairline-crack`. The header MUST NOT show raw token counts. While disconnected, the mark MUST say `Offline` instead of the turn verification word.
 
 Each icon MUST carry an `aria-label` that states its value in words. The browser draws Nerd glyphs from its own subset font, and it ignores the `icons` setting.
 
@@ -219,6 +221,7 @@ The band MUST keep a details list under `Status` that holds every shown item as 
 Above 40rem the band is three rows at the end of the header. The first row holds `model`. The second row holds `effort`, `approval`, `sandbox`, `folder`, and `queue`. The third row holds `context` and `mark`. Each row MUST end at the right edge of the band.
 
 At 40rem or narrower the band is one row under the title. Below a band width of 30rem the folder item MUST drop. Below 26rem the queue item MUST drop. Below 16rem the effort item MUST drop. Below 12rem the mark item MUST drop. Model, context, approval, and sandbox MUST NOT drop.
+At drawer widths, More MUST expose Commands, Settings and any available Files action. At drawer widths up to 28rem tall, More MUST also expose the status band. Status MUST disclose the full selected model label at every width.
 
 The document title MUST be `dalgona · <title> · <state>`, with the same state word as the header tag.
 
@@ -470,6 +473,7 @@ On the empty view, it is the main `Start thread` button. The sidebar `Start thre
 
 The open thread view MUST carry the hue of its thread.
 A view with no open thread MUST carry no hue.
+Checked native radios and checkboxes MUST use the point colour and maintain at least 3:1 contrast against their ground. Panel actions MUST inherit the open thread's hue.
 
 ### Text input
 
@@ -517,6 +521,7 @@ Inline pickers hide while a request card is open.
 The primary submit control MUST read `Send` while idle, `Stop` while working with empty input, and `Steer` when text or attachments exist.
 Activating `Stop` MUST interrupt the running turn, and a secondary `Stop` control MUST stay available when drafting during a turn.
 Floating `/` and `@` completion popups MUST overlay above the composer card without shifting input height or animating on entrance.
+Completion lists MUST fit between the visible header and composer and keep the keyboard selection visible. Completion help MUST NOT overlap the message label. Compact layouts MUST expose full picker values to touch and keyboard users.
 
 While a turn runs, Alt+Enter MUST queue the message as a follow-up. Enter MUST steer the turn instead.
 The queue MUST refuse a 33rd follow-up with the warning `Follow-up queue is full (32); wait for the active turn or press Esc`.
@@ -605,7 +610,10 @@ Unicode lookalikes MUST remain text. Parsing MUST NOT normalize the draft or tri
 Removing the explicit `//` escape or `!` shell marker MUST preserve the remaining text exactly.
 
 A message that starts with `/` MUST open the command list.
-The command list MUST show each command whose name starts with the text after `/`.
+The command list MUST rank command names against the text after `/` with the shared completion ranker.
+The ranker MUST order matches as exact, prefix, substring, subsequence, then trigram overlap.
+Ties MUST keep declaration order.
+An empty text MUST list every command in declaration order.
 An ASCII space in a slash command MUST hide the command list.
 The composer MUST NOT offer file completion for a command argument.
 Enter on a command with an ASCII space MUST keep the draft.
@@ -664,7 +672,9 @@ That submit MUST show `No command named /<name>. Start with // to send a message
 | `/keywords` | keywords | Inspect active prompt keywords |
 
 Pressing `Cmd/Ctrl+K` MUST toggle the global command palette without entrance animation.
-The global command palette MUST fuzzy-match Commands and Threads, highlight matched characters, and display shortcut keycaps.
+The global command palette MUST rank Commands and Threads with the shared completion ranker.
+It MUST match a command title before its keywords and a thread title before its project, preview, and identifier.
+It MUST highlight only matched title characters and display shortcut keycaps.
 A command whose active-thread, idle-thread, or connection precondition is unmet MUST show its precondition label and MUST NOT run.
 Pressing `?` while no field has focus MUST open the key list.
 Escape MUST close a panel and MUST return focus to the element that opened it.
@@ -681,7 +691,9 @@ A panel MUST keep its title and footer inside the viewport.
 When a panel is taller than the viewport, only its body MUST scroll.
 `web/checks/panel-footer.js` checks these rules for the open panel and for each provider choice of the login panel.
 
-The resume panel filters thread titles, previews, and identifiers as the user types.
+The resume panel ranks thread titles, previews, and identifiers with the shared completion ranker as the user types.
+Reverse prompt history search and the login provider filter MUST use the same ranker.
+The provider filter MUST match name, id, and aliases.
 Conversation search starts after a 300 ms pause only when the filter contains at least one Unicode-whitespace-separated term.
 Every term MUST contain at least three Unicode scalars, matching the daemon's conversation search eligibility rule.
 Padding and separators MUST NOT count toward a term's minimum length.
@@ -695,6 +707,7 @@ An empty search shows `No conversation mentions this text.`
 A failed search shows `Search failed: <cause>.` and a Try again button.
 
 The Settings panel MUST save only the settings whose values changed, in one `config/batchWrite` call.
+Save MUST stay visible while the settings list scrolls. Hidden status items MUST start below their heading and each checkbox MUST be within 16 pixels of its accessible label.
 The Settings panel MUST use the wire names that `dalgona/settings/read` lists for the current product.
 The panel MUST compare edits with the settings shown when editing began.
 It MUST NOT write an untouched setting or a value that is already saved.

@@ -41,11 +41,11 @@ func (c shortCard) check(t *testing.T, lines []string) {
 
 func (c shortCard) checkCard(t *testing.T, card string) {
 	t.Helper()
-	if !strings.Contains(card, "[n] decline") {
-		t.Fatalf("card lacks %q:\n%s", "[n] decline", card)
+	if !strings.Contains(card, "n decline") {
+		t.Fatalf("card lacks %q:\n%s", "n decline", card)
 	}
-	if got := strings.Contains(card, "[y] accept"); got != c.accept {
-		t.Fatalf("card shows [y] accept = %v, want %v:\n%s", got, c.accept, card)
+	if got := strings.Contains(card, "y accept"); got != c.accept {
+		t.Fatalf("card shows y accept = %v, want %v:\n%s", got, c.accept, card)
 	}
 	if got := strings.Contains(card, "$ go test"); got != c.command {
 		t.Fatalf("card shows the command = %v, want %v:\n%s", got, c.command, card)
@@ -81,7 +81,7 @@ func TestApprovalCardNeedsFourRows(t *testing.T) {
 			m := shortApprovalModel(t, 40, height, commandApprovalRequest)
 			lines := strings.Split(stripANSI(m.View().Content), "\n")
 			assertFrame(t, lines, 40, height)
-			if joined := strings.Join(lines, "\n"); strings.Contains(joined, "Approval") || strings.Contains(joined, "[n] decline") {
+			if joined := strings.Join(lines, "\n"); strings.Contains(joined, "Approval") || strings.Contains(joined, "n decline") {
 				t.Fatalf("a window of %d rows shows the card:\n%s", height, joined)
 			}
 		})

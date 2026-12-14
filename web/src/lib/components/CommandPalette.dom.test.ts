@@ -63,6 +63,7 @@ describe("global command palette", () => {
 		expect(screen.getByText("Open")).toBeTruthy();
 
 		const input = screen.getByRole("combobox", { name: "Command palette" });
+		expect(input.getAttribute("placeholder")).toBe("Commands or threads");
 		await fireEvent.input(input, { target: { value: "swmo" } });
 		await tick();
 

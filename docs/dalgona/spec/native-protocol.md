@@ -928,7 +928,8 @@ Results contain `{path, score, matches}`, where matches are UTF-8 byte ranges wi
 The default and maximum result count is 50.
 One search visits at most 10000 eligible paths or spends five seconds, whichever arrives first.
 It follows the existing file-search exclusion rules and never follows a symlink outside the root.
-Results sort by descending score, then by path.
+Search MUST rank base names and relative paths with the shared completion ranker before pagination.
+Results MUST sort by descending score, then earlier field, then ascending path.
 An exhausted scan budget sets `incomplete:true` without claiming a complete workspace search.
 Search cursors bind the workspace revision and expire after two minutes.
 The server refuses a directory listing cursor on a search request. It returns `stale_revision` if the search revision changes.

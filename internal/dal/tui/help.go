@@ -54,7 +54,7 @@ var keyTable = []keyHelp{
 	{"Panels", "Enter", "activates the highlighted row or confirms"},
 	{"Panels", "Esc", "clears the filter, then closes the list; cancels a confirm; closes the help panel"},
 	{"Panels", "Tab, Shift+Tab", "cycle the efforts of the highlighted model"},
-	{"Panels", "y, a, n", "accept, accept for session, decline (approval card)"},
+	{"Panels", "y, a, n", "accept, accept for this thread, decline (approval card)"},
 	{"Panels", "Up, Down", "scroll the approval card, settings rows and help lines; move the popup highlight"},
 	{"Panels", "Left, Right, Space", "settings: cycle a value, move between status items, toggle"},
 	{"Review", "Up, k, Down, j", "scroll one line"},
@@ -81,26 +81,22 @@ func (m *model) questionKey(msg tea.KeyPressMsg, key string) tea.Cmd {
 }
 
 func (m *model) helpKey(key string) {
-	switch key {
-	case "up":
-		m.help.scroll--
-	case "down":
-		m.help.scroll++
-	case "pgup":
-		m.help.scroll -= helpPage
-	case "pgdown":
-		m.help.scroll += helpPage
-	case "esc", "?":
+	if key == "esc" || key == "?" {
 		m.help = nil
 		return
 	}
-	m.clampHelp()
-}
-
-func (m *model) clampHelp() {
-	rows := max(0, panelRows(panelHelp, m.screen.height)-helpChrome)
-	limit := max(0, len(m.helpBody())-rows)
-	m.help.scroll = min(max(m.help.scroll, 0), limit)
+	view := m.helpView()
+	rows := m.screen.fitPanelBody(&view, panelRows(view.layout, m.screen.height))
+	page := max(1, rows-1)
+	step := panelScrollStep(key)
+	switch key {
+	case "pgup":
+		step = -page
+	case "pgdown":
+		step = page
+	}
+	last := max(0, len(view.body)-rows)
+	m.help.scroll = min(max(min(view.scroll, last)+step, 0), last)
 }
 
 func (m *model) helpView() panelView {

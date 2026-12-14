@@ -1,7 +1,6 @@
 package rpcserver
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -37,7 +36,7 @@ type workspaceSpan struct {
 
 type workspaceMatch struct {
 	Path    string          `json:"path"`
-	Score   uint32          `json:"score"`
+	Score   int             `json:"score"`
 	Matches []workspaceSpan `json:"matches"`
 }
 
@@ -91,15 +90,19 @@ func (s *server) searchResults(use workspaceUse, p workspaceSearchParams) (*work
 	if p.Cursor != "" {
 		return s.continueSearch(use, p)
 	}
-	walk := &workspaceWalk{s: s, query: p.Query, revision: sha256.New()}
+	walk := &workspaceWalk{s: s, paths: []string{}, revision: sha256.New()}
 	incomplete, err := walk.run(use, 0)
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(walk.matches, func(a, b workspaceMatch) int {
-		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Path, b.Path))
-	})
-	kept := walk.matches[:min(len(walk.matches), workspaceSearchKeep)]
+	ranked, err := fuzzyResponse(nil).rankFiles(use.ctx, p.Query, "", walk.paths, workspaceSearchKeep)
+	if err != nil {
+		return nil, rpc.NativeKind(rpc.ErrorCancelled)
+	}
+	kept := make([]workspaceMatch, len(ranked))
+	for i, file := range ranked {
+		kept[i] = workspaceMatch{Path: file.path, Score: file.hit.Score, Matches: byteSpans(file.path, file.indices())}
+	}
 	return &workspaceCursor{
 		handle: use.handle, kind: searchCursor, path: p.Query, revision: walk.digest(),
 		matches: kept, incomplete: incomplete, searchCut: walk.cut,
@@ -144,10 +147,9 @@ func (s *server) searchPage(h *workspaceHandle, found *workspaceCursor, limit in
 
 type workspaceWalk struct {
 	s        *server
-	query    string
 	rules    search.IgnoreRules
 	visits   int
-	matches  []workspaceMatch
+	paths    []string
 	revision hash.Hash
 	cut      workspaceSearchCut
 }
@@ -223,8 +225,8 @@ func (w *workspaceWalk) visitEntry(dir string, entry runner.WorkspaceEntry, queu
 		queue = append(queue, rel)
 	case entry.Kind == "file" && w.visits < workspaceSearchVisits:
 		w.visits++
-		if w.query != "" {
-			w.score(rel)
+		if w.paths != nil {
+			w.paths = append(w.paths, rel)
 		}
 	}
 	return queue
@@ -254,18 +256,11 @@ func (w *workspaceWalk) recordRevision(rel, revision string) {
 
 func (w *workspaceWalk) digest() string { return hex.EncodeToString(w.revision.Sum(nil)) }
 
-func (w *workspaceWalk) score(rel string) {
-	score, indices, ok := fuzzyScore(w.query, rel)
-	if ok {
-		w.matches = append(w.matches, workspaceMatch{Path: rel, Score: score, Matches: byteSpans(rel, indices)})
-	}
-}
-
-func byteSpans(text string, runeIndices []uint32) []workspaceSpan {
+func byteSpans(text string, runeIndices []int) []workspaceSpan {
 	spans := []workspaceSpan{}
 	next := 0
 	start, end := -1, -1
-	runeIndex := uint32(0)
+	runeIndex := 0
 	for offset := range text {
 		_, width := utf8.DecodeRuneInString(text[offset:])
 		if next < len(runeIndices) && runeIndices[next] == runeIndex {

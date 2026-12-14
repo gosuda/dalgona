@@ -390,6 +390,28 @@ func groupedProviders() rpc.AuthProvidersResponse {
 	}}
 }
 
+func TestLoginFilterRanksPrefixBeforeEarlierScatteredAlias(t *testing.T) {
+	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected))
+	h.open(shell.Route{Panel: "login", Thread: state.ThreadKey{Endpoint: local}})
+	list := groupedProviders()
+	list.Targets[0].Aliases = []string{"a_b_c"}
+	list.Targets = append(list.Targets, rpc.AuthDescriptor{
+		Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "abc-late"},
+		DisplayName: "ABC Labs",
+		Group:       rpc.AuthGroupProviders,
+		Order:       99,
+		Flows:       []string{rpc.AuthFlowAPIKey},
+	})
+	h.answer(h.call(rpc.MethodAuthProviders), list)
+	h.typeInto(&h.panels.login.filter, "abc")
+	h.want("ABC Labs", "Anthropic")
+	h.reject("Cloudflare", "ChatGPT")
+	rows := flattenAuthGroups(h.panels.login.groupedTargets())
+	if len(rows) != 2 || rows[0].Target.ID != "abc-late" || rows[1].Target.ID != "anthropic" {
+		t.Fatalf("provider order displaced prefix or omitted scattered alias: %+v", rows)
+	}
+}
+
 func TestLoginPanelGroupsFiltersBinaryToggleAndSlots(t *testing.T) {
 	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected))
 	h.open(shell.Route{Panel: "login", Thread: state.ThreadKey{Endpoint: local}})

@@ -240,15 +240,10 @@ The method MUST skip `.git` and every path that `.gitignore` excludes. It MUST N
 
 A root MUST hold at most 100000 file paths. A root list MUST be reused for 5 seconds after it is walked.
 
-A query MUST match a path when its characters occur in the path in order, ignoring case. The matcher MUST scan the path from left to right. It MUST match each query character to its first occurrence after the previous matched character.
-
-The `indices` member MUST list the matched positions, counted in characters of the path from 0.
-
-The number of gaps MUST be the last matched index, minus the first matched index, plus 1, minus the length of the query.
-
-The score MUST be 100000, minus 100 for each gap, minus the length of the path in characters. It MUST add 1000 when the last matched character lies in the base name. It MUST add 2000 when the base name starts with the query. A score below 0 MUST count as 0.
-
-Results MUST sort by descending score, then by ascending path. The method MUST return at most 50 results.
+The server MUST rank each base name and root-relative path with the shared completion ranker.
+The server MUST prefer higher scores, then earlier fields, then ascending paths, then ascending roots.
+The `indices` MUST identify matched characters in the relative path, counting from zero.
+The server MUST return at most 50 hits.
 
 A query MUST NOT be empty or longer than 256 bytes. Each root MUST be an absolute directory, and the method MUST take 1 to 8 roots.
 

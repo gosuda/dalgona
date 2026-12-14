@@ -46,7 +46,7 @@ This document defines the mandatory engineering invariants for `dal` and `dalgon
 
 ### Product and dependency walls
 
-- **Invariant:** `internal/dal/**`, `dal/model/**`, and `cmd/dal/**` MUST NOT import `internal/dalgona/**`. Headless binaries `cmd/dal` and `cmd/dalgona` MUST NOT import `gioui.org/**`. `internal/dal/tui` MUST import only `internal/dal/rpc`, `internal/dal/textinput`, and `internal/dal/diagram`. `gotreesitter` MUST stay confined to `internal/dal/syntax`, and copyleft grammars remain banned. Any new cross-boundary import MUST add a decision entry in [docs/README.md](docs/README.md#decisions) in the same commit. Decision files in `docs/dal/decisions/` and `docs/dalgona/decisions/` MUST NOT be deleted.
+- **Invariant:** `internal/dal/**`, `dal/model/**`, and `cmd/dal/**` MUST NOT import `internal/dalgona/**`. Headless binaries `cmd/dal` and `cmd/dalgona` MUST NOT import `gioui.org/**`. Among module-internal packages, `internal/dal/tui` MAY import `internal/dal/rpc`, `internal/dal/completion`, `internal/dal/textinput`, and `internal/dal/diagram` only. `gotreesitter` MUST stay confined to `internal/dal/syntax`, and copyleft grammars remain banned. Any new cross-boundary import MUST add a decision entry in [docs/README.md](docs/README.md#decisions) in the same commit. Decision files in `docs/dal/decisions/` and `docs/dalgona/decisions/` MUST NOT be deleted.
 - **Scope:** All Go packages in [go.mod](go.mod).
 - **Enforcement:** [.golangci.yml](.golangci.yml) `depguard` rules executed by `just verify` and `just desktop-check-static`.
 

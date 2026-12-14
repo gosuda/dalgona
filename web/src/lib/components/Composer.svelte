@@ -203,6 +203,7 @@ let savedDraft = "";
 let matchSeq = 0;
 let textarea = $state<HTMLTextAreaElement>();
 let region = $state<HTMLElement>();
+let optionsOpen = $state(false);
 let guardUntil = $state(0);
 let guardTimer: ReturnType<typeof setTimeout> | undefined;
 let chips = $state<readonly Chip[]>([]);
@@ -328,6 +329,44 @@ const completionId = $derived(
 	paletteOpen ? paletteId : fileOpen ? fileListId : undefined,
 );
 const activeCompletion = $derived(paletteOpen ? paletteActive : fileActive);
+$effect(() => {
+	if (completionId === undefined) return;
+	document
+		.getElementById(`${completionId}-${activeCompletion}`)
+		?.scrollIntoView({ block: "nearest" });
+});
+
+function placePopup(popup: HTMLElement): (() => void) | undefined {
+	const composer = popup.closest(".composer");
+	const head = document.querySelector(".thread-head");
+	const form = popup.closest("form");
+	if (!composer || !form || !head) return;
+	const viewport = window.visualViewport;
+	const position = (): void => {
+		const bounds = form.getBoundingClientRect();
+		const bottom = composer.getBoundingClientRect().top;
+		const top = Math.max(
+			viewport?.offsetTop ?? 0,
+			head.getBoundingClientRect().bottom,
+		);
+		popup.style.left = `${bounds.left}px`;
+		popup.style.width = `${bounds.width}px`;
+		popup.style.bottom = `${window.innerHeight - bottom}px`;
+		popup.style.setProperty("--popup-room", `${Math.max(0, bottom - top)}px`);
+	};
+	position();
+	popup.showPopover();
+	const observer = new ResizeObserver(position);
+	observer.observe(form);
+	observer.observe(head);
+	viewport?.addEventListener("resize", position);
+	window.addEventListener("scroll", position, true);
+	return () => {
+		observer.disconnect();
+		viewport?.removeEventListener("resize", position);
+		window.removeEventListener("scroll", position, true);
+	};
+}
 
 function disarm(): void {
 	clearTimeout(guardTimer);
@@ -1135,7 +1174,7 @@ function onKeydown(event: KeyboardEvent): void {
 		{/if}
 		<div class="composer-card-wrap">
 			{#if paletteOpen || fileOpen}
-				<div class="composer-popup">
+				<div class="composer-popup" popover="manual" {@attach placePopup}>
 					{#if paletteOpen}
 						<SlashMenu
 							id={paletteId}
@@ -1210,7 +1249,8 @@ function onKeydown(event: KeyboardEvent): void {
 				{/if}
 				<div class="composer-bar">
 					{#if status !== undefined && !deciding}
-						<div class="composer-pickers" bind:this={pickerGroup}>
+						<button type="button" class="quiet options" aria-expanded={optionsOpen} onclick={() => (optionsOpen = !optionsOpen)}>Options</button>
+						<div class="composer-pickers" class:expanded={optionsOpen} bind:this={pickerGroup}>
 							<button
 								type="button"
 								class="quiet"
@@ -1448,10 +1488,27 @@ function onKeydown(event: KeyboardEvent): void {
 	}
 
 	.composer-popup {
-		position: absolute;
-		inset-inline: 0;
-		inset-block-end: calc(100% + var(--space-2));
-		z-index: 12;
+		position: fixed;
+		inset: auto;
+		max-height: var(--popup-room);
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: var(--surface);
+		color: var(--text);
+		overflow-y: auto;
+	}
+
+	form:has(.error:not(:empty)) .composer-popup:has(:global(.no-match)) {
+		display: none;
+	}
+
+	.composer-popup :global(.completion) {
+		max-height: min(16rem, var(--popup-room));
+	}
+
+	.options {
+		display: none;
 	}
 
 	.composer-card {
@@ -1521,10 +1578,14 @@ function onKeydown(event: KeyboardEvent): void {
 	}
 
 	.picker-text {
-		max-width: 12rem;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	.picker-slot,
+	.composer-pickers button {
+		max-width: 100%;
+		min-width: 0;
 	}
 
 	.picker-menu {
@@ -1606,6 +1667,13 @@ function onKeydown(event: KeyboardEvent): void {
 		padding: var(--space-1) var(--space-2);
 	}
 
+	@media (pointer: coarse) {
+		.deciding textarea {
+			height: var(--control-height-coarse);
+			min-height: var(--control-height-coarse);
+		}
+	}
+
 	.deciding label {
 		margin-block-end: var(--space-1);
 	}
@@ -1614,7 +1682,7 @@ function onKeydown(event: KeyboardEvent): void {
 		padding: var(--space-1) var(--space-2);
 	}
 
-	@media (max-width: 40rem) {
+	@media (max-width: 48rem), (max-height: 30rem) {
 		.composer {
 			padding: var(--space-2) var(--space-4);
 		}
@@ -1624,6 +1692,7 @@ function onKeydown(event: KeyboardEvent): void {
 		}
 
 		textarea {
+			height: 4rem;
 			min-height: 4rem;
 			padding: var(--space-2) var(--space-3);
 		}
@@ -1633,8 +1702,17 @@ function onKeydown(event: KeyboardEvent): void {
 			gap: var(--space-1);
 		}
 
-		.picker-text {
-			max-width: 6.75rem;
+		.options {
+			display: inline-flex;
+		}
+
+		.composer-pickers:not(.expanded) {
+			display: none;
+		}
+
+		.composer-pickers.expanded {
+			order: 1;
+			flex-basis: 100%;
 		}
 
 		.composer-meta p {
@@ -1648,6 +1726,53 @@ function onKeydown(event: KeyboardEvent): void {
 
 		.actions {
 			gap: var(--space-2);
+		}
+	}
+
+	@media (max-height: 30rem) {
+		.composer:not(.deciding) {
+			padding-block: var(--space-1);
+		}
+
+		.composer:not(.deciding) form {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			column-gap: var(--space-3);
+		}
+
+		.composer:not(.deciding) .composer-meta {
+			grid-area: 1 / 2;
+			justify-content: end;
+		}
+
+		.composer:not(.deciding) .composer-meta p {
+			margin: 0;
+		}
+
+		.composer:not(.deciding) :is(.history-search, .composer-card-wrap, .error) {
+			grid-column: 1 / -1;
+		}
+
+		.composer:not(.deciding) .composer-card {
+			display: flex;
+			align-items: center;
+			flex-wrap: wrap;
+		}
+
+		.composer:not(.deciding) textarea {
+			flex: 1 1 12rem;
+			min-width: 0;
+			height: var(--control-height-coarse);
+			min-height: var(--control-height-coarse);
+		}
+
+		.composer:not(.deciding) .composer-bar {
+			padding-block: 0;
+			border: 0;
+		}
+
+		.composer-popup :global(li) {
+			padding-block: var(--space-1);
 		}
 	}
 </style>

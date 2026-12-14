@@ -1,12 +1,82 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
+
+func itemIDs(items []listItem) []string {
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.id
+	}
+	return ids
+}
+
+func assertIDs(t *testing.T, what string, items []listItem, want ...string) {
+	t.Helper()
+	if got := itemIDs(items); !slices.Equal(got, want) {
+		t.Fatalf("%s = %q, want %q", what, got, want)
+	}
+}
+
+func TestListFilterOrdersByMatchTier(t *testing.T) {
+	t.Parallel()
+	list := &listPanel{items: []listItem{
+		{id: "subsequence", label: "a_b_c"},
+		{id: "substring", label: "zzabcz"},
+		{id: "prefix", label: "abcd"},
+		{id: "exact", label: "ABC"},
+		{id: "none", label: "xyz"},
+	}}
+	assertIDs(t, "filter abc", list.filtered("abc"), "exact", "prefix", "substring", "subsequence")
+}
+
+func TestListFilterRejectsOneLetterTypo(t *testing.T) {
+	t.Parallel()
+	list := &listPanel{items: []listItem{{id: "typo", label: "abcXefg"}}}
+	if got := list.filtered("abcdefg"); len(got) != 0 {
+		t.Fatalf("a one-letter typo matched %q", itemIDs(got))
+	}
+}
+
+func TestModelPickerFilterMatchesDisplayName(t *testing.T) {
+	t.Parallel()
+	list := newModelList([]rpc.Model{
+		{ID: "openai/gpt-x", DisplayName: "Turbo"},
+		{ID: "local/turbo-hidden", DisplayName: "Turbo", Hidden: true},
+		{ID: "local/qwen", DisplayName: "Qwen"},
+	}, "", "")
+	assertIDs(t, "filter turbo", list.filtered("turbo"), "openai/gpt-x")
+}
+
+func TestLoginFilterRanksWithinKeptGroups(t *testing.T) {
+	t.Parallel()
+	panel := &loginPanel{filter: "co", providers: []rpc.AuthDescriptor{
+		{Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "xcode"}, Group: rpc.AuthGroupProviders},
+		{Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cohere"}, Group: rpc.AuthGroupProviders},
+		{Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "zeta"}, Group: rpc.AuthGroupProviders},
+		{Target: rpc.AuthTarget{Kind: rpc.AuthKindMCP, ID: "co"}, Group: rpc.AuthGroupRunners},
+	}}
+	got := make([]string, 0, 3)
+	for _, provider := range panel.filteredProviders() {
+		got = append(got, provider.Target.ID)
+	}
+	if want := []string{"cohere", "xcode", "co"}; !slices.Equal(got, want) {
+		t.Fatalf("login filter co = %q, want %q", got, want)
+	}
+}
+
+func TestCommandPaletteFindsCommandDespiteExtraLetter(t *testing.T) {
+	t.Parallel()
+	assertIDs(t, "palette handofff", commandItems("handofff", true), "handoff")
+}
 
 func mentionModel(t *testing.T, caller caller) model {
 	t.Helper()
@@ -41,5 +111,19 @@ func TestExactPaletteRejectsArgumentsAndChips(t *testing.T) {
 				t.Errorf("%s with %d pasted bytes: notice %q, draft preserved %v", name, len(tail), m.notice, m.input.composer.Expanded() == name+tail)
 			}
 		}
+	}
+}
+
+func TestLocalFolderEntriesRankBeforeTheCap(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{"Abc1", "Abc2", "Abc3", "Abc4", "Abc5", "Abc6", "Abc7", "Abc8", "Abc9", "abc", "xabc"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := localDirEntries(filepath.Dir(dir), filepath.Base(dir)+"/abc")
+	if len(got) != popupItems || got[0] != filepath.Base(dir)+"/abc" || slices.Contains(got, filepath.Base(dir)+"/xabc") {
+		t.Fatalf("folder entries for abc = %q", got)
 	}
 }

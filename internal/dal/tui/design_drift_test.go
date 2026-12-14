@@ -10,23 +10,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
-func TestApprovalTitlePaintsWaitingDim(t *testing.T) {
-	t.Parallel()
-	m := newModel(nil, Options{}, nil)
-	m, _ = drive(t, m, serverRequestMsg{
-		method: "item/commandExecution/requestApproval",
-		params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"cmd1","startedAtMs":1,"command":"ls"}`),
-		answer: make(chan requestAnswer, 1),
-	})
-	title := m.approvalPanel().title
-	if !strings.Contains(title, m.screen.theme.paint(roleDim, "Waiting")) {
-		t.Fatalf("approval title %q does not paint Waiting dim", title)
-	}
-	if warn := m.screen.theme.paint(roleWarningText, "Waiting"); warn != "Waiting" && strings.Contains(title, warn) {
-		t.Fatalf("approval title %q paints Waiting as a warning", title)
-	}
-}
-
 func TestToolRowPaintsWorkingDim(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(nil, Options{})

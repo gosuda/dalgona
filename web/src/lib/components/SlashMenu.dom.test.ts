@@ -125,7 +125,6 @@ describe("slash menu", () => {
 				field: node,
 				query: "re",
 				active: 0,
-				activeThreadId: "t1",
 				onOpen,
 				onClose: vi.fn(),
 			},
@@ -136,7 +135,61 @@ describe("slash menu", () => {
 		node.dispatchEvent(
 			new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
 		);
-		expect(onOpen).toHaveBeenCalledWith("review");
+		expect(onOpen).toHaveBeenCalledWith("preset");
+	});
+
+	function listedNames(): string[] {
+		return screen
+			.getAllByRole("option")
+			.map((option) => option.querySelector(".primary")?.textContent ?? "");
+	}
+
+	test("prefix matches precede substring matches, each in declaration order", () => {
+		render(SlashMenu, {
+			props: {
+				id: "command-list",
+				field: field(),
+				query: "re",
+				active: 0,
+				onOpen: vi.fn(),
+				onClose: vi.fn(),
+			},
+		});
+		expect(listedNames()).toEqual([
+			"/resume",
+			"/revert",
+			"/review",
+			"/tree",
+			"/preset",
+		]);
+	});
+
+	test("an in-order abbreviation finds a command that shares no trigram with it", () => {
+		render(SlashMenu, {
+			props: {
+				id: "command-list",
+				field: field(),
+				query: "rsm",
+				active: 0,
+				onOpen: vi.fn(),
+				onClose: vi.fn(),
+			},
+		});
+		expect(listedNames()).toEqual(["/resume"]);
+	});
+
+	test("a transposed typo shares no trigram and no order with the command", () => {
+		render(SlashMenu, {
+			props: {
+				id: "command-list",
+				field: field(),
+				query: "mdoel",
+				active: 0,
+				onOpen: vi.fn(),
+				onClose: vi.fn(),
+			},
+		});
+		expect(screen.queryAllByRole("option")).toEqual([]);
 	});
 
 	test("Escape closes the list and keeps the draft", () => {

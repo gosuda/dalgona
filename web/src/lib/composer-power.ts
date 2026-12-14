@@ -1,3 +1,4 @@
+import { rankItems } from "./rank-items";
 import type { FileMatch, SymbolMatch } from "./types";
 
 const DRAFT_PREFIX = "dalgona.draft:";
@@ -41,17 +42,17 @@ export function searchHistoryReverse(
 	history: readonly string[],
 	query: string,
 ): readonly string[] {
-	const needle = query.trim().toLowerCase();
 	const seen = new Set<string>();
-	const matches: string[] = [];
+	const entries: string[] = [];
 	for (let index = history.length - 1; index >= 0; index -= 1) {
 		const entry = history[index];
 		if (entry === undefined || entry === "" || seen.has(entry)) continue;
-		if (needle !== "" && !entry.toLowerCase().includes(needle)) continue;
 		seen.add(entry);
-		matches.push(entry);
+		entries.push(entry);
 	}
-	return matches;
+	return rankItems(query.trim(), entries, (entry) => [entry]).map(
+		(ranked) => ranked.item,
+	);
 }
 
 export interface ParsedMentionQuery {

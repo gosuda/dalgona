@@ -240,7 +240,7 @@ export function myParseHelper(): void {}
 	if err != nil {
 		t.Fatalf("SearchSymbols: %v", err)
 	}
-	wantOrder := []string{"Parse", "parse", "Parser", "parseJSON", "ParseStream", "Parser.ReParse", "myParseHelper"}
+	wantOrder := []string{"Parse", "parse", "Parser", "ParseStream", "parseJSON", "Parser.ReParse", "myParseHelper"}
 	requireSymbolOrder(t, matches, wantOrder)
 	requireTopMatchLocation(t, matches[0])
 	requireNoIgnoredPaths(t, matches)

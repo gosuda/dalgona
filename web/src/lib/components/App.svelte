@@ -46,6 +46,9 @@ interface Props {
 
 let { session }: Props = $props();
 const narrowViewport = new MediaQuery("(max-width: 52rem)");
+const shortViewport = new MediaQuery(
+	"(max-width: 52rem) and (max-height: 28rem)",
+);
 let sidebarOpen = $state(true);
 let drawerOpen = $state(false);
 let paletteOpen = $state(false);
@@ -124,7 +127,11 @@ const contextPct = $derived.by(() => {
 	const fraction = contextFraction(usage);
 	return fraction === null ? null : Math.round(fraction * 100);
 });
-const candy = $derived(deriveCandyStatus(session.transcript, contextPct));
+const candy = $derived(
+	session.connection === "disconnected"
+		? { state: "intact" as const, label: stateWords.disconnected }
+		: deriveCandyStatus(session.transcript, contextPct),
+);
 
 const turnStates: Record<TurnStatus, StateKey> = {
 	inProgress: "inProgress",
@@ -323,6 +330,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 <div
 	class="shell"
+	data-hue={openHue}
 	class:sidebar-collapsed={!sidebarOpen}
 	class:drawer-open={drawerOpen}
 	style:--dock-height="{dockHeight}px"
@@ -353,7 +361,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		onCloseDrawer={() => closeDrawer(true)}
 	/>
 
-	<main id="main-content" class="workspace" data-hue={openHue}>
+	<main id="main-content" class="workspace">
 		<header class="thread-head frosted-chrome">
 			<button
 				bind:this={sidebarTrigger}
@@ -381,48 +389,67 @@ function onWindowKeydown(event: KeyboardEvent): void {
 					point={session.running && session.currentRequest === null && session.panel === null && !paletteOpen}
 				/>
 			</div>
-			<button
-				type="button"
-				class="quiet palette-trigger"
-				aria-haspopup="dialog"
-				title="Command palette (Ctrl+K)"
-				onclick={() => {
-					if (session.panel !== null) session.closePanel();
-					paletteOpen = true;
-				}}
-			>Commands</button>
-			<button
-				type="button"
-				class="quiet settings-trigger"
-				aria-haspopup="dialog"
-				title="Settings (Ctrl+,)"
-				onclick={() => {
-					paletteOpen = false;
-					session.openPanel("settings");
-				}}
-			>Settings</button>
-			{#if session.activeThreadId !== null && (changedFiles.length > 0 || filesDrawerOpen)}
+			{#snippet actions()}
 				<button
-					bind:this={filesTrigger}
 					type="button"
-					class="quiet files-trigger"
-					aria-expanded={filesDrawerOpen ? "true" : "false"}
-					title="Changed files (Ctrl+Shift+D)"
-					onclick={toggleFilesDrawer}
-				>Files · {changedFiles.length}</button>
+					class="quiet palette-trigger"
+					aria-haspopup="dialog"
+					title="Command palette (Ctrl+K)"
+					onclick={() => {
+						if (session.panel !== null) session.closePanel();
+						paletteOpen = true;
+					}}
+				>Commands</button>
+				<button
+					type="button"
+					class="quiet settings-trigger"
+					aria-haspopup="dialog"
+					title="Settings (Ctrl+,)"
+					onclick={() => {
+						paletteOpen = false;
+						session.openPanel("settings");
+					}}
+				>Settings</button>
+				{#if session.activeThreadId !== null && (changedFiles.length > 0 || filesDrawerOpen)}
+					<button
+						bind:this={filesTrigger}
+						type="button"
+						class="quiet files-trigger"
+						aria-expanded={filesDrawerOpen ? "true" : "false"}
+						title="Changed files (Ctrl+Shift+D)"
+						onclick={toggleFilesDrawer}
+					>Files · {changedFiles.length}</button>
+				{/if}
+			{/snippet}
+			{#snippet band()}
+				<StatusBand
+					threadTitle={session.activeTitle}
+					status={session.status}
+					models={session.models}
+					selectedModel={session.selectedModel}
+					modelDisabled={session.connection !== "connected"}
+					usage={usage}
+					statusHide={session.statusHide}
+					folder={folder}
+					queued={session.queuedFollowups.length}
+					{candy}
+					onOpenModel={() => session.openPanel("model")}
+				/>
+			{/snippet}
+			{#if narrowViewport.current}
+				<button class="quiet" type="button" popovertarget="thread-actions">More</button>
+				<div id="thread-actions" popover="auto">
+					{@render actions()}
+					{#if shortViewport.current}
+						{@render band()}
+					{/if}
+				</div>
+			{:else}
+				{@render actions()}
 			{/if}
-			<StatusBand
-				status={session.status}
-				models={session.models}
-				selectedModel={session.selectedModel}
-				modelDisabled={session.connection !== "connected"}
-				usage={usage}
-				statusHide={session.statusHide}
-				folder={folder}
-				queued={session.queuedFollowups.length}
-				{candy}
-				onOpenModel={() => session.openPanel("model")}
-			/>
+			{#if !shortViewport.current}
+				{@render band()}
+			{/if}
 		</header>
 
 		{#if parentThread !== null}
@@ -565,30 +592,30 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			/>
 		</div>
 	</main>
-</div>
 
-<CommandPalette
-	open={paletteOpen}
-	connected={session.connection === "connected"}
-	activeThreadId={session.activeThreadId}
-	running={session.running}
-	threads={session.threads}
-	waitingThreadIds={waitingThreadIds}
-	completedThreadIds={session.completedThreadIds}
-	onClose={() => (paletteOpen = false)}
-	onAction={runPaletteAction}
-	onSelectThread={selectSidebarThread}
-/>
-<KeyListPanel open={session.panel === "keys"} onClose={() => session.closePanel()} />
-<LoginPanel {session} open={session.panel === "login"} onClose={() => session.closePanel()} />
-<ModelPanel {session} open={session.panel === "model"} onClose={() => session.closePanel()} />
-<SandboxPanel {session} open={session.panel === "sandbox"} onClose={() => session.closePanel()} />
-<SettingsPanel
-	{session}
-	open={session.panel === "settings"}
-	onClose={() => session.closePanel()}
-/>
-<ThreadPanels {session} />
+	<CommandPalette
+		open={paletteOpen}
+		connected={session.connection === "connected"}
+		activeThreadId={session.activeThreadId}
+		running={session.running}
+		threads={session.threads}
+		waitingThreadIds={waitingThreadIds}
+		completedThreadIds={session.completedThreadIds}
+		onClose={() => (paletteOpen = false)}
+		onAction={runPaletteAction}
+		onSelectThread={selectSidebarThread}
+	/>
+	<KeyListPanel open={session.panel === "keys"} onClose={() => session.closePanel()} />
+	<LoginPanel {session} open={session.panel === "login"} onClose={() => session.closePanel()} />
+	<ModelPanel {session} open={session.panel === "model"} onClose={() => session.closePanel()} />
+	<SandboxPanel {session} open={session.panel === "sandbox"} onClose={() => session.closePanel()} />
+	<SettingsPanel
+		{session}
+		open={session.panel === "settings"}
+		onClose={() => session.closePanel()}
+	/>
+	<ThreadPanels {session} />
+</div>
 
 <style>
 	.shell {
@@ -679,8 +706,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		overflow: hidden;
 		overflow-wrap: anywhere;
 		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 1;
-		line-clamp: 1;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		font-size: var(--size-heading);
 		font-weight: var(--weight-control);
 		letter-spacing: var(--tracking-title);
@@ -746,8 +773,20 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		overscroll-behavior: contain;
 	}
 
-	:global(.transcript) {
-		flex: 1;
+	.dock :global(.request-card) {
+		width: min(calc(100% - 2 * var(--space-6)), calc(56rem - 2 * var(--space-6)));
+		margin-inline: auto;
+	}
+
+	:global(form.model fieldset) {
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
+	}
+
+	@media (max-width: 40rem) {
+		.dock :global(.request-card) {
+			width: calc(100% - 2 * var(--space-4));
+		}
 	}
 
 	@media (max-width: 52rem) {
@@ -854,28 +893,50 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		}
 	}
 
-	@media (max-width: 40rem) {
+	#thread-actions {
+		margin: 0;
+		inset: calc(env(safe-area-inset-top, 0px) + var(--control-height-coarse)) var(--space-2) auto auto;
+		max-width: calc(100% - var(--space-4));
+		max-height: 75dvh;
+		padding: var(--space-2);
+		border: var(--border-width) solid var(--line);
+		border-radius: var(--radius-control);
+		background: var(--surface);
+		color: inherit;
+	}
+
+	#thread-actions:popover-open {
+		display: grid;
+		gap: var(--space-1);
+	}
+
+	@media (max-width: 52rem) {
 		.thread-head {
-			align-items: center;
-			flex-wrap: wrap;
-			gap: var(--space-2);
-			padding: calc(var(--space-2) + env(safe-area-inset-top, 0px))
-				calc(var(--space-4) + env(safe-area-inset-right, 0px))
-				var(--space-2)
-				calc(var(--space-4) + env(safe-area-inset-left, 0px));
+			gap: 0 var(--space-1);
+			padding: env(safe-area-inset-top, 0px)
+				calc(var(--space-2) + env(safe-area-inset-right, 0px))
+				0 calc(var(--space-2) + env(safe-area-inset-left, 0px));
 		}
 
 		.thread-title {
-			flex: 1 1 11rem;
-			flex-direction: row;
+			flex: 1 1 0;
+		}
+	}
+
+	@media (max-width: 40rem) {
+		.thread-head {
 			flex-wrap: wrap;
-			align-items: center;
-			gap: var(--space-1) var(--space-2);
+		}
+	}
+
+	@media (max-width: 28rem) {
+		.thread-title {
+			flex-basis: 100%;
+			order: -1;
 		}
 
-		.thread-title h2 {
-			-webkit-line-clamp: 2;
-			line-clamp: 2;
+		.sidebar-toggle {
+			margin-inline-end: auto;
 		}
 	}
 </style>

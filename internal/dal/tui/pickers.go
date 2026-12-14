@@ -67,8 +67,9 @@ func (m *model) queueKey(key string) {
 	m.listMove(key)
 }
 
-func (m *model) listRows() int {
-	return max(1, panelRows(panelList, m.screen.height)-2-len(m.resumePreview()))
+func (m *model) listRows(view panelView) int {
+	rows := panelRows(panelList, m.screen.height)
+	return max(1, m.screen.fitPanelBody(&view, rows))
 }
 
 func (m *model) listPanelView() panelView {
@@ -222,10 +223,14 @@ func (m *model) wheelList(msg tea.MouseWheelMsg) {
 	if count == 0 {
 		return
 	}
-	rows := m.listRows()
-	start, _ := bodySpan(m.listPanelView(), rows)
-	m.list.scroll = min(max(start+delta, 0), max(count-rows, 0))
-	last := min(m.list.scroll+rows, count) - 1
+	view := m.listPanelView()
+	capacity := max(1, m.screen.panelBodyCapacity(&view, panelRows(panelList, m.screen.height)))
+	start, _, _ := m.screen.panelWindow(view, capacity)
+	view.cursor = -1
+	view.scroll = min(max(start+delta, 0), max(count-capacity, 0))
+	_, visible, _ := m.screen.panelWindow(view, capacity)
+	m.list.scroll = view.scroll
+	last := view.scroll + len(visible) - 1
 	m.list.cursor = min(max(m.list.cursor, m.list.scroll), last)
 }
 
@@ -294,9 +299,9 @@ func (m *model) listMove(key string) bool {
 	case "down", "ctrl+n":
 		m.moveList(1)
 	case "pgup":
-		m.moveList(-m.listRows())
+		m.moveList(-m.listRows(m.listPanelView()))
 	case "pgdown":
-		m.moveList(m.listRows())
+		m.moveList(m.listRows(m.listPanelView()))
 	default:
 		return false
 	}
@@ -440,7 +445,7 @@ func (m *model) openThreadList(response *rpc.ThreadListResponse) {
 	now := m.now()
 	items := make([]listItem, 0, len(response.Data))
 	for _, item := range response.Data {
-		items = append(items, listItem{id: sanitizeText(item.ID), label: resumeText(cmp.Or(item.Name, item.Preview, item.ID)), date: threadDate(item, now), detail: threadState(item.Status), active: item.ID == m.thread.id})
+		items = append(items, listItem{id: sanitizeText(item.ID), label: resumeText(cmp.Or(item.Name, item.Preview, item.ID)), keys: []string{resumeText(item.Preview), sanitizeText(item.ID)}, date: threadDate(item, now), detail: threadState(item.Status), active: item.ID == m.thread.id})
 	}
 	m.openList(&listPanel{kind: "resume", title: "Resume a thread", items: items, openedAt: now})
 }
@@ -680,7 +685,7 @@ func (p *listPanel) modelItem(item rpc.Model, label, activeModel, activeEffort s
 	if detail == id {
 		detail = ""
 	}
-	return listItem{id: id, label: label, detail: detail, active: id == activeModel}
+	return listItem{id: id, label: label, detail: detail, keys: []string{sanitizeText(item.DisplayName)}, active: id == activeModel}
 }
 
 func (m *model) listQuery() string {

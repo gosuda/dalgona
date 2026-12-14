@@ -47,7 +47,7 @@ var pointCards = []struct {
 	marker  string
 	request serverRequestMsg
 }{
-	{name: "approval accept", marker: "[y] accept", request: commandApprovalRequest(make(chan requestAnswer, 1))},
+	{name: "approval accept", marker: "y accept", request: commandApprovalRequest(make(chan requestAnswer, 1))},
 	{name: "question submit", marker: "s submit", request: questionRequest(make(chan requestAnswer, 1), questionParamsJSON)},
 }
 
@@ -142,7 +142,7 @@ func TestDecisionPointFollowsDockTheme(t *testing.T) {
 					m, _ = drive(t, m, card.request)
 					if card.name == "approval accept" {
 						unarmed := m.View().Content
-						assertContains(t, ansi.Strip(unarmed), "[y] accept · arming…")
+						assertContains(t, ansi.Strip(unarmed), "y accept · arming…")
 						assertNoPointFill(t, unarmed, tc.fill)
 						m = armModel(m)
 					}

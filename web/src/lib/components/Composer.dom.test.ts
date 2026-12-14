@@ -354,6 +354,30 @@ describe("inline composer pickers and floating popups", () => {
 		inputModalities: ["text", "image"],
 	};
 
+	test("keeps the selected slash command in view when navigation wraps", async () => {
+		render(Composer, { props: baseProps() });
+		const field = screen.getByRole("textbox", { name: "Message" });
+		await fireEvent.input(field, { target: { value: "/" } });
+		const last = screen.getAllByRole("option").at(-1);
+		if (!last) throw new Error("missing slash commands");
+		const reveal = vi.spyOn(last, "scrollIntoView");
+		await fireEvent.keyDown(field, { key: "ArrowUp" });
+		expect(last.getAttribute("aria-selected")).toBe("true");
+		expect(reveal).toHaveBeenCalledWith({ block: "nearest" });
+	});
+
+	test("reveals the complete picker values from the compact options control", async () => {
+		render(Composer, {
+			props: { ...baseProps(), status, models: [model], connected: true },
+		});
+		const options = screen.getByRole("button", { name: "Options" });
+		await fireEvent.click(options);
+		expect(options.getAttribute("aria-expanded")).toBe("true");
+		expect(
+			screen.getByRole("button", { name: "Sandbox · workspace-write" }),
+		).toBeTruthy();
+	});
+
 	test("opens model panel and updates effort, approval, and sandbox inline", async () => {
 		const onOpenPanel = vi.fn();
 		const onPickEffort = vi.fn();

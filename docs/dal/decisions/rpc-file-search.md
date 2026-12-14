@@ -10,7 +10,7 @@ This decision applies to the import of `internal/dal/tool/search` by `internal/d
 
 ## Enforcement
 
-`TestFuzzyFileSearchRanksAndHonoursGitignore` checks that an ignored file is not listed. `TestFuzzyFileSearchReusesWalk` checks that two requests in one window walk a root once. `TestFuzzyScoreRule` checks the score and the match positions of each case by hand. `TestFuzzyFileSearchOrdersByTheGreedyMatch` checks the result order against the greedy rule.
+`TestFuzzyFileSearchRanksAndHonoursGitignore` checks that an ignored file is not listed. `TestFuzzyFileSearchReusesWalk` checks that two requests in one window walk a root once. `TestFileSearchRanksTrigramsBeforeCutoff` checks that ranking precedes the result limit. `TestFuzzyFileSearchBreaksTiesByFieldPathAndRoot` checks the order of tied matches.
 
 ## Rejected alternatives
 

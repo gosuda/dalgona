@@ -55,6 +55,7 @@ type workspaceScan struct {
 	budget scanBudget
 	accept func(Language) bool
 	match  func([]byte) bool
+	prefer func(string, []byte) bool
 }
 
 type workspaceCandidate struct {
@@ -191,24 +192,55 @@ func (w *workspaceWalker) appendCandidate(path string) error {
 	return nil
 }
 
+type workspaceBatch struct {
+	budget    scanBudget
+	jobs      []workspaceJob
+	truncated bool
+}
+
+func (b *workspaceBatch) add(job workspaceJob) bool {
+	if len(b.jobs) >= b.budget.maxParseFiles || int64(len(job.data)) > b.budget.maxParseBytes {
+		b.truncated = true
+		return false
+	}
+	b.budget.maxParseBytes -= int64(len(job.data))
+	b.jobs = append(b.jobs, job)
+	return true
+}
+
+func (scan workspaceScan) readJob(cand workspaceCandidate) (workspaceJob, bool) {
+	data, ok := readBoundedWithinRoot(scan.root, cand.abs, scan.budget.maxFileBytes)
+	if !ok || (scan.match != nil && !scan.match(data)) {
+		return workspaceJob{}, false
+	}
+	return workspaceJob{rel: cand.rel, lang: cand.lang, data: data}, true
+}
+
 func admitWorkspaceJobs(ctx context.Context, candidates []workspaceCandidate, scan workspaceScan) ([]workspaceJob, bool, error) {
-	var jobs []workspaceJob
-	var parsedBytes int64
+	batch := workspaceBatch{budget: scan.budget}
+	fallback := workspaceBatch{budget: scan.budget}
 	for _, cand := range candidates {
 		if err := ctx.Err(); err != nil {
 			return nil, false, fmt.Errorf("syntax: %w", err)
 		}
-		data, ok := readBoundedWithinRoot(scan.root, cand.abs, scan.budget.maxFileBytes)
-		if !ok || (scan.match != nil && !scan.match(data)) {
+		job, ok := scan.readJob(cand)
+		if !ok {
 			continue
 		}
-		if len(jobs) >= scan.budget.maxParseFiles || parsedBytes+int64(len(data)) > scan.budget.maxParseBytes {
-			return jobs, true, nil
+		if scan.prefer != nil && !scan.prefer(job.rel, job.data) {
+			fallback.add(job)
+			continue
 		}
-		parsedBytes += int64(len(data))
-		jobs = append(jobs, workspaceJob{rel: cand.rel, lang: cand.lang, data: data})
+		if !batch.add(job) {
+			return batch.jobs, true, nil
+		}
 	}
-	return jobs, false, nil
+	for _, job := range fallback.jobs {
+		if !batch.add(job) {
+			return batch.jobs, true, nil
+		}
+	}
+	return batch.jobs, fallback.truncated, nil
 }
 
 func isBoundedRegularInfo(info fs.FileInfo, maxBytes int64) bool {
@@ -304,52 +336,4 @@ func containsAnyBytes(data []byte, needles [][]byte) bool {
 		}
 	}
 	return false
-}
-
-func containsFold(data []byte, lowerNeedle string) bool {
-	if lowerNeedle == "" {
-		return true
-	}
-	if !isASCII(lowerNeedle) {
-		return strings.Contains(strings.ToLower(string(data)), lowerNeedle)
-	}
-	n := len(lowerNeedle)
-	if len(data) < n {
-		return false
-	}
-	first := lowerNeedle[0]
-	for i := 0; i <= len(data)-n; i++ {
-		if toLowerASCII(data[i]) != first {
-			continue
-		}
-		if matchASCIIFold(data[i:i+n], lowerNeedle) {
-			return true
-		}
-	}
-	return false
-}
-
-func isASCII(s string) bool {
-	for i := range len(s) {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
-}
-
-func toLowerASCII(b byte) byte {
-	if b >= 'A' && b <= 'Z' {
-		return b + ('a' - 'A')
-	}
-	return b
-}
-
-func matchASCIIFold(chunk []byte, lowerNeedle string) bool {
-	for i := 1; i < len(lowerNeedle); i++ {
-		if toLowerASCII(chunk[i]) != lowerNeedle[i] {
-			return false
-		}
-	}
-	return true
 }

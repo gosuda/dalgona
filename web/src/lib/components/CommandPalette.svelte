@@ -193,7 +193,7 @@ function onBackdropPointerdown(event: PointerEvent): void {
 			type="search"
 			class="palette-input"
 			bind:value={query}
-			placeholder="Type a command or switch thread…"
+			placeholder="Commands or threads"
 			aria-label="Command palette"
 			role="combobox"
 			aria-expanded="true"
@@ -245,7 +245,7 @@ function onBackdropPointerdown(event: PointerEvent): void {
 						>
 							<div class="option-main">
 								<span class="option-title">
-									{#each highlightSegments(entry.title, entry.indices) as segment, segmentIndex (`${entry.id}-${segmentIndex}`)}
+									{#each highlightSegments(entry.title, entry.spans) as segment, segmentIndex (`${entry.id}-${segmentIndex}`)}
 										{#if segment.matched}
 											<mark class="palette-match">{segment.text}</mark>
 										{:else}

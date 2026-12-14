@@ -43,6 +43,7 @@ export function activateSlashCommand(
 <script lang="ts">
 import CompletionList from "#lib/components/CompletionList.svelte";
 import { isImeKey } from "#lib/ime.ts";
+import { rankItems } from "#lib/rank-items.ts";
 
 interface Props {
 	readonly id: string;
@@ -73,8 +74,8 @@ let {
 }: Props = $props();
 
 const matches = $derived(
-	slashCommands.filter((command) =>
-		command.name.startsWith(query.toLowerCase()),
+	rankItems(query, slashCommands, (command) => [command.name]).map(
+		(ranked) => ranked.item,
 	),
 );
 const highlighted = $derived(

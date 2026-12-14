@@ -14,8 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/gosuda/dalgona/internal/dal/completion"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
-
 	"github.com/gosuda/dalgona/internal/dal/tool/search"
 )
 
@@ -136,26 +136,25 @@ func (p fuzzyParams) validate() error {
 
 type fuzzyMatch struct {
 	root, path string
-	score      uint32
-	indices    []uint32
+	hit        completion.Match
 }
 
 type fuzzyResponse []fuzzyMatch
 
-func (r fuzzyResponse) Encode(o *rpc.Writer) {
+func (matches fuzzyResponse) Encode(o *rpc.Writer) {
 	o.Open()
 	o.Key("files")
 	o.OpenArray()
-	for _, m := range r {
+	for _, m := range matches {
 		o.Open()
 		o.Str("root", m.root)
 		o.Str("path", m.path)
 		o.Str("file_name", filepath.Base(m.path))
 		o.Str("match_type", "file")
-		o.Int("score", int64(m.score))
+		o.Int("score", int64(m.hit.Score))
 		o.Key("indices")
 		o.OpenArray()
-		for _, index := range m.indices {
+		for _, index := range m.indices() {
 			o.Token(jsontext.Int(int64(index)))
 		}
 		o.CloseArray()
@@ -219,7 +218,7 @@ func (s *server) forgetFuzzy(token string, current *fuzzySearch) {
 }
 
 func runFuzzy(ctx context.Context, p fuzzyParams) ([]fuzzyMatch, error) {
-	var matches []fuzzyMatch
+	var matches fuzzyResponse
 	for _, root := range p.roots {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -228,61 +227,92 @@ func runFuzzy(ctx context.Context, p fuzzyParams) ([]fuzzyMatch, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, path := range paths {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if score, indices, ok := fuzzyScore(p.query, path); ok {
-				matches = append(matches, fuzzyMatch{root: root, path: path, score: score, indices: indices})
-			}
+		matches, err = matches.rankFiles(ctx, p.query, root, paths, fuzzyResultLimit)
+		if err != nil {
+			return nil, err
 		}
 	}
-	slices.SortFunc(matches, compareFuzzy)
-	return matches[:min(len(matches), fuzzyResultLimit)], nil
+	return matches, nil
 }
 
 func compareFuzzy(a, b fuzzyMatch) int {
-	if c := cmp.Compare(b.score, a.score); c != 0 {
-		return c
-	}
-	if c := cmp.Compare(a.path, b.path); c != 0 {
-		return c
-	}
-	return cmp.Compare(a.root, b.root)
+	return cmp.Or(cmp.Compare(b.hit.Score, a.hit.Score), cmp.Compare(a.hit.Field, b.hit.Field), cmp.Compare(a.path, b.path), cmp.Compare(a.root, b.root))
 }
 
-func fuzzyScore(query, path string) (uint32, []uint32, bool) {
-	needle := lowerRunes(query)
-	folded := lowerRunes(path)
-	window := greedyMatch(needle, folded)
-	if window == nil {
-		return 0, nil, false
+func shortMatchStart(rel string, short []rune) int {
+	start := -1
+	for i, c := range rel {
+		if unicode.ToLower(c) != short[0] {
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+		short = short[1:]
+		if len(short) == 0 {
+			return start
+		}
 	}
-	first, last := window[0], window[len(window)-1]
-	gaps := last - first + 1 - len(needle)
-	base := baseStart(path)
-	score := 100000 - 100*gaps - len(folded)
-	if last >= base {
-		score += 1000
-	}
-	if hasRunePrefix(folded[base:], needle) {
-		score += 2000
-	}
-	indices := make([]uint32, len(window))
-	for i, index := range window {
-		//nolint:gosec // an index is a rune position in a path string, far below 2^32
-		indices[i] = uint32(index)
-	}
-	//nolint:gosec // the score lies between 0 and about 103000, so the conversion fits
-	return uint32(max(score, 0)), indices, true
+	return -1
 }
 
-func lowerRunes(s string) []rune {
-	out := []rune(s)
-	for i, r := range out {
-		out[i] = unicode.ToLower(r)
+func fileFields(pair *[2]string, rel string, short []rune) []string {
+	start := 0
+	if len(short) > 0 {
+		start = shortMatchStart(rel, short)
+		if start < 0 {
+			return nil
+		}
 	}
-	return out
+	pair[0], pair[1] = filepath.Base(rel), rel
+	if start >= len(rel)-len(pair[0]) {
+		return pair[:1]
+	}
+	return pair[:]
+}
+
+func (matches fuzzyResponse) rankFiles(ctx context.Context, query, root string, paths []string, limit int) ([]fuzzyMatch, error) {
+	var short []rune
+	if utf8.RuneCountInString(query) <= 3 {
+		for _, c := range query {
+			short = append(short, unicode.ToLower(c))
+		}
+	}
+	const batchSize = 1024
+	candidates := make([]completion.Candidate, min(len(paths), batchSize))
+	fields := make([][2]string, min(len(paths), batchSize))
+	for batch := range slices.Chunk(paths, batchSize) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for i, rel := range batch {
+			candidates[i].Fields = fileFields(&fields[i], rel, short)
+		}
+		for _, hit := range completion.Rank(query, candidates[:len(batch)], 0) {
+			rel := batch[hit.Index]
+			matches = append(matches, fuzzyMatch{root: root, path: rel, hit: hit})
+		}
+		slices.SortFunc(matches, compareFuzzy)
+		if len(matches) > limit {
+			clear(matches[limit:])
+			matches = matches[:limit]
+		}
+	}
+	return matches, nil
+}
+
+func (m fuzzyMatch) indices() []int {
+	offset := 0
+	if m.hit.Field == 0 {
+		offset = baseStart(m.path)
+	}
+	var indices []int
+	for _, span := range m.hit.Spans {
+		for i := span.Start; i < span.End; i++ {
+			indices = append(indices, offset+i)
+		}
+	}
+	return indices
 }
 
 func baseStart(path string) int {
@@ -291,25 +321,4 @@ func baseStart(path string) int {
 		return 0
 	}
 	return utf8.RuneCountInString(dir) + 1
-}
-
-func hasRunePrefix(s, prefix []rune) bool {
-	return len(s) >= len(prefix) && slices.Equal(s[:len(prefix)], prefix)
-}
-
-func greedyMatch(needle, folded []rune) []int {
-	if len(needle) == 0 {
-		return nil
-	}
-	window := make([]int, 0, len(needle))
-	pos := 0
-	for _, r := range needle {
-		next := slices.Index(folded[pos:], r)
-		if next < 0 {
-			return nil
-		}
-		window = append(window, pos+next)
-		pos += next + 1
-	}
-	return window
 }

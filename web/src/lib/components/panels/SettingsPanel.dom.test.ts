@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -567,6 +565,19 @@ describe("settings panel", () => {
 		]);
 	});
 
+	test("Save submits the settings form from outside the scrolling list", async () => {
+		await openSettings(dalgonaBaseline);
+		const save = screen.getByRole<HTMLButtonElement>("button", {
+			name: "Save",
+		});
+		const folder = screen.getByRole<HTMLInputElement>("checkbox", {
+			name: "Folder",
+		});
+		expect(folder.form).toBeTruthy();
+		expect(save.form).toBe(folder.form);
+		expect(save.closest(".panel-body")).toBeNull();
+	});
+
 	test("hides a status item under the statusHide wire key", async () => {
 		const { ports } = await openSettings(dalgonaBaseline);
 		await fireEvent.click(screen.getByLabelText("Folder"));
@@ -679,29 +690,26 @@ describe("settings panel", () => {
 		]);
 	});
 
-	test("constrains statusHide checkbox grid to reflow cleanly inside narrow 320px viewports", async () => {
+	test("each hidden status item is named by its clickable label", async () => {
 		await openSettings(dalgonaBaseline);
-		const control = document.querySelector<HTMLElement>(
-			'.settings-list [data-setting-row="statusHide"] .settings-row-control',
-		);
-		expect(control).not.toBeNull();
-		if (control === null) return;
-		const checks = control.querySelector<HTMLElement>(".checks");
-		expect(checks).not.toBeNull();
-		const source = readFileSync(
-			resolve(import.meta.dirname, "SettingsPanel.svelte"),
-			"utf8",
-		);
-		const styleMatch = source.match(/<style>([\s\S]*?)<\/style>/);
-		expect(styleMatch).not.toBeNull();
-		const css = styleMatch?.[1] ?? "";
-		expect(css).toMatch(
-			/\.settings-list\s+:global\(\.settings-row-control\)\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s,
-		);
-		expect(css).not.toContain("repeat(2, minmax(8rem, 1fr))");
-		expect(css).toMatch(
-			/\.checks\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(8rem,\s*100%\),\s*1fr\)\);[^}]*max-width:\s*100%;[^}]*min-width:\s*0;/s,
-		);
+		const group = screen.getByRole("group", { name: "Hidden status items" });
+		for (const name of [
+			"Effort",
+			"Approval",
+			"Sandbox",
+			"Folder",
+			"Queue",
+			"Cost",
+			"Context",
+			"Product mark",
+		]) {
+			const box = screen.getByRole<HTMLInputElement>("checkbox", { name });
+			expect(group.contains(box)).toBe(true);
+			await fireEvent.click(
+				screen.getByText(name, { selector: "label.check" }),
+			);
+			expect(box.checked).toBe(true);
+		}
 	});
 
 	test("preserves valid configured edit_style values outside interactive choices during unrelated saves", async () => {

@@ -433,9 +433,18 @@ Interactive terminals MUST use C49 rather than this one-shot command path.
 
 Status: `internal/dalgona/gui/composer` implements the palette with prefix-first ranking, unmet prerequisites, and the `//` escape.
 
-A leading `/` MUST open prefix-matching commands.
+A leading `/` MUST open the command list.
+The list MUST rank command names with the shared completion ranker.
+The ranker MUST order matches as exact, prefix, substring, subsequence, then trigram overlap.
+Equal scores MUST prefer the earlier matching field and then the earlier input row.
+Reverse history search MUST apply the ranker to prompts in newest-first input order.
+The global palette MUST rank labels, details, and keywords with the same ranker.
+The global palette MUST keep disabled actions last.
+It MUST keep recent ordering for an empty query and the recent boost for a nonempty query.
+If the literal query misses a row, the palette MUST try Hangul initials, then the Hangul-to-QWERTY query.
+Only a winning label field MUST mark matched characters, using the ranker's Unicode scalar spans.
 Arrow keys MUST move through the visible matches.
-Enter or Tab MUST open the selected panel and clear the command text.
+Enter or Tab MUST invoke the selected command and clear the command text when accepted.
 Escape MUST close the list and preserve the field.
 Recall and follow-up editing MUST reopen matching commands.
 
@@ -946,6 +955,8 @@ Status: `internal/dalgona/gui/panel` implements every R09 flow per endpoint. It 
 
 The panel MUST list providers and supported methods from `dalgona/auth/providers`.
 It MUST use provider targets with the exact identifiers from that response.
+The provider filter MUST rank display name, target ID, target name, and aliases within each group with the shared completion ranker.
+The advertised provider order MUST be the ranker input order.
 API-key providers MUST offer a masked editable field and explicit submit.
 Keys, authorization codes, and redirect values MUST retain their accepted text exactly.
 Validation MUST apply the advertised field grammar without trimming or normalizing secrets.
@@ -982,7 +993,10 @@ External browser authorization remains a deliberate platform action under [nativ
 
 Status: `internal/dalgona/gui/panel` implements the lanes, the immediate filter, and the per-endpoint search.
 
-The panel MUST use C02 paging within each lane and filter title, preview, identifier, and endpoint immediately.
+The panel MUST use C02 paging within each lane.
+The immediate filter MUST rank the title, preview, thread identifier, and endpoint label within each lane with the shared completion ranker.
+The ranked choice MUST keep the original endpoint and thread identity.
+Conversation hits MUST remain separate and keep their server order.
 Each local or remote result MUST retain `(EndpointID, threadId)` as its identity.
 Equal thread identifiers on different endpoints MUST remain separate results.
 A query MUST start conversation search after 300 milliseconds only when it contains at least one Unicode-whitespace-separated term.

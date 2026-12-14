@@ -252,15 +252,22 @@ A label column that is cut for room MUST keep at least half the body width.
 A model row MUST NOT repeat a display name that is equal to the model id.
 A hint row MUST write each hint as the key and then the action, and MUST join the hints with ` · `.
 It MUST name each key as the Keys table does, such as `Enter`, `Esc`, `Ctrl+O`, and `↑/↓`.
+The panel MUST wrap hints at ` · ` until all fit or another line would displace the last item or another hint row. A hint wider than the physical row MUST wrap at word boundaries when space permits. Only a word wider than the row MAY split at cell boundaries.
 A list panel MUST show at most its panel height minus two item rows.
 The list MUST filter its items by the text of the input line.
-The list MUST order matching items by match: a prefix, then a substring, then a subsequence.
+The list MUST rank items with the shared completion ranker.
+The ranker MUST order matches as exact, prefix, substring, subsequence, then trigram overlap of at least half the query trigrams.
+Ties MUST keep list order.
+A model row MUST match its id and its display name.
+A `/resume` row MUST match its title, preview, and id.
+A `/login` row MUST match its id, display name, and aliases.
+A `/login` row MUST stay in its group.
 Printable keys MUST add to the filter while a list panel is open.
 Up and Down MUST move the cursor. PgUp and PgDn MUST move it by a page.
 Enter MUST choose the highlighted item. Enter MUST do nothing when no item matches.
 Esc MUST clear a non-empty filter. Esc MUST close the panel when the filter is empty.
 
-The `/resume` filter matches the titles of the 50 most recent threads at once.
+The `/resume` filter matches the titles, previews, and ids of the 50 most recent threads at once.
 After 300 ms without an edit, the picker queues `dalgona/thread/search` only when the filter contains at least one Unicode-whitespace-separated term.
 Every term MUST contain at least three Unicode scalars. Padding and separators MUST NOT satisfy that minimum.
 The client MUST send the unchanged filter and request 50 hits per page.
@@ -283,6 +290,7 @@ The input line MUST show the first line of the draft while another panel is open
 A confirm panel MUST show its title, its body, and its action row. The action row is a hint row, such as `Enter compact · Esc cancel`. It MUST NOT send a request before Enter.
 The revert and rewind confirm panels MUST wrap their notice at the panel body width. Up and Down MUST scroll a confirm body that does not fit by one row.
 A panel body that does not fit MUST end with the row `↓ <n> more lines · Ctrl+O full view · ↑/↓ scroll`, where `<n>` counts the body rows below the window. A panel with one body row MUST show that row and no such row.
+If the full cue cannot fit beside one item, the panel MUST keep the count alone when two body rows fit.
 The review target input MUST show `branch:`, `commit:`, or `instructions:` as its label, and MUST hide the filter while it waits for text.
 
 The input line MUST show the mode of the top panel, as the table below gives.
@@ -319,6 +327,8 @@ While the Edit review row has focus, the detail area MUST show `Sends each edit'
 While the Icons row has focus, the detail area MUST show a glyph table. Its first row MUST name the columns `Unicode` and `Nerd`. The next rows MUST name Effort, Approval, Sandbox, Folder, Queue, and Context. Each of these rows MUST show the glyphs of its item in the two icon sets. The Context row MUST show the glyphs for 25 percent.
 The detail area MUST show no text on the Approval, Verbosity, Theme, and Notifications rows.
 Both products MUST keep the settings panel at 17 rows.
+Settings MUST reserve rows only for visible details.
+Settings values MUST start two cells after the widest label.
 Each settings row MUST show its label in the first column and its value after it. The focused row MUST show its label and its value in bold. A value that differs from the saved value MUST use the accent colour. The Status row MUST show `all shown` or `<n> hidden` for its value. Detail lines MUST use dim text.
 Up and Down MUST move between rows. Left and Right MUST change the value of a row. On Status, they MUST move between the status items.
 The detail area of Status MUST list the status items in columns of seven rows. A new column MUST start when a column holds seven items.
@@ -357,7 +367,7 @@ The API key field MUST show one `*` for each rune. The key MUST NOT appear in a 
 Enter on the API key field MUST start an `apiKey` transaction via `dalgona/auth/start` and submit the key via `dalgona/auth/submit` with UUIDv7 `operationId` values. The panel MUST close when the provider accepts the key.
 A refused key MUST keep the field open with the error in the panel. Esc on the field MUST clear it, cancel any open transaction via `dalgona/auth/cancel`, and return to the methods.
 An approval request MUST NOT clear the API key field. A question with option rows MUST NOT clear it. A free-text question MUST take the input line from the API key field. Closing that question MUST leave the field empty.
-A browser, manual-code, device, or Cursor sign-in MUST show the whole link in the panel body, wrapped at the row width. Up and Down MUST scroll the body by one row while the link does not fit. A window with no body row MUST show the link in the review that `ctrl+o` opens. A device sign-in MUST show the user code in the first body row. The panel MUST NOT cut the user code. When `Enter code <code> at` does not fit the row width, the body MUST start with the code alone, wrapped at the row width. While a browser, device, or Cursor sign-in waits, the hint row MUST read `Esc cancel the sign-in · waiting for the provider`, cut to the row width. A manual-code sign-in MUST accept a pasted redirect URL or authorization code and submit it with `dalgona/auth/submit`.
+A browser, manual-code, device, or Cursor sign-in MUST show the whole link in the panel body, wrapped at the row width. Up and Down MUST scroll the body by one row while the link does not fit. A window with no body row MUST show the link in the review that `ctrl+o` opens. A device sign-in MUST show the user code in the first body row. The panel MUST NOT cut the user code. When `Enter code <code> at` does not fit the row width, the body MUST start with the code alone, wrapped at the row width. While a browser, device, or Cursor sign-in waits, the hint row MUST read `Esc cancel the sign-in · waiting for the provider`. Sign-in hint continuations MUST NOT displace the user code or link. A manual-code sign-in MUST accept a pasted redirect URL or authorization code and submit it with `dalgona/auth/submit`.
 The client MUST print one history row `Sign-in URL: <url>` for each sign-in. The review entry of a device sign-in MUST add the row `User code: <code>` under that row, and the printed row MUST NOT hold the code. The notice line MUST NOT repeat the link while the panel is open. A sign-in MUST wait for `dalgona/auth/completed`.
 Esc during a sign-in MUST send `dalgona/auth/cancel` with its `transactionId`, and MUST close the panel. Esc before the start call answers MUST keep the panel open with `Cancelling sign-in…`. When the answer arrives, the client MUST send `dalgona/auth/cancel` with its `transactionId`, MUST show no sign-in link, and MUST close the panel.
 A multiline paste into the API key field MUST fail atomically with a visible error and MUST NOT make a chip.
@@ -539,6 +549,8 @@ Esc MUST close the palette and keep the draft. Typing a character MUST reopen it
 
 The composer MUST show a file palette when the caret is in a token that starts with `@`, with no panel or review open.
 The file palette MUST search for the text after `@` 120 ms after the last keystroke, and it MUST list at most 8 matches.
+The file palette MUST keep the server order of file and symbol hits.
+`@folder/` entries MUST match their name by prefix or better and MUST rank before the cap of 8.
 The file palette MUST support `@folder/` directory entries, `@path:L1-L2` line-range suffixes, and `@Symbol` matches via `dalgona/symbol/search`.
 Completing a directory entry ending in `/` MUST keep the caret after `/` without adding a trailing space.
 Completing a file hit with a `:L1-L2` suffix MUST preserve the line-range suffix in the inserted token.
@@ -668,20 +680,21 @@ A confirmed rewind MUST call `thread/read` with `includeTurns` before it calls `
 
 ## Approvals
 
-`item/commandExecution/requestApproval` and `item/fileChange/requestApproval` open the approval card. Requests queue in arrival order, and the card shows the oldest one. A request that joins a non-empty queue MUST NOT change the text on the input line. The title is `Approval · Run command` or `Approval · Apply file changes`, followed by ` (1 of <n>)` when more requests wait, and the word `Waiting`.
+`item/commandExecution/requestApproval` and `item/fileChange/requestApproval` open the approval card. Requests queue in arrival order, and the card shows the oldest one. A request that joins a non-empty queue MUST NOT change the text on the input line. The title MUST read `Approval · Run command` or `Approval · Apply file changes`. When requests queue, the title MUST append ` (1 of <n>)` without repeating `Waiting`.
 
 The body holds at most six rows and scrolls with `up` and `down`. `up` and `down` MUST move the body by one row and stop when its first or last row shows. The body shows:
 
 - `From thread <id>` when the request comes from another thread.
-- `$ <command>` when the request has a command, and `cwd <cwd>` when it names a working directory.
+- `$ <command>` when the request has a command, and `cwd <cwd>` when it names a working directory. A clipped working directory MUST retain its tail and show `...` at the start of the path.
 - `reason: <reason>` when the request has a reason.
 - For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. Its diff lines use the columns of Transcript rows. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
 
-The two action rows are `[y] accept  [a] accept for session` and `[n] decline  [esc] cancel  [tab] steer`. While the 500 ms arming window holds, the first row MUST show `[y] accept · arming…  [a] accept for session` in dim text with no fill. Once armed, `[y] accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, armed `[y] accept` MUST be bold reverse video with no colour.
+Approval action rows MUST follow the same wrapping rule as other hints.
+The first row MUST read `y accept · a accept for thread`. During the 500 ms arming window it MUST read `y accept · arming… · a accept for thread` in dim text without fill. The second row MUST read `n decline · Esc cancel · Tab steer · Ctrl+O full view`. Steering MUST show `Enter steer · Tab card` and `Esc back to card · Ctrl+O full view`. Once armed, `y accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, armed `y accept` MUST be bold reverse video with no colour.
 
-A card with too few rows MUST drop body rows first, then the `[y] accept` row. The `[n] decline` row MUST be the last action row to drop. A window of four rows shows the title and the `[n] decline` row. A window of five or more rows MUST show both action rows.
+A card with too few rows MUST drop body rows first, then the `y accept` row. The `n decline` row MUST be the last action row to drop. A window of four rows shows the title and the `n decline` row. A window of five or more rows MUST show both action rows.
 
-Ctrl+O opens the full review of the card, with the same lines and the full diff.
+Ctrl+O opens the full review of the card, with the same lines and the full diff. Full review MUST preserve the complete working directory and reason.
 
 When another window settles a request, the TUI MUST remove the card. It MUST show `Approval answered in another window` for `answered`, `Approval dismissed in another window` for `cancelled`, and `Approval closed: the turn was interrupted` for `interrupted`. Any other resolution MUST show `Approval closed: the agent continues without an answer`.
 

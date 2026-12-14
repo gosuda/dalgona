@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/gosuda/dalgona/internal/dal/completion"
 )
 
 const (
@@ -112,32 +114,23 @@ func hangulQwerty(s string) (string, bool) {
 	return string(out), hasHangul
 }
 
-func fuzzyMatch(s, q string) (score int, hits []int, ok bool) {
-	q = strings.ToLower(strings.ReplaceAll(q, " ", ""))
-	if q == "" {
-		return 0, nil, true
-	}
-	runes := []rune(s)
-	want := []rune(q)
-	lastKeys := hangulKeys(nil, want[len(want)-1])
-	prev, j := -2, 0
-	for i := 0; i < len(runes) && j < len(want); i++ {
+func mappedHangulQuery(field string, want, lastKeys []rune) string {
+	runes := []rune(field)
+	var mapped []rune
+	j := 0
+	for i := 0; i < len(runes); i++ {
 		take := matchRuneAt(runes, i, want, j, lastKeys)
 		if take == 0 {
 			continue
 		}
-		score += matchBonus(runes, i, prev)
-		for k := range take {
-			hits = append(hits, i+k)
+		mapped = append(mapped, runes[i:i+take]...)
+		j++
+		if j == len(want) {
+			return string(mapped)
 		}
 		i += take - 1
-		prev = i
-		j++
 	}
-	if j < len(want) {
-		return 0, nil, false
-	}
-	return score, hits, true
+	return ""
 }
 
 func matchRuneAt(runes []rune, i int, want []rune, j int, lastKeys []rune) int {
@@ -151,27 +144,43 @@ func matchRuneAt(runes []rune, i int, want []rune, j int, lastKeys []rune) int {
 	return hangulMatchAt(runes, i, want[j], last)
 }
 
-func matchBonus(runes []rune, i, prev int) int {
-	if i == prev+1 {
-		return 6
+func rankHangulField(fields []string, want, lastKeys []rune) completion.Match {
+	var best completion.Match
+	for i, field := range fields {
+		query := mappedHangulQuery(field, want, lastKeys)
+		if query == "" {
+			continue
+		}
+		match := completion.Rank(query, []completion.Candidate{{Fields: fields[i : i+1]}}, 1)[0]
+		if match.Score > best.Score {
+			best = match
+			best.Field = i
+		}
 	}
-	if i == 0 || isWordStart(runes, i) {
-		return 4
-	}
-	return 0
+	return best
 }
 
-func isWordStart(runes []rune, i int) bool {
-	before := runes[i-1]
-	return strings.ContainsRune("/_-.: ", before) || unicode.IsUpper(runes[i]) && !unicode.IsUpper(before)
-}
-
-func fuzzyMatchQuery(s, q string) (score int, hits []int, ok bool) {
-	if score, hits, ok = fuzzyMatch(s, q); ok {
-		return score, hits, true
+func paletteMatches(query string, candidates []completion.Candidate) []completion.Match {
+	matches := completion.Rank(query, candidates, 0)
+	if len(matches) == len(candidates) || !strings.ContainsFunc(query, func(r rune) bool { return unicode.Is(unicode.Hangul, r) }) {
+		return matches
 	}
-	if qwerty, has := hangulQwerty(q); has {
-		return fuzzyMatch(s, qwerty)
+	qwerty, ok := hangulQwerty(query)
+	if !ok {
+		return matches
 	}
-	return 0, nil, false
+	for _, match := range matches {
+		candidates[match.Index].Fields = nil
+	}
+	want := []rune(strings.ToLower(query))
+	lastKeys := hangulKeys(nil, want[len(want)-1])
+	for i, candidate := range candidates {
+		match := rankHangulField(candidate.Fields, want, lastKeys)
+		if match.Score > 0 {
+			match.Index = i
+			matches = append(matches, match)
+			candidates[i].Fields = nil
+		}
+	}
+	return append(matches, completion.Rank(qwerty, candidates, 0)...)
 }

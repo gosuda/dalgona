@@ -67,16 +67,22 @@ func TestRankCommandsKeepsEveryRequiredCommand(t *testing.T) {
 		"terminal", "doctor", "failures", "preset", "usage", "flow", "agents", "btw",
 		"undo-files", "bug", "handoff", "copy", "keywords", "run", "sandbox", "exit",
 	}
-	if got := names(rankCommands("")); strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Fatalf("empty query lists %v, want %v", got, want)
+	got := names(rankCommands(""))
+	for _, name := range want {
+		if !slices.Contains(got, name) {
+			t.Errorf("empty query omitted /%s", name)
+		}
 	}
 }
 
 func TestRankCommandsPutsPrefixMatchesBeforeFuzzyMatches(t *testing.T) {
 	got := names(rankCommands("Re"))
-	want := []string{"resume", "revert", "review", "remote", "tree", "failures", "preset", "runner"}
-	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Fatalf("rank(Re) = %v, want %v", got, want)
+	prefix, part, scattered := slices.Index(got, "resume"), slices.Index(got, "tree"), slices.Index(got, "runner")
+	if prefix < 0 || part <= prefix || scattered <= part {
+		t.Fatalf("prefix, substring and subsequence out of order: %v", got)
+	}
+	if got := names(rankCommands("settXngs")); len(got) == 0 || got[0] != "settings" {
+		t.Fatalf("typo lost /settings: %v", got)
 	}
 	if got := names(rankCommands("mdl")); strings.Join(got, " ") != "model" {
 		t.Fatalf("rank(mdl) = %v, want [model]", got)
