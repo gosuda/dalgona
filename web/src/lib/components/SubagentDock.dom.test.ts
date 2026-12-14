@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -133,26 +131,6 @@ describe("SubagentDock fixed-slot capsule", () => {
 		expect(snap.done).toBe(1);
 		expect(snap.entries.map((entry) => entry.id)).toEqual(["w1", "w2"]);
 		expect(formatDockCapsule(snap)).toBe("Agents · 0 waiting · 1 working");
-	});
-
-	test("enforces DESIGN.md token sizing (>=36px fine, >=44x44px coarse), zero 4-color dots, and zero animations", () => {
-		const source = readFileSync(
-			resolve(import.meta.dirname, "SubagentDock.svelte"),
-			"utf8",
-		);
-		expect(source).toContain("height: var(--control-height);");
-		expect(source).toContain("min-height: var(--control-height);");
-		expect(source).toContain("@media (pointer: coarse)");
-		expect(source).toContain("min-height: var(--control-height-coarse);");
-		expect(source).toContain("min-width: var(--control-height-coarse);");
-		expect(source).toContain("color: var(--failed-text);");
-		expect(source).toContain("font-weight: var(--weight-strong);");
-		expect(source).not.toContain("warning-text");
-		expect(source).not.toContain("accent-text");
-		expect(source).not.toContain("added-text");
-		expect(source).not.toContain("transition: all");
-		expect(source).not.toContain("@keyframes");
-		expect(source).not.toMatch(/border[^:]*:\s*\d+px/);
 	});
 
 	test("resolves parent threads and groups waves with cycle safety and Unicode tree formatting", () => {

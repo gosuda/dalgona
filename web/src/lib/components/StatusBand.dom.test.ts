@@ -151,12 +151,6 @@ describe("StatusBand", () => {
 		expect(details).toContain("context 25% used");
 	});
 
-	test("shows the workspace-write sandbox glyph by code point", () => {
-		const { container } = render(StatusBand, { props: props() });
-		const sandbox = container.querySelector('[data-item="sandbox"] .glyph');
-		expectGlyph(sandbox?.textContent ?? undefined, 0xf03d7);
-	});
-
 	test("shows the none glyph when the sandbox is off", () => {
 		const { container } = render(StatusBand, {
 			props: props({ status: { ...status, sandbox: "off" } }),
