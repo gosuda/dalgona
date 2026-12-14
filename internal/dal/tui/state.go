@@ -188,6 +188,7 @@ type inputState struct {
 	shells        int
 	shellExcluded bool
 	draftRestored string
+	draftFailure  string
 	pasting       bool
 }
 

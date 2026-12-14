@@ -631,6 +631,7 @@ Ctrl+G at the local prompt MUST open the draft in `$VISUAL` or `$EDITOR` via a p
 Non-empty prompt drafts in an existing workspace MUST persist atomically per workspace and restore on the next startup.
 Submitting or clearing a draft MUST remove its saved workspace draft file.
 A draft save or removal failure MUST show a recovery notice even when the external editor returns unchanged text.
+Repeated draft save failures MUST preserve other notices until the error changes or a save or removal succeeds.
 Shift+Tab at the prompt MUST cycle the active model's reasoning effort levels, or cycle the approval mode when fewer than two effort levels exist.
 The folder item, its help legend and the welcome details MUST show the open thread's directory.
 Before a thread opens, they MUST show the launch directory.
