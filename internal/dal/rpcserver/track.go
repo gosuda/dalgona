@@ -3,7 +3,6 @@ package rpcserver
 import (
 	"cmp"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"fmt"
 	"log/slog"
 	"math"
@@ -569,11 +568,17 @@ func (t *tracker) toolCompleted(_ uint64, ev event.Event) {
 }
 
 func proposedPaths(raw jsontext.Value) []string {
-	var direct struct {
-		Path string `json:"path"`
-	}
-	if raw.Kind() == '{' && json.Unmarshal(raw, &direct) == nil && direct.Path != "" {
-		return []string{direct.Path}
+	var direct string
+	err := decodeParams(raw, func(name string, d *jsontext.Decoder) error {
+		if name != "path" || d.PeekKind() != jsontext.KindString {
+			return d.SkipValue()
+		}
+		var err error
+		direct, err = rpc.ReadString(d)
+		return err
+	})
+	if raw.Kind() == '{' && err == nil && direct != "" {
+		return []string{direct}
 	}
 	return patch.Targets(raw)
 }
