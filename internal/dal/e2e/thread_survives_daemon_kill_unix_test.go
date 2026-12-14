@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/llmstub"
 )
@@ -52,7 +54,7 @@ func newDurabilityRun(t *testing.T) durabilityRun {
 		t.Fatal(err)
 	}
 	stub := newStub(t, script, new(bytes.Buffer))
-	home := filepath.Join(t.TempDir(), "state")
+	home := testdir.Short(t)
 	writePTYConfig(t, home, stub.URL+"/v1")
 	bin := filepath.Join(t.TempDir(), "dalgona")
 	build := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-o", bin, "./cmd/dalgona")

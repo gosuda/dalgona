@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/app"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -195,7 +197,7 @@ func (b *lockedBuffer) String() string {
 
 func newDaemonSurfaceRig(t *testing.T, configTOML string, plugins map[string]string) *daemonSurfaceRig {
 	t.Helper()
-	home, userHome, cwd := t.TempDir(), t.TempDir(), t.TempDir()
+	home, userHome, cwd := t.TempDir(), t.TempDir(), testdir.Canonical(t)
 	t.Setenv("DALGONA_HOME", home)
 	t.Setenv("HOME", userHome)
 	t.Setenv("USERPROFILE", userHome)

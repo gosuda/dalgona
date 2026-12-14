@@ -16,26 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/app"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 )
-
-func shortHome(t *testing.T) string {
-	t.Helper()
-	home, err := os.MkdirTemp("", "dg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(home); err != nil {
-			t.Error(err)
-		}
-	})
-	return home
-}
 
 func appHost(ctx context.Context) (*agent.Host, func() error, error) {
 	return app.NewHost(ctx, app.Options{Product: config.ProductDalgona})
@@ -120,7 +108,7 @@ func stopRun(t *testing.T, cancel context.CancelFunc, done <-chan error) {
 }
 
 func TestRunSecondInstanceFailsOnLock(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	t.Setenv("DALGONA_HOME", home)
 	cancel, done := startRun(t, home)
 	err := Run(t.Context(), home, appHost, greet)
@@ -137,7 +125,7 @@ func TestRunSecondInstanceFailsOnLock(t *testing.T) {
 }
 
 func TestRunReplacesStaleSocket(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	t.Setenv("DALGONA_HOME", home)
 	stale, err := net.Listen("unix", client.SocketPath(home))
 	if err != nil {
@@ -157,7 +145,7 @@ func TestRunReplacesStaleSocket(t *testing.T) {
 }
 
 func TestRunCallsAfterRecoveryCallbacksInOrderBesideAcceptAndWaitsForThem(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	t.Setenv("DALGONA_HOME", home)
 	var built *agent.Host
 	var returned, closedEarly atomic.Bool
@@ -221,7 +209,7 @@ type brokenListener struct {
 func (l brokenListener) Accept() (net.Conn, error) { return nil, l.err }
 
 func TestRunStopsWithAnErrorWhenAcceptFails(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	t.Setenv("DALGONA_HOME", home)
 	broken := errors.New("too many open files")
 	inner := listenFunc
@@ -243,7 +231,7 @@ func TestRunStopsWithAnErrorWhenAcceptFails(t *testing.T) {
 }
 
 func TestRunRemovesTheSocketOnlyAfterTheHostIsClosed(t *testing.T) {
-	home := shortHome(t)
+	home := testdir.Short(t)
 	t.Setenv("DALGONA_HOME", home)
 	var seen []string
 	observe := func(moment string) {
@@ -293,7 +281,7 @@ func TestAcceptRefusesConfinedShimPIDWhenDaemonMarked(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("confined shim PID registry is linux-only")
 	}
-	sock := filepath.Join(shortHome(t), "confined.sock")
+	sock := filepath.Join(testdir.Short(t), "confined.sock")
 	listener, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)

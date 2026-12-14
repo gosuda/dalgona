@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/testdir"
+
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -395,7 +397,7 @@ func checkPrepareWorktree(t *testing.T) {
 
 func initTempGitRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testdir.Canonical(t)
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("seed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
