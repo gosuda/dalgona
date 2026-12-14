@@ -6,6 +6,18 @@ import (
 	"testing"
 )
 
+func TestWorkspaceSearchPrefersBasenameBeforeLexicalPath(t *testing.T) {
+	r := newRig(t, "")
+	writeTree(t, r.cwd, map[string]string{"alpha/file": "", "z/alpha.go": "", "y/alpha.go": "", "x/alpha": ""})
+	w := openWorkspaceWindow(t, r)
+	id := w.open(startWorkspaceThread(t, r, r.cwd), "read").WorkspaceID
+	page := searchWorkspace(t, w, id, map[string]any{"query": "alpha"})
+	want := []string{"x/alpha", "y/alpha.go", "z/alpha.go", "alpha/file"}
+	if got := matchedPaths(page); !slices.Equal(got, want) {
+		t.Fatalf("workspace matches %v, want %v", got, want)
+	}
+}
+
 func TestFileSearchRanksTrigramsBeforeCutoff(t *testing.T) {
 	r := newRig(t, "")
 	files := map[string]string{"z/very/deep/abcdef": "", "abcdef.go": "", "a_bc_def": "", "abc____def": "", "é/abcdXf": ""}
