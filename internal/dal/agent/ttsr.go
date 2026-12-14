@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 )
 
 const (
@@ -80,6 +82,7 @@ func uintPow64(base uint64, exp int) uint64 {
 type ttsrTripError struct {
 	rule   string
 	detail string
+	body   string
 }
 
 func (e *ttsrTripError) Error() string {
@@ -89,9 +92,45 @@ func (e *ttsrTripError) Error() string {
 	return "agent: stream aborted by TTSR (" + e.rule + "): " + e.detail
 }
 
+type phraseMatcher struct {
+	rules []prompt.TriggerRule
+	tail  string
+	keep  int
+}
+
+func newPhraseMatcher(rules []prompt.TriggerRule) phraseMatcher {
+	m := phraseMatcher{rules: rules}
+	for _, rule := range rules {
+		m.keep = max(m.keep, len(rule.Phrase)-1)
+	}
+	return m
+}
+
+func (m *phraseMatcher) feed(delta string) *ttsrTripError {
+	if len(m.rules) == 0 {
+		return nil
+	}
+	text := m.tail + delta
+	first := len(text) + 1
+	var match prompt.TriggerRule
+	for _, rule := range m.rules {
+		at := strings.Index(text, rule.Phrase)
+		if at >= 0 && at+len(rule.Phrase) < first {
+			first = at + len(rule.Phrase)
+			match = rule
+		}
+	}
+	if match.Phrase != "" {
+		return &ttsrTripError{rule: "rule:" + match.Name, detail: match.Phrase, body: match.Body}
+	}
+	m.tail = text[max(0, len(text)-m.keep):]
+	return nil
+}
+
 type ttsrGuard struct {
 	text      ttsrChannel
 	reasoning ttsrChannel
+	triggers  phraseMatcher
 }
 
 func newTTSRGuard() *ttsrGuard {
@@ -493,5 +532,8 @@ func ttsrStatusNotice(trip *ttsrTripError, recovering bool) string {
 }
 
 func ttsrCorrectivePrompt(trip *ttsrTripError) string {
+	if trip.body != "" {
+		return fmt.Sprintf("Your previous answer contained %q, which rule %s forbids. Follow this rule and answer the user request again.\n%s", trip.detail, strings.TrimPrefix(trip.rule, "rule:"), trip.body)
+	}
 	return "Your previous response stream was aborted due to " + trip.rule + ". Continue cleanly from the user request without control tokens or repetition."
 }

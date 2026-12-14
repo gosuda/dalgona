@@ -265,6 +265,17 @@ Stream liveness MUST enforce four layers. `NewHTTPClient(nil)` MUST clone `http.
 
 The agent stream consumer MUST run chunk-boundary-safe `control-token-leak` and O(delta) `collapse-repetition` detectors over text and reasoning deltas. `control-token-leak` MUST ignore control tokens inside Markdown fenced code blocks and MUST catch leaks outside fenced blocks. `collapse-repetition` MUST abort sustained periodic repetition without tripping on plain dividers or normal prose.
 
+A rule file with frontmatter key `trigger` MUST be a trigger rule, and its value MUST be one literal phrase of at most 128 bytes.
+The runtime MUST load at most 8 trigger rules per turn, and MUST skip a trigger rule that also has `paths`.
+A trigger rule body MUST NOT enter the system prompt or path rules.
+An untrusted thread MUST load trigger rules from `<home>/rules` only.
+
+The consumer MUST match trigger phrases as exact bytes on visible answer text only, independent of chunk boundaries.
+A trigger match MUST trip as rule `rule:<name>` only when the attempt has zero side effects and the prompt has no `stream_recovery` yet.
+A match that cannot recover MUST NOT abort the stream.
+The corrective request MUST carry the rule body.
+A trigger rule MUST fire at most once per thread, judged from journaled `guard.action` rules.
+
 When a TTSR detector trips, the consumer MUST abort the stream immediately with zero tool calls executed. A tripped stream MUST NOT switch credentials or models mid-stream. The runtime MUST close the partial `assistant.message` append-only with the same `item_id` and `stop_reason` set to `ttsr_aborted`. The runtime MUST emit a plain status notice to clients.
 
 Only when the attempt has zero side effects, the runtime MAY record a durable non-human `guard.action` event with kind `stream_recovery`. The runtime MUST cap `stream_recovery` at one continuation per user prompt. That continuation MUST run as one fresh corrective turn on the same model without resetting loop-guard counters or rewind anchors.

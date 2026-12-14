@@ -14,9 +14,40 @@ const (
 )
 
 type ruleDoc struct {
-	path  string
-	globs []string
-	body  string
+	path    string
+	trigger string
+	globs   []string
+	body    string
+}
+
+type TriggerRule struct {
+	Name   string
+	Phrase string
+	Body   string
+}
+
+func TriggerRules(home, cwd string) []TriggerRule {
+	var root string
+	if cwd != "" {
+		cwd = resolveClean(cwd)
+		root = resolveClean(repositoryRoot(cwd))
+	}
+	var rules []TriggerRule
+	for _, doc := range collectRules(home, root, cwd) {
+		if doc.trigger == "" {
+			continue
+		}
+		base := filepath.Base(doc.path)
+		rules = append(rules, TriggerRule{
+			Name:   strings.TrimSuffix(base, filepath.Ext(base)),
+			Phrase: doc.trigger,
+			Body:   wrapInstruction(doc.path, doc.body),
+		})
+		if len(rules) == 8 {
+			break
+		}
+	}
+	return rules
 }
 
 func alwaysOnRules(home, wsRoot, cwd string) string {
@@ -24,7 +55,7 @@ func alwaysOnRules(home, wsRoot, cwd string) string {
 	var sections []string
 	total := 0
 	for _, doc := range docs {
-		if len(doc.globs) > 0 || doc.body == "" {
+		if doc.trigger != "" || len(doc.globs) > 0 || doc.body == "" {
 			continue
 		}
 		if total+len(doc.body) > maxRuleTotalBytes {
@@ -43,7 +74,7 @@ func matchedPathRules(wsRoot, relPath string, seen map[string]bool) (string, []s
 	var added []string
 	total := 0
 	for _, doc := range docs {
-		if len(doc.globs) == 0 || seen[doc.path] || !matchesAnyRuleGlob(doc.globs, slashRel) {
+		if doc.trigger != "" || len(doc.globs) == 0 || seen[doc.path] || !matchesAnyRuleGlob(doc.globs, slashRel) {
 			continue
 		}
 		if total+len(doc.body) > maxRuleTotalBytes {
@@ -104,11 +135,12 @@ func loadRulesDir(root, dir string) []ruleDoc {
 		if !ok {
 			continue
 		}
-		globs, body := parseRuleDocument(raw)
-		if body == "" {
+		doc := parseRuleDocument(raw)
+		if doc.body == "" {
 			continue
 		}
-		docs = append(docs, ruleDoc{path: resolved, globs: globs, body: body})
+		doc.path = resolved
+		docs = append(docs, doc)
 	}
 	return docs
 }
@@ -125,12 +157,50 @@ func splitFrontmatter(raw string) (string, string, bool) {
 	return header, strings.TrimSpace(body), true
 }
 
-func parseRuleDocument(raw string) ([]string, string) {
+func parseRuleDocument(raw string) ruleDoc {
 	header, body, ok := splitFrontmatter(raw)
 	if !ok {
-		return nil, body
+		return ruleDoc{body: body}
 	}
-	return parseRuleGlobs(header), body
+	trigger, ok := parseTrigger(header)
+	if !ok {
+		return ruleDoc{}
+	}
+	return ruleDoc{trigger: trigger, globs: parseRuleGlobs(header), body: body}
+}
+
+func parseTrigger(header string) (string, bool) {
+	var trigger string
+	var paths bool
+	for line := range strings.SplitSeq(header, "\n") {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), ":")
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "paths", "globs":
+			paths = true
+		case "trigger":
+			if !validTrigger(trigger, value) {
+				return "", false
+			}
+			trigger = cleanFrontmatterScalar(value)
+		default:
+			if trigger != "" && strings.TrimLeft(line, " \t") != line {
+				return "", false
+			}
+		}
+	}
+	return trigger, trigger == "" || !paths
+}
+
+func validTrigger(previous, value string) bool {
+	raw := strings.TrimSpace(value)
+	if previous != "" || raw == "" || strings.ContainsAny(raw[:1], "|>") {
+		return false
+	}
+	if (raw[0] == '"' || raw[0] == '\'') && raw[len(raw)-1] != raw[0] {
+		return false
+	}
+	phrase := cleanFrontmatterScalar(raw)
+	return len(phrase) > 0 && len(phrase) <= 128 && !strings.ContainsRune(phrase, '\r')
 }
 
 func parseRuleGlobs(header string) []string {

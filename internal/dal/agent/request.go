@@ -99,6 +99,9 @@ func (w *worker) markSideEffect() {
 func (w *worker) callModel(ctx context.Context, v view, messages []model.Message) (*reply, error) {
 	overflowed := false
 	for {
+		if len(w.triggers) != 0 {
+			w.streamRecoveries = streamRecoveryCount(v.contextPath())
+		}
 		result, err := w.requestWithEmptyRetries(ctx, v, messages)
 		if trip, ok := errors.AsType[*ttsrTripError](err); ok {
 			v, messages, err = w.handleTTSRTrip(ctx, v, result, trip)
@@ -383,6 +386,7 @@ func (w *worker) consume(ctx context.Context, stream model.Stream, result *reply
 	watchdog := startSemanticWatchdog(semanticProgressTimeout(ctx), w.inBand, cancelWatch)
 	defer watchdog.stop()
 	guard := newTTSRGuard()
+	guard.triggers = newPhraseMatcher(w.triggers)
 	for {
 		next, err := stream.Next(watchCtx)
 		if errors.Is(context.Cause(watchCtx), errStreamSemanticStall) {
@@ -409,6 +413,11 @@ func (w *worker) applyWithTTSR(result *reply, next model.Event, guard *ttsrGuard
 		w.markDelta(value.Text)
 		if trip := guard.feedText(value.Text); trip != nil {
 			return trip
+		}
+		if w.streamRecoveries == 0 && !w.attempt.hasSideEffects() {
+			if trip := guard.triggers.feed(value.Text); trip != nil {
+				return trip
+			}
 		}
 		result.text.WriteString(value.Text)
 		w.t.publish(Update{Kind: UpdateTextDelta, ItemID: result.itemID, Delta: value.Text})

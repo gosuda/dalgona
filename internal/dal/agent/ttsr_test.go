@@ -3,15 +3,21 @@ package agent
 import (
 	"crypto/tls"
 	"errors"
+	"math/rand/v2"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/model/cursor/wire"
 )
 
 func TestLayer1HTTPTransportTimeoutsAndTLSPreservation(t *testing.T) {
@@ -353,6 +359,169 @@ func collectTTSRUpdates(sub <-chan Update) (string, []string) {
 			}
 		default:
 			return firstDeltaID, warnings
+		}
+	}
+}
+
+func installTrigger(t *testing.T, root, name, phrase string) {
+	t.Helper()
+	dir := filepath.Join(root, "rules")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name+".md"), []byte("---\ntrigger: "+phrase+"\n---\nUse structured logging."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireTriggerAnswer(t *testing.T, events []event.Seqd, want string, recoveries int) {
+	t.Helper()
+	msgs := assistantMessages(events)
+	if len(msgs) == 0 || msgs[len(msgs)-1].Text != want || lastTurn(events).Status != statusCompleted {
+		t.Fatalf("want completed %q, got %+v, end %+v", want, msgs, lastTurn(events))
+	}
+	if got := countGuardActions(events, event.GuardActionStreamRecovery); got != recoveries {
+		t.Fatalf("recoveries = %d, want %d", got, recoveries)
+	}
+	var aborted int
+	for _, msg := range msgs {
+		if msg.StopReason == ttsrStopReason {
+			aborted++
+		}
+	}
+	if aborted != recoveries {
+		t.Fatalf("aborted = %d, want %d", aborted, recoveries)
+	}
+}
+
+func TestSecondTriggerAfterRecoveryKeepsAnswer(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	installTrigger(t, h.home, "first", "println")
+	installTrigger(t, h.home, "second", "debug")
+	h.model.push(response{body: sseTextChunks("prefix ", "print", "ln")}, text("whole debug answer"))
+	thread := h.start()
+	h.submit(thread, "explain")
+	h.waitIdle(thread)
+	requireTriggerAnswer(t, h.events(thread.ID()), "whole debug answer", 1)
+	correction := strings.Join(userTexts(h.model.request(1)), "\n")
+	if !strings.Contains(correction, `Your previous answer contained "println", which rule first forbids.`) || !strings.Contains(correction, ">Use structured logging.</instructions>") {
+		t.Fatalf("missing corrective reminder: %s", correction)
+	}
+}
+
+func TestTriggerIgnoredAfterSideEffect(t *testing.T) {
+	t.Parallel()
+	var runs atomic.Int32
+	h := newHarness(t, withExtraTool(inBandSideEffectTool{runs: &runs}), withCursor(t, func(c *cursorConn) {
+		c.send(&wire.AgentServerMessage{Exec: &wire.ExecServerMessage{
+			ID: 1, ExecIDView: []byte("exec-1"),
+			Mcp: &wire.McpArgs{NameView: []byte("side_effect"), ToolCallIDView: []byte("call-se")},
+		}})
+		c.awaitExecReply()
+		c.endTurn("visible println")
+	}, func(c *cursorConn) { c.endTurn("println") }, func(c *cursorConn) { c.endTurn("recovered") }))
+	installTrigger(t, h.home, "no-println", "println")
+	thread := h.start()
+	h.submit(thread, "run")
+	h.waitIdle(thread)
+	if runs.Load() != 1 {
+		t.Fatalf("edit runs = %d", runs.Load())
+	}
+	requireTriggerAnswer(t, h.events(thread.ID()), "visible println", 0)
+	h.submit(thread, "again")
+	h.waitIdle(thread)
+	requireTriggerAnswer(t, h.events(thread.ID()), "recovered", 1)
+}
+
+func TestTriggerIgnoresReasoningAndToolArgs(t *testing.T) {
+	t.Parallel()
+	var runs atomic.Int32
+	h := newHarness(t, withApproval(config.ApprovalYolo), withExtraTool(inBandSideEffectTool{runs: &runs}))
+	installTrigger(t, h.home, "no-println", "println")
+	reasoning := sseEvent("response.reasoning_text.delta", `{"type":"response.reasoning_text.delta","delta":"println"}`)
+	h.model.push(response{body: reasoning + sseCalls(call{id: "edit", name: "side_effect", args: `{"text":"println"}`})}, text("edited"), text("println"), text("recovered"))
+	thread := h.start()
+	h.submit(thread, "edit")
+	h.waitIdle(thread)
+	if runs.Load() != 1 {
+		t.Fatalf("edit runs = %d", runs.Load())
+	}
+	requireTriggerAnswer(t, h.events(thread.ID()), "edited", 0)
+	h.submit(thread, "again")
+	h.waitIdle(thread)
+	requireTriggerAnswer(t, h.events(thread.ID()), "recovered", 1)
+}
+
+func TestTriggerIdentityJournaledAndFiresOncePerThread(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	installTrigger(t, filepath.Join(h.cwd, ".dalgona"), "no-println", "println")
+	h.model.push(text("println"), text("clean"), text("println again"))
+	thread := h.start()
+	h.submit(thread, "first")
+	h.waitIdle(thread)
+	requireTriggerAnswer(t, h.events(thread.ID()), "clean", 1)
+	if err := h.host.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.host = h.newHost()
+	resumed, err := h.host.Resume(t.Context(), thread.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.submit(resumed, "second")
+	h.waitIdle(resumed)
+	events := h.events(thread.ID())
+	requireTriggerAnswer(t, events, "println again", 1)
+	for _, item := range events {
+		if action, ok := item.Event.(event.GuardAction); ok && action.Kind == event.GuardActionStreamRecovery && action.Rule != "rule:no-println" {
+			t.Fatalf("wrong journal identity: %+v", action)
+		}
+	}
+}
+
+func TestUntrustedThreadLoadsHomeTriggersOnly(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	installTrigger(t, filepath.Join(h.cwd, ".dalgona"), "project", "workspace")
+	installTrigger(t, h.home, "home", "personal")
+	h.model.push(text("workspace"), text("personal"), text("clean"))
+	thread, err := h.host.Start(t.Context(), ThreadSpec{UntrustedWorkspace: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.submit(thread, "first")
+	h.waitIdle(thread)
+	requireTriggerAnswer(t, h.events(thread.ID()), "workspace", 0)
+	h.submit(thread, "second")
+	h.waitIdle(thread)
+	requireTriggerAnswer(t, h.events(thread.ID()), "clean", 1)
+}
+
+func TestTriggerPhraseChunkInvariant(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(47, 91))
+	const phrase = "禁.*phrase"
+	for trial := range 500 {
+		text := make([]byte, rng.IntN(200)+1)
+		for i := range text {
+			text[i] = byte(rng.Uint32() & 0xff)
+		}
+		whole := string(text)
+		if trial%2 == 0 {
+			at := rng.IntN(len(text))
+			whole = whole[:at] + phrase + whole[at:]
+		}
+		matcher := newPhraseMatcher([]prompt.TriggerRule{{Name: "literal", Phrase: phrase}})
+		var trip *ttsrTripError
+		for rest := whole; rest != "" && trip == nil; {
+			n := min(len(rest), 1+rng.IntN(12))
+			trip = matcher.feed(rest[:n])
+			rest = rest[n:]
+		}
+		if (trip != nil) != strings.Contains(whole, phrase) {
+			t.Fatalf("trial %d: whole=%q trip=%v", trial, whole, trip)
 		}
 	}
 }
