@@ -793,6 +793,8 @@ It MUST display recorded user images through the image RPC.
 These requirements MUST NOT depend on a WebView, browser DOM, or Electron renderer.
 
 Markdown headings MUST shift down two levels, capped at level six.
+Single and double asterisks MUST emphasize text without inner edge whitespace, even beside CJK letters or punctuation.
+Rendering MUST preserve the enclosed text and adjacent characters.
 Raw HTML MUST remain literal text.
 Links MUST retain only HTTP, HTTPS, and mailto targets.
 Opening a link MUST use the platform handler after a user action.

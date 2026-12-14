@@ -10,6 +10,13 @@ import (
 	"github.com/yuin/goldmark/v2/util"
 )
 
+func parseEmphasis(block text.Reader, minimum int, processor parser.DelimiterProcessor, pc parser.Context) ast.Node {
+	if block.Peek() == '*' {
+		return parser.ParseDelimiterSimple(block, minimum, processor, pc)
+	}
+	return parser.ParseDelimiter(block, minimum, processor, pc)
+}
+
 func newMarkdownParser() parser.Parser {
 	blocks := []util.PrioritizedValue[parser.BlockParser]{
 		util.Prioritized[parser.BlockParser](depthLimitedList{BlockParser: parser.NewListParser()}, 300),
@@ -32,7 +39,7 @@ func newMarkdownParser() parser.Parser {
 			util.Prioritized(parser.NewLinkParser(), 200),
 			util.Prioritized(parser.NewAutoLinkParser(), 300),
 			util.Prioritized(parser.NewRawHTMLParser(), 400),
-			util.Prioritized(parser.NewEmphasisParser(), 500),
+			util.Prioritized(parser.NewEmphasisParser(parser.WithParseDelimiterFunc(parseEmphasis)), 500),
 		),
 		parser.WithParagraphTransformers(
 			util.Prioritized(parser.LinkReferenceParagraphTransformer, 100),

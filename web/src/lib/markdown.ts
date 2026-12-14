@@ -15,7 +15,13 @@ import sql from "highlight.js/lib/languages/sql";
 import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
-import { type Links, Marked, type RendererObject, type Token } from "marked";
+import {
+	type Links,
+	Marked,
+	type RendererObject,
+	type Token,
+	Tokenizer,
+} from "marked";
 import { isDiagramLang } from "#lib/diagrams.ts";
 
 hljs.registerLanguage("bash", bash);
@@ -104,7 +110,25 @@ const renderer: RendererObject = {
 	},
 };
 
-const markdown = new Marked({ gfm: true, breaks: false, renderer });
+const markdown = new Marked({
+	gfm: true,
+	breaks: false,
+	renderer,
+	tokenizer: {
+		emStrong(source, masked) {
+			if (!source.startsWith("*")) return false;
+			return Tokenizer.prototype.emStrong.call(this, source, masked, "");
+		},
+	},
+	hooks: {
+		emStrongMask(source) {
+			return source.replace(
+				/(?![*_~])[\p{P}\p{S}](?=\*+[\p{L}\p{N}])/gu,
+				(char) => "x".repeat(char.length),
+			);
+		},
+	},
+});
 
 const sanitizeConfig: Config = {
 	ALLOWED_TAGS: [
