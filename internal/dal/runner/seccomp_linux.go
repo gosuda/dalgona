@@ -4,6 +4,7 @@ package runner
 
 import (
 	"fmt"
+	"math"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -40,7 +41,11 @@ func socketFloorProgram(auditArch uint32, x32 bool) []unix.SockFilter {
 
 var installSocketFloor = func() error {
 	filters := socketFloorProgram(socketAuditArch, socketX32)
-	program := unix.SockFprog{Len: uint16(len(filters)), Filter: &filters[0]}
+	count := len(filters)
+	if count < 1 || count > math.MaxUint16 {
+		return fmt.Errorf("install seccomp filter: invalid instruction count %d", count)
+	}
+	program := unix.SockFprog{Len: uint16(count), Filter: &filters[0]}
 	tid, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC, uintptr(unsafe.Pointer(&program))) //nolint:gosec // seccomp reads the filter program through a raw pointer during this syscall
 	if errno != 0 {
 		return fmt.Errorf("install seccomp filter: %w", errno)

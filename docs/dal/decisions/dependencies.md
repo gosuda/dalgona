@@ -29,7 +29,7 @@ This section lists the modules that `go.mod` requires directly, and the four too
 |charm.land/lipgloss/v2|v2.1.1|2026-11-15|TUI|none|
 |codeberg.org/readeck/go-readability/v2|v2.1.3|2026-09-30|webfetch article extraction. MIT licence.|none|
 |gioui.org|v0.10.3|2026-09-28|native desktop client window, input, layout, text shaping and rendering in `cmd/dalgona-gui` and `internal/dalgona/gui`, built only with the `gui` tag. Licence Unlicense OR MIT. Decision in `docs/dalgona/decisions/native-client.md`. Grounded on 2026-11-24 from `https://proxy.golang.org/gioui.org/@v/v0.10.3.info`, and the OSV query for this pin on that date returned no vulnerability.|none|
-|github.com/alecthomas/chroma/v3|v3.1.0|2026-11-29|syntax highlighting of code blocks and diagram sources in `internal/dalgona/gui/document/code` and `internal/dalgona/gui/figure`. Licence MIT, per `COPYING` at v3.1.0. Grounded on 2026-12-10 from `https://proxy.golang.org/github.com/alecthomas/chroma/v3/@v/v3.1.0.info`.|none|
+|github.com/alecthomas/chroma/v3|v3.1.1|2026-12-11|syntax highlighting of code blocks and diagram sources in `internal/dalgona/gui/document/code` and `internal/dalgona/gui/figure`. Licence MIT, per `COPYING` at v3.1.1. Grounded on 2026-12-14 from `https://proxy.golang.org/github.com/alecthomas/chroma/v3/@v/v3.1.1.info`.|none|
 |github.com/charmbracelet/x/conpty|v0.2.0|2025-11-17|Windows pseudo-console for terminal sessions in `internal/dal/runner`. Licence MIT. Grounded on 2026-11-24 from `https://proxy.golang.org/github.com/charmbracelet/x/conpty/@v/v0.2.0.info`, and the OSV query for this pin on that date returned no vulnerability.|none|
 |github.com/creack/pty|v1.1.24|2024-10-31|Unix pseudo-terminal for terminal sessions in `internal/dal/runner`. Licence MIT. Grounded on 2026-11-24 from `https://proxy.golang.org/github.com/creack/pty/@v/v1.1.24.info`, and the OSV query for this pin on that date returned no vulnerability.|none|
 |github.com/go-text/typesetting|v0.3.5|2026-09-04|OpenType parsing and shaping for math and figure text in `internal/dalgona/gui/figure`. Licence Unlicense OR BSD-3-Clause. Grounded on 2026-11-24 from `https://proxy.golang.org/github.com/go-text/typesetting/@v/v0.3.5.info`, and the OSV query for this pin on that date returned no vulnerability.|none|
@@ -49,13 +49,13 @@ This section lists the modules that `go.mod` requires directly, and the four too
 |github.com/coreequip/mermaidascii|v0.3.1|2026-11-09|mermaid fences render as text art in the TUI, a Go port of the beautiful-mermaid ASCII renderer. MIT licence.|none|
 |github.com/containerd/errdefs|v1.0.0|2024-10-08|Docker runner error types|none|
 |github.com/landlock-lsm/go-landlock|v0.11.2|2026-11-10|Linux write confinement|none|
-|github.com/moby/moby/api|v1.57.0|2026-11-13|Docker runner API types|none|
-|github.com/moby/moby/client|v0.6.3|2026-11-13|Docker runner|none|
+|github.com/moby/moby/api|v1.57.1|2026-12-09|Docker runner API types|none|
+|github.com/moby/moby/client|v0.6.4|2026-12-10|Docker runner|none|
 |github.com/modal-labs/modal-client/go|v0.12.0|2026-12-01|Modal runner|none|
 |github.com/pelletier/go-toml/v2|v2.4.3|2026-07-05|config|none|
 |github.com/sandbox0-ai/sdk-go|v0.10.6|2026-11-15|Sandbox0 runner|none|
 |github.com/santhosh-tekuri/jsonschema/v6|v6.0.3|2026-06-28|protocol schema tests only|none|
-|github.com/superfly/sprites-go|v0.2.4|2026-12-04|Sprites runner|none|
+|github.com/superfly/sprites-go|v0.3.3|2026-12-13|Sprites runner|none|
 |go.starlark.net|v0.0.0-20261204002516-d911e04ae551|2026-12-04|scripts, dal eval|none|
 |golang.org/x/net|v0.65.0|2026-12-09|HTML tokenizing in web fetch|none|
 |golang.org/x/sync|v0.25.0|2026-10-15|errgroup and singleflight|none|
@@ -67,7 +67,7 @@ This section lists the modules that `go.mod` requires directly, and the four too
 |github.com/zkrebbekx/go-mermaid|v0.1.6|2026-09-10|native pure-Go Mermaid SVG rendering in `internal/dal/diagram` (core SVG package only, never `/raster`). Licence MIT. Grounded on 2026-12-09 from `https://proxy.golang.org/github.com/zkrebbekx/go-mermaid/@v/v0.1.6.info`. Zero third-party core imports. OSV and GitHub advisories at v0.1.6 returned no vulnerability.|none|
 |github.com/evilmartians/lefthook/v2|v2.3.2|2026-12-07|hook tool|none|
 |github.com/golangci/golangci-lint/v2|v2.16.0|2026-12-09|lint tool|none|
-|golang.org/x/vuln|v1.10.0|2026-11-17|govulncheck tool|none|
+|golang.org/x/vuln|v1.11.0|2026-12-10|govulncheck tool|none|
 |github.com/tc-hib/go-winres|v0.3.3|2023-10-13|Windows icon resource tool for `cmd/dalgona-gui`, run by `go generate`. Licence 0BSD, per `LICENSE` at v0.3.3. Decision in `docs/dal/decisions/windows-icon.md`. Grounded on 2026-12-07 from `https://proxy.golang.org/github.com/tc-hib/go-winres/@latest`, and the OSV query for this pin and for its library `github.com/tc-hib/winres` v0.2.1 on that date returned no vulnerability.|none|
 |github.com/google/codesearch|v1.2.0|2020-03-29|search index for the grep mode, see `search-index.md`. Licence BSD-3-Clause. No module requirements.|none|
 
@@ -79,6 +79,8 @@ On 2026-12-09 an OSV batch of 77 queries plus direct GitHub security advisory ch
 
 On 2026-12-10 an OSV batch of 50 queries covered `stdlib` `1.27.5`, all 46 direct Go modules and tools in `go.mod` (including `charm.land/cvt` `v1.0.0`, `github.com/d2lang/d2` `v0.11.0`, `github.com/alecthomas/chroma/v3` `v3.1.0`, and `github.com/yuin/goldmark/v2` `v2.1.17`), and the `github.com/gorilla/websocket` advisory floor. Positive controls confirmed `stdlib` `1.27.0` and `golang.org/x/text` `v0.3.0`. All 48 target queries returned no open advisory.
 
+On 2026-12-14, OSV returned no advisories for the 46 direct modules and tools, the Go 1.27.5 standard library, or the three indirect updates to `golang.org/x/mod`, `golang.org/x/tools`, and `golang.org/x/telemetry`. The `golang.org/x/text` `v0.3.0` control returned `GO-2020-0015`.
+
 The Released column of each module row equals the `Time` field of `https://proxy.golang.org/<module>/@v/<version>.info`. Initial rows were read on 2026-11-15. Later batches read `.info` endpoints on 2026-11-19, 2026-11-24, 2026-12-09, and 2026-12-10. The toolchain row equals the go1.27.5 entry of `https://go.dev/doc/devel/release`, grounded on 2026-12-09.
 
 ## Advisory floors
@@ -87,7 +89,7 @@ The Released column of each module row equals the `Time` field of `https://proxy
 
 |Modules|Floor|Released|Advisory|Lower version from|Exit|
 |---|---|---|---|---|---|
-|github.com/gorilla/websocket|v1.5.4-0.20250319132907-e064f32e3674|2025-03-19|GO-2026-6278. v1.5.3 went back to a `math/rand` mask key. Commit d67f41855da4 on `main` restores `crypto/rand`, and no tagged release holds it. The `sandbox0` and `sprites` services in `internal/dalgona/sandboxsvc` reach it through their SDKs.|v1.5.3, from `github.com/superfly/sprites-go` v0.2.4 and gosec v2.30.0. `github.com/sandbox0-ai/sdk-go` v0.10.6 requires v1.5.1. Both SDK pins are their latest release.|Move to the first tag that holds the fix. Remove the row when every dependent requires a fixed version.|
+|github.com/gorilla/websocket|v1.5.4-0.20250319132907-e064f32e3674|2025-03-19|GO-2026-6278. v1.5.3 went back to a `math/rand` mask key. Commit d67f41855da4 on `main` restores `crypto/rand`, and no tagged release holds it. The `sandbox0` and `sprites` services in `internal/dalgona/sandboxsvc` reach it through their SDKs.|v1.5.3, from `github.com/superfly/sprites-go` v0.3.3 and gosec v2.30.0. `github.com/sandbox0-ai/sdk-go` v0.10.6 requires v1.5.1. Both SDK pins are their latest release.|Move to the first tag that holds the fix. Remove the row when every dependent requires a fixed version.|
 
 The `go.opentelemetry.io/otel` floor (previously `v1.47.0` for `GO-2026-6974`) retired when `github.com/securego/gosec/v2` v2.30.0 under `golangci-lint` v2.16.0 required `otel` v1.47.0 (including `otel/metric` and `otel/trace`) and `otelhttp` v0.72.0 directly. The `gorilla/websocket` floor remains on the head of `main`, the latest commit on the only channel that holds the fix, because no tagged release exists after v1.5.3.
 

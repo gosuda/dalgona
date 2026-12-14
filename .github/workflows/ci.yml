@@ -307,9 +307,9 @@ jobs:
             go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-${{ matrix.lane }}-
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.13"
+          version: "0.13.15"
           python-version: "3.15"
-          checksum: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
+          checksum: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
           require-checksums: true
           enable-cache: false
       - run: uv python install 3.15
@@ -452,9 +452,9 @@ jobs:
         id: python
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         with:
-          version: "0.13.13"
+          version: "0.13.15"
           python-version: "3.15"
-          checksum: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
+          checksum: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
           require-checksums: true
           enable-cache: false
       - name: Hashline model
