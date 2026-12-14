@@ -1060,6 +1060,36 @@ describe("keyboard paths", () => {
 		},
 	);
 
+	test.each(["answer", "search", "handoff"])(
+		"keeps /exit literal in the %s field on Enter",
+		async (mode) => {
+			const { session, handlers } = connectedSession();
+			vi.spyOn(window, "close").mockImplementation(() => {});
+			render(App, { props: { session } });
+			if (mode === "answer") {
+				const request = sandboxQuestion("req-q", "sandbox-1");
+				handlers.onQuestion({
+					...request,
+					questions: request.questions.map((q) => ({ ...q, options: [] })),
+				});
+			} else if (mode === "search") {
+				await fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+			} else {
+				session.openPanel("handoff");
+			}
+			await tick();
+			const role = mode === "search" ? "searchbox" : "textbox";
+			const field = screen.getByRole<HTMLInputElement | HTMLTextAreaElement>(
+				role,
+				{ name: /^(Sandbox|Search transcript|Next goal)/ },
+			);
+			await userEvent.setup().type(field, "/exit{Enter}");
+			expect(session.connection).toBe("connected");
+			expect(field.value).toBe(mode === "handoff" ? "/exit\n" : "/exit");
+			session.stop();
+		},
+	);
+
 	test.each(["title", "body", "shifted"])(
 		"typing /exit from %s prevents browser find and disconnects",
 		async (mode) => {

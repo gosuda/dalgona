@@ -259,11 +259,6 @@ function exitCommand(event: KeyboardEvent): void {
 	const prefix = exitPrefix;
 	exitPrefix = "";
 	if (
-		target instanceof HTMLTextAreaElement &&
-		target.matches("#prompt, #local-command")
-	)
-		return;
-	if (
 		closed ||
 		isImeKey(event) ||
 		event.metaKey ||
@@ -276,15 +271,14 @@ function exitCommand(event: KeyboardEvent): void {
 			(target.selectionStart !== null ||
 				target.type === "email" ||
 				target.type === "number"));
-	const value = field ? target.value : prefix;
-	if (event.key === "Enter" && !event.shiftKey && value === "/exit") {
+	if (field || (target instanceof HTMLElement && target.isContentEditable))
+		return;
+	if (event.key === "Enter" && !event.shiftKey && prefix === "/exit") {
 		event.preventDefault();
 		event.stopImmediatePropagation();
 		exit();
 		return;
 	}
-	if (field || (target instanceof HTMLElement && target.isContentEditable))
-		return;
 	const next = prefix + event.key;
 	if ("/exit".startsWith(next)) {
 		exitPrefix = next;
