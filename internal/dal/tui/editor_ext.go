@@ -70,8 +70,8 @@ func (m *model) applyExternalEditor(msg externalEditorMsg) {
 		return
 	}
 	m.input.composer.SetValue(edited)
-	m.saveWorkspaceDraft()
 	m.noticef("Draft updated from editor")
+	m.saveWorkspaceDraft()
 }
 
 type editorParser struct {
