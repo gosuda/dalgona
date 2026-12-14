@@ -461,6 +461,17 @@ function spillMember(item: { readonly [key: string]: unknown }): {
 	return { spill: { path, bytes, sha256 } };
 }
 
+function declineMember(item: Members) {
+	if (item["status"] !== "declined") return {};
+	const args = object(item["arguments"] ?? {}, "item");
+	return {
+		decline: {
+			paths: optionalStringList(args, "paths", "item") ?? [],
+			reason: optionalStringField(item, "aggregatedOutput", "item") ?? "",
+		},
+	};
+}
+
 function transcriptItem(
 	value: unknown,
 	completion: "complete" | "pending",
@@ -511,6 +522,7 @@ function transcriptItem(
 			id,
 			kind: "fileChange",
 			changes: fileChanges(item["changes"]),
+			...declineMember(item),
 			status:
 				typeof item["status"] === "string" ? item["status"] : "inProgress",
 			review: null,

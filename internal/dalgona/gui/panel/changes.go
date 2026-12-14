@@ -31,7 +31,7 @@ import (
 
 const (
 	changesEmptyText       = "No changed files in this thread yet."
-	changesFilterEmptyText = "No changed files match this filter."
+	changesFilterEmptyText = "Clear the filter to see all changed files: none match."
 	changesFilterLabel     = "Filter changed files"
 	changesFilterHint      = "Filter files…"
 )
@@ -464,16 +464,17 @@ func (c *changesPanel) layoutFileList(gtx layout.Context, s *scene, files []file
 func (c *changesPanel) layoutFileRow(gtx layout.Context, s *scene, idx int, item fileDiffEntry) layout.Dimensions {
 	click := &c.fileClicks[idx]
 	selected := idx == c.selected
+	label := textinput.ApprovalText(item.path)
 	s.frame.Focusable(click)
 	dims := chrome.Clickable(gtx, click, s.env.Theme.Palette().Text, chrome.Dp(gtx, theme.RadiusTag), func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
-		semantic.LabelOp(item.path).Add(gtx.Ops)
+		semantic.LabelOp(label).Add(gtx.Ops)
 		semantic.SelectedOp(selected).Add(gtx.Ops)
 		return paintFileRow(gtx, s, click, item, selected)
 	})
 	access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{
 		ID: platform.NodeID(access.Path("changes-file", strconv.Itoa(idx))), Role: platform.RoleButton,
-		Name: item.path, Description: fileSummaryText(item), Selectable: true, Selected: selected, Action: "select",
+		Name: label, Description: fileSummaryText(item), Selectable: true, Selected: selected, Action: "select",
 	}, access.Actions{Click: click})
 	return dims
 }
@@ -509,7 +510,7 @@ func layoutFileSummaryRow(gtx layout.Context, s *scene, p theme.Palette, item fi
 	}
 	children := []layout.FlexChild{
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return chrome.DrawText(gtx, s.env.Shaper, pathStyle, item.path)
+			return chrome.DrawText(gtx, s.env.Shaper, pathStyle, textinput.ApprovalText(item.path))
 		}),
 		layout.Rigid(layout.Spacer{Width: dpUnit(theme.Space2)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

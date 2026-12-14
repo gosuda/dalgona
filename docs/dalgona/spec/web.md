@@ -248,7 +248,7 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - A failed turn ends with `The turn failed: <message>. Send your message again to retry, or start a new thread.`
 - A turn that is retrying after an error shows `Retrying after an error: <message>`.
 - An interrupted turn shows `Turn interrupted. Send a message to continue.`
-- Each file change MUST show one diff card with its path and its kind word.
+- Each applied file change MUST show one diff card with its path and its kind word. A declined file change MUST show each known proposed path and any decision reason, even without a diff.
 - A diff card MUST show its line counts as text when the server sends `additions`.
 - The kind word MUST read `Added`, `Changed`, or `Deleted`.
 - A diff card MUST mark each added line and each removed line with its own element, and MUST keep the prefix character.
@@ -261,7 +261,8 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - A diff card MUST show its lines without an inner scroll container and MUST support unified and split diff views.
 - When `astSummary` reports structural deltas, a diff card MUST render a structural header with a `Callers` action.
 - When `collapseBody` is true, the diff card MUST collapse raw lines behind an `Expand diff` toggle. When `collapseBody` is false, raw lines MUST render verbatim.
-- `Cmd/Ctrl+Shift+D` and the header `Files` trigger MUST toggle the Changed Files drawer with file filter and unified or split toggle.
+- `Cmd/Ctrl+Shift+D` and the header `Files` trigger MUST toggle the Changed Files drawer with file filter and unified or split toggle. When no changed files match, the drawer MUST tell users to clear the filter.
+- Changed Files buttons MUST expose invisible controls in path labels and titles using the approval text rules. Accessible names MUST match visible button text. Selection MUST use the original path.
 - Above 70rem the Changed Files drawer MUST stay non-modal beside the transcript with frosted chrome (`--chrome-opacity`, `--chrome-blur`) and no dimming scrim.
 - At 70rem or narrower the Changed Files drawer MUST open as a modal sheet along the inline-end edge.
 - Mobile drawer drag MUST use pointer capture, keep the grab offset, stay interruptible mid-flight, and rubber-band at bounds.
@@ -344,7 +345,7 @@ When the card, the notices, and the composer at that height are taller than the 
 While the dock scrolls, the sticky actions MAY cover part of the details until the dock reaches its end.
 While a request is open, the composer MUST keep its label, field, and actions reachable by scrolling the composer or the dock.
 
-While the card has focus, `y` MUST accept, `a` MUST accept for the session, `n` MUST decline, and Escape MUST cancel and interrupt the turn. Escape MUST answer the card at once, and the two-press guard of the composer MUST NOT apply to it.
+While the card has focus, `y` MUST accept and `a` MUST grant approval for the thread (`acceptForSession`). `n` MUST decline. Escape MUST send `cancel` and interrupt the turn. Escape MUST answer the card at once, and the two-press guard of the composer MUST NOT apply to it.
 These shortcuts MUST NOT run while a text field or IME composition owns the event.
 
 The card MUST move focus to its title when it appears. When the card closes and no other control has focus, focus MUST move to the message field.
@@ -518,6 +519,8 @@ Activating `Stop` MUST interrupt the running turn, and a secondary `Stop` contro
 Floating `/` and `@` completion popups MUST overlay above the composer card without shifting input height or animating on entrance.
 
 While a turn runs, Alt+Enter MUST queue the message as a follow-up. Enter MUST steer the turn instead.
+The queue MUST refuse a 33rd follow-up with the warning `Follow-up queue is full (32); wait for the active turn or press Esc`.
+A refused follow-up MUST leave the composer draft and its recovery copy intact.
 The tucked follow-up queue MUST sit directly above the composer card and list each follow-up by its first line.
 While a turn runs, each queued follow-up MUST offer `Steer now` to remove it from the queue and steer the turn.
 Pressing `Cmd/Ctrl+ArrowUp` in the message field MUST recall the latest queued follow-up into the composer.

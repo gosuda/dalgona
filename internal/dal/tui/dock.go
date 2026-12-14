@@ -631,7 +631,7 @@ func activityLabel(item rpc.Item) string {
 	case "agentMessage":
 		return "Writing"
 	case "commandExecution":
-		return "Running " + strings.SplitN(item.Command, "\n", 2)[0]
+		return "Running " + firstLine(sanitizeText(item.Command))
 	case "fileChange":
 		if len(item.Changes) == 0 {
 			return "Editing files"

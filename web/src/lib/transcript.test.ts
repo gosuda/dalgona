@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import { transcriptForThread } from "#lib/reducer.ts";
 import {
 	changedFilesTotals,
 	collectChangedFiles,
@@ -35,6 +36,61 @@ const cmdCall: TranscriptItem = {
 	exitCode: 0,
 	durationMs: 400,
 };
+
+test.each(["declined", "interrupted", "completed"])(
+	"reused call ids after %s keep distinct, append-stable history keys",
+	(status) => {
+		const call = { ...cmdCall, id: "call-exec", status };
+		const accepted = { ...cmdCall, id: "call-exec" };
+		const { items } = transcriptForThread({
+			summary: {
+				id: "thread",
+				title: "",
+				preview: "",
+				status: "idle",
+				updatedAt: 0,
+				model: null,
+				cwd: "/",
+			},
+			turns: [
+				{
+					id: "one",
+					status: status === "interrupted" ? "interrupted" : "completed",
+					error: null,
+					items: [call],
+				},
+				{
+					id: "two",
+					status: "completed",
+					error: null,
+					items: [call, accepted],
+				},
+			],
+		});
+		const keys = items.map(transcriptEntryKey);
+		expect(new Set(keys.slice(0, 2)).size).toBe(2);
+		expect([...new Set(keys)]).toEqual(keys);
+		expect(keys.slice(0, 2)).toEqual(items.slice(0, 2).map(transcriptEntryKey));
+	},
+);
+
+test("reused ids keep search hits and settled groups separate after append", () => {
+	const first = { ...readCall("call-exec"), output: "alpha" };
+	const second = { ...readCall("call-exec"), output: "bravo" };
+	const items = [first, readCall("a"), cmdCall, second, readCall("b")];
+	const group = createTranscriptGrouper();
+	const entries = group(items, "medium");
+	const keys = entries.map(transcriptEntryKey);
+	expect(keys[0]).not.toBe(keys[2]);
+	expect(findTranscriptMatches(entries, "alpha")).toEqual([keys[0]]);
+	expect(findTranscriptMatches(entries, "bravo")).toEqual([keys[2]]);
+	expect(findTranscriptMatches(entries.slice(-1), "bravo", 2)).toEqual([
+		keys[2],
+	]);
+	const appended = group([...items, otherTool], "medium");
+	expect(appended[0]).toBe(entries[0]);
+	expect(appended[2]).toBe(entries[2]);
+});
 
 const editCall: TranscriptItem = {
 	id: "fc-1",

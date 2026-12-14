@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gioui.org/layout"
+	"gioui.org/text"
 	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
@@ -69,9 +70,9 @@ func compact(items ...layout.Widget) []layout.Widget {
 func (d *Dock) commandItems(ps paints, f frame) []layout.Widget {
 	params := f.card.details.command
 	return compact(
-		d.commandBlock(ps, params.Command, params.Cwd),
+		d.commandBlock(ps, textinput.ApprovalText(params.Command), textinput.ApprovalText(params.Cwd)),
 		d.escalation(ps, params.Escalated),
-		d.reason(ps, params.Reason),
+		d.reason(ps, textinput.ApprovalText(params.Reason)),
 		d.childItem(ps, f),
 		d.note(ps, commandGrantNote),
 	)
@@ -88,9 +89,9 @@ func (d *Dock) escalation(ps paints, escalated bool) layout.Widget {
 
 func (d *Dock) trustItems(ps paints, f frame) []layout.Widget {
 	params := f.card.details.command
-	command := platform.SemanticNode{ID: "command", Name: "Command", Value: params.Command, Role: platform.RoleCode}
+	command := platform.SemanticNode{ID: "command", Name: "Command", Value: textinput.ApprovalText(params.Command), Role: platform.RoleCode}
 	return compact(
-		d.fact(ps, "Workspace", params.Cwd),
+		d.fact(ps, "Workspace", textinput.ApprovalText(params.Cwd)),
 		d.fact(ps, "Servers", ""),
 		codeText(ps, command, theme.SizeSmall),
 		d.reason(ps, params.Reason),
@@ -178,8 +179,8 @@ func (d *Dock) commandBlock(ps paints, command, cwd string) layout.Widget {
 		call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 			return column(gtx, theme.DirectoryMargin,
 				func(gtx layout.Context) layout.Dimensions {
-					st := mono(ps.palette.Text, theme.SizeDisplay)
-					st.Weight, st.Leading = theme.WeightTitle, theme.LeadingCommand
+					st := mono(ps.palette.Text, theme.SizeBody)
+					st.Wrap = text.WrapHeuristically
 					return semanticText(gtx, ps, st, platform.SemanticNode{ID: "command", Name: "Command", Value: command, Role: platform.RoleCode})
 				},
 				d.directory(ps, cwd),

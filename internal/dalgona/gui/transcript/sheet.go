@@ -533,7 +533,30 @@ func advisorLabel(name, severity string) string {
 	return label + " · " + severity + ":"
 }
 
+func declinedChangeSheet(read reader) sheet {
+	args := read.fullText("arguments")
+	reason := read.output("aggregatedOutput")
+	s := sheet{format: document.FormatCode}
+	s.need(args)
+	s.need(reason)
+	var proposal struct {
+		Paths []string `json:"paths"`
+	}
+	if args.ready && !args.absent {
+		s.projectionErr = json.Unmarshal([]byte(args.text), &proposal)
+	}
+	lines := proposal.Paths
+	if reason.text != "" {
+		lines = append(lines, reason.text)
+	}
+	s.source = strings.Join(lines, "\n")
+	return s
+}
+
 func changeSheet(in sheetInput) sheet {
+	if in.entry.status() == rpc.StatusDeclined {
+		return declinedChangeSheet(in.read)
+	}
 	s := sheet{format: document.FormatPatch, full: in.entry.Failed()}
 	changes, ft, err := readChanges(in.read)
 	s.need(ft)

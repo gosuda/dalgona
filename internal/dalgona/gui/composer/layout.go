@@ -383,6 +383,9 @@ func (d *Dock) noticeText(env frame) string {
 	if d.notice.text == "" && imagesRefused(env, d.draft.chips) {
 		return string(errImagesRefused)
 	}
+	if tv, ok := threadOf(env); ok && d.notice.text == "" {
+		return tv.Warning
+	}
 	return d.notice.text
 }
 

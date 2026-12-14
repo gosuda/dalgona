@@ -4,6 +4,7 @@ import StateTag from "#lib/components/StateTag.svelte";
 import { formatDuration } from "#lib/format.ts";
 import { stateKey } from "#lib/labels.ts";
 import { itemDisplayStatus } from "#lib/reducer.ts";
+import { approvalText } from "#lib/text/display.ts";
 import { fullPresentation, lastLines } from "#lib/verbosity.ts";
 
 let {
@@ -19,13 +20,23 @@ const tailLines = $derived(
 const shown = $derived(
 	tailLines === null || !output ? null : lastLines(output, tailLines),
 );
+const command = $derived(
+	item.kind === "commandExecution" ? approvalText(item.command) : "",
+);
+function copyCommand(event: ClipboardEvent) {
+	if (item.kind !== "commandExecution" || !event.clipboardData) return;
+	const selected = window.getSelection()?.toString();
+	if (selected !== command && selected !== `$ ${command}`) return;
+	event.clipboardData.setData("text/plain", item.command);
+	event.preventDefault();
+}
 </script>
 
 {#if item.kind === "commandExecution"}
 	{@const state = stateKey(itemDisplayStatus(item.status, item.id, awaiting))}
 	<article class="tool-item">
 		<header>
-			<p class="command">$ {item.command}</p>
+			<p class="command" oncopy={copyCommand}>$ {command}</p>
 			<span class="meta">
 				{#if state}
 					<StateTag state={state} />

@@ -111,6 +111,11 @@ func TestChangesPanelAggregatesFiltersCyclesSplitsAndQuotes(t *testing.T) {
 	h.settle()
 	h.want("1/1", "internal/gui/surface.go")
 	h.reject("cmd/dalgona/main.go")
+	if err := ed.SetDraft(textinput.Draft{Text: "absent"}); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	h.want("Clear the filter")
 }
 
 func assertDecodedWireChange(t *testing.T, raw string, wantKind string, wantAdds, wantDels int) {

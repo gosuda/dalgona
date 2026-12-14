@@ -20,6 +20,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
 const (
@@ -80,9 +81,6 @@ type liveItem struct {
 func (l *liveItem) settle(final rpc.Item) rpc.Item {
 	l.Text += string(l.text)
 	l.Output += string(l.output)
-	if final.Status == "declined" && len(final.Changes) == 0 {
-		final.Changes = l.Changes
-	}
 	return mergeItem(final, l.Item)
 }
 
@@ -823,12 +821,12 @@ func compactCount(n int) string {
 	return strconv.Itoa(n/1000) + "k"
 }
 
-func (m *model) countText(n int, word string) string {
-	text := pluralText(n, word)
+func (m *model) lineCountText(n int) string {
+	text := pluralText(n, "line")
 	if m.screen.cells(text) <= rowMetaCells {
 		return text
 	}
-	return compactCount(n) + " " + word + "s"
+	return compactCount(n) + " lines"
 }
 
 func (m *model) renderPrompt(text string) []string {
@@ -952,7 +950,8 @@ func fullDetail(level string, lines []string) []string {
 }
 
 func (m *model) commandRow(item rpc.Item, level string) row {
-	r := row{mark: "$", subject: firstLine(item.Command), state: statusWord(item.Status), duration: durationText(item.DurationMs), body: m.levelBody(item, visibleLines(textLines(item.Output)), level), dimBody: true, detail: fullDetail(level, textLines(item.Command))}
+	command := textinput.ApprovalText(item.Command)
+	r := row{mark: "$", subject: firstLine(command), state: statusWord(item.Status), duration: durationText(item.DurationMs), body: m.levelBody(item, visibleLines(textLines(item.Output)), level), dimBody: true, detail: fullDetail(level, textLines(command))}
 	if item.ExitCode != nil {
 		r.meta = fmt.Sprintf("exit %d", *item.ExitCode)
 	}
@@ -972,7 +971,8 @@ func changeLabel(kind string) string {
 }
 
 func (m *model) changeRow(change rpc.FileChange, state, level string) row {
-	r := row{label: changeLabel(change.Kind), subject: change.Path, state: state, detail: fullDetail(level, []string{change.Path})}
+	path := textinput.ApprovalText(change.Path)
+	r := row{label: changeLabel(change.Kind), subject: path, state: state, detail: fullDetail(level, []string{path})}
 	if change.DiffOmitted {
 		r.body = []string{m.dimText("diff omitted, larger than 1 MiB")}
 		return r
@@ -1013,9 +1013,52 @@ func (m *model) diffBody(diff, level string) []string {
 	return out
 }
 
+var patchTarget = regexp.MustCompile(`(?m)^\*\*\* (?:Add File|Update File|Delete File|Move to): ([^\r\n]+)`)
+
+func declinedEditTargets(raw jsontext.Value) []string {
+	var args struct {
+		Path  string   `json:"path"`
+		Paths []string `json:"paths"`
+		Input string   `json:"input"`
+	}
+	if json.Unmarshal(raw, &args) != nil {
+		return nil
+	}
+	if len(args.Paths) != 0 {
+		return args.Paths
+	}
+	if args.Path != "" {
+		return []string{args.Path}
+	}
+	for _, match := range patchTarget.FindAllStringSubmatch(args.Input, -1) {
+		args.Paths = append(args.Paths, match[1])
+	}
+	return args.Paths
+}
+
+func (m *model) declinedEdit(item rpc.Item) []string {
+	targets := declinedEditTargets(item.Arguments)
+	if len(targets) == 0 {
+		targets = []string{"Change"}
+	}
+	reason := cmp.Or(item.Output, item.Text)
+	if reason != "" {
+		reason = ": " + reason
+	}
+	out := make([]string, 0, 2*len(targets))
+	for _, target := range targets {
+		out = append(out, m.stateRows("Declined", textLines(sanitizeText(target)+reason))...)
+		out = append(out, "")
+	}
+	return out
+}
+
 func (m *model) renderFileChange(item rpc.Item, level string) []string {
 	state := statusWord(item.Status)
 	if len(item.Changes) == 0 {
+		if item.Status == rpc.StatusDeclined {
+			return m.declinedEdit(item)
+		}
 		return m.renderRow(row{label: "Change", state: state})
 	}
 	var out []string
@@ -1025,6 +1068,9 @@ func (m *model) renderFileChange(item rpc.Item, level string) []string {
 	for _, change := range item.Changes {
 		r := m.changeRow(change, state, changeLevel(item.Status, level))
 		r.body = m.levelBody(item, r.body, level)
+		if item.Status == rpc.StatusDeclined && item.Output != "" {
+			r.body = append(textLines(item.Output), r.body...)
+		}
 		out = append(out, m.renderRow(r)...)
 	}
 	return out
@@ -1104,12 +1150,12 @@ func (m *model) moreLines(n int) string {
 	return m.dimText("… " + pluralText(n, "more line") + " · ctrl+o")
 }
 
-func (m *model) headLines(lines []string, keep int) []string {
-	extra := len(lines) - keep
+func (m *model) headLines(lines []string) []string {
+	extra := len(lines) - toolHeadLines
 	if extra < 2 {
 		return lines
 	}
-	return append(slices.Clone(lines[:keep]), m.moreLines(extra))
+	return append(slices.Clone(lines[:toolHeadLines]), m.moreLines(extra))
 }
 
 func (m *model) levelBody(item rpc.Item, lines []string, level string) []string {
@@ -1123,7 +1169,7 @@ func (m *model) levelBody(item rpc.Item, lines []string, level string) []string 
 	case item.Type == "commandExecution":
 		return m.tailLines(lines, outputTailLines)
 	}
-	return m.headLines(lines, toolHeadLines)
+	return m.headLines(lines)
 }
 
 func (m *model) toolRow(item rpc.Item, level string) row {
@@ -1136,7 +1182,7 @@ func (m *model) toolRow(item rpc.Item, level string) row {
 		}
 	}
 	if item.Tool == readTool && item.Status == "completed" && !expanded(level) {
-		r.meta, r.body = m.countText(len(body), "line"), nil
+		r.meta, r.body = m.lineCountText(len(body)), nil
 	}
 	return r
 }

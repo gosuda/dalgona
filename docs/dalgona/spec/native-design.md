@@ -257,6 +257,7 @@ Monospace code MUST keep zero tracking.
 Visible keyboard hints MUST use the shared keycap treatment.
 Inline keycap borders inside filled buttons MUST reach at least 3:1 contrast against their button ground.
 Overflowing native scroll containers MUST show a thin draggable scrollbar with zero idle frames.
+Native approval commands MUST use regular body-size monospace and prefer word and path boundaries when wrapping.
 Scrollbars MUST use `line` at rest and `strong` when hovered or dragged.
 Interactive controls MUST emit native pointer cursors: pointer hand on buttons and rows, text beam on editors, and column resize on dividers.
 Delayed hover tooltips MUST use a 700 ms one-shot wakeup timer and MUST stop scheduling frames once shown or hidden.

@@ -976,6 +976,21 @@ describe("session", () => {
 		session.stop();
 	});
 
+	test("queue refuses a 33rd follow-up without replacing earlier messages", async () => {
+		const { dial } = fakeDial("t1");
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const messages = Array.from({ length: 32 }, (_, i) => String(i));
+		for (const text of messages) session.queueFollowup(text);
+		session.queueFollowup("overflow");
+		expect(session.queuedFollowups).toEqual(messages);
+		expect(session.notices.at(-1)?.text).toBe(
+			"Follow-up queue is full (32); wait for the active turn or press Esc",
+		);
+		session.stop();
+	});
+
 	test("failed interrupt names the failure and cause", async () => {
 		const { dial } = fakeDial("t1");
 		const session = new Session(dial);

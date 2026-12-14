@@ -72,11 +72,23 @@ func (s *server) undoFiles(ctx context.Context, params jsontext.Value) (jsontext
 	}
 	res, err := thread.UndoFiles(ctx, p.DryRun)
 	if err != nil {
-		return nil, undoFilesError(err, p.ThreadID)
+		coded, ok := errors.AsType[*rpc.RPCError](undoFilesError(err, p.ThreadID))
+		if !ok {
+			return nil, internalError(errors.New("undo-files: error details withheld"))
+		}
+		message, maskErr := maskEditText(s.host.Auth(), coded.Message)
+		if maskErr != nil {
+			message = "undo-files: error details withheld"
+		}
+		return nil, &rpc.RPCError{Code: coded.Code, Message: message}
 	}
 	entries := make([]rpc.UndoFileEntry, 0, len(res.Files))
 	for _, entry := range res.Files {
-		entries = append(entries, rpc.UndoFileEntry{Path: entry.Path, RestoredSHA: entry.RestoredSHA})
+		path, maskErr := maskEditText(s.host.Auth(), entry.Path)
+		if maskErr != nil {
+			path = "[redacted]"
+		}
+		entries = append(entries, rpc.UndoFileEntry{Path: path, RestoredSHA: entry.RestoredSHA})
 	}
 	return rpc.Marshal(rpc.UndoFilesResult{TurnID: res.TurnID, Files: entries})
 }

@@ -4,6 +4,7 @@ import Markdown from "#lib/components/Markdown.svelte";
 import Panel from "#lib/components/panels/Panel.svelte";
 import { formatDuration } from "#lib/format.ts";
 import { stateKey, stateWords } from "#lib/labels.ts";
+import { approvalText } from "#lib/text/display.ts";
 import type { JsonValue, OutputPage, TranscriptItem } from "#lib/types.ts";
 import {
 	evalCode,
@@ -111,7 +112,7 @@ function argumentsText(value: JsonValue): string {
 			<section class="full-item">
 				{#if item.kind === "commandExecution"}
 					{@const state = stateKey(item.status)}
-					<p class="command">$ {item.command}</p>
+					<p class="command">$ {approvalText(item.command)}</p>
 					<p class="meta">
 						{state === null ? item.status : stateWords[state]}{item.exitCode !== null ? ` · exit ${item.exitCode}` : ""}{item.durationMs !== null ? ` · ${formatDuration(item.durationMs)}` : ""}
 					</p>

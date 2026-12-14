@@ -3,6 +3,7 @@ package rpcserver
 import (
 	"cmp"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"fmt"
 	"log/slog"
 	"math"
@@ -14,7 +15,9 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/textdiff"
+	"github.com/gosuda/dalgona/internal/dal/tool/patch"
 )
 
 const (
@@ -45,6 +48,7 @@ type tracker struct {
 	threadID   string
 	created    event.SessionCreated
 	load       func(*event.BlobRef) ([]byte, error)
+	pathMasker *auth.Store
 	childCwd   func(id string) string
 	keywords   func(threadID, text string, kind agent.InputKind) []agent.KeywordMatch
 	log        *slog.Logger
@@ -433,13 +437,15 @@ func (t *tracker) sandboxChosen(_ uint64, ev event.Event) {
 
 func (t *tracker) toolItem(call event.ToolCall, class string, files []event.FileChange, line commandLine) *rpc.Item {
 	it := &rpc.Item{Type: toolKind(call.Name, class), ID: call.ID, Tool: call.Name, Status: rpc.StatusInProgress}
+	if it.Type == rpc.KindFileChange {
+		it.Changes = t.fileChanges(files)
+		return it
+	}
 	it.Arguments = t.itemArgs(call)
 	switch it.Type {
 	case rpc.KindCommand:
 		line = t.commandLine(call, it.Arguments, line)
 		it.Command, it.Cwd = line.command, cmp.Or(line.cwd, t.created.Cwd)
-	case rpc.KindFileChange:
-		it.Changes = t.fileChanges(files)
 	case rpc.KindMCP:
 		it.Server, it.Tool, _ = strings.Cut(call.Name, "__")
 	}
@@ -472,12 +478,17 @@ func (t *tracker) fileChanges(files []event.FileChange) []rpc.FileChange {
 }
 
 func (t *tracker) fileChange(file event.FileChange, kind string) rpc.FileChange {
-	pre, preOK := t.image(file.Path, file.PreSHA, file.PreBlob)
-	post, postOK := t.image(file.Path, file.PostSHA, file.PostBlob)
-	if !preOK || !postOK || len(pre) > textdiff.Limit || len(post) > textdiff.Limit {
-		return omittedChange(file.Path, kind)
+	path, err := t.maskTarget(file.Path)
+	if err != nil {
+		t.log.Warn("rpc: mask file change target", "error", err)
+		return omittedChange("[redacted]", kind)
 	}
-	return diffChange(file.Path, kind, pre, post)
+	pre, preOK := t.image(path, file.PreSHA, file.PreBlob)
+	post, postOK := t.image(path, file.PostSHA, file.PostBlob)
+	if !preOK || !postOK || len(pre) > textdiff.Limit || len(post) > textdiff.Limit {
+		return omittedChange(path, kind)
+	}
+	return diffChange(path, kind, pre, post)
 }
 
 func (t *tracker) image(path, sha string, blob *event.BlobRef) ([]byte, bool) {
@@ -534,6 +545,10 @@ func (t *tracker) toolCompleted(_ uint64, ev event.Event) {
 		it.Status = rpc.StatusCompleted
 	case t.declined[e.CallID] && (it.Type == rpc.KindCommand || it.Type == rpc.KindFileChange):
 		it.Status = rpc.StatusDeclined
+		if it.Type == rpc.KindFileChange {
+			it.Changes = nil
+			it.Arguments = t.declinedTargets(t.calls[e.CallID])
+		}
 	default:
 		it.Status = rpc.StatusFailed
 	}
@@ -550,6 +565,59 @@ func (t *tracker) toolCompleted(_ uint64, ev event.Event) {
 	delete(t.calls, e.CallID)
 	delete(t.classes, e.CallID)
 	delete(t.declined, e.CallID)
+}
+
+func proposedPaths(raw jsontext.Value) []string {
+	var direct struct {
+		Path string `json:"path"`
+	}
+	if raw.Kind() == '{' && json.Unmarshal(raw, &direct) == nil && direct.Path != "" {
+		return []string{direct.Path}
+	}
+	return patch.Targets(raw)
+}
+
+func (t *tracker) maskTarget(path string) (string, error) {
+	store := t.pathMasker
+	if live, ok := t.sink.(liveSink); ok {
+		store = live.s.host.Auth()
+	}
+	return maskEditText(store, path)
+}
+
+func maskEditText(store *auth.Store, path string) (string, error) {
+	if store != nil {
+		return store.MaskWithError(path)
+	}
+	masked, _ := redactScannedSecrets(path)
+	return masked, nil
+}
+
+func (t *tracker) declinedTargets(call event.ToolCall) jsontext.Value {
+	paths := proposedPaths(t.args(call.Args, call.ArgsBlob))
+	if len(paths) == 0 {
+		return nil
+	}
+	o := rpc.NewWriter()
+	o.Open()
+	o.Key("paths")
+	o.OpenArray()
+	for _, path := range paths {
+		masked, maskErr := t.maskTarget(path)
+		if maskErr != nil {
+			t.log.Warn("rpc: mask declined edit target", "call", call.ID, "error", maskErr)
+			return nil
+		}
+		o.Text(masked)
+	}
+	o.CloseArray()
+	o.Close()
+	raw, err := o.Bytes()
+	if err != nil {
+		t.log.Warn("rpc: encode declined edit targets", "call", call.ID, "error", err)
+		return nil
+	}
+	return raw
 }
 
 func durationMs(from, to time.Time) int64 {

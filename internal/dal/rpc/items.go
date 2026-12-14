@@ -95,6 +95,12 @@ func (it Item) writeFileChange(o *Writer) {
 	}
 	o.CloseArray()
 	o.Str("status", it.Status)
+	if it.Status == StatusDeclined {
+		if len(it.Arguments) != 0 {
+			o.Raw("arguments", it.Arguments)
+		}
+		o.OptStr("aggregatedOutput", it.Output)
+	}
 }
 
 func (c FileChange) Encode(o *Writer) {

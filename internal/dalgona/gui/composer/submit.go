@@ -23,13 +23,13 @@ const (
 	shellTextBytes     = 64 << 10
 	noticeEmpty        = "Enter a message before sending."
 	noticeNoThread     = "Open a thread or start one with /new before sending."
-	noticeQueueFull    = "The follow-up queue is full (32 messages or 256 KiB)"
+	noticeQueueFull    = "Wait for the active turn to finish: the follow-up queue is full (32 messages or 256 KiB)."
 	noticeShellAlt     = "Shell commands run with Enter"
 	noticeShellNone    = "Open a thread before running a shell command"
 	noticeShellText    = "Enter a command after !."
 	noticeShellExclude = "Enter a command after !!."
 	noticeShellSize    = "The command exceeds 64 KiB; shorten it."
-	noticeShellWait    = "The previous command is waiting for terminal permission"
+	noticeShellWait    = "Answer the terminal permission request for the previous command first."
 	noticeSpace        = "A command takes no text after its name. Start with // to send a message that begins with /."
 	noticeRunUsage     = "Usage: /run <boost|teamwork|swarm|path.star> [prompt]"
 )

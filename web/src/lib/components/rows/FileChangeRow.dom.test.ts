@@ -3,11 +3,48 @@ import { tick } from "svelte";
 import { afterEach, describe, expect, test } from "vitest";
 import FileChangeRow from "#lib/components/rows/FileChangeRow.svelte";
 import type { FileChange, TranscriptItem } from "#lib/types.ts";
+import { parseNotification } from "#lib/validation.ts";
 import { presentRow } from "#lib/verbosity.ts";
 
 afterEach(cleanup);
 
 describe("file change row", () => {
+	const declined = {
+		id: "edit",
+		type: "fileChange",
+		status: "declined",
+		changes: [],
+		arguments: { paths: ["notes.md", "next.md"] },
+		aggregatedOutput: "declined by decider judge: outside scope",
+	};
+
+	function completion(item: object) {
+		return parseNotification({
+			method: "item/completed",
+			params: { threadId: "thread", turnId: "turn", completedAtMs: 1, item },
+		});
+	}
+
+	test("a declined edit keeps every proposed target and reason without a diff", () => {
+		const notice = completion(declined);
+		if (notice?.type !== "itemCompleted") throw new Error("missing completion");
+		const { container } = render(FileChangeRow, {
+			props: { item: notice.item, running: false, awaiting: new Set<string>() },
+		});
+		expect(container.textContent).toContain("Declined");
+		expect(container.textContent).toContain("notes.md, next.md");
+		expect(container.textContent).toContain(declined.aggregatedOutput);
+		expect(container.querySelector("details")).toBeNull();
+	});
+
+	test.each([
+		{ arguments: "patch" },
+		{ arguments: { paths: ["notes.md", 42] } },
+		{ aggregatedOutput: { text: "reason" } },
+	])("rejects malformed decline details %o", (invalid) => {
+		expect(() => completion({ ...declined, ...invalid })).toThrow();
+	});
+
 	test("at medium shows 24 diff lines and says how many it hides", async () => {
 		const body = Array.from({ length: 80 }, (_, index) => `+line ${index + 1}`);
 		const change: FileChange = {

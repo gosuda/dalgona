@@ -928,6 +928,7 @@ func (s *server) itemAt(threadID string, records []event.Seqd, turnID, itemID st
 
 func (s *server) contentTracker(threadID string) *tracker {
 	tr := s.newTracker(threadID)
+	tr.pathMasker = s.host.Auth()
 	tr.deferred = true
 	return tr
 }

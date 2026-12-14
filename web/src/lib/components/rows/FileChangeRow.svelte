@@ -26,6 +26,14 @@ let {
 				<span class="item-status">{item.status}</span>
 			{/if}
 		</header>
+		{#if item.decline}
+			{#if item.changes.length === 0 && item.decline.paths.length > 0}
+				<code>{item.decline.paths.join(", ")}</code>
+			{/if}
+			{#if item.decline.reason}
+				<p class="decline">{item.decline.reason}</p>
+			{/if}
+		{/if}
 		{#each item.changes as change, index (`${index}:${change.path}`)}
 			<DiffCard {change} open={false} tail={item.status === "failed"} limit={presentation.mode === "full" ? Number.POSITIVE_INFINITY : presentation.tailLines} {onInspectFlow} />
 		{/each}
@@ -69,6 +77,15 @@ let {
 		color: var(--dim);
 		font-size: var(--size-caption);
 		font-variant-numeric: tabular-nums;
+	}
+
+	code,
+	.decline {
+		overflow-wrap: anywhere;
+	}
+
+	.decline {
+		margin: var(--space-2) 0 0;
 	}
 
 	.edit-review {

@@ -1385,12 +1385,20 @@ export class Session {
 		}
 	}
 
-	queueFollowup(text: string): void {
+	queueFollowup(text: string): boolean {
 		if (!this.running) {
 			void this.sendMessage(text);
-			return;
+			return true;
+		}
+		if (this.queuedFollowups.length >= 32) {
+			this.pushNotice(
+				"warning",
+				"Follow-up queue is full (32); wait for the active turn or press Esc",
+			);
+			return false;
 		}
 		this.queuedFollowups = [...this.queuedFollowups, text];
+		return true;
 	}
 
 	editFollowup(index: number): string | undefined {

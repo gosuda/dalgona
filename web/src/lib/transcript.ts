@@ -417,10 +417,13 @@ function itemSearchText(item: TranscriptItem): string {
 			return item.text;
 		case "commandExecution":
 			return `$ ${item.command}\n${item.output}`;
-		case "fileChange":
-			return item.changes
+		case "fileChange": {
+			const changes = item.changes
 				.map((change) => `${change.path}\n${change.diff}`)
 				.join("\n");
+			if (!item.decline) return changes;
+			return `${item.decline.paths.join(", ")}\n${item.decline.reason}\n${changes}`;
+		}
 		case "toolCall":
 			return `${item.name}\n${item.output}`;
 		case "advisorNote":

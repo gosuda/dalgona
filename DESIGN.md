@@ -244,7 +244,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Approval card|Padding 24 px.|n/a|As card|
 |Card title|Margin 0.|Bricolage Grotesque, weight 600, 26 px, line height 32/26|`text`|
 |Command block|Top margin 22 px. Minimum height 112 px. Padding 18 px 20 px. Left border 4 px. Flex column, centred vertically.|n/a|Fill `tone`. Left border `text`|
-|Command|No wrap.|Monospace, weight 600, 30 px, line height 38/30|`text`|
+|Command|No wrap on the board. Native approval commands MUST wrap.|Monospace, weight 600, 30 px, line height 38/30. Native approval commands MUST use `sizeBody`, `weightText`, and `leadingCode`.|`text`|
 |Working directory|Top margin 5 px.|Monospace, 13 px, line height 20/13|`dim`|
 |Reason|Top margin 18 px.|Hanken Grotesk, 15 px, line height 23/15|`text`|
 |Decision buttons|Grid of two columns. Gap 8 px. Top margin auto.|n/a|n/a|
