@@ -194,7 +194,7 @@ $effect(() => {
 						<dd>${data.threadCostUsd}</dd>
 					</div>
 					<div>
-						<dt>Session spend</dt>
+						<dt>Total spend</dt>
 						<dd>${data.totalCostUsd}</dd>
 					</div>
 					<div>
@@ -206,7 +206,7 @@ $effect(() => {
 				<section class="usage-section" aria-label="Model spend">
 					<h3>Model spend</h3>
 					{#if data.models.length === 0}
-						<p class="dim">No model spend recorded yet.</p>
+						<p class="dim">No model spend yet. Send a message to start tracking usage.</p>
 					{:else}
 						<div class="table-wrap">
 							<table class="usage-table">
@@ -234,7 +234,7 @@ $effect(() => {
 				<section class="usage-section" aria-label="Provider quotas">
 					<h3>Provider quotas</h3>
 					{#if data.quotas.length === 0}
-						<p class="dim">No provider quota snapshots available.</p>
+						<p class="dim">No quota data yet. Refresh quotas to check again.</p>
 					{:else}
 						<ul class="quota-list">
 							{#each data.quotas as quota (`${quota.provider}:${quota.account ?? ""}`)}
@@ -336,7 +336,7 @@ $effect(() => {
 				{loading ? "Refreshing…" : "Refresh quotas"}
 			</button>
 			<button type="button" class="point" onclick={() => session.closePanel()}>
-				Done
+				Close
 			</button>
 		{/if}
 	{/snippet}

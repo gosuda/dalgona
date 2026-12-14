@@ -2,6 +2,7 @@
 import type { Chip } from "#lib/attachments.ts";
 import EscapedText from "#lib/components/EscapedText.svelte";
 import { handoffFocus } from "#lib/focus.ts";
+import { countLabel } from "#lib/labels.ts";
 
 interface Props {
 	chips: readonly Chip[];
@@ -31,14 +32,14 @@ function promptField(): HTMLElement | undefined {
 		{#each chips as chip (chip.id)}
 			<li class="chip">
 				{#if chip.kind === "paste"}
-					<span class="label">Pasted text · {chip.lines} lines</span>
+					<span class="label">Pasted text · {countLabel(chip.lines, "line", "lines")}</span>
 					<button
 						type="button"
 						aria-expanded={shown[chip.id] ? "true" : "false"}
 						onclick={() => toggle(chip.id)}
 					>{shown[chip.id] ? "Hide" : "Show"}</button>
 				{:else if chip.kind === "shell"}
-					<span class="label">[Shell #{chip.n} exit {chip.exitCode}, {chip.lines} {chip.lines === 1 ? "line" : "lines"}]</span>
+					<span class="label">[Shell #{chip.n} exit {chip.exitCode}, {countLabel(chip.lines, "line", "lines")}]</span>
 				{:else}
 					<span class="label">Image · <EscapedText text={chip.name} /> · {sizeLabel(chip.size)}</span>
 				{/if}

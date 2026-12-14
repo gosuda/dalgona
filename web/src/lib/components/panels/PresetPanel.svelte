@@ -453,7 +453,7 @@ async function saveRoleOverride(
 				{/if}
 
 				{#if presets.length === 0}
-					<p class="dim">No model presets are configured.</p>
+					<p class="dim">No presets yet. Add a model preset in config.toml.</p>
 				{:else}
 					<ul class="preset-list">
 						{#each presets as preset (preset.name)}
@@ -521,7 +521,7 @@ async function saveRoleOverride(
 												[id]: event.currentTarget.value,
 											};
 										}}
-										placeholder="Model ID"
+										placeholder="openai/gpt-5"
 									/>
 									<select
 										aria-label={`${id} effort`}
@@ -563,7 +563,7 @@ async function saveRoleOverride(
 					</ul>
 				</section>
 			{:else if !problem}
-				<p class="dim">No model presets are configured.</p>
+				<p class="dim">No presets yet. Add a model preset in config.toml.</p>
 			{/if}
 
 			<section class="role-section" aria-label="Decider">
@@ -625,7 +625,7 @@ async function saveRoleOverride(
 		{#if open}
 			{@render recovery(problem)}
 			<button type="button" class="quiet" onclick={() => session.closePanel()}>
-				Cancel
+				Close
 			</button>
 			<button
 				type="button"

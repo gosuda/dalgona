@@ -121,11 +121,12 @@ async function submitQuestion(): Promise<void> {
 }
 
 async function copyAnswer(text: string): Promise<void> {
+	error = "";
 	try {
-		await navigator.clipboard?.writeText(text);
+		await navigator.clipboard.writeText(text);
 		session.notify("info", "Copied side answer");
 	} catch {
-		error = "Unable to copy to clipboard.";
+		error = "Unable to copy the answer. Select the text and copy it manually.";
 	}
 }
 
@@ -206,7 +207,7 @@ function insertAnswer(text: string): void {
 				bind:this={input}
 				type="text"
 				aria-label="Side question"
-				placeholder="Ask without modifying the thread…"
+				placeholder="What does this function return?"
 				bind:value={question}
 			/>
 			<button

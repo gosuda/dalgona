@@ -230,7 +230,11 @@ const primaryMode = $derived<"send" | "stop" | "steer">(
 	!running ? "send" : hasDraft ? "steer" : "stop",
 );
 const primaryLabel = $derived(
-	primaryMode === "send" ? "Send" : primaryMode === "stop" ? "Stop" : "Steer",
+	primaryMode === "send"
+		? "Send"
+		: primaryMode === "stop"
+			? "Interrupt"
+			: "Steer",
 );
 const activeModel = $derived(
 	models.find((entry) => entry.id === status?.model),
@@ -467,7 +471,7 @@ function submitRunCommand(command: ParsedRunCommand | "missingTarget"): void {
 			error =
 				cause instanceof Error && cause.message.trim() !== ""
 					? cause.message
-					: `Could not run "${command.target}".`;
+					: `Could not run "${command.target}". Check the recipe and try again.`;
 		},
 	);
 }
@@ -859,19 +863,20 @@ function removeChip(id: number): void {
 
 async function attachImage(file: File): Promise<void> {
 	if (!acceptsImages) {
-		error = "this model does not accept images";
+		error =
+			"This model does not accept images. Choose an image model with /model.";
 		return;
 	}
 	if (!IMAGE_TYPES.includes(file.type)) {
-		error = `unsupported image type ${file.type}; send PNG, JPEG, WebP or GIF`;
+		error = `Unsupported image type: ${file.type}. Use PNG, JPEG, WebP or GIF.`;
 		return;
 	}
 	if (file.size > MAX_IMAGE_BYTES) {
-		error = "Image is larger than 5 MiB.";
+		error = "Image too large. Choose an image of 5 MiB or less.";
 		return;
 	}
 	if (imageCount() + pendingReads >= MAX_IMAGES) {
-		error = "At most 10 images per message.";
+		error = "This message has 10 images. Remove one to add another.";
 		return;
 	}
 	const targetKey = draftKey;
@@ -967,7 +972,7 @@ function steerDraft(): void {
 
 function runShell(command: string): void {
 	if (isBlank(command)) {
-		error = "Enter a command after !.";
+		error = "Shell command missing. Enter a command after the prefix.";
 		return;
 	}
 	error = "";
@@ -986,7 +991,7 @@ function runShell(command: string): void {
 
 function runLocalShell(command: string): void {
 	if (isBlank(command)) {
-		error = "Enter a command after !!.";
+		error = "Shell command missing. Enter a command after the prefix.";
 		return;
 	}
 	error = "";
@@ -1224,13 +1229,13 @@ function onKeydown(event: KeyboardEvent): void {
 					type="search"
 					class="history-search-input"
 					aria-label="Search prompt history"
-					placeholder="Search sent prompts…"
+					placeholder="Fix the failing test"
 					bind:value={historySearchQuery}
 					oninput={() => (historySearchIndex = 0)}
 					onkeydown={onHistorySearchKeydown}
 				/>
 				<span class="history-preview">
-					{#if activeReverseMatch}<MatchedText text={activeReverseMatch.item} spans={activeReverseMatch.match.spans} />{:else}No matching prompt{/if}
+					{#if activeReverseMatch}<MatchedText text={activeReverseMatch.item} spans={activeReverseMatch.match.spans} />{:else if historySearchQuery.trim()}No prompt matches “{historySearchQuery}”. Try another search.{:else}Send a prompt to add it to history.{/if}
 				</span>
 				<button
 					type="button"
@@ -1298,7 +1303,7 @@ function onKeydown(event: KeyboardEvent): void {
 						else text = value;
 					}}
 					disabled={disabled && !localOnly}
-					placeholder={localOnly ? "Type /exit to disconnect" : "Fix the failing test and verify the change"}
+					placeholder={localOnly ? "/exit" : "Fix the failing test and verify the change"}
 					aria-invalid={error ? "true" : "false"}
 					aria-describedby="composer-help composer-error"
 					role={completionId === undefined ? undefined : "combobox"}
@@ -1465,7 +1470,7 @@ function onKeydown(event: KeyboardEvent): void {
 									disabled={disabled}
 									onclick={onInterrupt}
 									{@attach handoffFocus(() => textarea)}
-								>Stop</button>
+								>Interrupt</button>
 							{/if}
 						{/if}
 						<button

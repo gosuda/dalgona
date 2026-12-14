@@ -103,6 +103,17 @@ describe("approval card", () => {
 		},
 	);
 
+	test("the thread grant sends the persistent approval decision", async () => {
+		const input = props(commandRequest);
+		const { container } = render(ApprovalCard, { props: input });
+		await fireEvent.click(
+			within(container).getByRole("button", { name: "Accept for thread" }),
+		);
+		expect(input.onDecision.mock.calls).toEqual([
+			[commandRequest, "acceptForSession"],
+		]);
+	});
+
 	test("y accepts and Escape cancels and interrupts", async () => {
 		const request = commandRequest;
 		const onDecision = vi.fn();

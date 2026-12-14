@@ -64,11 +64,11 @@ async function confirmRestore(): Promise<void> {
 				<p class="dim">Checking files edited in the last turn…</p>
 			{:else if preview !== null}
 				{#if preview.files.length === 0}
-					<p class="dim">No edited files are available to restore.</p>
+					<p class="dim">No files to restore. The last turn must include file edits.</p>
 				{:else}
 					<p>
-						Dry-run preview for turn <code>{preview.turnId || "latest"}</code>.
-						Confirming restores these files on disk:
+						Preview for turn <code>{preview.turnId || "latest"}</code>.
+						Restoring these files overwrites their current contents on disk:
 					</p>
 					<ul class="undo-list">
 						{#each preview.files as entry (entry.path)}
@@ -86,7 +86,7 @@ async function confirmRestore(): Promise<void> {
 	{#snippet footer()}
 		{#if open}
 			<button type="button" class="quiet" onclick={() => session.closePanel()}>
-				Cancel
+				Close
 			</button>
 			<button
 				type="button"

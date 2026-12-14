@@ -43,7 +43,7 @@ async function move(): Promise<void> {
 				name="tree-turn"
 				turns={choice.turns}
 				selected={choice.selected}
-				emptyText="This thread has no branches yet."
+				emptyText="No branches yet. Rewind a turn and send a new message to branch."
 				onSelect={(turnId) => (choice.selected = turnId)}
 			/>
 		{/if}
@@ -52,7 +52,7 @@ async function move(): Promise<void> {
 	{#snippet footer()}
 		{#if open}
 			<button type="button" class="point" disabled={choice.selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void move()}>Switch branch</button>
-			<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>Close</button>
 		{/if}
 	{/snippet}
 </Panel>

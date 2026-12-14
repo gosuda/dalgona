@@ -55,7 +55,7 @@ async function submitBundle(): Promise<void> {
 	{#snippet children()}
 		{#if open}
 			<p class="dim">
-				Tier 1 writes a redacted bundle locally and uploads nothing. Tier 2 submits only after explicit consent.
+				The preview stays on this device. Review the redacted files before you submit the report.
 			</p>
 
 			<label class="field">
@@ -63,7 +63,7 @@ async function submitBundle(): Promise<void> {
 				<textarea
 					rows="3"
 					bind:value={note}
-					placeholder="Describe the steps or symptom…"
+					placeholder="The app closed when I opened a thread."
 				></textarea>
 			</label>
 

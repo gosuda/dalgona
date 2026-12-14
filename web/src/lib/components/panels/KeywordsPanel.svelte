@@ -46,11 +46,11 @@ function insertKeyword(word: string): void {
 	{#snippet children()}
 		{#if open}
 			<p class="dim">
-				Keywords underline with accent text in prompt prose. Code fences, attachment chips, and shell lines stay fenced out.
+				Prompt keywords are underlined outside code blocks, attachments and shell commands.
 			</p>
 
 			{#if session.keywords.length === 0}
-				<p class="dim">No prompt keywords are active.</p>
+				<p class="dim">No active prompt keywords. Enable a keyword in config.toml.</p>
 			{:else}
 				<ul class="kw-list">
 					{#each session.keywords as item (item.word)}
@@ -80,7 +80,7 @@ function insertKeyword(word: string): void {
 					<input
 						type="text"
 						bind:value={sample}
-						placeholder="Type sample text to preview matches…"
+						placeholder="Review the parser changes"
 					/>
 				</label>
 				<button
@@ -103,7 +103,7 @@ function insertKeyword(word: string): void {
 	{#snippet footer()}
 		{#if open}
 			<button type="button" class="point" onclick={() => session.closePanel()}>
-				Done
+				Close
 			</button>
 		{/if}
 	{/snippet}

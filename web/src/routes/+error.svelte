@@ -5,7 +5,7 @@ function reload(): void {
 </script>
 
 <main>
-	<strong role="alert">Failed</strong>
+	<strong role="alert">Unable to display this page. Reload to try again.</strong>
 	<button type="button" onclick={reload}>Reload</button>
 </main>
 

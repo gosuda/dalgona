@@ -269,7 +269,7 @@ function close(): void {
 						<p>Starting sign-in…</p>
 					{/if}
 					<p>Waiting for sign-in…</p>
-					<button type="button" class="quiet" id="{uid}-cancel" onclick={() => session.cancelLogin()}>Cancel</button>
+					<button type="button" class="quiet" id="{uid}-cancel" onclick={() => session.cancelLogin()}>End login</button>
 				</div>
 			{:else}
 				<div class="login-shell">
@@ -280,7 +280,7 @@ function close(): void {
 								id="{uid}-filter"
 								type="search"
 								bind:value={filterQuery}
-								placeholder="Name, id, or alias"
+								placeholder="OpenAI"
 								autocomplete="off"
 								spellcheck="false"
 							/>
@@ -288,8 +288,8 @@ function close(): void {
 						{#if groupedSections.length === 0}
 							<p class="dim">
 								{session.loginProviders.length === 0
-									? "No login targets available."
-									: "No matching providers."}
+									? "No providers available. Check your provider configuration and reopen /login."
+									: `No providers match “${filterQuery}”. Clear the filter.`}
 							</p>
 						{:else}
 							<div class="login-groups">

@@ -132,7 +132,7 @@ function clearFilters(): void {
 			type="search"
 			class="sidebar-filter"
 			bind:value={filter}
-			placeholder="Filter threads"
+			placeholder="Parser cleanup"
 			aria-label="Filter sidebar threads"
 			aria-invalid={filterError === "" ? undefined : "true"}
 			aria-describedby={filterError === "" ? undefined : `${uid}-error`}
@@ -172,8 +172,8 @@ function clearFilters(): void {
 		</div>
 	{:else if !loading && visibleCount === 0 && filteredActive}
 		<div class="empty">
-			<p>{waitingOnly ? "No threads waiting" : "No matching threads"}</p>
-			<p>Waiting threads always remain visible when active.</p>
+			<p>{filter.trim() ? `No threads match “${filter}”` : "No threads waiting"}</p>
+			<p>Clear the filter to see all threads.</p>
 			<button type="button" class="quiet clear-filter" onclick={clearFilters}>
 				Clear filter
 			</button>

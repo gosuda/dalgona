@@ -547,7 +547,7 @@ function jumpToLatest(): void {
 				type="search"
 				class="search-field"
 				aria-label="Search transcript"
-				placeholder="Search transcript…"
+				placeholder="build failed"
 				bind:value={searchQuery}
 				oninput={() => (searchIndex = 0)}
 				onkeydown={onSearchKeydown}

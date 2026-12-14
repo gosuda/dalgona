@@ -1767,7 +1767,9 @@ describe("page live regions", () => {
 		requireNoticeRegionsOnly();
 		expect(session.notices).toEqual(notices);
 		await fireEvent.click(panel.getByRole("button", { name: "Try again" }));
-		await panel.findByText("No model presets are configured.");
+		await panel.findByText(
+			"No presets yet. Add a model preset in config.toml.",
+		);
 		expect(list).toHaveBeenCalledTimes(2);
 		expect(panelRegions()).toEqual([]);
 		expect(session.notices).toEqual(notices);

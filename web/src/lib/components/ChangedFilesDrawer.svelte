@@ -335,7 +335,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 	</header>
 
 	{#if files.length === 0}
-		<p class="empty">No changed files in this thread yet.</p>
+		<p class="empty">No files changed yet. Ask the agent to edit a file.</p>
 	{:else}
 		<div class="drawer-controls">
 			<input
@@ -343,7 +343,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 				type="search"
 				class="file-filter"
 				aria-label="Filter changed files"
-				placeholder="Filter files…"
+				placeholder="src/main.ts"
 				bind:value={query}
 				{@attach clusterDeletion}
 			/>
@@ -364,7 +364,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 		</div>
 
 		{#if filtered.length === 0}
-			<p class="empty">Clear the filter to see all changed files: none match.</p>
+			<p class="empty">No files match “{query}”. Clear the filter to see all changed files.</p>
 		{:else}
 			<div class="file-strip" role="group" aria-label="Changed file list">
 				{#if selectedPath !== null}

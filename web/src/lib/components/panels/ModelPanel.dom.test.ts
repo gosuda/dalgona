@@ -155,7 +155,7 @@ describe("model panel", () => {
 	test("model actions stay in the fixed footer outside the scrolling choices", async () => {
 		await openModels({ modelList: models, effort: "medium" });
 		await screen.findByLabelText("GPT B");
-		for (const name of ["Cancel", "Use model"]) {
+		for (const name of ["Close", "Use model"]) {
 			const action = screen.getByRole("button", { name });
 			expect.soft(action.closest("dialog > footer")).not.toBeNull();
 		}

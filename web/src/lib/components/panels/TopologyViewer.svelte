@@ -302,7 +302,7 @@ function openNodeThread(nodeId: string): void {
 				</div>
 
 				{#if waves.length === 0}
-					<p class="dim">No subagents are running for this thread.</p>
+					<p class="dim">No subagents running. Ask the agent to delegate a task.</p>
 				{:else}
 					<div
 						role="tabpanel"
@@ -453,7 +453,7 @@ function openNodeThread(nodeId: string): void {
 				{loading ? "Refreshing…" : "Refresh"}
 			</button>
 			<button type="button" class="point" onclick={() => session.closePanel()}>
-				Done
+				Close
 			</button>
 		{/if}
 	{/snippet}

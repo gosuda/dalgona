@@ -114,7 +114,7 @@ async function save(): Promise<void> {
 		>
 			{#if open}
 				{#if groups.length === 0}
-					<p class="empty">Loading settings.</p>
+					<p class="empty">Loading settings…</p>
 				{:else}
 					{#each groups as group (group.id)}
 						{@const headingId = `${groupName}-group-${group.id}`}
@@ -300,7 +300,7 @@ async function save(): Promise<void> {
 		<div class="actions">
 			<p id={problemId} class="problem" role="alert">{problem?.message ?? ""}</p>
 			<button type="button" class="quiet" onclick={() => onClose()}>
-				Cancel
+				Close
 			</button>
 			{#each session.settingsFailure?.actions ?? [] as action (action.label)}
 				<button type="button" class="quiet" onclick={action.run}>{action.label}</button>

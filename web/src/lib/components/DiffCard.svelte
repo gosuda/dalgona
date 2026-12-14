@@ -14,6 +14,7 @@ import {
 	quoteRange,
 	toSplitDiff,
 } from "#lib/diff.ts";
+import { countLabel } from "#lib/labels.ts";
 import type { FileChange } from "#lib/types.ts";
 import { diffLines } from "#lib/verbosity.ts";
 
@@ -78,7 +79,7 @@ const kept = $derived(
 	tail ? lines.slice(Math.max(0, lines.length - limit)) : lines.slice(0, limit),
 );
 const hidden = $derived(lines.length - kept.length);
-const note = $derived(`… ${hidden} more ${hidden === 1 ? "line" : "lines"}`);
+const note = $derived(`… ${countLabel(hidden, "more line", "more lines")}`);
 const rows = $derived.by((): readonly DiffRow[] => {
 	if (hidden === 0) return kept;
 	const more: DiffRow = { kind: "more", text: note, old: null, new: null };

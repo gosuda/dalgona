@@ -116,7 +116,7 @@ describe("ChangedFilesDrawer", () => {
 
 			await fireEvent.input(filter, { target: { value: "unmatched" } });
 			expect(drawer.textContent).toContain(
-				"Clear the filter to see all changed files: none match.",
+				"No files match “unmatched”. Clear the filter to see all changed files.",
 			);
 			await fireEvent.input(filter, { target: { value: "" } });
 			expect(container.querySelectorAll(".drawer-diff-item")).toHaveLength(2);

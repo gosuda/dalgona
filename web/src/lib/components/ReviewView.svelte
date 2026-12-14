@@ -82,7 +82,7 @@ function outputOf(item: TranscriptItem): string {
 	if (loaded !== undefined) return loaded;
 	const failure = spillErrors[item.id];
 	if (failure !== undefined)
-		return `Could not load the full output: ${failure}`;
+		return `Could not load the full output: ${failure}. Reopen this row to try again.`;
 	return "Loading the full output…";
 }
 

@@ -37,22 +37,22 @@ function baseProps() {
 describe("composer focus", () => {
 	afterEach(cleanup);
 
-	test("keeps focus on the submit control when a turn starts and switches Send to Stop", async () => {
+	test("keeps focus on the submit control when a turn starts and switches Send to Interrupt", async () => {
 		const view = render(Composer, { props: baseProps() });
 		const submit = screen.getByRole("button", { name: "Send" });
 		submit.focus();
 		await view.rerender({ running: true });
-		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+		expect(screen.getByRole("button", { name: "Interrupt" })).toBe(submit);
 		expect(document.activeElement).toBe(submit);
 	});
 
-	test("returns focus to the message field when the secondary Stop disappears", async () => {
+	test("returns focus to the message field when the secondary Interrupt disappears", async () => {
 		const view = render(Composer, {
 			props: { ...baseProps(), running: true },
 		});
 		const field = screen.getByRole("textbox", { name: "Message" });
 		await fireEvent.input(field, { target: { value: "keep going" } });
-		const stop = screen.getByRole("button", { name: "Stop" });
+		const stop = screen.getByRole("button", { name: "Interrupt" });
 		stop.focus();
 		await view.rerender({ running: false });
 		await waitFor(() => {
@@ -81,7 +81,7 @@ describe("composer focus", () => {
 describe("running actions", () => {
 	afterEach(cleanup);
 
-	test("smart primary switches Send -> Stop (empty) -> Steer (draft or attachment)", async () => {
+	test("smart primary switches Send -> Interrupt (empty) -> Steer (draft or attachment)", async () => {
 		const onInterrupt = vi.fn();
 		const onSteer = vi.fn();
 		const view = render(Composer, {
@@ -91,7 +91,7 @@ describe("running actions", () => {
 		expect(submit.className).toBe("point");
 
 		await view.rerender({ running: true });
-		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+		expect(screen.getByRole("button", { name: "Interrupt" })).toBe(submit);
 		expect(submit.className).toBe("quiet danger");
 		await fireEvent.click(submit);
 		expect(onInterrupt).toHaveBeenCalledTimes(1);
@@ -100,7 +100,7 @@ describe("running actions", () => {
 		await fireEvent.input(field, { target: { value: "change direction" } });
 		expect(screen.getByRole("button", { name: "Steer" })).toBe(submit);
 		expect(submit.className).toBe("quiet");
-		const secondaryStop = screen.getByRole("button", { name: "Stop" });
+		const secondaryStop = screen.getByRole("button", { name: "Interrupt" });
 		await fireEvent.click(secondaryStop);
 		expect(onInterrupt).toHaveBeenCalledTimes(2);
 
@@ -109,7 +109,7 @@ describe("running actions", () => {
 			texts: [],
 			images: [],
 		});
-		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+		expect(screen.getByRole("button", { name: "Interrupt" })).toBe(submit);
 
 		const pasted = Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n");
 		await fireEvent.paste(field, { clipboardData: pastedText(pasted) });
@@ -120,7 +120,7 @@ describe("running actions", () => {
 			images: [],
 		});
 		expect(screen.queryByText("Pasted text · 10 lines")).toBeNull();
-		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+		expect(screen.getByRole("button", { name: "Interrupt" })).toBe(submit);
 
 		const shot = pngFile("steer.png");
 		await fireEvent.paste(field, { clipboardData: pastedFiles([shot]) });
@@ -133,9 +133,9 @@ describe("running actions", () => {
 		expect(screen.queryByText("Image · steer.png · 8 B")).toBeNull();
 	});
 
-	test("offers no Stop button while idle", () => {
+	test("offers no Interrupt button while idle", () => {
 		render(Composer, { props: baseProps() });
-		expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Interrupt" })).toBeNull();
 	});
 });
 
@@ -1597,7 +1597,7 @@ describe("paste chips and image paste", () => {
 			expect(screen.getAllByText(/^Image · shot/)).toHaveLength(10);
 		});
 		expect(document.getElementById("composer-error")?.textContent).toBe(
-			"At most 10 images per message.",
+			"This message has 10 images. Remove one to add another.",
 		);
 		reads.mockRestore();
 	});
@@ -1609,7 +1609,7 @@ describe("paste chips and image paste", () => {
 			"shot.png",
 			"image/png",
 			8,
-			"this model does not accept images",
+			"This model does not accept images. Choose an image model with /model.",
 		],
 		[
 			"a BMP file",
@@ -1617,7 +1617,7 @@ describe("paste chips and image paste", () => {
 			"shot.bmp",
 			"image/bmp",
 			8,
-			"unsupported image type image/bmp; send PNG, JPEG, WebP or GIF",
+			"Unsupported image type: image/bmp. Use PNG, JPEG, WebP or GIF.",
 		],
 		[
 			"a file one byte over 5 MiB",
@@ -1625,7 +1625,7 @@ describe("paste chips and image paste", () => {
 			"big.png",
 			"image/png",
 			5242881,
-			"Image is larger than 5 MiB.",
+			"Image too large. Choose an image of 5 MiB or less.",
 		],
 	])(
 		"refuses a pasted image for %s",
@@ -1796,7 +1796,7 @@ describe("shell mode", () => {
 			await fireEvent.keyDown(field, { key: "Enter" });
 			expect(onShell).not.toHaveBeenCalled();
 			expect(document.querySelector(".error")?.textContent).toBe(
-				"Enter a command after !.",
+				"Shell command missing. Enter a command after the prefix.",
 			);
 		}
 	});

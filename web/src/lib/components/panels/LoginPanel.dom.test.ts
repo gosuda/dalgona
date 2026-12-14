@@ -412,7 +412,7 @@ describe("login panel", () => {
 		);
 	});
 
-	test("focus moves to Cancel when Continue gives way to the waiting view", async () => {
+	test("focus moves to End login when Continue gives way to the waiting view", async () => {
 		const answer = Promise.withResolvers<unknown>();
 		const { session, rpc } = await connected({
 			"dalgona/auth/providers": providers([
@@ -440,7 +440,7 @@ describe("login panel", () => {
 		await screen.findByText("Waiting for sign-in…");
 		await vi.waitFor(() =>
 			expect(document.activeElement).toBe(
-				screen.getByRole("button", { name: "Cancel" }),
+				screen.getByRole("button", { name: "End login" }),
 			),
 		);
 		answer.resolve(null);

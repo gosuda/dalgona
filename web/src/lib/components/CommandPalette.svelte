@@ -220,7 +220,7 @@ function onBackdropPointerdown(event: PointerEvent): void {
 		aria-label="Command palette results"
 	>
 		{#if groups.length === 0}
-			<p class="palette-empty">No matching commands or threads.</p>
+			<p class="palette-empty">No commands or threads match “{query}”. Clear the search to see all options.</p>
 		{:else}
 			{#each groups as group (group.id)}
 				<div class="palette-group" role="group" aria-labelledby="{uid}-{group.id}">

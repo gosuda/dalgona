@@ -313,7 +313,7 @@ describe("thread command panels", () => {
 		render(App, { props: { session } });
 		session.openPanel("clear");
 		const dialog = within(await screen.findByRole("dialog"));
-		await fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+		await fireEvent.click(dialog.getByRole("button", { name: "Close" }));
 		expect(session.panel).toBeNull();
 		expect(calls.some(({ method }) => method === "thread/clear")).toBe(false);
 
@@ -964,7 +964,9 @@ test("conversation search offers retry and distinguishes no matches", async () =
 	await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 	await vi.advanceTimersByTimeAsync(300);
 	await tick();
-	expect(screen.getByText("No conversation mentions this text.")).toBeTruthy();
+	expect(
+		screen.getByText("No conversations match “needle”. Try another search."),
+	).toBeTruthy();
 });
 
 function searchSession(search: ReturnType<typeof vi.fn>): Session {

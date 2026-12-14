@@ -124,13 +124,14 @@ function onKeydown(event: KeyboardEvent): void {
 		{#if subagent !== null}
 			<p class="subagent">From subagent {subagent}</p>
 		{/if}
+		<p class="reason">Accept for thread can approve matching requests without asking again. Thread grants survive restarts.</p>
 		{#each changes as change, index (`${index}:${change.path}`)}
 			<DiffCard change={{ ...change, path: approvalText(change.path) }} open={true} />
 		{/each}
 	</div>
 	<div class="request-actions">
 		<button class="point" onclick={() => decide("accept")}>Accept</button>
-		<button onclick={() => decide("acceptForSession")}>Accept for session</button>
+		<button onclick={() => decide("acceptForSession")}>Accept for thread</button>
 		<button class="quiet" onclick={() => decide("decline")}>Decline</button>
 		<button class="quiet" onclick={() => decide("cancel")}>Cancel and interrupt</button>
 	</div>

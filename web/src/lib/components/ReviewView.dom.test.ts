@@ -219,7 +219,7 @@ describe("review view", () => {
 		await openRow(0);
 		await waitFor(() =>
 			expect(dialog().textContent).toContain(
-				"Could not load the full output: disk gone",
+				"Could not load the full output: disk gone. Reopen this row to try again.",
 			),
 		);
 		expect(dialog().textContent).not.toContain("Loading the full output");

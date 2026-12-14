@@ -35,7 +35,7 @@ const groups: readonly KeyGroup[] = [
 			{
 				keys: "Shift+Tab",
 				action:
-					"Cycle approval mode or reasoning effort, including auto on supported models",
+					"Cycle approval mode or thinking effort, including auto on supported models",
 			},
 			{
 				keys: "@",
@@ -76,7 +76,7 @@ const groups: readonly KeyGroup[] = [
 		title: "Requests",
 		rows: [
 			{ keys: "y", action: "Accept" },
-			{ keys: "a", action: "Accept for this thread" },
+			{ keys: "a", action: "Accept for thread" },
 			{ keys: "n", action: "Decline" },
 			{ keys: "Escape", action: "Interrupt the turn or dismiss a question" },
 		],

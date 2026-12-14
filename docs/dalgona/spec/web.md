@@ -163,7 +163,7 @@ No real browser or IME evidence is recorded.
 - The header and expanded composer controls MUST follow document order. The page MUST reserve the sticky header height when scrolling to targets.
 - The viewport meta tag MUST include `viewport-fit=cover` and `interactive-widget=resizes-content`. The client MUST sync `--vvh` and `--vv-offset` from `window.visualViewport`. The header, dock, sidebar drawer, and overlay sheets MUST pad all four `env(safe-area-inset-*)` edges.
 - The transcript follows new output only while the reader is within 32px of its end. Opening a thread follows its end. While no thread is open the client MUST NOT scroll to follow the transcript. While following, a `ResizeObserver` on `.transcript-inner` MUST keep streaming updates anchored to the end. Output that arrived after the client's last scroll or scroll event MUST NOT count as the reader leaving the end.
-- Transcript rows MUST have distinct keys even when a provider repeats a call id within one turn or across turns. Appending rows MUST preserve settled row keys for rendering, grouping and search. A render failure MUST show `Failed` and a `Reload` button.
+- Transcript rows MUST have distinct keys even when a provider repeats a call id within one turn or across turns. Appending rows MUST preserve settled row keys for rendering, grouping and search. A render failure MUST name the page display problem and offer a `Reload` button.
 - Upward wheel input, downward touch drag, or `PageUp` on a scrollable transcript MUST disengage auto-follow immediately from pixel zero. A small upward scroll after that gesture MUST NOT snap back to the end.
 - The client MUST observe the actual scroll container: the transcript when it overflows, else its nearest scrolling ancestor, else the document. The client MUST resolve it on each scroll, so content that overflows only after it arrives is observed. Streaming MUST preserve the reader's position after scrolling away.
 - While a thread is open, the transcript MUST show Jump to latest whenever the reader is over 32px from the end. Whether a turn runs MUST NOT change that. The button MUST show appended items as `· N new`. Activating it MUST scroll to the end and focus the last row without changing that scroll position. Showing the button MUST NOT move focus.
@@ -361,7 +361,8 @@ The client records subagent threads from `dalgona/thread/childSpawned`. An appro
 
 The approval card MUST show `Approval required`, a title, the request details, and the decision actions. The title MUST read `Run this command?` for a command and `Apply these changes?` for a file change. The kicker MUST add `· <n> of <total>` when more than one approval is open.
 
-The request details MUST scroll inside their own region. The decision actions MUST stay outside that region. The card MUST offer `Accept`, `Accept for session`, `Decline`, and `Cancel and interrupt`. At 28rem or narrower the decision actions MUST stack in one column with wrapped labels so 320px viewports never overflow horizontally.
+The request details MUST scroll inside their own region. The decision actions MUST stay outside that region. The card MUST offer `Accept`, `Accept for thread`, `Decline`, and `Cancel and interrupt`. At 28rem or narrower the decision actions MUST stack in one column with wrapped labels so 320px viewports never overflow horizontally.
+The card MUST explain that a matching thread grant survives restarts.
 ArrowUp and ArrowDown MUST scroll the approval details by 48 px. PageUp and PageDown MUST scroll the approval details by the height of the details minus 48 px. Each PageUp and PageDown scroll MUST move at least 48 px.
 The dock MUST fit within the viewport. Approval details MUST shrink with the viewport and scroll without hiding the card header or actions.
 Approval details MUST retain a readable scroll region. The card header, actions, and composer MUST NOT overlap at any viewport size.
@@ -433,7 +434,7 @@ A `serverRequest/resolved` with `timedOut` closes the card and shows the notice 
 - A late reconnect page MUST preserve the successfully resumed active thread even when that page omits it.
 - A `thread/resume` that fails with `-32602` (unknown thread) MUST clear the open thread and its transcript.
 - A new connection MUST discard thread resumes still in flight from the previous connection.
-- In the approval card, Decline and Cancel use the quiet style. The composer's `Stop` button has the danger style.
+- In the approval card, Decline and Cancel use the quiet style. The composer's `Interrupt` button has the danger style.
 
 ### Notices
 
@@ -488,7 +489,7 @@ Load more threads stays focusable and reports `aria-disabled` while a page loads
 Each panel action and the API key field MUST stay focusable while the request they started is in flight. The action MUST report `aria-disabled` while that request runs and MUST take the disabled styling while it does. Activating it again MUST NOT send a second request.
 When the focused button disappears, the sidebar MUST move focus to the message field, or to the transcript if the field is disabled.
 When the focused button disappears in the resume panel, the panel MUST move focus to its filter.
-When the focused `Continue` button disappears as the login waiting view opens, the panel MUST move focus to its `Cancel` button.
+When the focused `Continue` button disappears as the login waiting view opens, the panel MUST move focus to its `End login` button.
 
 Only one control in one view MUST carry the point fill. The holder is the primary action of an open request, or the open panel.
 With no request or panel open, it is the live state tag of a running open thread.
@@ -542,8 +543,8 @@ A choice made before a thread opens MUST apply to the next new thread. Switching
 The client MUST send that choice as `sandboxPolicy` on each `turn/start` without changing `settings.toml`.
 An explicit `off` MUST send `dangerFullAccess`. Without a choice the client MUST omit `sandboxPolicy`.
 Inline pickers hide while a request card is open.
-The primary submit control MUST read `Send` while idle, `Stop` while working with empty input, and `Steer` when text or attachments exist.
-Activating `Stop` MUST interrupt the running turn, and a secondary `Stop` control MUST stay available when drafting during a turn.
+The primary submit control MUST read `Send` while idle, `Interrupt` while working with empty input, and `Steer` when text or attachments exist.
+Activating `Interrupt` MUST interrupt the running turn, and a secondary `Interrupt` control MUST stay available when drafting during a turn.
 Floating `/` and `@` completion popups MUST overlay above the composer card without shifting input height or animating on entrance. Slash, mention and prompt history completions MUST mark only the ranker's matched spans in the winning field using the command palette's emphasis.
 Completion lists MUST fit between the visible header and composer and keep the keyboard selection visible. Completion help MUST NOT overlap the message label. Compact layouts MUST expose full picker values to touch and keyboard users.
 
@@ -563,7 +564,7 @@ Typing into a recalled message MUST make the edited text the draft. The caret MU
 Text of 10 or more lines pasted into the message field MUST become a chip that shows its line count. Show MUST expand the chip text in a read-only block, and Remove MUST drop the chip.
 Line counting MUST occur after the shared line-ending conversion. The chip MUST preserve the final LF and every other accepted scalar.
 Chip identities MUST remain separate from Unicode text. Expanding a chip MUST recover its exact accepted text.
-Pasted images MUST be PNG, JPEG, WebP, or GIF files of at most 5 MiB. The composer MUST keep at most 10 images. The composer MUST refuse an image with `this model does not accept images` when the selected model has no image input.
+Pasted images MUST be PNG, JPEG, WebP, or GIF files of at most 5 MiB. The composer MUST keep at most 10 images. When a model cannot accept images, the composer MUST refuse the image and direct the user to `/model`.
 
 Enter MUST send or steer with the typed text, then the pasted texts, then the images, as one message. A follow-up MUST keep the chips for the next send.
 An empty typed text MUST NOT add a text item to the message.
@@ -602,7 +603,7 @@ The client MUST escape double quotes, backslashes, line breaks, control characte
 The fence MUST be longer than any backtick run in the quoted lines.
 Diff cards outside the review view MUST NOT offer quote buttons.
 
-A shell line that the shared blank rule accepts MUST NOT run. It MUST show `Enter a command after !.`
+A shell line that the shared blank rule accepts MUST NOT run. It MUST ask for a command after the shell prefix.
 A shell command whose call fails MUST show a failed row and MUST NOT make a chip.
 A shell command with no open thread, or in a thread with no working directory, MUST show `Open a thread before running a shell command` and MUST keep the draft.
 A shell command that finishes after the user opens another thread MUST NOT add its row or its chip to that thread.
@@ -775,7 +776,7 @@ Each new keystroke cancels the pending search and discards its results.
 The client discards search results from an earlier connection.
 The `Matches in conversations` section shows each matching title and snippet.
 Selecting a match opens its thread and closes the panel.
-An empty search shows `No conversation mentions this text.`
+An empty conversation search MUST name the query and suggest another search.
 A failed search shows `Search failed: <cause>.` and a Try again button.
 
 The Settings panel MUST save only the settings whose values changed, in one `config/batchWrite` call.
@@ -813,7 +814,7 @@ Closing the login panel or opening another panel MUST cancel a pending transacti
 A start response that arrives after the cancel MUST be cancelled with the `transactionId` it returns.
 
 The model panel MUST list each visible model under `Models`, with its description.
-Cancel and Use model MUST stay in the panel footer while model and effort choices scroll.
+Close and Use model MUST stay in the panel footer while model and effort choices scroll.
 The model panel MUST list each preset under `Presets`, as the preset, the model, and its default effort.
 Choosing a preset MUST fill the model and its default effort.
 The model panel MUST save the model and its effort in one `config/batchWrite` call, with the key paths `model` and `model_reasoning_effort`.
@@ -857,6 +858,7 @@ The `/undo-files` panel MUST run a dry-run preview with `dalgona/thread/undoFile
 The `/bug` panel MUST build a Tier 1 local redacted preview with `dalgona/bug/bundle` and require explicit consent before Tier 2 submission.
 The `/handoff` panel MUST call `dalgona/thread/handoff` and open the returned thread.
 The `/copy` panel MUST copy the latest assistant reply or export Markdown and JSON via `dalgona/thread/export`.
+Copy and side question panels MUST report success only after the clipboard accepts the text.
 The `/mcp` panel MUST inspect servers from `mcpServerStatus/list` and `dalgona/mcp/config/read`, reconnect with `dalgona/mcp/reconnect`, and remove editable entries with `dalgona/mcp/config/write`.
 The `/keywords` panel MUST list active keywords, test matches with `dalgona/keywords/match`, and insert keywords into the composer.
 
@@ -905,6 +907,9 @@ Reverse prompt history MUST expose its controls as a named group.
 The sidebar filter and command palette MUST associate each validation error with its input until corrected.
 Invalid login submissions MUST focus the field and expose its invalid state.
 The side question drawer MUST close when it would fully cover keyboard focus, preserving the newly focused control.
+
+The web client MUST reserve Cancel for approvals and use Close for ordinary panel dismissal. Interface text MUST use thread and thinking for the corresponding wire terms. Client errors MUST identify the failed action and offer a recovery step in text or an adjacent control. Empty filters MUST identify the query and explain how to change or clear it. Placeholders MUST show examples of accepted input.
+
 The compact, fork, tree, rewind, advisor, mail, review, resume, and preset panels MUST show their own error as an alert inside their dialog. They MUST NOT add a notice for it.
 The resume panel MUST show its search progress as status text inside its dialog. It MUST NOT add a notice for it.
 A failed save in the model or settings panel MUST show a notice.

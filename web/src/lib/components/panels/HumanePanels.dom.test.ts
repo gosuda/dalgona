@@ -302,6 +302,31 @@ describe("Humane Harness Svelte 5 panels and views", () => {
 		).toBeNull();
 	});
 
+	test.each(["Copy last reply", "Copy"])(
+		"%s explains how to recover without a clipboard",
+		async (name) => {
+			const session = fakeSession();
+			vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+			if (name === "Copy") {
+				vi.spyOn(session, "askBtw").mockResolvedValue({
+					answer: "Use the parser",
+				});
+				render(BtwDrawer, { props: { session, open: true } });
+				await fireEvent.input(screen.getByLabelText("Side question"), {
+					target: { value: "What next?" },
+				});
+				await fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+			} else {
+				render(CopyPanel, { props: { session, open: true } });
+			}
+			await fireEvent.click(await screen.findByRole("button", { name }));
+			expect(screen.getByRole("alert").textContent).toMatch(
+				/Allow clipboard access|copy it manually/,
+			);
+			expect(session.notices).toEqual([]);
+		},
+	);
+
 	test("BtwDrawer opens scrim-free via show() and asks without mutating transcript", async () => {
 		const session = fakeSession();
 		const showSpy = vi.spyOn(HTMLDialogElement.prototype, "show");

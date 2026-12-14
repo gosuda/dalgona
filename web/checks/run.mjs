@@ -938,9 +938,9 @@ async function reducedMotion(tab) {
 	const failures = await check(tab, "reduced-motion.js");
 	await act(tab, "stop slow turn", () => {
 		const stop = [...document.querySelectorAll(".dock button")].find(
-			(button) => button.textContent.trim() === "Stop",
+			(button) => button.textContent.trim() === "Interrupt",
 		);
-		if (!stop) return "Stop button missing";
+		if (!stop) return "Interrupt button missing";
 		stop.click();
 		return true;
 	});
