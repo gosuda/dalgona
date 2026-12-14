@@ -759,7 +759,7 @@ async function attachImage(file: File): Promise<void> {
 		];
 	} catch (failure) {
 		if (draftKey !== targetKey || draftEpoch !== targetEpoch) return;
-		error = `Cannot read image: ${failure instanceof Error ? failure.message : String(failure)}`;
+		error = `Unable to read the image: ${failure instanceof Error ? failure.message : String(failure)}. Attach it again or choose another file.`;
 	} finally {
 		if (draftKey === targetKey && draftEpoch === targetEpoch) {
 			pendingReads = Math.max(0, pendingReads - 1);
@@ -958,6 +958,7 @@ function openHistorySearch(): void {
 
 function closeHistorySearch(apply: boolean): void {
 	const chosen = apply ? activeReverseMatch : null;
+	if (apply && chosen === null) return;
 	historySearchOpen = false;
 	historySearchQuery = "";
 	historySearchIndex = 0;

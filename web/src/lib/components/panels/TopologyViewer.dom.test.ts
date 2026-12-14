@@ -7,6 +7,7 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import TopologyViewer from "#lib/components/panels/TopologyViewer.svelte";
@@ -136,6 +137,73 @@ describe("TopologyViewer wave-grouped cards and opt-in D2 graph", () => {
 
 		await fireEvent.click(screen.getByRole("button", { name: "Open" }));
 		expect(selectSpy).toHaveBeenCalledExactlyOnceWith("lane-1");
+	});
+
+	test("keyboard activation of Refresh while loading cannot replace the pending read", async () => {
+		stubViewport(false);
+		const session = fakeSession();
+		const read = Promise.withResolvers<TopologyReadResult>();
+		const load = vi
+			.spyOn(session, "readTopology")
+			.mockReturnValue(read.promise);
+		render(TopologyViewer, { props: { session, open: true } });
+		const refresh = await screen.findByRole("button", { name: "Refreshing…" });
+		expect(refresh.getAttribute("aria-disabled")).toBe("true");
+		const user = userEvent.setup();
+		refresh.focus();
+		await user.keyboard("{Enter} ");
+		expect(load).toHaveBeenCalledOnce();
+		read.resolve(sampleTopology());
+		await screen.findByText("Wave 1");
+		expect(screen.getByRole("button", { name: "Refresh" })).toBe(refresh);
+		expect(document.activeElement).toBe(refresh);
+	});
+
+	test("only the selected tab is tabbable and arrow, Home and End keys focus its panel selector", async () => {
+		stubViewport(false);
+		vi.spyOn(diagrams, "renderDiagram").mockResolvedValue("<svg></svg>");
+		const session = fakeSession();
+		vi.spyOn(session, "readTopology").mockResolvedValue(sampleTopology());
+		render(TopologyViewer, { props: { session, open: true } });
+		const cards = await screen.findByRole("tab", { name: "Cards" });
+		const graph = screen.getByRole("tab", { name: "Graph" });
+		cards.focus();
+
+		for (const [key, selected, other] of [
+			["ArrowRight", graph, cards],
+			["ArrowLeft", cards, graph],
+			["ArrowLeft", graph, cards],
+			["ArrowRight", cards, graph],
+			["End", graph, cards],
+			["Home", cards, graph],
+		] as const) {
+			await fireEvent.keyDown(other, { key });
+			expect(document.activeElement).toBe(selected);
+			expect(screen.getByRole("tab", { selected: true })).toBe(selected);
+			expect(selected.tabIndex).toBe(0);
+			expect(other.tabIndex).toBe(-1);
+			const panel = screen.getByRole("tabpanel", {
+				name: selected === graph ? "Graph" : "Cards",
+			});
+			expect(panel.tabIndex).toBe(0);
+			expect(selected.getAttribute("aria-controls")).toBe(panel.id);
+			expect(panel.getAttribute("aria-labelledby")).toBe(selected.id);
+			const inactive = document.getElementById(
+				other.getAttribute("aria-controls") ?? "",
+			);
+			expect(inactive?.hidden).toBe(true);
+			expect(inactive?.tabIndex).toBe(-1);
+			if (selected === graph) await screen.findByRole("application");
+		}
+		const user = userEvent.setup();
+		await user.keyboard("{End}");
+		await screen.findByRole("application");
+		await user.tab();
+		expect(document.activeElement).toBe(
+			screen.getByRole("tabpanel", { name: "Graph" }),
+		);
+		await user.keyboard("+");
+		expect(screen.getByText("125%")).toBeTruthy();
 	});
 
 	test("renders opt-in Graph tab >=640px with active 4-palette theme and supports keyboard pan/zoom", async () => {

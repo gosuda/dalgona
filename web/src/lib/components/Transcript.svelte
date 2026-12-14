@@ -1,5 +1,5 @@
 <script lang="ts">
-import { type Component, tick, untrack } from "svelte";
+import { type Component, onDestroy, tick, untrack } from "svelte";
 import Mark from "#lib/components/Mark.svelte";
 import ReviewView from "#lib/components/ReviewView.svelte";
 import AdvisorNote from "#lib/components/rows/AdvisorNote.svelte";
@@ -22,6 +22,7 @@ import {
 	onTranscriptItemsAdded,
 	type ScrollFollowState,
 	shouldFollowResize,
+	streamBase,
 } from "#lib/reducer.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import {
@@ -133,7 +134,35 @@ const announcement = $derived.by(() => {
 	return "";
 });
 const groupTranscript = createTranscriptGrouper();
-const entries = $derived(groupTranscript(items, verbosity));
+let paintedItems = $state.raw(untrack(() => items));
+let paintedThread = untrack(() => threadId);
+let paintFrame: number | undefined;
+onDestroy(() => {
+	if (paintFrame !== undefined) cancelAnimationFrame(paintFrame);
+});
+$effect.pre(() => {
+	const next = items;
+	const previous = untrack(() => paintedItems);
+	if (
+		paintedThread !== threadId ||
+		!running ||
+		next.length !== previous.length
+	) {
+		paintedThread = threadId;
+		paintedItems = next;
+		return;
+	}
+	if (next === previous || paintFrame !== undefined) return;
+	paintFrame = requestAnimationFrame(() => {
+		paintFrame = undefined;
+		paintedItems = items;
+	});
+});
+const base = $derived(streamBase(paintedItems));
+const entries = $derived(groupTranscript(base, verbosity));
+const tail = $derived(
+	base === paintedItems ? entries.at(-1) : paintedItems.at(-1),
+);
 let reviewTarget = $state<TranscriptEntry | null>(null);
 let searchOpen = $state(false);
 let searchQuery = $state("");
@@ -141,21 +170,27 @@ let searchIndex = $state(0);
 let searchInput = $state<HTMLInputElement>();
 let searchOpener: HTMLElement | null = null;
 const matchKeys = $derived(
-	searchOpen ? findTranscriptMatches(entries, searchQuery) : [],
+	searchOpen ? findTranscriptMatches(entries.slice(0, -1), searchQuery) : [],
 );
 const matchSet = $derived(new Set(matchKeys));
-const activeSearchIndex = $derived(
-	matchKeys.length === 0
-		? 0
-		: ((searchIndex % matchKeys.length) + matchKeys.length) % matchKeys.length,
+const tailMatch = $derived(
+	searchOpen && tail
+		? findTranscriptMatches([tail], searchQuery)[0]
+		: undefined,
 );
-const currentMatchKey = $derived(matchKeys[activeSearchIndex] ?? null);
+const matchCount = $derived(matchKeys.length + Number(tailMatch !== undefined));
+const activeSearchIndex = $derived(
+	matchCount === 0 ? 0 : ((searchIndex % matchCount) + matchCount) % matchCount,
+);
+const currentMatchKey = $derived(
+	matchKeys[activeSearchIndex] ?? tailMatch ?? null,
+);
 const searchCountText = $derived(
 	searchQuery.trim() === ""
 		? ""
-		: matchKeys.length === 0
+		: matchCount === 0
 			? "0/0"
-			: `${activeSearchIndex + 1}/${matchKeys.length}`,
+			: `${activeSearchIndex + 1}/${matchCount}`,
 );
 
 let followedThread: string | null = null;
@@ -322,6 +357,7 @@ $effect(() => {
 	if (switched) {
 		followedThread = threadId;
 		followState = initialScrollFollow();
+		reviewTarget = null;
 		searchOpen = false;
 		searchQuery = "";
 		searchIndex = 0;
@@ -419,9 +455,8 @@ function closeSearch(): void {
 }
 
 function stepSearch(delta: number): void {
-	if (matchKeys.length === 0) return;
-	searchIndex =
-		(activeSearchIndex + delta + matchKeys.length) % matchKeys.length;
+	if (matchCount === 0) return;
+	searchIndex = (activeSearchIndex + delta + matchCount) % matchCount;
 }
 
 function onSearchKeydown(event: KeyboardEvent): void {
@@ -475,7 +510,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		viewport !== undefined && focused !== null && viewport.contains(focused);
 	const inComposer = focused !== null && focused.id === "prompt";
 	if (!inTranscript && !inComposer) return;
-	const latest = [...entries].reverse().find(isFinishedEntry);
+	const latest = groupTranscript(items, verbosity).findLast(isFinishedEntry);
 	if (latest === undefined) return;
 	event.preventDefault();
 	openReview(latest);
@@ -523,13 +558,13 @@ function jumpToLatest(): void {
 			<button
 				type="button"
 				class="quiet"
-				disabled={matchKeys.length === 0}
+				disabled={matchCount === 0}
 				onclick={() => stepSearch(-1)}
 			>Previous</button>
 			<button
 				type="button"
 				class="quiet"
-				disabled={matchKeys.length === 0}
+				disabled={matchCount === 0}
 				onclick={() => stepSearch(1)}
 			>Next</button>
 			<button type="button" class="quiet" onclick={closeSearch}>Close</button>
@@ -541,7 +576,7 @@ function jumpToLatest(): void {
 				<Mark />
 				<p class="kicker">No thread open</p>
 				<h2 id="empty-title">Pick a thread or start a new one</h2>
-				<p>{connected ? "Start a thread or pick one from the list." : "Connect to dalgona to see your threads."}</p>
+				<p>{connected ? "Earlier threads appear in the list." : "Connect to dalgona to see your threads."}</p>
 				<button class={panelOpen ? "quiet" : "point"} type="button" aria-disabled={!connected || starting ? "true" : undefined} onclick={() => { if (connected && !starting) onStart(); }}>Start thread</button>
 				{#if userAgent}
 					<p class="version">{userAgent}</p>
@@ -555,9 +590,10 @@ function jumpToLatest(): void {
 			</section>
 		{:else}
 			<ol class="items">
-				{#each entries as entry (transcriptEntryKey(entry))}
+				{#each entries as original, index (transcriptEntryKey(original))}
+					{@const entry = index === entries.length - 1 ? tail ?? original : original}
 					{@const key = transcriptEntryKey(entry)}
-					{@const isMatch = matchSet.has(key)}
+					{@const isMatch = index === entries.length - 1 ? tailMatch === key : matchSet.has(key)}
 					{@const isCurrent = currentMatchKey === key}
 					{#if isToolGroup(entry)}
 						{@const consequence = groupConsequence(entry)}

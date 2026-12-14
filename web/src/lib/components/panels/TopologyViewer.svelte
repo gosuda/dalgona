@@ -30,6 +30,8 @@ interface Props {
 const KEYBOARD_PAN_STEP = 48;
 
 let { session, open }: Props = $props();
+const uid = $props.id();
+const views = ["cards", "graph"] as const;
 const narrowViewport = new MediaQuery("(max-width: 639px)");
 let fetchedData = $state<TopologyReadResult | null>(null);
 let viewMode = $state<"cards" | "graph">("cards");
@@ -199,17 +201,31 @@ function onWheel(event: WheelEvent): void {
 	transform = zoomDiagramAt(transform, transform.scale * factor, anchor);
 }
 
-function onGraphKeydown(event: KeyboardEvent): void {
-	if (!open || !showGraphCanvas) return;
+function onTabKeydown(event: KeyboardEvent): void {
 	if (event.defaultPrevented || isImeKey(event)) return;
 	if (event.ctrlKey || event.metaKey || event.altKey) return;
-	const target = event.target;
-	if (
-		target instanceof HTMLElement &&
-		target.matches("input, textarea, select, [contenteditable]")
-	) {
-		return;
+	switch (event.key) {
+		case "Home":
+			viewMode = "cards";
+			break;
+		case "End":
+			viewMode = "graph";
+			break;
+		case "ArrowLeft":
+		case "ArrowRight":
+			viewMode = viewMode === "cards" ? "graph" : "cards";
+			break;
+		default:
+			return;
 	}
+	event.preventDefault();
+	document.getElementById(`${uid}-${viewMode}-tab`)?.focus();
+}
+
+function onGraphKeydown(event: KeyboardEvent): void {
+	if (!showGraphCanvas) return;
+	if (event.defaultPrevented || isImeKey(event)) return;
+	if (event.ctrlKey || event.metaKey || event.altKey) return;
 	switch (event.key) {
 		case "+":
 		case "=":
@@ -253,8 +269,6 @@ function openNodeThread(nodeId: string): void {
 }
 </script>
 
-<svelte:window onkeydown={onGraphKeydown} />
-
 <Panel title="Subagent topology" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
 		{#if open}
@@ -270,27 +284,34 @@ function openNodeThread(nodeId: string): void {
 					</div>
 					{#if waves.length > 0}
 						<div class="topo-controls" role="tablist" aria-label="Topology view">
-							<button
-								type="button"
-								role="tab"
-								class={viewMode === "cards" ? undefined : "quiet"}
-								aria-selected={viewMode === "cards"}
-								onclick={() => (viewMode = "cards")}
-							>Cards</button>
-							<button
-								type="button"
-								role="tab"
-								class={viewMode === "graph" ? undefined : "quiet"}
-								aria-selected={viewMode === "graph"}
-								onclick={() => (viewMode = "graph")}
-							>Graph</button>
+							{#each views as view (view)}
+								<button
+									type="button"
+									role="tab"
+									id="{uid}-{view}-tab"
+									aria-controls="{uid}-{view}-panel"
+									class={viewMode === view ? undefined : "quiet"}
+									aria-selected={viewMode === view}
+									tabindex={viewMode === view ? 0 : -1}
+									onkeydown={onTabKeydown}
+									onclick={() => (viewMode = view)}
+								>{view === "cards" ? "Cards" : "Graph"}</button>
+							{/each}
 						</div>
 					{/if}
 				</div>
 
 				{#if waves.length === 0}
 					<p class="dim">No subagents are running for this thread.</p>
-				{:else if viewMode === "cards"}
+				{:else}
+					<div
+						role="tabpanel"
+						id="{uid}-cards-panel"
+						aria-labelledby="{uid}-cards-tab"
+						tabindex={viewMode === "cards" ? 0 : -1}
+						hidden={viewMode !== "cards"}
+					>
+						{#if viewMode === "cards"}
 					<ol class="wave-groups" aria-label="Subagent lanes">
 						{#each waves as group (group.wave)}
 							<li class="wave-group">
@@ -356,7 +377,17 @@ function openNodeThread(nodeId: string): void {
 							</li>
 						{/each}
 					</ol>
-				{:else if showGraphCanvas}
+						{/if}
+					</div>
+					<div
+						role="tabpanel"
+						id="{uid}-graph-panel"
+						aria-labelledby="{uid}-graph-tab"
+						tabindex={viewMode === "graph" ? 0 : -1}
+						hidden={viewMode !== "graph"}
+						onkeydown={onGraphKeydown}
+					>
+						{#if showGraphCanvas}
 					<div class="graph-toolbar">
 						<button
 							type="button"
@@ -402,6 +433,8 @@ function openNodeThread(nodeId: string): void {
 						{/if}
 						<pre class="unicode-tree" aria-label="Wave-grouped lane tree">{unicodeTree}</pre>
 					</div>
+						{/if}
+					</div>
 				{/if}
 			{:else if loading}
 				<p class="dim">Loading topology…</p>
@@ -415,7 +448,7 @@ function openNodeThread(nodeId: string): void {
 				type="button"
 				class="quiet"
 				aria-disabled={loading ? "true" : undefined}
-				onclick={() => void loadTopology()}
+				onclick={() => { if (!loading) void loadTopology(); }}
 			>
 				{loading ? "Refreshing…" : "Refresh"}
 			</button>

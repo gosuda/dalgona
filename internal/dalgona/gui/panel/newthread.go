@@ -30,7 +30,7 @@ func (n *newThreadPanel) open(r shell.Route) {
 	n.path = newField("Working directory path", linePolicy)
 }
 
-func (n *newThreadPanel) release(out *[]state.Intent) { n.op.call.release(out) }
+func (n *newThreadPanel) release(*[]state.Intent) { n.op.call = pending{} }
 
 func (n *newThreadPanel) chosen(result platform.DialogResult, err error) {
 	switch {

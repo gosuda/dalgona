@@ -118,7 +118,14 @@ func TestRetryAndTurnTimersClearAcrossEndedTransitions(t *testing.T) {
 		{
 			name: "thread status idle",
 			end: func(t *testing.T, m model) model {
+				m, _ = drive(t, m, newNotification("error", []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":true,"error":{"message":"busy"}}`)))
+				if !m.noticeRetry || m.notice == "" {
+					t.Fatal("missing retry notice before idle")
+				}
 				m, _ = drive(t, m, newNotification("thread/status/changed", []byte(`{"threadId":"t1","seq":10,"status":{"type":"idle"}}`)))
+				if m.noticeRetry || m.notice != "" {
+					t.Errorf("idle retained retry notice %q", m.notice)
+				}
 				return m
 			},
 		},

@@ -38,6 +38,9 @@ The theme setting MUST accept these values.
 An unknown stored theme MUST display as `auto` and MUST NOT be written back without a user action.
 The client MUST apply its cached theme before the first visible frame.
 Daemon settings MUST replace that cache after initialization.
+Only the theme of the endpoint that the most recent window shows MUST replace the cache.
+When that window shows no thread, the first endpoint that reports a theme MUST replace the cache.
+A theme borrowed from another endpoint MUST NOT replace the cache.
 System theme changes MUST update a following theme while the window remains open.
 The cached theme MUST contain no credential or workspace content.
 
@@ -105,6 +108,7 @@ Window resizing MUST NOT change stored text, selection anchors, or copied bytes.
 Elapsed values, counts, and percentages MUST use tabular figures.
 Missing glyphs MUST trigger the registered fallback chain.
 The client MUST NOT replace valid input with a guessed character.
+Heading sizes MUST NOT increase with depth or fall below body size.
 
 ## V05: Native token bindings
 
@@ -202,12 +206,14 @@ The phase words display sentence case for the canonical phase tokens `idle`, `co
 `Idle` MUST NOT carry a warning or failure treatment.
 A lane header MUST use text roles only, with no lane fill, point, thread hue, or per-endpoint accent.
 The workspace MUST contain the header, transcript, and dock in that order.
+At 900 by 600 dp, the thread header MUST fit two rows within 96 dp and keep all controls named and reachable. The connected empty workspace MUST tell users how to select a thread.
 The transcript MUST scroll within its workspace column.
 On wide windows, the dock MUST center notices, request cards, and the composer within `transcriptMaxWidth` with outer padding and a top frosted divider.
 
 At or below `shellStackWidth`, the shell MUST collapse navigation into a slide-over drawer toggled from the header or `Cmd/Ctrl+B`.
 The conversation MUST receive full viewport height by default when the drawer is closed.
 The drawer MUST dismiss on backdrop scrim click, `Escape`, or thread selection and MUST settle within `motionEnter` with zero idle frames.
+The navigation scrim MUST multiply its resolved opacity by the drawer's visible fraction.
 The dock MUST remain reachable at the window bottom.
 Its measured height MUST reserve space after the final transcript row.
 An idle dock MUST preserve `idleDockClearance` when the available window height permits it.
@@ -236,6 +242,7 @@ Destructive controls MUST use a failed-text label and edge.
 Disabled controls MUST use `tone`, `line`, and `dim`.
 Every focusable control MUST draw the registered focus ring.
 The client MUST paint each focus ring outside its control clip boundary so focus outlines never clip.
+Full-width rows MUST keep the entire focus ring inside the scroll viewport and clear of the scrollbar and option mark.
 
 Shared native chrome MUST render through `internal/dalgona/gui/chrome`.
 Elevated cards MUST pair the `surface` fill and `line` hairline border with a top highlight edge when high contrast is inactive.
@@ -253,6 +260,7 @@ Overflowing native scroll containers MUST show a thin draggable scrollbar with z
 Scrollbars MUST use `line` at rest and `strong` when hovered or dragged.
 Interactive controls MUST emit native pointer cursors: pointer hand on buttons and rows, text beam on editors, and column resize on dividers.
 Delayed hover tooltips MUST use a 700 ms one-shot wakeup timer and MUST stop scheduling frames once shown or hidden.
+Multiline tooltips MUST use body leading.
 Bounded enter and slide animations MUST settle within `motionEnter` (180 ms) with zero idle frames and MUST complete immediately under reduced motion.
 
 The common panel MUST keep its title, context line, `Esc` hint, and footer inside the available client area.
@@ -262,6 +270,7 @@ Panel widths MUST cap standard form and picker dialogs at `statusCompactWidth` (
 Wide review, changes, file, terminal, and management panels MUST retain `modalMaxWidth` (1120 dp).
 When docked in the right inspection drawer, the common panel MUST omit the scrim, outer modal margin, and enter-scale animation.
 Modal panels MUST animate entry with `enterScale` over `motionEnter` (disabled under reduced motion) and show a scrollbar when their body overflows.
+Desktop modal panels, the palette and decision cards MUST stop painting and release input immediately on dismissal.
 Clicking the backdrop scrim outside a clean or read-only modal MAY dismiss it through the unified dismiss callback.
 At minimum window dimensions, clearance MUST shrink before required controls become unreachable.
 A panel MUST retain its close action while an operation runs.
@@ -325,7 +334,7 @@ The dot MUST use a 1.8-second cycle with an opacity floor of 0.4.
 Its redraw interval MUST throttle to 40 ms while active and emit zero frames once settled.
 The elapsed counter MUST update once each second while motion is allowed.
 Finished rows MUST NOT tick.
-Reduced motion MUST stop the dot and the elapsed timer.
+Reduced motion MUST stop the dot but keep visible elapsed and retry clocks updating once each second.
 An inactive window MUST stop the dot.
 An inactive window MUST keep the elapsed update at once each second.
 A data update MAY refresh the displayed elapsed value under reduced motion.

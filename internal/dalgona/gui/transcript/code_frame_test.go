@@ -113,6 +113,17 @@ func TestMultiLineCodeBlockWithShortFirstLineRetainsHorizontalScroll(t *testing.
 	})
 }
 
+func TestHeadingScaleNeverShrinksBelowBodyOrGrowsWithDepth(t *testing.T) {
+	style := typography(1)
+	previous := style.Headings[0]
+	for level, size := range style.Headings {
+		if size < style.Size || size > previous {
+			t.Errorf("H%d size %v outside body %v to previous %v", level+1, size, style.Size, previous)
+		}
+		previous = size
+	}
+}
+
 func TestHeadingScaleDistinguishesLevelsOneThroughFour(t *testing.T) {
 	const md = "# Level one\n\n## Level two\n\n### Level three\n\n#### Level four\n\nBody copy."
 	withTranscript(t, assistantTurn(md), func(t *testing.T, h *harness) {

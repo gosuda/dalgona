@@ -44,6 +44,9 @@ type body struct {
 	start        uint64
 	next         uint64
 	data         []byte
+	generation   uint64
+	memo         weak.Pointer[string]
+	memoComplete bool
 	lines        int
 	last         byte
 	err          error
@@ -87,6 +90,9 @@ func (b *body) lineTotal() int {
 }
 
 func (b *body) text() string {
+	if value := b.memo.Value(); value != nil && b.memoComplete == b.complete() {
+		return *value
+	}
 	data := b.data
 	if !b.complete() {
 		data = validPrefix(data)
@@ -96,7 +102,9 @@ func (b *body) text() string {
 			data = data[cut+1:]
 		}
 	}
-	return strings.ToValidUTF8(string(data), "\uFFFD")
+	value := strings.ToValidUTF8(string(data), "\uFFFD")
+	b.memo, b.memoComplete = weak.Make(&value), b.complete()
+	return value
 }
 
 func validPrefix(data []byte) []byte {
@@ -251,8 +259,11 @@ func (l *loader) counter(thread state.ThreadKey, item state.ItemKey, ref rpc.Con
 }
 
 func (l *loader) track(key bodyKey, ref rpc.ContentReference, full bool) *body {
-	b, ok := l.bodies[key]
-	if !ok {
+	b := l.bodies[key]
+	if b == nil || b.ref != ref {
+		if b != nil {
+			l.discard(b)
+		}
 		total, err := rpc.ParseDecimal(ref.Total)
 		b = &body{key: key, ref: ref, total: total, err: err}
 		if total > inlineLimit && !key.count {
@@ -264,10 +275,7 @@ func (l *loader) track(key bodyKey, ref rpc.ContentReference, full bool) *body {
 	if full && !key.count {
 		l.promote(b)
 	}
-	if b.used != l.clock {
-		b.used = l.clock
-		l.wanted = append(l.wanted, b)
-	}
+	l.touch(b)
 	return b
 }
 
@@ -281,7 +289,9 @@ func (l *loader) promote(b *body) {
 		return
 	}
 	l.resident -= cap(b.data)
+	b.memo = weak.Pointer[string]{}
 	b.data, b.next, b.asked, b.start, b.full = nil, 0, 0, 0, true
+	b.generation++
 }
 
 func (l *loader) retry(b *body, submit func(state.Intent)) {
@@ -357,6 +367,7 @@ func (l *loader) consume(b *body, page state.ContentPage) {
 		b.countPage(page.Data)
 	} else {
 		before := cap(b.data)
+		b.memo = weak.Pointer[string]{}
 		b.data = append(b.data, page.Data...)
 		l.resident += cap(b.data) - before
 	}
@@ -374,10 +385,16 @@ func (l *loader) evict() {
 		if victim == nil {
 			return
 		}
-		l.resident -= cap(victim.data)
-		victim.data, victim.next, victim.asked = nil, victim.start, 0
-		delete(l.bodies, victim.key)
+		l.discard(victim)
 	}
+}
+
+func (l *loader) discard(victim *body) {
+	l.resident -= cap(victim.data)
+	victim.memo = weak.Pointer[string]{}
+	victim.data, victim.next, victim.asked = nil, victim.start, 0
+	victim.generation++
+	delete(l.bodies, victim.key)
 }
 
 func (l *loader) unusedVictim() *body {
@@ -405,4 +422,11 @@ func (l *loader) evictFirst(b, v *body) bool {
 		return b.asked != l.epoch
 	}
 	return b.used < v.used
+}
+
+func (l *loader) touch(b *body) {
+	if b.used != l.clock {
+		b.used = l.clock
+		l.wanted = append(l.wanted, b)
+	}
 }

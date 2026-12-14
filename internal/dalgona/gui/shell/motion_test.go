@@ -69,12 +69,20 @@ func TestAnInactiveWindowKeepsOnlyTheOncePerSecondElapsedTick(t *testing.T) {
 	if !h.animating() {
 		t.Error("a window that became active again did not resume the breathing dot")
 	}
-	still, sv := motionHarness(t, false, running, "t1")
-	for _, inactive := range []bool{false, true} {
-		still.inactive = inactive
-		still.frame(sv)
-		if still.woke {
-			t.Errorf("reduced motion with inactive=%v scheduled a frame at %v; the dot and the elapsed tick must both stop", inactive, still.wake)
+}
+
+func TestReducedMotionKeepsElapsedTextTicking(t *testing.T) {
+	running := state.TurnView{ID: "t1", Status: "inProgress", StartedAt: 1_799_999_990}
+	h, v := motionHarness(t, false, running, "t1")
+	for i, want := range []string{"10s", "11s", "12s"} {
+		h.inactive = i == 1
+		h.now = time.Unix(1_800_000_000+int64(i), 0)
+		h.frame(v)
+		if !h.woke || !h.wake.Equal(h.now.Add(time.Second)) {
+			t.Errorf("reduced motion clock scheduled %v, want one second after %v", h.wake, h.now)
+		}
+		if !h.has(want) {
+			t.Fatalf("missing elapsed %q in %v", want, h.labels())
 		}
 	}
 }

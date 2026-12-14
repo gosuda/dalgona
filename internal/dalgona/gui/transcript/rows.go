@@ -3,8 +3,10 @@
 package transcript
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
+	"weak"
 
 	"gioui.org/widget"
 
@@ -78,6 +80,9 @@ type row struct {
 	highlights     map[document.Key]*codeHighlight
 	tableCols      map[tableColKey][]float32
 	used           uint64
+	touched        []*body
+	prep           prepState
+	current        bool
 }
 
 type tableColKey struct {
@@ -327,7 +332,7 @@ func (t *Transcript) sheetFor(p *pane, r *row) sheet {
 }
 
 func (t *Transcript) entrySheet(p *pane, r *row) sheet {
-	read := reader{loader: t.loader, thread: r.entry.Thread, item: r.entry.Item}
+	read := reader{loader: t.loader, thread: r.entry.Thread, item: r.entry.Item, touched: &r.touched}
 	if r.entry.Kind == KindGroup {
 		return groupSheet(t, r.entry)
 	}
@@ -456,4 +461,108 @@ func (r *row) stopParse() {
 		r.parse.Stop()
 		r.parse = nil
 	}
+}
+
+type bodyState struct {
+	body   *body
+	gen    uint64
+	next   uint64
+	total  uint64
+	start  uint64
+	full   bool
+	failed bool
+}
+
+func (b *body) state() bodyState {
+	return bodyState{body: b, gen: b.generation, next: b.next, total: b.total, start: b.start, full: b.full, failed: b.err != nil}
+}
+
+type prepInputs struct {
+	revision    string
+	field       string
+	kind        Kind
+	live        bool
+	provisional bool
+	pres        Presentation
+	level       Level
+	expanded    bool
+	split       bool
+	full        bool
+	tail        weak.Pointer[byte]
+	tailLen     int
+	changes     weak.Pointer[rpc.FileChange]
+	changesLen  int
+}
+
+type prepState struct {
+	inputs    prepInputs
+	contents  []rpc.ContentReference
+	bodies    []bodyState
+	skippable bool
+}
+
+func (r *row) inputsFor(t *Transcript, p *pane) prepInputs {
+	e := r.entry
+	in := prepInputs{
+		revision: e.Item.Header.ItemRevision, field: e.Item.Field, kind: e.Kind,
+		live: e.Live(), provisional: e.Item.Provisional, pres: r.pres, level: t.level,
+		expanded: rowExpanded(p, r), split: r.diffActions.split, full: r.diffActions.full,
+		tailLen: len(e.Item.Tail), changesLen: len(e.Item.Changes),
+	}
+	if len(e.Item.Tail) > 0 {
+		in.tail = weak.Make(&e.Item.Tail[0])
+	}
+	if len(e.Item.Changes) > 0 {
+		in.changes = weak.Make(&e.Item.Changes[0])
+	}
+	return in
+}
+
+func (r *row) snapshotBodies() []bodyState {
+	out := make([]bodyState, 0, len(r.touched))
+	for _, b := range r.touched {
+		out = append(out, b.state())
+	}
+	return out
+}
+
+func (r *row) bodiesUnchanged() bool {
+	if len(r.touched) != len(r.prep.bodies) {
+		return false
+	}
+	for i, b := range r.touched {
+		if b.state() != r.prep.bodies[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *row) eligible(expanded bool) bool {
+	return r.synth == synthNone && r.entry.Kind != KindGroup && r.entry.Item.Header.ItemRevision != "" && (!r.sheet.args || !expanded)
+}
+
+func (t *Transcript) prepareRow(p *pane, r *row) {
+	in := r.inputsFor(t, p)
+	contents := r.entry.Item.Header.Contents
+	if r.current && r.prep.skippable && r.prep.inputs == in && slices.Equal(r.prep.contents, contents) && r.bodiesUnchanged() {
+		for _, b := range r.touched {
+			t.loader.touch(b)
+		}
+		return
+	}
+	r.current = false
+	clear(r.touched)
+	r.touched = r.touched[:0]
+	r.sheet = t.sheetFor(p, r)
+	r.prep = prepState{inputs: in, contents: slices.Clone(contents), bodies: r.snapshotBodies(), skippable: r.eligible(in.expanded)}
+	if r.prep.skippable {
+		t.eligiblePrepares++
+	}
+}
+
+func (r *row) settle() {
+	r.current = r.prep.skippable && !r.sourceEvicted && r.parse == nil && r.doc != nil && !r.doc.Placeholder() &&
+		r.doc.Format() == r.sheet.format && r.doc.Open() == r.sheet.open &&
+		r.patchProjected == r.sheet.patchProjection && r.doc.Source() == clean(r.sheet.source)
 }

@@ -14,6 +14,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -125,37 +126,42 @@ func (s *Shell) updateStatusPanel(gtx layout.Context, escape bool) {
 }
 
 func (s *Shell) overlay(gtx layout.Context, f frame) {
+	if !s.modal() {
+		return
+	}
+	s.block(gtx)
 	switch {
 	case s.close.asking():
-		s.block(gtx)
 		s.card(gtx, f, s.closeSpec(f))
 	case s.switching.asking():
-		s.block(gtx)
 		s.card(gtx, f, s.switchSpec(f))
 	case s.palette.open:
-		s.block(gtx)
+		defer paint.PushOpacity(gtx.Ops, s.palette.enter.Opacity(gtx, f.still)).Pop()
 		s.layoutPalette(gtx, f)
-	case s.panel.showing(statusRoute):
-		s.block(gtx)
-		s.card(gtx, f, s.statusSpec(f))
-	case s.panel.showing(sandboxRoute):
-		s.block(gtx)
-		s.card(gtx, f, s.sandboxSpec(f))
+	case s.panel.showingBuiltin():
+		defer paint.PushOpacity(gtx.Ops, s.panel.enter.Opacity(gtx, f.still)).Pop()
+		s.builtinCard(gtx, f)
 	case s.panel.open:
-		s.block(gtx)
 		r := s.panel.route
 		path := access.Path("panel", r.Panel, string(r.Thread.Endpoint), string(r.Thread.Thread), r.Turn)
 		env := f.env
 		env.Close = s.closeModalPanel
 		access.Scope(gtx, path, func(gtx layout.Context) layout.Dimensions { return s.panel.panel.Layout(gtx, env) })
 	case s.drawerModal():
-		s.block(gtx)
 		r := s.drawer.route
 		path := access.Path("panel", r.Panel, string(r.Thread.Endpoint), string(r.Thread.Thread), r.Turn)
 		access.Scope(gtx, path, func(gtx layout.Context) layout.Dimensions {
 			return s.drawer.panel.Layout(gtx, s.drawerEnv(f.env, false))
 		})
 	}
+}
+
+func (s *Shell) builtinCard(gtx layout.Context, f frame) {
+	if s.panel.route.Panel == statusRoute {
+		s.card(gtx, f, s.statusSpec(f))
+		return
+	}
+	s.card(gtx, f, s.sandboxSpec(f))
 }
 
 func (s *Shell) block(gtx layout.Context) {

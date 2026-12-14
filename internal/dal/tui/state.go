@@ -133,6 +133,7 @@ type threadInfo struct {
 	sandboxFallback  *rpc.SandboxFallback
 	turnStartedAt    time.Time
 	turnSent         bool
+	interruptPending bool
 	lastTurn         time.Duration
 	effort           string
 	turnEffort       *string

@@ -168,14 +168,16 @@ $effect(() => {
 
 async function applyPreset(): Promise<void> {
 	if (saving || selected === "") return;
+	const opened = session.openedPanel;
+	const preset = selected;
 	saving = true;
 	error = "";
 	try {
-		await session.setPreset(selected, scope);
-		session.notify("info", `Preset switched to ${selected}`);
-		session.closePanel();
+		await session.setPreset(preset, scope);
+		session.notify("info", `Preset switched to ${preset}`);
+		session.closePanelIf(opened);
 	} catch (failure) {
-		error = errorMessage(failure);
+		if (opened === session.openedPanel) error = errorMessage(failure);
 	} finally {
 		saving = false;
 	}

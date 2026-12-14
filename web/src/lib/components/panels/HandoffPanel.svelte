@@ -21,14 +21,15 @@ $effect(() => {
 
 async function startHandoff(): Promise<void> {
 	if (busy) return;
+	const opened = session.openedPanel;
 	busy = true;
 	error = "";
 	try {
 		await session.handoffThread(goal);
 		session.notify("info", "Started handoff thread");
-		session.closePanel();
+		session.closePanelIf(opened);
 	} catch (failure) {
-		error = errorMessage(failure);
+		if (opened === session.openedPanel) error = errorMessage(failure);
 	} finally {
 		busy = false;
 	}

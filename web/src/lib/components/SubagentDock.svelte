@@ -66,12 +66,8 @@ $effect(() => {
 	data-empty={displayed.entries.length === 0 ? "true" : undefined}
 	aria-label="Subagent activity"
 >
-	<button
-		type="button"
-		class="quiet dock-capsule"
-		onclick={onOpenTopology}
-	>
-		<span class="dock-label">Agents</span>
+	<button type="button" class="quiet" onclick={onOpenTopology}>
+		<span>Agents</span>
 		<span class="dock-sep" aria-hidden="true">·</span>
 		<span class="dock-slot" data-state="waiting">{displayed.waiting} waiting</span>
 		<span class="dock-sep" aria-hidden="true">·</span>
@@ -97,29 +93,11 @@ $effect(() => {
 		overflow: hidden;
 	}
 
-	.dock-capsule {
-		display: inline-flex;
-		align-items: center;
-		justify-content: flex-start;
+	button {
 		gap: var(--space-2);
 		min-width: var(--control-height);
 		max-width: 100%;
-		height: var(--control-height);
-		min-height: var(--control-height);
-		padding: 0 var(--space-2);
-		color: var(--dim);
-		font-size: var(--size-caption);
-		font-weight: var(--weight-text);
-		font-variant-numeric: tabular-nums;
-		letter-spacing: var(--tracking-caption);
-		white-space: nowrap;
 		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-
-	.dock-label {
-		color: var(--dim);
-		font-weight: var(--weight-title);
 	}
 
 	.dock-sep {
@@ -142,10 +120,8 @@ $effect(() => {
 			min-height: var(--control-height-coarse);
 		}
 
-		.dock-capsule {
+		button {
 			min-width: var(--control-height-coarse);
-			height: var(--control-height-coarse);
-			min-height: var(--control-height-coarse);
 		}
 	}
 </style>

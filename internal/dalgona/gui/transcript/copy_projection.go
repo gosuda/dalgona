@@ -210,6 +210,7 @@ func loadSelectionField(ctx context.Context, r *reviewer, read *reader, f logica
 		read.item.Header.Contents = append(append([]rpc.ContentReference(nil), read.item.Header.Contents...), ref)
 	}
 	b := read.loader.wantRef(f.thread, f.item, ref, true)
+	b.generation++
 	b.data, b.next, b.total = data, total, total
 	if b.large() {
 		c := read.loader.counter(f.thread, f.item, ref)

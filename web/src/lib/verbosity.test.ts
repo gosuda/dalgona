@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { TranscriptItem } from "#lib/types.ts";
 import {
 	groupTools,
+	lastLines,
 	lineSummary,
 	parseVerbosity,
 	presentRow,
@@ -216,6 +217,66 @@ describe("tailoredOutput", () => {
 		].join("\n");
 		expect(tailoredOutput(output)).toBe(
 			"1:hello from a.txt\n[Showing lines 1-1 of 1.]\n[notes#draft]\n[user@example.com]",
+		);
+	});
+});
+
+function referenceLastLines(
+	text: string,
+	count: number,
+): { readonly text: string; readonly total: number } {
+	const lines = text.replace(/\n$/u, "").split("\n");
+	return { text: lines.slice(-count).join("\n"), total: lines.length };
+}
+
+describe("lastLines", () => {
+	const cases: ReadonlyArray<readonly [string, string, number]> = [
+		["empty text", "", 10],
+		["one newline", "\n", 10],
+		["single line", "alpha", 10],
+		["trailing newline", "a\nb\n", 10],
+		["more lines than kept", "1\n2\n3\n4\n5", 2],
+		["more lines than kept with trailing newline", "1\n2\n3\n4\n5\n", 3],
+		["blank leading lines", "\n\nx", 2],
+		["blank line at the start boundary", "\nx\ny", 2],
+		["blank line just inside the tail", "a\n\nb", 2],
+		["only blank lines", "\n\n\n\n", 2],
+		["exactly the kept count", "1\n2\n3", 3],
+		["one kept line", "1\n2\n3\n", 1],
+	];
+
+	test.each(cases)("%s matches the split-based reading", (_, text, count) => {
+		expect(lastLines(text, count)).toEqual(referenceLastLines(text, count));
+	});
+
+	test("agrees with the split-based reading on generated outputs", () => {
+		let seed = 7;
+		const next = (limit: number): number => {
+			seed = (seed * 1103515245 + 12345) % 2147483648;
+			return seed % limit;
+		};
+		const pieces = ["", "a", "bc", "\n", "\n\n", "tail"];
+		for (let round = 0; round < 400; round += 1) {
+			let text = "";
+			for (let part = next(12); part > 0; part -= 1) {
+				text += pieces[next(pieces.length)] ?? "";
+			}
+			const count = 1 + next(6);
+			expect(lastLines(text, count), JSON.stringify([text, count])).toEqual(
+				referenceLastLines(text, count),
+			);
+		}
+	});
+
+	test("counts every line of a long output while keeping only the tail", () => {
+		const output = Array.from(
+			{ length: 50000 },
+			(_, index) => `row ${index}`,
+		).join("\n");
+		const shown = lastLines(output, 10);
+		expect(shown.total).toBe(50000);
+		expect(shown.text.split("\n")).toEqual(
+			Array.from({ length: 10 }, (_, index) => `row ${49990 + index}`),
 		);
 	});
 });

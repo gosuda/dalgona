@@ -346,6 +346,40 @@ function placeholder(
 	return { id: itemId, kind: "agentMessage", text: delta, complete: false };
 }
 
+type Items = readonly TranscriptItem[];
+const streamBases = new WeakMap<Items, Items>();
+
+export function streamBase(items: Items): Items {
+	return streamBases.get(items) ?? items;
+}
+
+function replaceDelta(
+	items: Items,
+	index: number,
+	item: TranscriptItem,
+): Items {
+	if (
+		index !== items.length - 1 ||
+		!Object.isExtensible(items) ||
+		(item.kind === "commandExecution" && item.status === "completed")
+	) {
+		return items.with(index, item);
+	}
+	const base = streamBase(items);
+	const slot = String(index);
+	const snapshot = new Proxy(base, {
+		getOwnPropertyDescriptor(target, key) {
+			const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+			return key === slot ? { ...descriptor, value: item } : descriptor;
+		},
+		get(target, key, receiver) {
+			return key === slot ? item : Reflect.get(target, key, receiver);
+		},
+	});
+	streamBases.set(snapshot, base);
+	return snapshot;
+}
+
 function applyDelta(
 	state: TranscriptState,
 	notification: Extract<AppNotification, { type: "delta" }>,
@@ -381,8 +415,13 @@ function applyDelta(
 	if (current === undefined) {
 		return state;
 	}
-	const next = state.items.slice();
-	next[index] = appendDelta(current, notification.channel, notification.delta);
+	const updated = appendDelta(
+		current,
+		notification.channel,
+		notification.delta,
+	);
+	if (updated === current) return state;
+	const next = replaceDelta(state.items, index, updated);
 	return { ...state, items: next, itemIndex: indexMap };
 }
 

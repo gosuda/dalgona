@@ -29,25 +29,37 @@ let diffView = $state<"unified" | "split">("unified");
 let spilled = $state<Readonly<Record<string, string>>>({});
 let spillErrors = $state<Readonly<Record<string, string>>>({});
 const loading = new Set<string>();
+let loadGeneration = 0;
+
+$effect(() => {
+	void target;
+	loadGeneration += 1;
+	spilled = {};
+	spillErrors = {};
+	loading.clear();
+});
 
 async function loadSpill(itemId: string): Promise<void> {
+	const generation = loadGeneration;
 	let text = "";
 	let offset = 0;
 	try {
 		for (;;) {
 			const page = await readOutput(itemId, offset);
+			if (generation !== loadGeneration) return;
 			text += page.text;
 			if (page.next >= page.total || page.next <= offset) break;
 			offset = page.next;
 		}
 		spilled = { ...spilled, [itemId]: text };
 	} catch (error) {
+		if (generation !== loadGeneration) return;
 		spillErrors = {
 			...spillErrors,
 			[itemId]: error instanceof Error ? error.message : String(error),
 		};
 	} finally {
-		loading.delete(itemId);
+		if (generation === loadGeneration) loading.delete(itemId);
 	}
 }
 

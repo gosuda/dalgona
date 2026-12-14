@@ -75,8 +75,7 @@ func liveContent(gtx layout.Context, st chrome.TextStyle, a tagDraw) layout.Dime
 	clock := liveClock(gtx.Now, t)
 	alpha := float32(1)
 	switch {
-	case a.still:
-	case a.inactive:
+	case a.still || a.inactive:
 		if clock != "" {
 			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
 		}

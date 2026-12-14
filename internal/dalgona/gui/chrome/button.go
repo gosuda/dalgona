@@ -187,7 +187,7 @@ func Keycap(gtx layout.Context, shaper *text.Shaper, p theme.Palette, label stri
 	bounds := image.Rectangle{Max: size}
 	radius := Dp(gtx, theme.RadiusEdit)
 	FillRRect(gtx, p.Tone, bounds, radius)
-	StrokeRRect(gtx, p.Line, bounds, radius, Dp(gtx, theme.BorderWidth))
+	StrokeRRect(gtx, p.Strong, bounds, radius, Dp(gtx, theme.BorderWidth))
 	Place(gtx, image.Pt(padX, padY), call)
 	return layout.Dimensions{Size: size, Baseline: dims.Baseline + padY}
 }

@@ -82,6 +82,7 @@ func TestEscInterruptsEveryLiveState(t *testing.T) {
 		t.Run(strings.ReplaceAll(state, " ", "-"), func(t *testing.T) {
 			t.Parallel()
 			m, caller := escNoticeModel(state, "keep me")
+			m.thread.turnID = "turn-1"
 			m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 			if m.hint.text != "Esc again to interrupt" {
 				t.Fatalf("first Esc hint = %q, want Esc again to interrupt", m.hint.text)

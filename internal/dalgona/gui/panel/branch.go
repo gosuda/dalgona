@@ -122,7 +122,7 @@ func (f *forkPanel) open(r shell.Route) {
 
 func (f *forkPanel) release(out *[]state.Intent) {
 	f.source.release(out)
-	f.op.call.release(out)
+	f.op.call = pending{}
 }
 
 func (f *forkPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {

@@ -35,6 +35,21 @@ describe("SubagentDock fixed-slot capsule", () => {
 		vi.useRealTimers();
 	});
 
+	test("renders the Agents capsule as a non-destructive quiet button", () => {
+		render(SubagentDock, {
+			props: {
+				childIds: [],
+				threads: [],
+				waitingThreadIds: new Set<string>(),
+				onOpenTopology: vi.fn(),
+			},
+		});
+		const button = screen.getByRole("button", {
+			name: /Agents.*0 waiting.*0 working/,
+		});
+		expect(button.matches("button.quiet:not(.danger)")).toBe(true);
+	});
+
 	test("keeps one fixed-slot Agents · N waiting · M working capsule across 0, 1, and 5 agents with bold failed-text and zero 4-color dots", async () => {
 		vi.useFakeTimers();
 		const onOpenTopology = vi.fn();

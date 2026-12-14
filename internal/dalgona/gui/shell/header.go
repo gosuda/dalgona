@@ -227,7 +227,7 @@ func (s *Shell) header(gtx layout.Context, f frame) layout.Dimensions {
 
 func (s *Shell) headerContent(gtx layout.Context, f frame, compact bool) layout.Dimensions {
 	band := func(gtx layout.Context) layout.Dimensions { return s.statusBand(gtx, f, compact) }
-	title := func(gtx layout.Context) layout.Dimensions { return s.titleColumn(gtx, f, compact) }
+	title := func(gtx layout.Context) layout.Dimensions { return s.titleRow(gtx, f, compact) }
 	if compact {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(title),
@@ -253,65 +253,39 @@ func (s *Shell) statusBand(gtx layout.Context, f frame, compact bool) layout.Dim
 	return s.band.layout(gtx, s, f.theme, statusValues(f.view, f.open, queued), compact)
 }
 
-func (s *Shell) titleColumn(gtx layout.Context, f frame, compact bool) layout.Dimensions {
-	parent := s.parentThread(f)
-	if !compact && parent.Thread == "" {
-		return s.wideTitleRow(gtx, f)
-	}
-	children := []layout.FlexChild{}
-	if parent.Thread != "" {
-		children = append(children,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.backNavigationBar(gtx, f, parent)
-			}),
-			layout.Rigid(layout.Spacer{Height: logical(theme.Space1)}.Layout),
-		)
-	}
-	titleRow := func(gtx layout.Context) layout.Dimensions {
-		var rowChildren []layout.FlexChild
-		if s.needsSidebarToggle() {
-			rowChildren = append(rowChildren,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.sidebarToggleButton(gtx, f.palette)
-				}),
-				layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
-			)
-		}
-		rowChildren = append(rowChildren, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return s.titleText(gtx, f, compact)
-		}))
-		if compact {
-			rowChildren = append(rowChildren,
-				layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.drawerToggleButton(gtx, f.palette)
-				}),
-			)
-		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, rowChildren...)
-	}
-	children = append(children,
-		layout.Rigid(titleRow),
-		layout.Rigid(layout.Spacer{Height: logical(theme.Space1)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.stateLine(gtx, f) }),
-	)
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-}
-
-func (s *Shell) wideTitleRow(gtx layout.Context, f frame) layout.Dimensions {
-	children := []layout.FlexChild{}
+func (s *Shell) titleRow(gtx layout.Context, f frame, compact bool) layout.Dimensions {
+	var children []layout.FlexChild
 	if s.needsSidebarToggle() {
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.sidebarToggleButton(gtx, f.palette) }),
 			layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
 		)
 	}
-	children = append(children,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return s.titleText(gtx, f, false) }),
-		layout.Rigid(layout.Spacer{Width: logical(theme.Space3)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.stateLine(gtx, f) }),
-	)
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	if parent := s.parentThread(f); parent.Thread != "" {
+		children = append(children,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return s.backNavigationBar(gtx, f, parent) }),
+			layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
+		)
+	}
+	children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return s.titleText(gtx, f) }))
+	stateRow := layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.stateLine(gtx, f) })
+	stack := compact && gtx.Constraints.Max.X < chrome.Dp(gtx, theme.WorkspaceMinWidth-2*theme.Space4)
+	if !stack {
+		children = append(children, layout.Rigid(layout.Spacer{Width: logical(theme.Space3)}.Layout), stateRow)
+	}
+	if compact {
+		children = append(children,
+			layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.drawerToggleButton(gtx, f.palette) }),
+		)
+	}
+	title := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	}
+	if !stack {
+		return title(gtx)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(title), layout.Rigid(layout.Spacer{Height: logical(theme.Space1)}.Layout), stateRow)
 }
 
 func (s *Shell) backNavigationBar(gtx layout.Context, f frame, parent state.ThreadKey) layout.Dimensions {
@@ -378,7 +352,7 @@ func (s *Shell) backTitle(f frame, parent state.ThreadKey) string {
 	return cmp.Or(parent.Thread, "parent thread")
 }
 
-func (s *Shell) titleText(gtx layout.Context, f frame, compact bool) layout.Dimensions {
+func (s *Shell) titleText(gtx layout.Context, f frame) layout.Dimensions {
 	if s.renaming && s.renameEd != nil {
 		return s.inlineRenameField(gtx, f.palette)
 	}
@@ -387,9 +361,6 @@ func (s *Shell) titleText(gtx layout.Context, f frame, compact bool) layout.Dime
 	st := chrome.TextStyle{
 		Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeHeading,
 		Leading: theme.LeadingQuestion, Tracking: theme.TrackingTitle, Color: p.Text, MaxLines: 1,
-	}
-	if compact {
-		st.MaxLines = 2
 	}
 	canRename := f.endpoint.Phase == client.PhaseConnected
 	tipText := full

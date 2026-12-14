@@ -168,12 +168,28 @@ export function lineSummary(item: TranscriptItem): string {
 	return "";
 }
 
+function previousLineStart(body: string, lineStart: number): number {
+	return lineStart < 2 ? 0 : body.lastIndexOf("\n", lineStart - 2) + 1;
+}
+
+function countNewlines(body: string): number {
+	let total = 0;
+	for (let at = body.indexOf("\n"); at >= 0; at = body.indexOf("\n", at + 1)) {
+		total += 1;
+	}
+	return total;
+}
+
 export function lastLines(
 	text: string,
 	count: number,
 ): { readonly text: string; readonly total: number } {
-	const lines = text.replace(/\n$/u, "").split("\n");
-	return { text: lines.slice(-count).join("\n"), total: lines.length };
+	const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+	let tailStart = body.lastIndexOf("\n") + 1;
+	for (let kept = 1; kept < count && tailStart > 0; kept += 1) {
+		tailStart = previousLineStart(body, tailStart);
+	}
+	return { text: body.slice(tailStart), total: countNewlines(body) + 1 };
 }
 
 const anchorLine =

@@ -232,14 +232,14 @@ func TestModelFollowupAndInterrupt(t *testing.T) {
 	caller := new(fakeCaller)
 	m := newModel(caller, Options{}, nil)
 	m.thread.id = "t1"
-	m.thread.turnID = "turn-1"
+	m.thread.turnID = "turn-0"
 	m.thread.state = stateRunning
 	m.input.composer.SetValue("after this")
 	m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
 	if len(m.queue) != 1 || m.queue[0].text != "after this" {
 		t.Fatalf("follow-up queue = %v, want [after this]", queuedTexts(m.queue))
 	}
-	m, command := drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)))
+	m, command := drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-0","items":[],"status":"completed"}}`)))
 	m = runCommand(t, m, command, "completed turn did not start the queued follow-up")
 	last := caller.calls[len(caller.calls)-1]
 	params, ok := last.params.(rpc.TurnStartParams)
@@ -250,7 +250,7 @@ func TestModelFollowupAndInterrupt(t *testing.T) {
 	m, command = drive(t, m, press(tea.KeyEscape, 0, ""))
 	m = runCommand(t, m, command, "Esc did not interrupt the active turn")
 	last = caller.calls[len(caller.calls)-1]
-	if last.method != "turn/interrupt" || m.thread.state != stateInterrupted {
+	if last.method != "turn/interrupt" || m.thread.state != stateInterrupted || last.params != (rpc.TurnInterruptParams{ThreadID: "t1", TurnID: "turn-1"}) {
 		t.Fatalf("interrupt = %q, state %q", last.method, m.thread.state)
 	}
 }

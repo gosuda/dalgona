@@ -766,6 +766,18 @@ describe("session", () => {
 		session.stop();
 	});
 
+	test("failed interrupt names the failure and cause", async () => {
+		const { dial } = fakeDial("t1");
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		await session.interruptTurn();
+		expect(session.notices.at(-1)?.text).toBe(
+			"Interrupt failed: no answer for turn/interrupt.",
+		);
+		session.stop();
+	});
+
 	test("editing a follow-up returns its text and drops only that entry", async () => {
 		const { dial } = fakeDial("t1");
 		const session = new Session(dial);
