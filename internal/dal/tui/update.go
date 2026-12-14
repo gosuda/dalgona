@@ -262,8 +262,36 @@ func (m *model) decisionKey(msg tea.KeyPressMsg) tea.Cmd {
 	return m.answerApprovalKey(msg)
 }
 
+func (m *model) decisionExit(key string) bool {
+	const command = "/exit"
+	prefix := m.input.exitPrefix
+	m.input.exitPrefix = ""
+	if len(m.approvals) > 0 {
+		open := m.approvals[0]
+		if open.steer {
+			return false
+		}
+		if open.card != nil && open.card.typing {
+			return key == "enter" && m.input.field.value() == command
+		}
+	} else if m.confirm == nil {
+		return false
+	}
+	if key == "enter" {
+		return prefix == command
+	}
+	if strings.HasPrefix(command[len(prefix):], key) {
+		m.input.exitPrefix = command[:len(prefix)+len(key)]
+	}
+	return false
+}
+
 func (m *model) overlayKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	key := msg.String()
+	if m.decisionExit(key) {
+		m.quit()
+		return nil, true
+	}
 	startCommand := false
 	if key == "/" {
 		startCommand = m.panelStartsCommand()

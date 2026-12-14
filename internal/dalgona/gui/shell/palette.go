@@ -346,7 +346,7 @@ func (s *Shell) runPaletteRow(gtx layout.Context, rows []paletteItem, idx int) {
 }
 
 func (s *Shell) paletteRows(f frame, q string) []paletteItem {
-	all := s.paletteCandidates(f)
+	all := s.paletteCandidates(f, q)
 	query := strings.TrimSpace(q)
 	candidates := make([]completion.Candidate, len(all))
 	if query != "" {
@@ -392,12 +392,12 @@ func (p *commandPalette) markMatch(item *paletteItem, match *completion.Match) {
 	}
 }
 
-func (s *Shell) paletteCandidates(f frame) []paletteItem {
+func (s *Shell) paletteCandidates(f frame, query string) []paletteItem {
 	hasOpen := s.open != (state.ThreadKey{})
 	running := f.open != nil && f.open.ActiveTurn != ""
 	items := make([]paletteItem, 0, len(Commands)+8)
 	for _, cmd := range Commands {
-		if cmd.Name == "exit" {
+		if cmd.Name == "exit" && query != "/exit" {
 			continue
 		}
 		reason := cmd.Needs.Unmet(hasOpen, running)
@@ -418,7 +418,7 @@ func (s *Shell) paletteCandidates(f frame) []paletteItem {
 
 func (s *Shell) runPaletteCommand(name string) {
 	if name == "exit" {
-		run(s.closeWindow)
+		s.exit()
 		return
 	}
 	if name == "run" {
@@ -475,7 +475,7 @@ func (s *Shell) paletteShellActions(f frame, hasOpen bool) []paletteItem {
 		},
 		{
 			id: "act:closewin", label: "Close window", detail: "Close this desktop window",
-			keywords: []string{"window", "quit", "exit", "/exit"}, run: func() { run(s.closeWindow) },
+			keywords: []string{"window", "quit"}, run: func() { run(s.closeWindow) },
 		},
 	}
 }

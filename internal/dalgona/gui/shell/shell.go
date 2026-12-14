@@ -103,16 +103,20 @@ type frame struct {
 }
 
 type Shell struct {
-	shaper      *text.Shaper
-	window      state.WindowID
-	submitTo    func(state.Intent)
-	announced   func(platform.Announcement)
-	clipboard   func() platform.ClipboardReader
-	wake        func()
-	newWindow   func()
-	closeWindow func()
-	parts       Parts
-	view        *state.View
+	shaper        *text.Shaper
+	window        state.WindowID
+	submitTo      func(state.Intent)
+	announced     func(platform.Announcement)
+	clipboard     func() platform.ClipboardReader
+	wake          func()
+	newWindow     func()
+	closeWindow   func()
+	exitPrefix    string
+	exitText      string
+	commands      platform.WindowCommands
+	commandValues map[string]any
+	parts         Parts
+	view          *state.View
 
 	open      state.ThreadKey
 	back      state.ThreadKey
@@ -210,7 +214,7 @@ func (s *Shell) prepare(fr Frame) frame {
 		Navigate:    func(k state.ThreadKey) { s.navigate(k, true) },
 		Open:        func(r Route) { s.openPanel(r, nil) },
 		Close:       s.closePanel,
-		CloseWindow: s.closeWindow,
+		CloseWindow: s.exit,
 		Quote:       s.quoteToComposer,
 		Announce:    s.announce,
 		Clipboard:   s.clipboard,
@@ -223,6 +227,25 @@ func (s *Shell) prepare(fr Frame) frame {
 	return f
 }
 
+func (s *Shell) withWindowCommands(gtx layout.Context) layout.Context {
+	if s.commandValues == nil {
+		s.commands.Exit = s.exit
+		s.commandValues = map[string]any{platform.WindowCommandsKey: &s.commands}
+	}
+	if gtx.Values == nil {
+		gtx.Values = s.commandValues
+	} else {
+		gtx.Values[platform.WindowCommandsKey] = &s.commands
+	}
+	if s.commands.Focus == nil {
+		s.commands.Focus = s.focus.focusedNow
+	}
+	if s.parts.Composer != nil {
+		s.commands.Composer = s.parts.Composer.FocusTag()
+	}
+	return gtx
+}
+
 func (s *Shell) Layout(gtx layout.Context, fr Frame) bool {
 	s.now = gtx.Now
 	s.sidebar.narrow = gtx.Constraints.Max.X <= chrome.Dp(gtx, theme.ShellStackWidth)
@@ -231,6 +254,7 @@ func (s *Shell) Layout(gtx layout.Context, fr Frame) bool {
 	}
 	s.syncDrawerViewport(gtx)
 	f := s.prepare(fr)
+	gtx = s.withWindowCommands(gtx)
 	s.focus.begin(gtx)
 	for _, p := range s.parts.Settlers {
 		p.Settle(f.env)
@@ -277,6 +301,8 @@ func (s *Shell) nextWakeup(now time.Time) time.Time {
 }
 
 func (s *Shell) update(gtx layout.Context, f frame) bool {
+	s.readExit(gtx)
+	s.commands.Focus = nil
 	s.trackContext(gtx)
 	s.prune(f.lanes)
 	s.updateSidebar(gtx)
