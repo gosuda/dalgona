@@ -303,6 +303,8 @@ func (m *model) editorRows(width, limit int) ([]string, int, int) {
 	if h := m.screen.hits; h != nil {
 		h.editorStart = start
 		h.editorRows = end - start
+		h.editorWidth = width
+		h.editorCaret = row
 	}
 	prompt := m.screen.dockTheme().hueText(threadHue(m.thread.id), m.promptGlyph())
 	rows := make([]string, 0, end-start)

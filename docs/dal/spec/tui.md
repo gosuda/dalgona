@@ -462,7 +462,9 @@ Mouse capture starts off in both terminal clients. F6 toggles cell-motion report
 
 Reporting can replace native selection, link clicks and wheel scrollback even outside the dock. Use Shift while dragging where supported, or press F6 to restore native input. The client never opens terminal links.
 
-Only unmodified left clicks on visible targets act. Clicking the composer places the caret at an editable cluster boundary. Click a completion to select it and click it again to complete as Tab does.
+Only unmodified left clicks on visible targets act. Clicking the composer MUST place the caret at an editable cluster boundary on the clicked row.
+The client MUST measure the clicked cell from the start of the text, after the diagnostic and prompt on that row.
+Click a completion to select it and click it again to complete as Tab does.
 
 The wheel scrolls review or the panel under the pointer. A picker moves its window three rows and keeps its cursor on the nearest visible item. Other panels use their navigation keys.
 
@@ -486,6 +488,7 @@ Supported terminal and IME pairs MUST pass the composition gates in [input-text.
 A terminal without composition metadata cannot expose preedit ownership to the TUI.
 
 The composer MUST wrap text to the window width minus three cells.
+When a diagnostic prefixes the composer, its width and separating space MUST also reduce the wrap width of every row.
 With no panel open, each row of the wrapped text MUST take one composer row.
 With no panel open, the composer MUST show the caret row. When the caret row is past the last row that fits, the composer MUST show the rows that end with it.
 Enter MUST send the prompt, except after a backslash and while the command palette lists a command.

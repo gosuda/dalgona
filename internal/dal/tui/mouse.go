@@ -34,6 +34,7 @@ type hitSpan struct {
 type dockHits struct {
 	top, height, width, panelWidth   int
 	editorY, editorStart, editorRows int
+	editorWidth, editorCaret         int
 	panelY, panelRows                int
 	spans                            []hitSpan
 }
@@ -168,12 +169,12 @@ func (m *model) mouseEvent(msg tea.Msg) tea.Cmd {
 	if m.dockBusy() || m.anchorState().moving {
 		return nil
 	}
-	event := msg.(tea.MouseMsg).Mouse()
-	hit := m.mouseLayout().hit(event)
-	return m.applyMouse(hit, event, previous)
+	return m.applyMouse(msg.(tea.MouseMsg).Mouse(), previous)
 }
 
-func (m *model) applyMouse(hit mouseIntent, event tea.Mouse, previous mouseChoice) tea.Cmd {
+func (m *model) applyMouse(event tea.Mouse, previous mouseChoice) tea.Cmd {
+	h := m.mouseLayout()
+	hit := h.hit(event)
 	switch hit.kind {
 	case "wheel":
 		return m.scrollPanel(hit.key, tea.MouseWheelMsg(event))
@@ -183,8 +184,12 @@ func (m *model) applyMouse(hit mouseIntent, event tea.Mouse, previous mouseChoic
 		return m.mouseDecision(hit.key, previous)
 	case "caret":
 		e := &m.input.composer
-		rows := e.rows(&m.screen, m.screen.width)
-		e.placeOnRow(&m.screen, rows[hit.index], max(0, event.X-promptCells))
+		rows := e.rows(&m.screen, h.editorWidth)
+		left := promptCells
+		if hit.index == h.editorCaret {
+			left += m.screen.width - h.editorWidth
+		}
+		e.placeOnRow(&m.screen, rows[hit.index], max(0, event.X-left))
 		e.rowAffinity = hit.index + 1
 		e.undo.typing = false
 		return m.syncPopup(false)

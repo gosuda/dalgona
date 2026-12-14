@@ -77,6 +77,48 @@ func TestMouseCaretClusters(t *testing.T) {
 	}
 }
 
+func TestMouseCaretOnWrappedDiagnosticRow(t *testing.T) {
+	t.Parallel()
+	draft := strings.Repeat("x", 24) + "界山e\u0301z"
+	for _, target := range []string{"界", "z"} {
+		m, _ := drive(t, paletteModel(t), tea.WindowSizeMsg{Width: 24, Height: 2})
+		m.mouseEnabled = true
+		m.screen.method = ansi.GraphemeWidth
+		m.thread.candy = candyStampedClean
+		m.input.composer.SetValue(draft)
+		click := clickText(t, m, target)
+		if click.Y != clickText(t, m, "Verified").Y {
+			t.Fatal("expected the diagnostic on the wrapped input row")
+		}
+		m, _ = drive(t, m, click)
+		if caret := m.View().Cursor; caret == nil || caret.X != click.X {
+			t.Fatalf("clicked %q at column %d, got caret %v", target, click.X, caret)
+		}
+		m = typeKeys(t, m, "Q")
+		if got, want := m.input.composer.Value(), strings.Replace(draft, target, "Q"+target, 1); got != want {
+			t.Fatalf("clicked %q: got %q, want %q", target, got, want)
+		}
+	}
+}
+
+func TestMouseCaretAboveDiagnosticRow(t *testing.T) {
+	t.Parallel()
+	m, _ := drive(t, paletteModel(t), tea.WindowSizeMsg{Width: 24, Height: 6})
+	m.mouseEnabled = true
+	m.thread.candy = candyStampedClean
+	m.input.composer.SetValue("abcdefghijkl界山z\nnext\n")
+	m = typeKeys(t, m, "@")
+	click := clickText(t, m, "山")
+	if click.Y >= clickText(t, m, "Verified").Y {
+		t.Fatal("expected an unprefixed continuation above the diagnostic")
+	}
+	m, _ = drive(t, m, click)
+	m = typeKeys(t, m, "Q")
+	if got, want := m.input.composer.Value(), "abcdefghijkl界Q山z\nnext\n@"; got != want {
+		t.Fatalf("clicked above the diagnostic: got %q, want %q", got, want)
+	}
+}
+
 func TestMousePopup(t *testing.T) {
 	t.Parallel()
 	m := typeKeys(t, paletteModel(t), "/")
