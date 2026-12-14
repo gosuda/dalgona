@@ -59,6 +59,7 @@ Use one name for each thing in user-facing text and new specifications.
 - [Input text cases](dal/spec/input-text-cases.json): shared scalar sequences, byte counts, UTF-16 counts, grapheme boundaries, and malformed encodings.
 - [Protocol](dal/spec/protocol.md): Codex-compatible JSON-RPC framing and backpressure.
 - [TUI](dal/spec/tui.md): terminal behavior, slash commands, and status.
+- [herdr integration](dal/spec/herdr.md): lifecycle reports from `dal` and `dalgona`, and `dalgona` subagent panes.
 - [Live debugging](dal/spec/live-debug.md): local scripted-server contract, setup and cleanup runbook, and manual terminal and browser acceptance matrix. It distinguishes planned probes from recorded live or test evidence.
 
 ### Batteries (dalgona)
@@ -79,7 +80,6 @@ Use one name for each thing in user-facing text and new specifications.
 - [Doctor](dalgona/spec/doctor.md): the setup check command, its rows, and its offline and online modes.
 - [MCP client](dalgona/spec/mcp.md): tool discovery, calls, and transports.
 - [Discovery](dalgona/spec/discovery.md): opt-in imports of instructions, skills, and server config.
-- [herdr integration](dalgona/spec/herdr.md): pane reports and subagent panes.
 - [Daltoki coordinator service](dalgona/spec/daltoki.md): GitHub event triage and fixes through delegation graphs.
 - [Delegation graph](dalgona/spec/delegation-graph.md): strict JSON graph value with parsing and validation.
 - [Shared GitHub client](dalgona/spec/github.md): one client with bot and reporter policies.
@@ -107,6 +107,7 @@ Each decision file states its Invariant, Scope, and Enforcement. It MAY end with
 ### Shared core (dal)
 
 - [Two products](dal/decisions/two-products.md): shared core, separate homes, and battery boundaries.
+- [herdr reporting](dal/decisions/herdr.md): one interactive lifecycle reporter for both commands.
 - [Codex protocol as core](dal/decisions/codex-protocol-as-core.md): one client protocol and inward dependency direction.
 - [Journal authority and mirror](dal/decisions/journal-authority-and-mirror.md): JSONL authority, mirror repair, and damage quarantine.
 - [Starlark replay](dal/decisions/starlark-replay.md): pinned source and recorded effects.

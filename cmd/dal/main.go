@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"github.com/gosuda/dalgona/cmd/internal/herdr"
 	"github.com/gosuda/dalgona/cmd/internal/tuiwire"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/advisor"
@@ -53,7 +54,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	env := app.CLIEnv{
 		Product: config.ProductDal, Home: home, Dial: local.dial,
 		Stdin: stdin, Stdout: stdout, Stderr: stderr,
-		TUI: tuiwire.Local(local.dial),
+		TUI: herdr.Wrap(herdr.Dal, false, tuiwire.Local(local.dial)),
 	}
 	code := app.RunCLI(ctx, env, args)
 	if err := local.Close(); err != nil {

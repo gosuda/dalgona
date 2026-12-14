@@ -122,6 +122,8 @@ Press Esc twice to interrupt an active turn. Use `/resume` to open an earlier th
 
 At the default verbosity, the terminal shows a short preview of tool output and a line count for reasoning. Press Ctrl+O for full output and diffs. Press Esc, q, or Ctrl+O to return.
 
+Run either terminal client in a herdr pane to report its status and resume command automatically. Headless runs do not report. Only `dalgona` can open subagent panes. See [herdr integration](docs/dal/spec/herdr.md).
+
 ### Run the daemon, Web UI, ACP, and Starlark workflows with `dalgona`
 
 Sign in and start a multi-client session with `--preset Balanced` (`dalgona` starts its per-user daemon automatically), or manage the background daemon directly:
