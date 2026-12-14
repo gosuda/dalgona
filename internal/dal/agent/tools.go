@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -812,9 +813,18 @@ func toolNeedsSandbox(class tool.Class, name string) bool {
 }
 
 func (w *worker) baseEnv(sandbox runner.Sandbox) tool.Env {
+	cwd := w.t.created.Cwd
+	var memory tool.MemoryCap
+	if limit := w.t.host.memoryReadLimit(); limit > 0 {
+		if resolved, err := canonicalDir(cwd); err == nil {
+			cwd = resolved
+		}
+		memory = tool.MemoryCap{Path: filepath.Join(cwd, ".dalgona", "MEMORY.md"), MaxBytes: limit}
+	}
 	return tool.Env{
-		Runner: w.t.runner, Cwd: w.t.created.Cwd, Home: w.t.host.Config().Home,
+		Runner: w.t.runner, Cwd: cwd, Home: w.t.host.Config().Home,
 		Sandbox: sandbox, Masker: w.t.host.masker(), Snapshots: w.t.snapshots,
+		Memory: memory,
 	}
 }
 

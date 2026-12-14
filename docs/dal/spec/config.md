@@ -346,6 +346,11 @@ The `[memory]` table configures project memory loading in `dalgona`. `dal` does 
 
 `[memory].max_bytes` MUST be a positive integer. Zero or negative values MUST fail configuration loading with the file and line. Disk reads clamp to the prompt injection ceiling so oversized files truncate cleanly.
 
+Edit tools MUST refuse a call that would leave `.dalgona/MEMORY.md` larger than the effective memory read limit.
+The refusal MUST leave the file unchanged and name both byte counts.
+Edits in `dal` and with `memory.enabled = false` carry no limit.
+The project memory block MUST appear whenever memory is enabled, even when the file is absent.
+
 ```toml
 [memory]
 enabled = true

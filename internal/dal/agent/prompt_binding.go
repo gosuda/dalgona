@@ -89,7 +89,8 @@ func (a *actor) memoryNotice(text string) {
 }
 
 func (w *worker) initializeContext(ctx context.Context) error {
-	if limit := w.t.host.memoryReadLimit(); !w.recovering && !w.continuation && limit > 0 && w.t.host.refreshes.due(w.t.id) {
+	limit := w.t.host.memoryReadLimit()
+	if !w.recovering && !w.continuation && limit > 0 && w.t.host.refreshes.due(w.t.id) {
 		read := w.readMemory(ctx, limit)
 		if err := askErr(ctx, w.t, func(a *actor) error {
 			if ctx.Err() != nil {
@@ -113,5 +114,6 @@ func (w *worker) initializeContext(ctx context.Context) error {
 		return fmt.Errorf("agent: bind prompt: %w", errors.Join(err, bound.err))
 	}
 	w.requestContext = bound.context
+	w.requestContext.memoryEnabled = limit > 0
 	return nil
 }

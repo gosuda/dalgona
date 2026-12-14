@@ -50,6 +50,11 @@ type Masker interface {
 	Unmask(text string) string
 	UnmaskStrict(text string) (string, error)
 }
+type MemoryCap struct {
+	Path     string
+	MaxBytes int
+}
+
 type Env struct {
 	Runner    runner.Runner
 	Cwd       string
@@ -58,6 +63,7 @@ type Env struct {
 	Masker    Masker
 	Snapshots *snapshot.Store
 	Evidence  snapshot.Evidence
+	Memory    MemoryCap
 }
 
 func IsLocalRunner(run runner.Runner) bool {

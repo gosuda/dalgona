@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,7 +35,7 @@ func TestPromptBindingFreezesSystemAcrossRounds(t *testing.T) {
 	close(gate)
 	h.waitIdle(thread)
 	first, ok := h.model.request(0)["instructions"].(string)
-	if !ok || !strings.HasSuffix(first, "\n\n## Project memory\n\nfirst decision") {
+	if !ok || !strings.HasSuffix(first, prompt.MemoryHeading+"first decision") {
 		t.Fatalf("first request lacks accepted memory: %q", first)
 	}
 	if next := h.model.request(1)["instructions"]; next != first {
@@ -42,15 +43,15 @@ func TestPromptBindingFreezesSystemAcrossRounds(t *testing.T) {
 	}
 	h.submit(thread, "next turn")
 	h.waitIdle(thread)
-	base := strings.TrimSuffix(first, "\n\n## Project memory\n\nfirst decision")
-	if got := h.model.request(2)["instructions"]; got != base+"\n\n## Project memory\n\nsecond decision" {
+	base := strings.TrimSuffix(first, prompt.MemoryHeading+"first decision")
+	if got := h.model.request(2)["instructions"]; got != base+prompt.MemoryHeading+"second decision" {
 		t.Fatalf("next turn did not preserve base and replace suffix: %v", got)
 	}
 	memory.Store("")
 	h.host.RefreshPrompts(h.cwd)
 	h.submit(thread, "clear turn")
 	h.waitIdle(thread)
-	if got := h.model.request(3)["instructions"]; got != base {
+	if got := h.model.request(3)["instructions"]; got != base+prompt.MemoryHeading {
 		t.Fatalf("explicit clear changed base: %v", got)
 	}
 }
@@ -134,6 +135,30 @@ func TestMemoryConfigDisabledSkipsReads(t *testing.T) {
 	}
 }
 
+func TestPromptBindingMemoryCapAbsent(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		h := newHarness(t, func(h *harness) { h.cfg.Config.Memory.Enabled = enabled })
+		h.runRounds()
+		system, _ := h.model.request(0)["instructions"].(string)
+		if strings.Contains(system, prompt.MemoryHeading) != enabled || strings.Contains(system, "Patch .dalgona/MEMORY.md only to keep standing facts the user explicitly asked you to keep.") != enabled {
+			t.Fatalf("incorrect memory routing for enabled=%t", enabled)
+		}
+	}
+}
+
+func TestPromptBindingMemoryCapToolSet(t *testing.T) {
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Product = config.ProductDalgona
+	})
+	h.runRounds()
+	got := requestToolNames(h.model.request(0))
+	slices.Sort(got)
+	want := []string{"ask", "exec", "patch", "read", "recall_block", "search", "task", "thread_search", "websearch"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("tools=%v, want %v", got, want)
+	}
+}
+
 func TestMemoryConfigDisabledSkipsDiskMemory(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(h *harness) {
@@ -158,7 +183,7 @@ func TestMemoryConfigMaxBytesCapsDiskRead(t *testing.T) {
 	h.submit(thread, "hello")
 	h.waitIdle(thread)
 	system, _ := h.model.request(0)["instructions"].(string)
-	if !strings.HasSuffix(system, "\n\n## Project memory\n\n0123456789AB") {
+	if !strings.HasSuffix(system, prompt.MemoryHeading+"0123456789AB") {
 		t.Fatalf("instructions did not cap project memory to max_bytes: %q", system)
 	}
 }

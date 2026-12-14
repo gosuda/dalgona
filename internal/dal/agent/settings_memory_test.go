@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
@@ -23,7 +24,7 @@ func TestSettingsPeerEnablesMemoryWithSmallerReadBound(t *testing.T) {
 	h.submit(thread, "hello")
 	h.waitIdle(thread)
 	system, _ := h.model.request(0)["instructions"].(string)
-	_, memory, _ := strings.Cut(system, "## Project memory\n\n")
+	_, memory, _ := strings.Cut(system, prompt.MemoryHeading)
 	if memory != "01234567" {
 		t.Fatalf("memory after peer enable = %q, want first eight bytes", memory)
 	}

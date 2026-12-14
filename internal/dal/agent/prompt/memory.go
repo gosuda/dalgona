@@ -10,17 +10,13 @@ import (
 )
 
 const (
-	MemoryHeading                = "\n\n## Project memory\n\n"
+	MemoryHeading                = "\n\n## Project memory\n\nPatch .dalgona/MEMORY.md only to keep standing facts the user explicitly asked you to keep.\n\n"
 	DefaultProjectMemoryMaxBytes = 32 * 1024
 	projectMemoryRelativePath    = ".dalgona/MEMORY.md"
 )
 
 func MemorySuffix(memory string) string {
-	memory = strings.TrimSpace(memory)
-	if memory == "" {
-		return ""
-	}
-	return MemoryHeading + memory
+	return MemoryHeading + strings.TrimSpace(memory)
 }
 
 func AppendMemory(base, memory string) string {

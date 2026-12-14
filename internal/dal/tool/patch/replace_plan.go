@@ -26,6 +26,10 @@ func PlanReplace(ctx context.Context, env tool.Env, summary string, replaced []R
 	for _, file := range files {
 		file.beforeSHA = fileSHA(file.before, file.exists)
 		file.afterSHA = fileSHA(file.after, !file.deleted)
+		if err = file.checkMemoryCap(env.Memory); err != nil {
+			closeFiles(files)
+			return tool.Plan{}, err
+		}
 	}
 	batch.files, batch.summary = files, summary
 	if err = refuseGenerated(files); err != nil {

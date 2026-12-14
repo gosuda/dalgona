@@ -90,6 +90,10 @@ func finishBatch(style Style, env tool.Env, files []*stagedFile) (stagedBatch, e
 	for _, file := range files {
 		file.beforeSHA = fileSHA(file.before, file.exists)
 		file.afterSHA = fileSHA(file.after, !file.deleted)
+		if err := file.checkMemoryCap(env.Memory); err != nil {
+			closeFiles(files)
+			return stagedBatch{}, err
+		}
 	}
 	batch.files = files
 	if err := refuseGenerated(files); err != nil {
@@ -109,6 +113,16 @@ func finishBatch(style Style, env tool.Env, files []*stagedFile) (stagedBatch, e
 		return stagedBatch{}, err
 	}
 	return batch, nil
+}
+
+func (f *stagedFile) checkMemoryCap(memory tool.MemoryCap) error {
+	if memory.MaxBytes <= 0 || f.deleted || len(f.after) <= memory.MaxBytes {
+		return nil
+	}
+	if f.absolute != memory.Path && f.renameAbs != memory.Path {
+		return nil
+	}
+	return reasoned(tool.ReasonResourceLimit, refusalError(fmt.Sprintf("patch: .dalgona/MEMORY.md would hold %d bytes, over the memory limit of %d. Remove older entries in the same call.", len(f.after), memory.MaxBytes)))
 }
 
 func newStagedBatch(style Style, env tool.Env) stagedBatch {
