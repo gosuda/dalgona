@@ -28,17 +28,34 @@ func (env CLIEnv) export(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if req.format == "context" && env.Dial == nil {
+		fmt.Fprintln(env.Stderr, "export: format context needs the daemon")
+		return errUsage
+	}
 	if env.Remote == "" && env.Dial == nil && env.Home != "" {
 		return ExportJournalThread(env.Home, req.threadID, req.format, env.Stdout)
 	}
 	if env.Dial == nil {
 		return errors.New("export: no journal home or daemon connection configured")
 	}
+	return env.exportFromDaemon(ctx, req)
+}
+
+func (env CLIEnv) exportFromDaemon(ctx context.Context, req exportRequest) error {
 	session, err := env.connect(ctx)
 	if err != nil {
 		return err
 	}
 	defer session.close(env)
+	if req.format == "context" {
+		var result rpc.ThreadExportResult
+		params := rpc.ThreadExportParams{ThreadID: req.threadID, Format: req.format}
+		if err := session.client.Call(ctx, rpc.MethodThreadExport, params, &result); err != nil {
+			return err
+		}
+		_, err := io.WriteString(env.Stdout, result.Content)
+		return err
+	}
 	var read rpc.ThreadReadResponse
 	params := rpc.ThreadReadParams{ThreadID: req.threadID, IncludeTurns: true}
 	if err := session.client.Call(ctx, "thread/read", params, &read); err != nil {
@@ -52,7 +69,7 @@ func (env CLIEnv) parseExport(args []string) (exportRequest, error) {
 	flagArgs, positional := splitExportArgs(args)
 	fs := flag.NewFlagSet(string(env.Product)+" export", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
-	fs.StringVar(&req.format, "format", "markdown", "output format: markdown or json")
+	fs.StringVar(&req.format, "format", "markdown", "output format: markdown, json or context")
 	if err := fs.Parse(flagArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return req, err
@@ -60,7 +77,7 @@ func (env CLIEnv) parseExport(args []string) (exportRequest, error) {
 		return req, errUsage
 	}
 	if len(positional) != 1 || !validExportFormat(req.format) {
-		fmt.Fprintf(env.Stderr, "usage: %s export [--format markdown|json] <thread-id>\n", env.Product)
+		fmt.Fprintf(env.Stderr, "usage: %s export [--format markdown|json|context] <thread-id>\n", env.Product)
 		return req, errUsage
 	}
 	req.threadID = positional[0]
@@ -89,7 +106,7 @@ func splitExportArgs(args []string) ([]string, []string) {
 }
 
 func validExportFormat(format string) bool {
-	return format == "markdown" || format == "json"
+	return format == "markdown" || format == "json" || format == "context"
 }
 
 func ExportThread(w io.Writer, thread rpc.Thread, format string) error {

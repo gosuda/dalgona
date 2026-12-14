@@ -202,7 +202,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 | `dalgona/thread/handoff {threadId, goal?}` | `{newThreadId, brief}`. Creates a fresh thread seeded with a masked handoff brief from the source thread. |
 | `dalgona/topology/read {threadId}` | `{recipe?, activeCount, doneCount, failedCount, d2Source, nodes, edges}`. Returns thread topology merged with active daemon orchestration when present. |
 | `dalgona/recipe/run {threadId?, target, prompt?, args?, cwd?, operationId?}` | `{runId, threadId, target, status}`. Starts an asynchronous built-in recipe (`boost`, `teamwork`, `swarm`) or workspace-confined `.star` file without blocking the request. `status` is `started`, `running`, `completed`, or `failed`. |
-| `dalgona/thread/export {threadId, format?}` | `{content, filename}`. Exports the active path as `markdown` (default) or `json`. Another `format` MUST give `-32602`. |
+| `dalgona/thread/export {threadId, format?}` | `{content, filename}`. Exports the active path as `markdown` (default) or `json`, or the model context as `context`. The `context` format returns the masked system text and model messages at the named journal head. It excludes pending input and any later compaction. It MUST NOT append a journal event, start a turn or call a model provider. Another `format` MUST give `-32602`. |
 | `dalgona/bug/bundle {threadId?, submit?, note?, bundlePath?, digest?}` | `{bundlePath, issueUrl?, redactedCount, digest?}`. Writes a secret-redacted and PII-redacted local bundle. When `submit` is `false`, the server MUST make no network call. When `bundlePath` and `digest` are set on submit, the server verifies the digest before submission. |
 | `dalgona/lsp/query {cwd?, op, path, line?, col?}` | `{available, hover?, locations?, diagnostics?}`. Runs read-only `hover`, `definition`, `references`, or `diagnostics`. Returns `{available:false}` when disabled or unavailable. |
 | `dalgona/mcp/health {threadId?, name?, probe?}` | `{version, servers}`. Reports MCP server configuration, auth status, health, tool count, and optional live probe latency. |
@@ -445,6 +445,6 @@ A `userMessage` item MUST carry `keywords` when its prompt fired notices. Each e
 - `--gate <command>` forwards a post-turn verification command on `thread/start` and exits non-zero when it fails.
 - `--worktree` starts the turn in a detached git worktree under `.outline/worktree`.
 - In `-p` mode the client declines every approval request and refuses every question, so the model receives `declined: no client could answer this question`.
-- `login [provider] [--device-auth]`, `logout <provider>`, `models`, and `export [--format markdown|json] <thread-id>` complete without the TUI. `login` without a provider lists the providers.
+- `login [provider] [--device-auth]`, `logout <provider>`, `models`, and `export [--format markdown|json|context] <thread-id>` complete without the TUI. The `context` format needs the daemon. `login` without a provider lists the providers.
 
 `app.TUIOptions.OnStatus` MUST receive `app.Status` values that `cmd/internal/tuiwire` converts from `tui.Status`. `internal/dal/app` MUST NOT import `internal/dal/tui`, so command entry points set `CLIEnv.TUI`.

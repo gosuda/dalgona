@@ -20,6 +20,19 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
+func TestExportContextNeedsDaemon(t *testing.T) {
+	var stderr bytes.Buffer
+	env := CLIEnv{
+		Product: config.ProductDalgona,
+		Home:    t.TempDir(),
+		Stdout:  io.Discard,
+		Stderr:  &stderr,
+	}
+	if code := RunCLI(t.Context(), env, []string{"export", "--format", "context", "th-exp"}); code != 2 || !strings.Contains(stderr.String(), "export: format context needs the daemon") {
+		t.Fatalf("exit %d stderr %q", code, stderr.String())
+	}
+}
+
 func TestCLIExportFromJournalMarkdownAndJSON(t *testing.T) {
 	home := seedExportJournal(t)
 	checkExportMarkdown(t, home)
