@@ -113,7 +113,6 @@ func (m *model) bandSegments() (left, right []segment) {
 	left = add(left, "folder", m.folderText(icons), 2)
 	left = add(left, "queue", queueText(icons, len(m.queue)), 3)
 	left = add(left, "agents", m.agentsCapsuleText(), 4)
-	left = append(left, segment{id: "status", text: m.candyStatusWord(), rank: 1})
 	right = add(nil, "cost", m.costText(), 5)
 	right = add(right, "context", m.contextText(icons), 0)
 	right = add(right, "mark", m.conn.product, 7)
@@ -133,21 +132,6 @@ func (m model) candyState() candyState {
 		return candyHairlineCrack
 	}
 	return m.thread.candy
-}
-
-func (m model) candyStatusWord() string {
-	switch m.candyState() {
-	case candyHairlineCrack:
-		if m.highContext() {
-			return "High context · 85%+"
-		}
-		return fmt.Sprintf("Stuck · %d fails", m.thread.candyFails)
-	case candyStampedClean:
-		return "Verified"
-	case candyIntact:
-		return "Ready"
-	}
-	return "Ready"
 }
 
 func (m *model) effortText(icons iconSet) string {

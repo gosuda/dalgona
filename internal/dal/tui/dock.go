@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,6 +45,9 @@ func (m *model) dock() ([]string, int, int) {
 	rows, row, col := m.inputRows(m.screen.width, editorLimit, popupLimit)
 	agentRow := m.subagentDockRow()
 	plan := planDockBands(len(rows), len(panel), agentRow != "", budget)
+	if !plan.live {
+		rows, row, col = m.shortDockInput(rows, row, col)
+	}
 	lines := make([]string, 0, plan.total(len(rows), len(panel)))
 	if plan.hairline {
 		lines = append(lines, m.dockHeaderRow(terminalWidth(m.screen.width)))
@@ -66,6 +70,22 @@ func (m *model) dock() ([]string, int, int) {
 		lines = append(lines, m.screen.fit(m.bandRow(), terminalWidth(m.screen.width)))
 	}
 	return guardCommitLines(lines), row, col
+}
+
+func (m *model) shortDockInput(rows []string, row, col int) ([]string, int, int) {
+	word, tone := m.liveDiagnostic()
+	if word == "" {
+		return rows, row, col
+	}
+	room := terminalWidth(m.screen.width) - promptCells - 2
+	if room < 1 {
+		return rows, row, col
+	}
+	prefix := m.screen.truncate(word, room, "") + " "
+	cells := m.screen.cells(prefix)
+	rows, row, col = m.inputRows(m.screen.width-cells, len(rows), len(rows))
+	rows[row] = m.screen.dockTheme().paint(tone, prefix) + rows[row]
+	return rows, row, col + cells
 }
 
 func planDockBands(rowCount, panelCount int, hasAgents bool, budget int) dockPlan {
@@ -346,13 +366,16 @@ func (m *model) liveRow() string {
 	}
 	row.WriteString(strings.Repeat(" ", gap))
 	row.WriteString(m.screen.cutText(m.liveText(), max(0, width-fieldsWidth(fields)-gap)))
-	return m.screen.fit(row.String(), width)
+	return m.screen.truncate(row.String(), width, "")
 }
 
 func (m *model) rowFields(width int, hinted bool) []liveField {
 	if hinted {
-		head := m.liveHead()
+		head := m.liveHead(width)
 		if width-fieldsWidth(head) < liveTextCells {
+			if m.candyState() != candyIntact {
+				return head[:1]
+			}
 			return nil
 		}
 		return head
@@ -392,15 +415,47 @@ func (m *model) liveGap(fields []liveField, width int, hinted bool) int {
 	return 0
 }
 
-func (m *model) liveHead() []liveField {
-	return []liveField{
-		{text: m.liveTag(), cells: liveTagCells},
-		{text: m.liveElapsed(), cells: elapsedCells},
+func (m *model) liveDiagnostic() (string, role) {
+	switch m.candyState() {
+	case candyHairlineCrack:
+		if m.highContext() {
+			return "High context · 85%+", roleWarningText
+		}
+		return fmt.Sprintf("Stuck · %d fails", m.thread.candyFails), roleWarningText
+	case candyStampedClean:
+		return "Verified", roleDim
+	case candyIntact:
+		return "", roleDim
 	}
+	return "", roleDim
+}
+
+func (m *model) liveHead(width int) []liveField {
+	tag := liveField{text: m.liveTag(), cells: liveTagCells}
+	if word, tone := m.liveDiagnostic(); word != "" {
+		tag = m.diagnosticTag(tag, m.screen.dockTheme().paint(tone, word), width)
+	}
+	return []liveField{tag, {text: m.liveElapsed(), cells: elapsedCells}}
+}
+
+func (m *model) diagnosticTag(tag liveField, word string, width int) liveField {
+	prefix := "  "
+	start := 2
+	cells := m.screen.cells(word)
+	if m.thread.state != stateIdle && width >= liveTagCells+1+cells {
+		prefix = tag.text + " "
+		start = liveTagCells + 1
+	} else if width < start+cells {
+		prefix = ""
+		start = 0
+	}
+	field := max(20, cells+1)
+	text := m.screen.pad(word, field)
+	return liveField{text: prefix + text, cells: start + field}
 }
 
 func (m *model) liveFields(width int) []liveField {
-	fields := append(m.liveHead(),
+	fields := append(m.liveHead(width),
 		liveField{text: m.liveCalls(), cells: liveCallsCells},
 		liveField{text: m.livePlan(), cells: livePlanCells},
 		liveField{text: m.liveQueued(), cells: liveQueueCells},
@@ -455,7 +510,7 @@ func (s *screenState) padLeft(text string, n int) string {
 
 func (m *model) liveTag() string {
 	word := stateWord(m.thread.state, m.thread.lastTurn)
-	if m.thread.state == stateIdle || word == "" {
+	if word == "" {
 		return strings.Repeat(" ", liveTagCells)
 	}
 	th := m.screen.dockTheme()

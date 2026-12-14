@@ -41,7 +41,7 @@ Before invoking Glamour, the terminal MUST limit combined quote and list nesting
 
 Streamed text MUST print each final block once, and the live row MUST show one tail row. The live tail MUST keep the newest 64 KiB of stream text, cut on a UTF-8 boundary. It MUST show the last line of that tail. An incomplete trailing terminal control sequence MUST stay in at most 4 KiB of pending state until its terminator, and MUST NOT reach visible text. Text after the terminator MUST show.
 
-The dock holds, from the top, an optional faint hairline, the composer, an open panel, the live row, and the status band. The live row MUST be one row. From the left, it shows the state tag, elapsed time, running calls, plan progress, and queued count, each in a fixed field. One space MUST separate each field after the elapsed time from the field before it. Free text MUST fit the cells left after the fixed fields, without cutting those fields. Its free text shows the hint, else the settings error. Otherwise it shows the rate-limit countdown while a retry wait runs, else the notice, else the activity.
+The dock holds, from the top, an optional faint hairline, the composer, an open panel, the live row, and the status band. The live row MUST be one row. From the left, fixed fields show the state tag, optional diagnostic, elapsed time, running calls, plan progress, and queued count. One space MUST separate each field after the elapsed time from the field before it. Free text MUST fit the cells left after the fixed fields, without cutting those fields. Its free text shows the hint, else the settings error. Otherwise it shows the rate-limit countdown while a retry wait runs, else the notice, else the activity.
 
 While a key hint shows, it MUST cover the calls, plan and queued cells, and the counts MUST return when the hint ends.
 
@@ -67,7 +67,12 @@ The composer shows `› ` in the thread hue, then the typed text. The terminal c
 
 States are `idle`, `running`, `awaiting approval`, `awaiting input`, `interrupted`, `failed`, and `disconnected`. Each state MUST appear as text. Color MUST NOT be the only signal. Live text MUST be cut to one row, and a cut text MUST end with `...`, except where fewer than 3 cells remain. At 40 columns no line may exceed 39 cells.
 
-The state words are `Working`, `Waiting`, `Stopped`, `Failed`, `Offline`, `Ready`, and `Done`. `running` shows `Working`, `awaiting approval` and `awaiting input` show `Waiting`, `interrupted` shows `Stopped`, `disconnected` shows `Offline`, and `idle` is named `Ready`, or `Done` after a completed turn. An idle live row MUST show no state word.
+The state words are `Working`, `Waiting`, `Stopped`, `Failed`, `Offline`, `Ready`, and `Done`. `running` shows `Working`, `awaiting approval` and `awaiting input` show `Waiting`, `interrupted` shows `Stopped`, `disconnected` shows `Offline`, and `idle` is named `Ready`, or `Done` after a completed turn. An idle live row MUST show its state in `dim` unless a diagnostic replaces it.
+The state tag starts at cell zero and its word starts at cell two.
+The client MUST show one diagnostic when applicable, in priority order: `High context · 85%+`, `Stuck · <n> fails`, then `Verified`.
+A diagnostic replaces the idle word or follows the ten-cell activity tag and one space in a twenty-cell field.
+When both cannot fit, the diagnostic MUST take the tag position.
+Hints MUST NOT cover a diagnostic.
 
 A notice or a settings error cut in the live row MUST also print once as a row with its full text. That row MUST be bold in the failed-text role for an error notice and a settings error. A notice that a hint, a settings error or a retry wait covers MUST print only once it shows and is cut.
 
@@ -87,7 +92,7 @@ When the connection of `dal` ends, the TUI MUST enter `disconnected` and show `c
 
 The status band is one row of fixed fields at the bottom of the dock.
 
-The left group MUST show these items in order: `machine`, `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `agents`, and `status`. The right group MUST show `cost`, `context`, and `mark` in that order.
+The band MUST show these items in order: `machine`, `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `agents`, `cost`, `context`, and `mark`. The left group holds `machine` through `agents` when present. State words MUST NOT appear in the band. The right group holds `cost`, `context`, and `mark`.
 
 - `machine` shows the selected Dalgona machine as `<label> [<phase>]`. Dal omits this item.
 - `model` shows the model name as text. The client MUST NOT hide it.
@@ -97,7 +102,6 @@ The left group MUST show these items in order: `machine`, `model`, `effort`, `ap
 - `folder` shows the folder name, cut to 16 cells with `...`.
 - `queue` shows `+` and the count of queued follow-ups. It is shown only when a follow-up is queued.
 - `agents` shows waiting and working subagent counts and any nonzero failure count. The client MUST omit it when all three counts are zero.
-- `status` shows the candy state as `Ready`, `High context · 85%+`, `Stuck · <n> fails`, or `Verified`.
 - `cost` shows the thread cost in US dollars, with no glyph. It is shown only when `tokenUsage.costUsdMicros` is present.
 - `context` shows the percent of the context window in use. In `nerd` mode, a moon gauge comes before the percent.
 - `mark` shows the product name.
@@ -127,7 +131,7 @@ A superseded `thread/start` or `thread/fork` result or error MUST NOT change the
 The client MUST discard a queued startup open if a newer thread start, resume, or fork has begun on that machine.
 If the buffer exceeds its limit, the resume MUST fail and keep the current thread.
 
-The setting `status_hide` lists items to hide. Its default is empty. The setting MUST NOT hide `machine`, `model`, `agents`, or `status`.
+The setting `status_hide` lists items to hide. Its default is empty. The setting MUST NOT hide `machine`, `model`, `agents`, or live diagnostics.
 An attempt to hide the model MUST show `The model segment cannot be hidden.`
 
 The percent of `context` MUST keep four cells, and the count of `queue` MUST keep three cells. The text of `cost` MUST keep seven cells, aligned to the right. A changed value MUST NOT move any other item.
@@ -138,7 +142,7 @@ The next provider usage report MUST replace the estimate.
 
 The client MUST round the cost to whole cents, half up, before it picks the form of the text. Below 100 dollars, the text MUST read `$<d>.<cc>`. From 100 dollars to below 10000 dollars, it MUST read `$<whole>`. From 10000 dollars, it MUST read `$9999+`. A partial cost MUST add `+` to the first two forms.
 
-To fit the row, the client MUST drop items in order: `status`, `folder`, `queue`, `agents`, `cost`, `effort`, then `mark`. It MUST NOT drop `model`, `context`, `approval`, or `sandbox`, except as the `machine` rule below states. When those still do not fit, it MUST cut the `model` text with `...`. The `machine` item of [Machines](#machines) outranks every other item. When the row still does not fit after that cut, the client MUST show the `machine` item alone, cut to the row.
+When the row is too narrow, the client MUST drop whole items in this order: `folder`, `queue`, `agents`, `cost`, `effort`, and `mark`. It MUST NOT drop `model`, `context`, `approval`, or `sandbox`, except as the `machine` rule below states. When those still do not fit, it MUST cut the `model` text with `...`. The `machine` item of [Machines](#machines) outranks every other item. When the row still does not fit after that cut, the client MUST show the `machine` item alone, cut to the row.
 
 ## Machines
 
@@ -203,7 +207,7 @@ The dock MUST have at most the window height minus one rows. The client MUST sho
 
 The composer MUST show at most six rows, or one row while a modal panel is open. While a `/` or `@` popup is open, the composer MUST preserve multiline rows up to the dock height budget minus the popup rows. With no panel open, the composer MUST also show at most the window height minus three rows, and at least one row. Thus the live row and the status band keep their rows from window height 4. A panel MUST have a fixed height for its kind, capped at the window height minus four rows. That cap MUST NOT leave the approval panel or the question card fewer than three rows from window height 5. At window height 4, each MUST have two rows.
 
-When the dock is too tall, the client MUST drop the hairline first, then the status band, then the live row. The input line MUST NOT drop.
+When the dock is too tall, the client MUST drop the hairline first, then the status band, then the live row. The input line MUST NOT drop. When the live row drops, the composer MUST prefix the input with the diagnostic. It MUST shorten the diagnostic to preserve the prompt and editable space.
 
 Every dock row MUST be at most the window width minus one cell. In a window of one column, a dock row MAY hold one cell.
 
@@ -807,8 +811,8 @@ At `low`, the `task` call MUST be counted in the open group line instead.
 The row MUST show the first line of the `data` member, or `error: <text>` from the `error` member, of the call result.
 Rows loaded from thread history MUST NOT list child IDs, because the thread read carries none.
 
-While subagents are active, the dock MUST show one fixed-height subagent summary row above the live row.
-That row MUST batch rapid worker updates on a 150 ms timer and MUST schedule zero timers when no subagent is active.
+While subagents are active, the status band MUST show a subagent summary when space permits.
+That summary MUST batch rapid worker updates on a 150 ms timer and MUST schedule zero timers when no subagent is active.
 A worker entering `Waiting` attention MUST flush immediately ahead of the 150 ms batch timer.
 Subagent dock updates MUST NOT rewrite committed transcript rows or vary dock height across ticks.
 In the `/agents` panel, pressing `o` or `Ctrl+O` MUST open the full-screen topology viewer in review.

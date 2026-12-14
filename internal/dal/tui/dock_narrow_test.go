@@ -85,12 +85,12 @@ func TestLiveRowHintFitsFreeText(t *testing.T) {
 
 func TestLiveRowIdleHintFitsFreeText(t *testing.T) {
 	t.Parallel()
-	blank := strings.Repeat(" ", 17)
+	idle := "  Ready" + strings.Repeat(" ", 10)
 	for _, row := range []narrowRow{
 		{20, "Ctrl+C again to ..."},
-		{40, blank + narrowHint},
-		{60, blank + narrowHint},
-		{100, blank + narrowHint},
+		{40, idle + narrowHint},
+		{60, idle + narrowHint},
+		{100, idle + narrowHint},
 	} {
 		t.Run(fmt.Sprintf("%dcols", row.width), func(t *testing.T) {
 			t.Parallel()
@@ -269,8 +269,9 @@ func TestLiveRowSettingsErrorCoversThePlanAtForty(t *testing.T) {
 	m.live.plan = decoderPlan()
 	m.settings.saveErr = narrowNotice
 	row := stripANSI(m.liveRow())
-	if row != narrowNotice {
-		t.Fatalf("live row with a settings error and a plan = %q, want %q", row, narrowNotice)
+	const want = "  Ready   stream reset by peer: conn..."
+	if row != want {
+		t.Fatalf("live row with a settings error and a plan = %q, want %q", row, want)
 	}
 }
 

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -203,5 +204,88 @@ func TestWrappedOpenCodeFenceKeepsInfoDim(t *testing.T) {
 		if want := rowGutter + th.paint(roleDim, stripANSI(strings.TrimPrefix(line, rowGutter))); line != want {
 			t.Fatalf("wrapped fence fragment %d = %q, want dim %q", i+1, line, want)
 		}
+	}
+}
+
+func TestDockStatePosition(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{80, 120, 200} {
+		for _, name := range []string{"mini", strings.Repeat("long-model-", 12)} {
+			m := bandModel("/work/ws")
+			m.screen.width = width
+			m.thread.modelName = name
+			m.queue = nil
+			checkDockState(t, m, "Ready", "")
+			m.thread.state = stateRunning
+			checkDockState(t, m, "Working", "")
+			m.thread.candyFails = 3
+			checkDockState(t, m, "Working", "Stuck · 3 fails")
+			m.thread.usage.Last.InputTokens = 170000
+			checkDockState(t, m, "Working", "High context · 85%+")
+			m.thread.state = stateIdle
+			checkDockState(t, m, "High context · 85%+", "")
+			m.thread.usage.Last.InputTokens = 0
+			checkDockState(t, m, "Stuck · 3 fails", "")
+			m.thread.candyFails = 0
+			m.thread.candy = candyStampedClean
+			checkDockState(t, m, "Verified", "")
+		}
+	}
+}
+
+func checkDockState(t *testing.T, m model, primary, secondary string) {
+	t.Helper()
+	lines := m.dockLines()
+	screen := stripANSI(strings.Join(lines, "\n"))
+	live := stripANSI(lines[len(lines)-2])
+	band := stripANSI(lines[len(lines)-1])
+	before, _, found := strings.Cut(live, primary)
+	if !found || m.screen.cells(before) != 2 {
+		t.Errorf("state %q moved at width %d:\n%s", primary, m.screen.width, screen)
+	}
+	if secondary != "" && !strings.HasPrefix(live, "▪ Working  "+secondary) {
+		t.Errorf("missing second field %q:\n%s", secondary, screen)
+	}
+	checkDockWords(t, screen, band, primary, secondary)
+}
+
+func checkDockWords(t *testing.T, screen, band string, wantWords ...string) {
+	t.Helper()
+	for _, word := range []string{"Ready", "Working", "Verified", "Stuck · 3 fails", "High context · 85%+"} {
+		want := 0
+		if slices.Contains(wantWords, word) {
+			want = 1
+		}
+		if strings.Count(screen, word) != want || strings.Contains(band, word) {
+			t.Errorf("want %d copies of %q outside band:\n%s", want, word, screen)
+		}
+	}
+}
+
+func TestShortDockStatePrefix(t *testing.T) {
+	t.Parallel()
+	m := bandModel("/work/ws")
+	m.screen.width, m.screen.height = 80, 2
+	m = typeKeys(t, m, "draft")
+	m.thread.candyFails = 3
+	for _, word := range []string{"Stuck · 3 fails", "High context · 85%+"} {
+		checkShortDockInput(t, m, word)
+		m.screen.height = 3
+		m.screen.width = 20
+		m.hint.text = narrowHint
+		if live := stripANSI(m.liveRow()); !strings.Contains(live, word) {
+			t.Errorf("hint covered %q at 20 columns: %q", word, live)
+		}
+		m.screen.width, m.screen.height = 80, 2
+		m.thread.usage.Last.InputTokens = 170000
+	}
+}
+
+func checkShortDockInput(t *testing.T, m model, word string) {
+	t.Helper()
+	lines, row, col := m.dock()
+	line := stripANSI(strings.Join(lines, "\n"))
+	if len(lines) != 1 || !strings.HasPrefix(line, word+" ") || !strings.HasSuffix(line, "draft") || row != 0 || col != m.screen.cells(line) {
+		t.Errorf("short dock lost %q or draft cursor: %q (%d,%d)", word, line, row, col)
 	}
 }
