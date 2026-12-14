@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/tool"
@@ -171,14 +172,32 @@ func (p *transcriptPage) fill(ctx context.Context, host *Host, path []event.Seqd
 			cursorAt, p.next = p.Len(), item.Seq
 		}
 		if p.Len()+len(line) > p.budget {
-			p.Truncate(cursorAt)
-			fmt.Fprintf(&p.Buffer, "next from_seq %d", p.next)
+			p.finish(cursorAt, line)
 			return nil
 		}
 		_, _ = p.WriteString(line)
 	}
 	p.next = 0
 	return nil
+}
+
+func (p *transcriptPage) finish(cursorAt int, line string) {
+	if cursorAt != 0 {
+		p.Truncate(cursorAt)
+		fmt.Fprintf(&p.Buffer, "next from_seq %d", p.next)
+		return
+	}
+	p.next++
+	suffix := fmt.Sprintf(" [truncated]\nnext from_seq %d", p.next)
+	end := p.budget - len(suffix)
+	if p.Len() == 0 {
+		_, _ = p.WriteString(line[:end+1])
+	}
+	for !utf8.RuneStart(p.Bytes()[end]) {
+		end--
+	}
+	p.Truncate(end)
+	_, _ = p.WriteString(suffix)
 }
 
 func (p *transcriptPage) line(host *Host, item event.Seqd) (string, error) {

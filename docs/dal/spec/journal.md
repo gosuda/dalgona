@@ -124,6 +124,8 @@ When overflow pruning selects inline tool outputs, the agent MUST persist each p
 
 The `thread_read` tool MUST read only the active path after the clear boundary of the target thread. A self read MUST return only events before `first_kept_seq` of the last summarizing compaction. A descendant read MUST check each hop against a `child.spawned` event on the readable path of its parent. It MUST refuse any other id with one text that does not reveal whether the id exists. When the token limit is reached, it MUST elide tool result bodies before it drops any message. Prompt projection MUST end a summary with a sentence naming `thread_read` and the last dropped seq, when that span holds a message or tool event. The sentence MUST NOT be stored in the journal.
 
+If the first line cannot fit with its continuation, `thread_read` MUST mark a truncated prefix with `[truncated]` and advance beyond that event.
+
 Compaction summarization MUST fold stripped prior prose and handoff briefs with the newly compacted span. The summarizer input MUST strip any trailing block ledger.
 
 ## Blobs

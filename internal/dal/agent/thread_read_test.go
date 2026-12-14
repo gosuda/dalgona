@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
@@ -310,5 +311,27 @@ func TestThreadReadMasksSecrets(t *testing.T) {
 	got := readBuiltin(t, root, "thread_read", fmt.Sprintf(`{"id":%q}`, child.ID()))
 	if !strings.Contains(got, "prefix ") || !strings.Contains(got, " suffix") || strings.Contains(got, "token-abcdefgh1234") {
 		t.Fatal("blob text missing or unmasked")
+	}
+}
+
+func TestThreadReadAdvancesPastOversizedLine(t *testing.T) {
+	root := newHarness(t).start()
+	child := transcriptChild(t, root)
+	appendTranscript(t, child, event.TurnStarted{TurnID: "large"},
+		event.UserMessage{TurnID: "large", ItemID: "large", Kind: "prompt", Text: "before" + strings.Repeat("雪", 800)},
+		event.UserMessage{TurnID: "large", ItemID: "after", Kind: "steer", Text: "after"})
+	status, err := child.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(from uint64) string {
+		return readBuiltin(t, root, "thread_read", fmt.Sprintf(`{"id":%q,"from_seq":%d,"limit":256}`, child.ID(), from))
+	}
+	got := read(status.Head - 1)
+	if len(got) > 1024 || !utf8.ValidString(got) || !strings.Contains(got, "before") || !strings.HasSuffix(got, fmt.Sprintf("[truncated]\nnext from_seq %d", status.Head)) {
+		t.Fatalf("page: %q", got)
+	}
+	if next := read(status.Head); !strings.Contains(next, "after") {
+		t.Fatalf("continuation: %q", next)
 	}
 }
