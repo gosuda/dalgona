@@ -120,6 +120,54 @@ func TestRemotePinnedSurvivesSymlinkSwap(t *testing.T) {
 	}
 }
 
+func TestPinnedRootListsRenamedDirectory(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "approved")
+	writePinnedFile(t, root, "original.txt", "old")
+	handle, err := openWorkspaceHandle(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = handle.Close() }()
+	if err = os.Rename(root, root+".kept"); err != nil {
+		if pinnedDirectoryHeld(err) {
+			t.Skipf("Windows refused to rename the pinned directory: %v", err)
+		}
+		t.Fatal(err)
+	}
+	writePinnedFile(t, root, "replacement.txt", "new")
+	listed, err := handle.Workspace(t.Context(), WorkspaceRequest{Op: WorkspaceList})
+	if err != nil || len(listed.Entries) != 1 || listed.Entries[0].Name != "original.txt" {
+		t.Fatalf("list after rename = %v, %v, want original.txt", listed.Entries, err)
+	}
+	if err := handle.VerifyExec(t.Context()); !errors.Is(err, ErrWorkspaceChanged) {
+		t.Fatalf("VerifyExec after replacement = %v, want ErrWorkspaceChanged", err)
+	}
+}
+
+func TestPinnedRootRefusesRecreatedDirectory(t *testing.T) {
+	root := t.TempDir()
+	handle, err := openWorkspaceHandle(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = handle.Close() }()
+	if err := os.Remove(root); err != nil {
+		if pinnedDirectoryHeld(err) {
+			t.Skipf("Windows refused to remove the pinned directory: %v", err)
+		}
+		t.Fatal(err)
+	}
+	writePinnedFile(t, root, "replacement.txt", "new")
+	for _, op := range []WorkspaceOp{WorkspaceStat, WorkspaceList} {
+		if _, err := handle.Workspace(t.Context(), WorkspaceRequest{Op: op}); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s after recreation = %v, want not found", op, err)
+		}
+	}
+	if err := handle.VerifyExec(t.Context()); !errors.Is(err, ErrWorkspaceChanged) {
+		t.Fatalf("VerifyExec after recreation = %v, want ErrWorkspaceChanged", err)
+	}
+}
+
 func TestLocalOpenWorkspaceRejectsMissing(t *testing.T) {
 	local, err := NewLocal(filepath.Join(t.TempDir(), "runs"))
 	if err != nil {
