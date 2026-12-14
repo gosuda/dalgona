@@ -1,10 +1,10 @@
 <script lang="ts">
+import MatchedText from "#lib/components/MatchedText.svelte";
 import { messageOrTranscript } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import { oneLine } from "#lib/oneLine.ts";
 import {
 	buildPaletteGroups,
-	highlightSegments,
 	type PaletteAction,
 	type PaletteEntry,
 } from "#lib/palette.ts";
@@ -245,13 +245,7 @@ function onBackdropPointerdown(event: PointerEvent): void {
 						>
 							<div class="option-main">
 								<span class="option-title">
-									{#each highlightSegments(entry.title, entry.spans) as segment, segmentIndex (`${entry.id}-${segmentIndex}`)}
-										{#if segment.matched}
-											<mark class="palette-match">{segment.text}</mark>
-										{:else}
-											{segment.text}
-										{/if}
-									{/each}
+									<MatchedText text={entry.title} spans={entry.spans} />
 								</span>
 								<span class="option-sub">
 									{#if entry.kind === "command"}
@@ -398,14 +392,6 @@ function onBackdropPointerdown(event: PointerEvent): void {
 		color: var(--dim);
 		font-size: var(--size-caption);
 		overflow-wrap: anywhere;
-	}
-
-	.palette-match {
-		background: transparent;
-		color: var(--accent-text);
-		font-weight: var(--weight-strong);
-		text-decoration: underline;
-		text-underline-offset: 2px;
 	}
 
 	.option-meta {

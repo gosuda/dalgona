@@ -22,6 +22,7 @@ import {
 import AttachmentChips from "#lib/components/AttachmentChips.svelte";
 import CompletionList from "#lib/components/CompletionList.svelte";
 import FollowupQueue from "#lib/components/FollowupQueue.svelte";
+import MatchedText from "#lib/components/MatchedText.svelte";
 import SlashMenu, {
 	activateSlashCommand,
 } from "#lib/components/SlashMenu.svelte";
@@ -378,13 +379,6 @@ const fileListLabel = $derived.by(() => {
 		? "Files and models"
 		: "Models";
 });
-const fileItems = $derived(
-	shownMentionCandidates.map((candidate) => ({
-		id: candidate.id,
-		primary: candidate.primary,
-		secondary: candidate.secondary,
-	})),
-);
 const completionId = $derived(
 	paletteOpen ? paletteId : fileOpen ? fileListId : undefined,
 );
@@ -1085,7 +1079,7 @@ function openHistorySearch(): void {
 }
 
 function closeHistorySearch(apply: boolean): void {
-	const chosen = apply ? activeReverseMatch : null;
+	const chosen = apply ? (activeReverseMatch?.item ?? null) : null;
 	if (apply && chosen === null) return;
 	historySearchOpen = false;
 	historySearchQuery = "";
@@ -1218,7 +1212,7 @@ function onKeydown(event: KeyboardEvent): void {
 					onkeydown={onHistorySearchKeydown}
 				/>
 				<span class="history-preview">
-					{activeReverseMatch ?? "No matching prompt"}
+					{#if activeReverseMatch}<MatchedText text={activeReverseMatch.item} spans={activeReverseMatch.match.spans} />{:else}No matching prompt{/if}
 				</span>
 				<button
 					type="button"
@@ -1257,7 +1251,7 @@ function onKeydown(event: KeyboardEvent): void {
 						<CompletionList
 							id={fileListId}
 							label={fileListLabel}
-							items={fileItems}
+							items={shownMentionCandidates}
 							active={fileActive}
 							onSelect={(index) => insertCandidate(shownMentionCandidates[index])}
 						/>

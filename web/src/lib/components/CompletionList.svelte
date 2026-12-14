@@ -1,10 +1,12 @@
 <script lang="ts">
-import EscapedText from "#lib/components/EscapedText.svelte";
+import type { Match } from "#lib/completion.ts";
+import MatchedText from "#lib/components/MatchedText.svelte";
 
 interface CompletionItem {
 	readonly id: string;
 	readonly primary: string;
 	readonly secondary: string;
+	readonly match?: Pick<Match, "field" | "spans"> | undefined;
 }
 
 interface Props {
@@ -23,6 +25,7 @@ let { id, label, items, active, onSelect }: Props = $props();
 		<li
 			id="{id}-{index}"
 			role="option"
+			aria-label="{item.primary} {item.secondary}"
 			tabindex={-1}
 			aria-selected={index === active ? "true" : "false"}
 			class:active={index === active}
@@ -32,8 +35,8 @@ let { id, label, items, active, onSelect }: Props = $props();
 				onSelect(index);
 			}}
 		>
-			<span class="primary"><EscapedText text={item.primary} /></span>
-			<span class="secondary"><EscapedText text={item.secondary} /></span>
+			<span class="primary"><MatchedText text={item.primary} spans={item.match?.field === 0 ? item.match.spans : undefined} /></span>
+			<span class="secondary"><MatchedText text={item.secondary} spans={item.match?.field === 1 ? item.match.spans : undefined} /></span>
 		</li>
 	{/each}
 </ul>

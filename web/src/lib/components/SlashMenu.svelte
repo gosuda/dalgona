@@ -74,9 +74,7 @@ let {
 }: Props = $props();
 
 const matches = $derived(
-	rankItems(query, slashCommands, (command) => [command.name]).map(
-		(ranked) => ranked.item,
-	),
+	rankItems(query, slashCommands, (command) => [command.name]),
 );
 const highlighted = $derived(
 	matches.length === 0 ? 0 : Math.min(active, matches.length - 1),
@@ -87,10 +85,17 @@ const state = $derived({
 	running,
 });
 const items = $derived(
-	matches.map((command) => {
+	matches.map(({ item: command, match }) => {
 		const reason = commandReason(command, state);
 		return {
 			id: command.name,
+			match: {
+				field: match.field,
+				spans: match.spans.map(({ start, end }) => ({
+					start: start + 1,
+					end: end + 1,
+				})),
+			},
 			primary: `/${command.name}`,
 			secondary: reason ?? command.summary,
 		};
@@ -98,7 +103,7 @@ const items = $derived(
 );
 
 function select(index: number): void {
-	const command = matches[index];
+	const command = matches[index]?.item;
 	if (command !== undefined) activateSlashCommand(command, state, onOpen, onBusyCommand);
 }
 
@@ -129,7 +134,7 @@ function onKey(event: KeyboardEvent): void {
 		(event.key === "Enter" || event.key === "Tab") &&
 		!event.shiftKey &&
 		!event.altKey;
-	const command: SlashCommand | undefined = matches[highlighted];
+	const command: SlashCommand | undefined = matches[highlighted]?.item;
 	if (!opens || command === undefined) return;
 	if (
 		command.panel === null &&

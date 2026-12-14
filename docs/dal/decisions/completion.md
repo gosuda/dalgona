@@ -4,6 +4,8 @@
 
 `internal/dal/completion` MUST rank candidates consistently across clients. Each client MUST choose what accepting a match does.
 Contiguous matching MUST take time linear in the query length plus the total length of all candidate fields.
+After exact, prefix, substring and subsequence matches, the ranker accepts trigram overlap covering at least half the distinct query trigrams.
+Completion lists emphasize the winning field’s matched spans without changing the inserted text.
 
 ## Scope
 

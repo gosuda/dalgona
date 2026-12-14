@@ -1,4 +1,5 @@
-import { rankItems } from "./rank-items";
+import { type Match, Ranker } from "./completion";
+import { type Ranked, rankItems } from "./rank-items";
 import type {
 	FileMatch,
 	ModelOption,
@@ -46,7 +47,7 @@ export function clearLocalDraft(key: string | null | undefined): void {
 export function searchHistoryReverse(
 	history: readonly string[],
 	query: string,
-): readonly string[] {
+): readonly Ranked<string>[] {
 	const seen = new Set<string>();
 	const entries: string[] = [];
 	for (let index = history.length - 1; index >= 0; index -= 1) {
@@ -55,9 +56,7 @@ export function searchHistoryReverse(
 		seen.add(entry);
 		entries.push(entry);
 	}
-	return rankItems(query.trim(), entries, (entry) => [entry]).map(
-		(ranked) => ranked.item,
-	);
+	return rankItems(query.trim(), entries, (entry) => [entry]);
 }
 
 export interface ParsedMentionQuery {
@@ -90,6 +89,7 @@ export interface MentionCandidate {
 	readonly primary: string;
 	readonly secondary: string;
 	readonly insertText: string;
+	readonly match?: Match | undefined;
 }
 
 const MODEL_SCOPE_PREFIX = "m:";
@@ -167,12 +167,13 @@ function modelCandidates(
 	)
 		.filter((ranked) => ranked.match.score >= minScore)
 		.slice(0, cap)
-		.map(({ item }) => ({
+		.map(({ item, match }) => ({
 			id: `model:${item.id}`,
 			kind: "model",
 			primary: item.id,
 			secondary: item.label,
 			insertText: `@${item.id} `,
+			match,
 		}));
 }
 
@@ -185,12 +186,13 @@ function folderCandidates(
 		for (const folder of parentFolders(file.path)) folders.add(folder);
 	}
 	return rankItems(query, [...folders], (folder) => [folder]).map(
-		({ item }) => ({
+		({ item, match }) => ({
 			id: `folder:${item}`,
 			kind: "folder",
 			primary: item,
 			secondary: "Folder",
 			insertText: `@${item} `,
+			match,
 		}),
 	);
 }
@@ -212,12 +214,17 @@ export function buildMentionCandidates(
 		? folderCandidates(parsed.fileQuery, files)
 		: [];
 
-	const fileItems: MentionCandidate[] = files.map((match) => ({
+	const ranker =
+		parsed.fileQuery && (files.length || symbols.length)
+			? new Ranker(parsed.fileQuery)
+			: undefined;
+	const fileItems: MentionCandidate[] = files.map((match, index) => ({
 		id: `file:${match.path}${parsed.lineRange}`,
 		kind: "file",
 		primary: `${match.fileName}${parsed.lineRange}`,
 		secondary: `${match.path}${parsed.lineRange}`,
 		insertText: `@${match.path}${parsed.lineRange} `,
+		match: ranker?.match(index, { fields: [match.fileName, match.path] }),
 	}));
 
 	const modelItems = modelCandidates(
@@ -227,12 +234,13 @@ export function buildMentionCandidates(
 		MODEL_OPEN_ROWS,
 	);
 
-	const symbolItems: MentionCandidate[] = symbols.map((sym) => ({
+	const symbolItems: MentionCandidate[] = symbols.map((sym, index) => ({
 		id: `sym:${sym.path}:${sym.line}:${sym.name}`,
 		kind: "symbol",
 		primary: sym.name,
 		secondary: `${sym.kind} · ${sym.path}:${sym.line}`,
 		insertText: formatSymbolInsert(sym),
+		match: ranker?.match(index, { fields: [sym.name] }),
 	}));
 
 	const pathItems = parsed.fileQuery.endsWith("/")

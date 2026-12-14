@@ -448,6 +448,8 @@ Status: `internal/dalgona/gui/composer` implements the palette with prefix-first
 A leading `/` MUST open the command list.
 The list MUST rank command names with the shared completion ranker.
 The ranker MUST order matches as exact, prefix, substring, subsequence, then trigram overlap.
+Command, model, file and symbol completions MUST underline matched spans in the winning field and use strong `accent-text` for them.
+Model completions MUST strip terminal escape sequences from labels and display names before ranking and mark only matching characters in the displayed text.
 Equal scores MUST prefer the earlier matching field and then the earlier input row.
 Reverse history search MUST apply the ranker to prompts in newest-first input order.
 The global palette MUST rank labels, details, and keywords with the same ranker.

@@ -11,6 +11,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	ranker "github.com/gosuda/dalgona/internal/dal/completion"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -23,6 +24,8 @@ const (
 )
 
 type listRow struct {
+	match     ranker.Match
+	offset    int
 	primary   string
 	secondary string
 	reason    string
@@ -80,10 +83,10 @@ func (c *choiceList) row(gtx layout.Context, look dockLook, r listRow, i int) la
 					func(gtx layout.Context) layout.Dimensions {
 						st := small(p.Text)
 						st.Face, st.Weight, st.Tracking = platform.CodeFace, theme.WeightStrong, 0
-						return chrome.PaintText(gtx, look.shaper, st, r.primary)
+						return look.paintChoice(gtx, st, r.match.Runs(0, r.primary, r.offset))
 					},
 					func(gtx layout.Context) layout.Dimensions {
-						return chrome.PaintText(gtx, look.shaper, small(p.Dim), rowDescription(r))
+						return look.paintChoice(gtx, small(p.Dim), r.match.Runs(1, rowDescription(r), 0))
 					},
 				)
 			})

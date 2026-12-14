@@ -9,6 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
+
 	ranker "github.com/gosuda/dalgona/internal/dal/completion"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
@@ -111,6 +113,17 @@ const (
 	modelSubstring = 30000
 )
 
+func modelCandidate(id, name string) ranker.Candidate {
+	label := id
+	if strings.ContainsRune(label, '\x1b') {
+		label = ansi.Strip(label)
+	}
+	if strings.ContainsRune(name, '\x1b') {
+		name = ansi.Strip(name)
+	}
+	return ranker.Candidate{ID: id, Fields: []string{label, name}}
+}
+
 func appendMentionEfforts(out []ranker.Candidate, m *rpc.Model, prefix string, models []rpc.Model) []ranker.Candidate {
 	for _, option := range m.SupportedReasoningEfforts {
 		effort := option.ReasoningEffort
@@ -119,7 +132,7 @@ func appendMentionEfforts(out []ranker.Candidate, m *rpc.Model, prefix string, m
 		}
 		id := m.ID + ":" + effort
 		if !slices.ContainsFunc(models, func(other rpc.Model) bool { return other.ID == id }) {
-			out = append(out, ranker.Candidate{ID: id, Fields: []string{id, m.DisplayName}})
+			out = append(out, modelCandidate(id, m.DisplayName))
 		}
 	}
 	return out
@@ -142,7 +155,7 @@ func mentionModels(env frame, query string) []ranker.Candidate {
 			continue
 		}
 		if index < 0 || strings.HasPrefix(m.ID, query) {
-			candidates = append(candidates, ranker.Candidate{ID: m.ID, Fields: []string{m.ID, m.DisplayName}})
+			candidates = append(candidates, modelCandidate(m.ID, m.DisplayName))
 		}
 	}
 	if index >= 0 {
@@ -166,10 +179,10 @@ func (c *completion) appendModelCompletionItems(out []completionItem, env frame,
 		}
 		candidate := candidates[match.Index]
 		name := candidate.Fields[1]
-		if name == candidate.ID {
+		if name == candidate.Fields[0] {
 			name = ""
 		}
-		out = append(out, completionItem{primary: candidate.ID, secondary: name, insert: candidate.ID, model: true})
+		out = append(out, completionItem{primary: candidate.Fields[0], secondary: name, insert: candidate.ID, model: true, match: match})
 	}
 	return out
 }

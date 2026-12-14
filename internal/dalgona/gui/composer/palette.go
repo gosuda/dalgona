@@ -57,7 +57,7 @@ func (d *Dock) paletteRows(env frame) []listRow {
 	ctx := d.context(env)
 	rows := make([]listRow, len(matches))
 	for i, c := range matches {
-		rows[i] = listRow{primary: "/" + c.name, secondary: c.summary, reason: c.unmet(ctx)}
+		rows[i] = listRow{primary: "/" + c.name, secondary: c.summary, reason: c.unmet(ctx), match: c.match, offset: 1}
 	}
 	return rows
 }

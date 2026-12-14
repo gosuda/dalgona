@@ -154,15 +154,17 @@ type panelView struct {
 }
 
 type listItem struct {
-	id      string
-	lead    string
-	label   string
-	preview string
-	date    string
-	detail  string
-	snippet string
-	keys    []string
-	active  bool
+	match       ranker.Match
+	matchOffset int
+	id          string
+	lead        string
+	label       string
+	preview     string
+	date        string
+	detail      string
+	snippet     string
+	keys        []string
+	active      bool
 }
 
 type effortPick struct {

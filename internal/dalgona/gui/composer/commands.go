@@ -12,6 +12,7 @@ import (
 const exitText = "/exit"
 
 type command struct {
+	match       ranker.Match
 	name        string
 	summary     string
 	needs       shell.Needs
@@ -55,6 +56,7 @@ func rankCommands(query string) []command {
 	out := make([]command, len(matches))
 	for i, match := range matches {
 		out[i] = commands[match.Index]
+		out[i].match = match
 	}
 	return out
 }

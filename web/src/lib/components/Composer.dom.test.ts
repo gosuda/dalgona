@@ -869,6 +869,99 @@ describe("file mention", () => {
 		}),
 	);
 
+	function field(): HTMLTextAreaElement {
+		return screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+	}
+
+	function markedText(element: Element | null): string | undefined {
+		const copy = element?.cloneNode(true);
+		if (!(copy instanceof Element)) return undefined;
+		for (const mark of copy.querySelectorAll("mark")) {
+			mark.replaceWith(`[${mark.textContent}]`);
+		}
+		return copy.textContent;
+	}
+
+	test("slash matches exclude the slash and subsequence gaps", async () => {
+		render(Composer, { props: baseProps() });
+		await fireEvent.input(field(), { target: { value: "/mdl" } });
+		const row = await screen.findByRole("option");
+		expect(markedText(row.querySelector(".primary"))).toBe("/[m]o[d]e[l]");
+		expect(row.querySelector(".secondary mark")).toBeNull();
+	});
+
+	test("model matches mark only the winning label after a supplementary character", async () => {
+		const models = catalog.slice(0, 1).map((model) => ({
+			...model,
+			label: "𐐀 Fast model",
+		}));
+		render(Composer, { props: { ...baseProps(), models } });
+		await fireEvent.input(field(), { target: { value: "@m:fast" } });
+		const row = await screen.findByRole("option");
+		expect(markedText(row.querySelector(".primary"))).toBe("openai/gpt-5");
+		expect(markedText(row.querySelector(".secondary"))).toBe("𐐀 [Fast] model");
+	});
+
+	test("folder matches leave the directory suffix and label plain", async () => {
+		render(Composer, {
+			props: {
+				...baseProps(),
+				onFileSearch: async () => [
+					{ fileName: "a.ts", path: "src/lib/a.ts", root: "/work" },
+				],
+			},
+		});
+		await fireEvent.input(field(), { target: { value: "@src/l" } });
+		const row = await screen.findByRole("option", { name: /ib\/ Folder/ });
+		expect(markedText(row.querySelector(".primary"))).toBe("[src/l]ib/");
+		expect(row.querySelector(".secondary mark")).toBeNull();
+	});
+
+	test("file matches exclude line ranges and symbol matches exclude metadata", async () => {
+		render(Composer, {
+			props: {
+				...baseProps(),
+				onFileSearch: async () => [
+					{ fileName: "diff.ts", path: "src/diff.ts", root: "/work" },
+				],
+				onSymbolSearch: async () => [
+					{
+						name: "ParseDiff",
+						kind: "func",
+						path: "diff.ts",
+						line: 3,
+						endLine: 5,
+					},
+				],
+			},
+		});
+		const input = field();
+		await fireEvent.input(input, { target: { value: "@src/d:L2" } });
+		const file = await screen.findByRole("option", { name: /L2/ });
+		expect(markedText(file.querySelector(".secondary"))).toBe(
+			"[src/d]iff.ts:L2",
+		);
+		expect(file.querySelector(".primary mark")).toBeNull();
+		await fireEvent.input(input, { target: { value: "@diff" } });
+		const symbol = await screen.findByRole("option", { name: /func/ });
+		expect(markedText(symbol.querySelector(".primary"))).toBe("Parse[Diff]");
+		expect(symbol.querySelector(".secondary mark")).toBeNull();
+	});
+
+	test("history matches leave surrounding prompt text plain", async () => {
+		render(Composer, {
+			props: { ...baseProps(), history: ["second build fix"] },
+		});
+		await fireEvent.keyDown(field(), { key: "r", ctrlKey: true });
+		const search = await screen.findByLabelText("Search prompt history");
+		await fireEvent.input(search, { target: { value: "build" } });
+		expect(markedText(document.querySelector(".history-preview"))).toBe(
+			"second [build] fix",
+		);
+	});
+
 	test("model suffix offers only delegable efforts", async () => {
 		const models = catalog.map((model) => ({
 			...model,
