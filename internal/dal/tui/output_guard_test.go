@@ -116,7 +116,7 @@ func TestGuardCommitClonesAndDeduplicatesRows(t *testing.T) {
 	callerSlice := []string{"row \x1b[2Jclean\nmore"}
 	m.guardCommit("alias:1", callerSlice)
 	callerSlice[0] = "corrupted"
-	lastPending := m.out.pending[len(m.out.pending)-1]
+	lastPending := m.out.pending[len(m.out.pending)-1].text
 	if lastPending != "row clean more" {
 		t.Fatalf("committed row mutated or unguarded: %q", lastPending)
 	}
@@ -149,7 +149,7 @@ func TestDockHeightFixedAcrossTicksAndMachineSwitchBannerGuarded(t *testing.T) {
 		t.Fatal(err)
 	}
 	mm.selectMachine(second)
-	pending := strings.Join(mm.active.model.out.pending, "\n")
+	pending := strings.Join(pendingText(mm.active.model.out.pending), "\n")
 	if strings.Contains(pending, "\x1b[2J") || strings.Contains(pending, "\x1b[H") || strings.Count(pending, "\n") != 0 {
 		t.Fatalf("machine switch banner leaked unsafe escapes or newline: %q", pending)
 	}

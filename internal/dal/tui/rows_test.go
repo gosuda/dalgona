@@ -85,7 +85,7 @@ func TestCommittedRowPrintedOnce(t *testing.T) {
 	m = settleFrames(m)
 	m = rawUpdate(t, m, completed)
 	if len(m.out.pending) != 0 || m.out.printing {
-		t.Fatalf("second completion queued rows again: pending %q printing %v", m.out.pending, m.out.printing)
+		t.Fatalf("second completion queued rows again: pending %v printing %v", m.out.pending, m.out.printing)
 	}
 }
 
@@ -269,7 +269,7 @@ func TestNestedRowPrintsBeforeItsEvalRow(t *testing.T) {
 	m = notifyItem(t, m, "item/started", `{"type":"dynamicToolCall","id":"e1/1","tool":"read","arguments":{"path":"a.go"},"status":"inProgress"}`)
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1/1","tool":"read","arguments":{"path":"a.go"},"status":"completed"}`)
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"tools.read(path = 'a.go')"},"status":"completed"}`)
-	printed := stripANSI(strings.Join(m.out.pending, "\n"))
+	printed := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
 	nested, eval := strings.Index(printed, "Read a.go"), strings.Index(printed, "Eval")
 	if nested < 0 || eval < 0 || nested > eval {
 		t.Fatalf("nested row at %d, eval row at %d; want the nested row first:\n%s", nested, eval, printed)
@@ -305,7 +305,7 @@ func TestEvalRowAtMediumIsOneLine(t *testing.T) {
 	t.Parallel()
 	m := holdPrints(rowModel(t, 100))
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"a\nb\nc"},"status":"completed"}`)
-	text := strings.TrimSpace(stripANSI(strings.Join(m.out.pending, "\n")))
+	text := strings.TrimSpace(stripANSI(strings.Join(pendingText(m.out.pending), "\n")))
 	if text != "Done     Eval 3 lines of code" {
 		t.Fatalf("eval row = %q, want one line", text)
 	}
@@ -396,7 +396,7 @@ func TestEmptyAgentMessageAndNilCommitPrintNothing(t *testing.T) {
 	}
 	m.commit(fixtureItemKey("empty"), nil)
 	if len(m.out.entries) != 0 || len(m.out.pending) != 0 {
-		t.Fatalf("empty commit recorded entries %d and pending %q", len(m.out.entries), m.out.pending)
+		t.Fatalf("empty commit recorded entries %d and pending %v", len(m.out.entries), m.out.pending)
 	}
 }
 
@@ -884,7 +884,7 @@ func TestShellReviewEntryHoldsWholeOutput(t *testing.T) {
 	t.Parallel()
 	m := rowModel(t, 100)
 	m.applyShell(shellResultMsg{n: 1, command: "echo one\nseq 30", result: rpc.CommandExecResponse{Stdout: countedLines("out", 30)}})
-	assertContains(t, stripANSI(strings.Join(m.out.pending, "\n")), "… 20 earlier lines")
+	assertContains(t, stripANSI(strings.Join(pendingText(m.out.pending), "\n")), "… 20 earlier lines")
 	entry := entryText(t, m, "shell:1")
 	assertContains(t, entry, "out 001", "out 030")
 	if strings.Contains(entry, "earlier line") {

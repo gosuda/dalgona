@@ -380,20 +380,20 @@ func TestBtwModalZeroTranscriptMutationAndActions(t *testing.T) {
 	assertBtwActions(t, m, entriesBefore, pendingBefore)
 }
 
-func assertBtwUnchanged(t *testing.T, m model, entries []entry, pending []string, history []historyEntry) {
+func assertBtwUnchanged(t *testing.T, m model, entries []entry, pending []pendingRow, history []historyEntry) {
 	t.Helper()
 	if !slices.Equal(m.out.entries, entries) {
 		t.Fatalf("/btw mutated committed transcript entries: got %+v, want %+v", m.out.entries, entries)
 	}
 	if !slices.Equal(m.out.pending, pending) {
-		t.Fatalf("/btw mutated pending transcript print queue: got %q, want %q", m.out.pending, pending)
+		t.Fatalf("/btw mutated pending transcript print queue: got %v, want %v", m.out.pending, pending)
 	}
 	if !slices.Equal(m.input.history.allEntries(), history) {
 		t.Fatalf("/btw mutated prompt history: got %+v, want %+v", m.input.history.allEntries(), history)
 	}
 }
 
-func assertBtwActions(t *testing.T, m model, entries []entry, pending []string) {
+func assertBtwActions(t *testing.T, m model, entries []entry, pending []pendingRow) {
 	t.Helper()
 	m, cmd := drive(t, m, press('c', 0, "c"))
 	if got := clipboardText(t, cmd); got != "Acquire conn lock before state lock." {

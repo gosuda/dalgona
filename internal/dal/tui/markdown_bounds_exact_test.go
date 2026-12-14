@@ -45,8 +45,9 @@ func TestMarkdownFenceNeighborIndent(t *testing.T) {
 			item := &liveItem{turnID: "turn-1"}
 			item.ID = "a1"
 			m.finishAnswer("t1", item, sanitizeText(body))
+			wantRows := pendingText(m.out.pending)
 			for cut := 0; cut <= len(body); cut++ {
-				checkNestedSplit(t, body, cut, m.out.pending)
+				checkNestedSplit(t, body, cut, wantRows)
 			}
 		}
 	}

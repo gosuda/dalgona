@@ -11,9 +11,17 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
+func pendingText(pending []pendingRow) []string {
+	rows := make([]string, len(pending))
+	for i, row := range pending {
+		rows[i] = row.text
+	}
+	return rows
+}
+
 func pendingRows(m model) []string {
-	rows := make([]string, len(m.out.pending))
-	for i, row := range m.out.pending {
+	rows := pendingText(m.out.pending)
+	for i, row := range rows {
 		rows[i] = ansi.Strip(row)
 	}
 	return rows
@@ -194,7 +202,7 @@ func TestSingleLineRowsKeepGutter(t *testing.T) {
 	cases = append(cases, struct {
 		name string
 		rows []string
-	}{"group", grouped.out.pending})
+	}{"group", pendingText(grouped.out.pending)})
 	for _, tc := range cases {
 		plain := make([]string, len(tc.rows))
 		for i, row := range tc.rows {
@@ -214,7 +222,7 @@ func TestOverflowNoticeRowKeepsGutterAndErrorRole(t *testing.T) {
 		t.Fatal("cut error notice printed no row")
 	}
 	requireGutter(t, "notice", pendingRows(m))
-	for _, row := range m.out.pending {
+	for _, row := range pendingText(m.out.pending) {
 		if row == "" {
 			continue
 		}

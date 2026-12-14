@@ -323,7 +323,7 @@ func (m *model) commitMarkdown(key string, b block) {
 	if !m.keepEntry(key, append(strings.Split(b.text, "\n"), "")) {
 		return
 	}
-	m.out.held = append(m.out.held, heldCommit{key: key, waiting: true})
+	m.out.held = append(m.out.held, heldCommit{key: key, waiting: true, root: m.linkRoot()})
 	style := m.markdownKey()
 	m.out.launch = append(m.out.launch, m.conn.link.scope(func() tea.Msg {
 		return renderedMsg{key: key, lines: append(textLines(style.render(b.text)), "")}

@@ -606,7 +606,7 @@ func (m *model) quit() {
 	m.quitting = true
 	m.clearActiveTimers()
 	if seq := m.kittyCleanupSequence(); seq != "" {
-		m.out.pending = append(m.out.pending, seq)
+		m.out.pending = append(m.out.pending, pendingRow{text: seq})
 	}
 	m.guardCommit("exit", []string{m.exitLine()})
 }

@@ -56,7 +56,7 @@ func TestVerbosityLevels(t *testing.T) {
 		if level == "medium" {
 			m = thinkingRow(t, m)
 		}
-		assertLevelRows(t, level, strings.Join(m.out.pending, "\n"))
+		assertLevelRows(t, level, strings.Join(pendingText(m.out.pending), "\n"))
 	}
 }
 
@@ -87,7 +87,7 @@ func thinkingRow(t *testing.T, m model) model {
 		m = rawUpdate(t, m, newNotification("item/reasoning/textDelta", params))
 	}
 	m = notifyItem(t, m, "item/completed", `{"type":"reasoning","id":"r1","status":"completed"}`)
-	assertContains(t, stripANSI(strings.Join(m.out.pending, "\n")), "Thinking · 3 lines · ctrl+o")
+	assertContains(t, stripANSI(strings.Join(pendingText(m.out.pending), "\n")), "Thinking · 3 lines · ctrl+o")
 	return m
 }
 
@@ -101,7 +101,7 @@ func TestVerbosityLowSummarisesGroupAtTurnEnd(t *testing.T) {
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"1"},"status":"completed"}`)
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"x1","tool":"todo","arguments":{"items":[]},"status":"completed"}`)
 	if len(m.out.pending) != 0 {
-		t.Fatalf("low printed tool rows before the turn ended: %q", m.out.pending)
+		t.Fatalf("low printed tool rows before the turn ended: %v", m.out.pending)
 	}
 	m = notifyTurn(t, m, "turn/completed", "completed")
 	assertContains(t, entryText(t, m, "group:turn-1:1"), "Ran 2 commands · edited 2 files · called 2 tools")
@@ -113,7 +113,7 @@ func TestVerbosityLowCountsSubagentInGroup(t *testing.T) {
 	m = notifyItem(t, m, "item/started", subagentItem("task-1", "inProgress", ""))
 	m = notifyItem(t, m, "item/completed", subagentItem("task-1", "completed", `{"data":"5 files"}`))
 	m = notifyTurn(t, m, "turn/completed", "completed")
-	printed := stripANSI(strings.Join(m.out.pending, "\n"))
+	printed := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
 	if !strings.Contains(printed, "called 1 tool") || strings.Contains(printed, "Subagent") {
 		t.Fatalf("low printed %q, want only the group line with `called 1 tool`", printed)
 	}
@@ -128,7 +128,7 @@ func TestFailedItemFlushesGroupFirst(t *testing.T) {
 	if len(keys) != 3 || keys[1] != "group:turn-1:1" || keys[2] != fixtureItemKey("c2") {
 		t.Fatalf("entry order %q, want the group line before the failed row", keys)
 	}
-	text := strings.Join(m.out.pending, "\n")
+	text := strings.Join(pendingText(m.out.pending), "\n")
 	if got := strings.Count(text, "line "); got != 10 {
 		t.Fatalf("failed item prints %d output lines at low, want 10: %q", got, text)
 	}
@@ -168,14 +168,14 @@ func TestReasoningTailThenOneRow(t *testing.T) {
 		params := []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"r1","delta":` + strconv.Quote(delta) + `}`)
 		m = rawUpdate(t, m, newNotification("item/reasoning/textDelta", params))
 		if len(m.out.pending) != 0 || len(m.out.entries) != 0 {
-			t.Fatalf("a delta printed before the item completed: pending %q, entries %d", m.out.pending, len(m.out.entries))
+			t.Fatalf("a delta printed before the item completed: pending %v, entries %d", m.out.pending, len(m.out.entries))
 		}
 	}
 	if got := m.activity(); got != "c" {
 		t.Fatalf("live row = %q, want c", got)
 	}
 	m = notifyItem(t, m, "item/completed", `{"type":"reasoning","id":"r1","status":"completed"}`)
-	assertContains(t, stripANSI(strings.Join(m.out.pending, "\n")), "Thinking · 3 lines · ctrl+o")
+	assertContains(t, stripANSI(strings.Join(pendingText(m.out.pending), "\n")), "Thinking · 3 lines · ctrl+o")
 }
 
 func TestSettledDiffKeepsTwentyFourLinesAtMedium(t *testing.T) {
@@ -186,7 +186,7 @@ func TestSettledDiffKeepsTwentyFourLinesAtMedium(t *testing.T) {
 	}
 	item := fmt.Sprintf(`{"type":"fileChange","id":"f1","status":"completed","changes":[{"path":"a.go","kind":{"type":"update"},"diff":%s,"additions":70,"deletions":0}]}`, strconv.Quote(diff.String()))
 	medium := notifyItem(t, holdPrints(rowModel(t, 80)), "item/completed", item)
-	printed := stripANSI(strings.Join(medium.out.pending, "\n"))
+	printed := stripANSI(strings.Join(pendingText(medium.out.pending), "\n"))
 	assertContains(t, printed, "… 46 more lines · ctrl+o")
 	if got := strings.Count(printed, "+line "); got != 24 {
 		t.Fatalf("medium prints %d diff lines, want 24", got)
@@ -209,7 +209,7 @@ func TestEvalRowAtHighShowsCodeLine(t *testing.T) {
 	high.screen.verbosity = "high"
 	assertContains(t, entryText(t, notifyItem(t, high, "item/completed", item), fixtureItemKey("e1")), "Eval", "tools.read(path = 'a')", "ok")
 	medium := notifyItem(t, holdPrints(rowModel(t, 100)), "item/completed", item)
-	assertContains(t, stripANSI(strings.Join(medium.out.pending, "\n")), "Eval 2 lines of code")
+	assertContains(t, stripANSI(strings.Join(pendingText(medium.out.pending), "\n")), "Eval 2 lines of code")
 }
 
 func TestVerbositySettingIsApplied(t *testing.T) {
@@ -229,7 +229,7 @@ func TestFailedFileChangeKeepsLastTenLines(t *testing.T) {
 	}
 	item := fmt.Sprintf(`{"type":"fileChange","id":"f1","status":"failed","changes":[{"path":"a.go","kind":{"type":"update"},"diff":%s,"additions":100,"deletions":0}]}`, strconv.Quote(diff.String()))
 	m := notifyItem(t, holdPrints(rowModel(t, 80)), "item/completed", item)
-	text := stripANSI(strings.Join(m.out.pending, "\n"))
+	text := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
 	assertContains(t, text, "+line 100", "… 90 earlier lines")
 	if strings.Contains(text, "+line 20") {
 		t.Fatalf("failed diff printed the 24-line preview, not its last 10 lines:\n%s", text)
@@ -241,7 +241,7 @@ func TestDeclinedCommandAtLowPrintsOwnRow(t *testing.T) {
 	m := verbosityModel(t, "low")
 	m = notifyItem(t, m, "item/completed", commandItem("c1", "completed", 3))
 	m = notifyItem(t, m, "item/completed", commandItem("c2", "declined", 3))
-	text := stripANSI(strings.Join(m.out.pending, "\n"))
+	text := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
 	assertContains(t, text, "Ran 1 command", "Declined")
 	assertContains(t, entryText(t, m, fixtureItemKey("c2")), "Declined")
 }
@@ -250,7 +250,7 @@ func TestReviewEntryKeepsFullTextAtEveryLevel(t *testing.T) {
 	t.Parallel()
 	medium := notifyItem(t, verbosityModel(t, "medium"), "item/completed", commandItem("c1", "completed", 30))
 	assertContains(t, entryText(t, medium, fixtureItemKey("c1")), "line 15", "line 30")
-	if strings.Contains(strings.Join(medium.out.pending, "\n"), "line 15") {
+	if strings.Contains(strings.Join(pendingText(medium.out.pending), "\n"), "line 15") {
 		t.Fatalf("medium printed the full output instead of its last 10 lines")
 	}
 	low := notifyItem(t, verbosityModel(t, "low"), "item/completed", commandItem("c1", "completed", 30))
@@ -264,7 +264,7 @@ func TestFailedItemKeepsLastLinesAtLow(t *testing.T) {
 	t.Parallel()
 	for _, level := range []string{"medium", "low"} {
 		m := notifyItem(t, verbosityModel(t, level), "item/completed", commandItem("c1", "failed", 30))
-		text := stripANSI(strings.Join(m.out.pending, "\n"))
+		text := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
 		assertContains(t, text, "… 20 earlier lines", "line 30", "Failed")
 		if got := strings.Count(text, "line "); got != 10 {
 			t.Fatalf("failed item prints %d output lines at %s, want 10: %q", got, level, text)

@@ -222,7 +222,7 @@ type outState struct {
 	printed       map[string]struct{}
 	entries       []entry
 	dropped       int
-	pending       []string
+	pending       []pendingRow
 	printing      bool
 	frozen        tea.View
 	geometry      frameGeometry

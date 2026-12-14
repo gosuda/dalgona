@@ -123,7 +123,7 @@ func TestExitLineNamesResumeCommand(t *testing.T) {
 			m.thread.id, m.thread.title = "t1", "Plan"
 			m = rawUpdate(t, m, press('c', tea.ModCtrl, ""))
 			m, _ = updateWithCommand(t, m, press('c', tea.ModCtrl, ""))
-			assertContains(t, strings.Join(m.out.pending, "\n"), "Thread Plan saved · resume with "+tc.command+" --resume t1")
+			assertContains(t, strings.Join(pendingText(m.out.pending), "\n"), "Thread Plan saved · resume with "+tc.command+" --resume t1")
 		})
 	}
 }
@@ -133,7 +133,7 @@ func TestExitLineWithoutThread(t *testing.T) {
 	m := initializedModel(t, "/work")
 	m = rawUpdate(t, m, press('c', tea.ModCtrl, ""))
 	m, _ = updateWithCommand(t, m, press('c', tea.ModCtrl, ""))
-	if !strings.Contains(strings.Join(m.out.pending, "\n"), "No thread was started") {
-		t.Fatalf("exit row without a thread missing in pending %q", m.out.pending)
+	if !strings.Contains(strings.Join(pendingText(m.out.pending), "\n"), "No thread was started") {
+		t.Fatalf("exit row without a thread missing in pending %v", m.out.pending)
 	}
 }

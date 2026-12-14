@@ -422,7 +422,7 @@ func (m *machineModel) selectMachine(machine Machine) tea.Cmd {
 	if view.review != nil && len(view.out.held) > 0 {
 		view.out.held = append([]heldCommit{{lines: []string{banner}}}, view.out.held...)
 	} else {
-		view.out.pending = append([]string{banner}, view.out.pending...)
+		view.out.pending = append([]pendingRow{{text: banner}}, view.out.pending...)
 	}
 	view.emitStatus()
 	clear(view.out.kittyUploaded)

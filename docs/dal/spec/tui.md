@@ -400,6 +400,11 @@ The client MUST start a print only after the dock height, the window size, and t
 The client MUST keep the view frozen while a print is in flight. A window resize MUST rebuild the frozen frame at the new size.
 Inline frame output MUST strip screen-clear, cursor-home, and alternate-screen control sequences while preserving SGR formatting and terminal marks.
 Committed transcript rows MUST remain immutable after they enter scrollback.
+Printed transcript rows MUST enclose each http or https URL in an OSC 8 hyperlink.
+A printed path MUST link only to a regular file inside the workspace of the thread that produced the row.
+Paths MUST stay plain on a remote machine and when `SSH_CONNECTION` or `SSH_TTY` is set.
+Each wrapped row MUST open and close its own link, and link bytes MUST NOT change row text or width.
+A target over 1024 bytes MUST stay plain, and link bytes per logical line MUST NOT exceed 4096.
 Events for an ended or inactive turn MUST NOT append transcript rows or alter committed output.
 
 A print MUST hold at most the window rows minus the dock rows.

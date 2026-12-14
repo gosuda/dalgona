@@ -69,9 +69,9 @@ func checkNestedSplit(t *testing.T, source string, cut int, want []string) {
 	m.finishAnswer("t1", item, source)
 	got := m.out.pending
 	if len(committed) > len(got) {
-		t.Fatalf("split %d dropped committed rows %q", cut, committed)
+		t.Fatalf("split %d dropped committed rows %v", cut, committed)
 	}
-	if !slices.Equal(got, want) || !slices.Equal(got[:len(committed)], committed) {
-		t.Fatalf("split %d of %q committed %q, got %q, want %q", cut, source, committed, got, want)
+	if !slices.Equal(pendingText(got), want) || !slices.Equal(got[:len(committed)], committed) {
+		t.Fatalf("split %d of %q committed %v, got %v, want %q", cut, source, committed, got, want)
 	}
 }

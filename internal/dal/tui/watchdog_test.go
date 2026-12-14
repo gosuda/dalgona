@@ -49,7 +49,7 @@ func TestWatchdogPrintStallRecoveryAndStaleGeneration(t *testing.T) {
 
 	m.out.frozen = m.View()
 	m.out.printing = true
-	m.out.pending = []string{"next row"}
+	m.queueRows([]string{"next row"})
 	if m.watchOutputProgress() == nil || !m.watchdog.printArmed {
 		t.Fatal("active printing did not arm print watchdog")
 	}
