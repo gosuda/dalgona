@@ -239,6 +239,15 @@ func compareFuzzy(a, b fuzzyMatch) int {
 	return cmp.Or(cmp.Compare(b.hit.Score, a.hit.Score), cmp.Compare(a.hit.Field, b.hit.Field), cmp.Compare(a.path, b.path), cmp.Compare(a.root, b.root))
 }
 
+func isASCII(text string) bool {
+	for i := range len(text) {
+		if text[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
 func shortMatchStart(rel string, short []rune) int {
 	start := -1
 	for i, c := range rel {
@@ -258,7 +267,7 @@ func shortMatchStart(rel string, short []rune) int {
 
 func fileFields(pair *[2]string, rel string, short []rune) []string {
 	start := 0
-	if len(short) > 0 {
+	if len(short) > 0 && isASCII(rel) {
 		start = shortMatchStart(rel, short)
 		if start < 0 {
 			return nil
@@ -273,7 +282,7 @@ func fileFields(pair *[2]string, rel string, short []rune) []string {
 
 func (matches fuzzyResponse) rankFiles(ctx context.Context, query, root string, paths []string, limit int) ([]fuzzyMatch, error) {
 	var short []rune
-	if utf8.RuneCountInString(query) <= 3 {
+	if len(query) <= 3 && isASCII(query) {
 		for _, c := range query {
 			short = append(short, unicode.ToLower(c))
 		}
