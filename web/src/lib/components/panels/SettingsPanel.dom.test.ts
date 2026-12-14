@@ -277,6 +277,17 @@ describe("settings panel", () => {
 		).toBeTruthy();
 	});
 
+	test("does not expose model roles or approval deciders as settings", async () => {
+		await openSettings({
+			theme: "auto",
+			"roles.smol": "provider/model",
+			"approval_decider.decider": "llm:smol",
+		});
+		expect(screen.getByLabelText("Theme")).toBeTruthy();
+		expect(screen.queryAllByRole("textbox")).toEqual([]);
+		expect(screen.queryAllByRole("combobox")).toHaveLength(1);
+	});
+
 	test("saving approval explains that open threads keep their policies", async () => {
 		const { session } = await openSettings({ approval: "auto" });
 		await fireEvent.change(screen.getByLabelText("Approval"), {

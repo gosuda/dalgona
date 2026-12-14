@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -94,7 +95,7 @@ func runFallbackAfterPrimaryError(t *testing.T, test fallbackCase) {
 		primary = blockingClient()
 	}
 	smol := answeringClient("smol-model")
-	client := WithFallback(Named{Client: primary, Model: "primary-model"}, Named{Client: smol, Model: "smol-role"}, NewCooldowns(nil))
+	client := WithFallback(Named{Client: primary, Model: "primary-model"}, NewCooldowns(nil), Named{Client: smol, Model: "smol-role"})
 	result, err := client.Ask(t.Context(), askState(), fallbackQuestions())
 	expectedErr := test.primaryErr
 	if !test.fast {
@@ -138,7 +139,7 @@ func TestFallbackAsksSmolAfterPrimaryError(t *testing.T) {
 		t.Parallel()
 		primary := answeringClient("primary-model")
 		smol := answeringClient("smol-model")
-		client := WithFallback(Named{Client: primary, Model: "primary-model"}, Named{Client: smol, Model: "smol-role"}, NewCooldowns(nil))
+		client := WithFallback(Named{Client: primary, Model: "primary-model"}, NewCooldowns(nil), Named{Client: smol, Model: "smol-role"})
 		result, err := client.Ask(t.Context(), askState(), fallbackQuestions())
 		if err != nil {
 			t.Fatal(err)
@@ -160,7 +161,7 @@ func TestFallbackCooldown(t *testing.T) {
 	rateLimited := &HTTPError{Status: 429, RetryAfter: 120 * time.Second, Body: "rate limited"}
 	primary := failingClient(rateLimited)
 	smol := answeringClient("smol-model")
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, cooldowns)
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, cooldowns, Named{Client: smol, Model: "llm:smol"})
 	result, err := client.Ask(t.Context(), askState(), fallbackQuestions())
 	checkFallbackSuccess(t, result, err, "llm:p", rateLimited)
 
@@ -199,7 +200,7 @@ func TestFallbackCooldownDefaultsToSixtySeconds(t *testing.T) {
 	transport := errors.New("connection refused")
 	primary := failingClient(transport)
 	smol := answeringClient("smol-model")
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, cooldowns)
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, cooldowns, Named{Client: smol, Model: "llm:smol"})
 	if _, err := client.Ask(t.Context(), askState(), fallbackQuestions()); err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +247,7 @@ func TestFallbackAnswerAndRequestCategoriesNeverCoolDown(t *testing.T) {
 		primary := failingClient(err)
 		smol := answeringClient("smol-model")
 		cooldowns := NewCooldowns(nil)
-		client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, cooldowns)
+		client := WithFallback(Named{Client: primary, Model: "llm:p"}, cooldowns, Named{Client: smol, Model: "llm:smol"})
 		for range 2 {
 			if _, askErr := client.Ask(t.Context(), askState(), fallbackQuestions()); askErr != nil {
 				t.Fatal(askErr)
@@ -267,7 +268,7 @@ func TestFallbackTypedHTTPErrorsRetainRetryAfter(t *testing.T) {
 	primary := failingClient(provider)
 	smol := answeringClient("smol-model")
 	cooldowns := NewCooldowns(nil)
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, cooldowns)
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, cooldowns, Named{Client: smol, Model: "llm:smol"})
 	if _, err := client.Ask(t.Context(), askState(), fallbackQuestions()); err != nil {
 		t.Fatal(err)
 	}
@@ -305,16 +306,16 @@ func TestFallbackSameModelIsPrimary(t *testing.T) {
 	primary := failingClient(errors.New("boom"))
 	smol := answeringClient("smol-model")
 	cooldowns := NewCooldowns(nil)
-	if got := WithFallback(Named{Client: primary, Model: "llm:m"}, Named{Client: smol, Model: "llm:m"}, cooldowns); got != Client(primary) {
+	if got := WithFallback(Named{Client: primary, Model: "llm:m"}, cooldowns, Named{Client: smol, Model: "llm:m"}); got != Client(primary) {
 		t.Fatal("equal identities wrapped the primary, want the primary client unchanged")
 	}
-	if got := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{}, cooldowns); got != Client(primary) {
+	if got := WithFallback(Named{Client: primary, Model: "llm:p"}, cooldowns); got != Client(primary) {
 		t.Fatal("missing smol client wrapped the primary, want the primary client unchanged")
 	}
-	if got := WithFallback(Named{Client: primary, Model: "llm:m"}, Named{Client: smol, Model: "decisions:m"}, cooldowns); got == Client(primary) {
+	if got := WithFallback(Named{Client: primary, Model: "llm:typesafe/jev-latest"}, cooldowns, Named{Client: smol, Model: "decisions:typesafe/jev-latest"}); got == Client(primary) {
 		t.Fatal("different adapters with equal model text were treated as identical")
 	}
-	client := WithFallback(Named{Client: primary, Model: ""}, Named{Client: smol, Model: ""}, cooldowns)
+	client := WithFallback(Named{Client: primary, Model: ""}, cooldowns, Named{Client: smol, Model: ""})
 	if _, err := client.Ask(t.Context(), askState(), fallbackQuestions()); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +331,7 @@ func TestFallbackBothFail(t *testing.T) {
 	primary := failingClient(rateLimited)
 	smol := failingClient(unavailable)
 	cooldowns := NewCooldowns(nil)
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, cooldowns)
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, cooldowns, Named{Client: smol, Model: "llm:smol"})
 	result, err := client.Ask(t.Context(), askState(), fallbackQuestions())
 	if result.Model != "" || result.Fallback != "" || len(result.Answers) != 0 {
 		t.Fatalf("result = %+v, want the zero result", result)
@@ -375,7 +376,7 @@ func TestFallbackCooldownSkipReportsCooldownCause(t *testing.T) {
 	primary := failingClient(rateLimited)
 	smol := failingClient(unavailable)
 	cooldowns := NewCooldowns(nil)
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, cooldowns)
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, cooldowns, Named{Client: smol, Model: "llm:smol"})
 	_, firstErr := client.Ask(t.Context(), askState(), fallbackQuestions())
 	if _, ok := errors.AsType[*FallbackError](firstErr); !ok {
 		t.Fatalf("first error = %v, want *FallbackError", firstErr)
@@ -409,7 +410,7 @@ func runCanceledParentAsksNoModel(t *testing.T) {
 	cancel()
 	primary := answeringClient("primary-model")
 	smol := answeringClient("smol-model")
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, NewCooldowns(nil))
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, NewCooldowns(nil), Named{Client: smol, Model: "llm:smol"})
 	if _, err := client.Ask(ctx, askState(), fallbackQuestions()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
@@ -428,7 +429,7 @@ func runCancelDuringPrimaryAsksNoSmol(t *testing.T) {
 	}}
 	smol := answeringClient("smol-model")
 	cooldowns := NewCooldowns(nil)
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, cooldowns)
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, cooldowns, Named{Client: smol, Model: "llm:smol"})
 	askDone := make(chan error, 1)
 	go func() {
 		_, err := client.Ask(ctx, askState(), fallbackQuestions())
@@ -457,7 +458,7 @@ func runCancelDuringSmolKeepsBothCauses(t *testing.T) {
 		<-ctx.Done()
 		return Result{}, ctx.Err()
 	}}
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, NewCooldowns(nil))
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, NewCooldowns(nil), Named{Client: smol, Model: "llm:smol"})
 	result := make(chan error)
 	go func() {
 		_, err := client.Ask(ctx, askState(), fallbackQuestions())
@@ -485,7 +486,7 @@ func runShorterCallerDeadlineLimitsSmolBudget(t *testing.T) {
 	defer cancel()
 	primary := failingClient(errors.New("dial tcp: connection refused"))
 	smol := blockingClient()
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, NewCooldowns(nil))
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, NewCooldowns(nil), Named{Client: smol, Model: "llm:smol"})
 	_, err := client.Ask(ctx, askState(), fallbackQuestions())
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
@@ -501,7 +502,7 @@ func runSmolAnswerAfterCancellationNotAccepted(t *testing.T) {
 		cancel()
 		return validAnswers("smol-model"), nil
 	}}
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, NewCooldowns(nil))
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, NewCooldowns(nil), Named{Client: smol, Model: "llm:smol"})
 	result, err := client.Ask(ctx, askState(), fallbackQuestions())
 	if result.Model != "" || result.Fallback != "" || len(result.Answers) != 0 {
 		t.Fatalf("result = %+v, want the zero result", result)
@@ -529,7 +530,7 @@ func TestFallbackSmolReceivesFreshAttemptBudget(t *testing.T) {
 		smolDeadline <- deadline
 		return validAnswers("smol-model"), nil
 	}}
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, NewCooldowns(nil))
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, NewCooldowns(nil), Named{Client: smol, Model: "llm:smol"})
 	done := make(chan error, 1)
 	go func() {
 		_, err := client.Ask(context.Background(), askState(), fallbackQuestions())
@@ -555,7 +556,7 @@ func TestFallbackConcurrentCallsShareCooldownState(t *testing.T) {
 	primary := failingClient(rateLimited)
 	smol := answeringClient("smol-model")
 	cooldowns := NewCooldowns(nil)
-	client := WithFallback(Named{Client: primary, Model: "llm:p"}, Named{Client: smol, Model: "llm:smol"}, cooldowns)
+	client := WithFallback(Named{Client: primary, Model: "llm:p"}, cooldowns, Named{Client: smol, Model: "llm:smol"})
 	var group sync.WaitGroup
 	for range 8 {
 		group.Go(func() {
@@ -568,6 +569,76 @@ func TestFallbackConcurrentCallsShareCooldownState(t *testing.T) {
 	if !t.Failed() {
 		if _, ok := cooldowns.active("llm:p"); !ok {
 			t.Fatal("shared cooldown was not recorded")
+		}
+	}
+}
+
+func TestFallbackNeverRetriesInvalidPrimaryOrEarlierSmol(t *testing.T) {
+	primary := failingClient(ErrAnswer)
+	first := failingClient(ErrRequest)
+	lastErr := errors.New("last unavailable")
+	client := WithFallback(
+		Named{Model: "llm:p", Client: primary},
+		nil,
+		Named{Model: "llm:first", Client: first},
+		Named{Model: "LLM:P", Client: answeringClient("primary retry")},
+		Named{Model: "llm:FIRST", Client: answeringClient("smol retry")},
+		Named{Model: "llm:last", Client: failingClient(lastErr)},
+	)
+	result, err := client.Ask(t.Context(), askState(), fallbackQuestions())
+	if !errors.Is(err, ErrAnswer) || !errors.Is(err, ErrRequest) || !errors.Is(err, lastErr) {
+		t.Fatalf("retried a model or lost a failure: answer %q, error %v", result.Model, err)
+	}
+}
+
+func TestFallbackSharesSmolBudgetAndRetainsTypedFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		primaryErr := &HTTPError{Status: http.StatusPaymentRequired}
+		smolErr := &model.HTTPError{Status: http.StatusNotFound, Err: errors.New("missing")}
+		next := answeringClient("late")
+		smol := &stubClient{ask: func(context.Context, int32) (Result, error) {
+			time.Sleep(3 * time.Second)
+			return Result{}, smolErr
+		}}
+		client := WithFallback(
+			Named{Model: "decisions:typesafe/jev-latest", Client: failingClient(primaryErr)},
+			nil,
+			Named{Model: "llm:chosen", Client: smol},
+			Named{Model: "llm:blocked", Client: blockingClient()},
+			Named{Model: "llm:late", Client: next},
+		)
+		start := time.Now()
+		_, err := client.Ask(t.Context(), askState(), fallbackQuestions())
+		if !errors.Is(err, primaryErr) || !errors.Is(err, smolErr) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("exhaustion lost a cause: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed != 8*time.Second || next.calls.Load() != 0 {
+			t.Fatalf("fallback spent %v and made %d calls after its budget", elapsed, next.calls.Load())
+		}
+	})
+}
+
+func TestFallbackSkipsCooledPrimaryWithoutExtendingItsExpiry(t *testing.T) {
+	now := time.Unix(100, 0)
+	cooldowns := NewCooldowns(func() time.Time { return now })
+	primary := failingClient(&HTTPError{Status: http.StatusTooManyRequests, RetryAfter: 90 * time.Second})
+	first := WithFallback(Named{Model: "llm:haiku", Client: primary}, cooldowns, Named{Model: "llm:chosen", Client: answeringClient("chosen")})
+	if _, err := first.Ask(t.Context(), askState(), fallbackQuestions()); err != nil {
+		t.Fatal(err)
+	}
+	candidates := []Named{
+		{Model: "llm:haiku", Client: answeringClient("haiku")},
+		{Model: "llm:luna", Client: answeringClient("luna")},
+	}
+	second := WithFallback(Named{}, cooldowns, candidates...)
+	for _, tc := range []struct {
+		at   int64
+		want string
+	}{{189, "luna"}, {190, "haiku"}} {
+		now = time.Unix(tc.at, 0)
+		got, err := second.Ask(t.Context(), askState(), fallbackQuestions())
+		if err != nil || got.Model != tc.want {
+			t.Fatalf("at %d: got %+v, %v, want %s", tc.at, got, err, tc.want)
 		}
 	}
 }

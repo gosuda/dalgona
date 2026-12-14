@@ -1,3 +1,10 @@
+import {
+	type DeciderCandidate,
+	type DeciderCheck,
+	type DeciderCheckError,
+	type DeciderList,
+	isDeciderCheckKind,
+} from "./decider";
 import { isSandboxMode } from "./settings";
 import type {
 	AdvisorState,
@@ -1666,6 +1673,14 @@ function parseAuthSlotSummary(value: unknown, label: string): AuthSlotSummary {
 	};
 }
 
+function keyHintMember(
+	row: Members,
+	label: string,
+): { readonly keyHint?: string } {
+	const keyHint = optStrictString(row, "keyHint", label);
+	return keyHint === undefined ? {} : { keyHint };
+}
+
 export function parseLoginProvidersResponse(
 	value: unknown,
 ): readonly LoginProvider[] {
@@ -1731,6 +1746,7 @@ export function parseLoginProvidersResponse(
 			...(order === undefined ? {} : { order }),
 			...(aliases === undefined ? {} : { aliases }),
 			...(slots === undefined ? {} : { slots }),
+			...keyHintMember(row, label),
 		});
 	}
 	return providers;
@@ -2665,5 +2681,70 @@ export function parseMcpConfigWriteResponse(
 			label,
 			true,
 		),
+	};
+}
+
+function parseDeciderCandidate(
+	value: unknown,
+	label: string,
+): DeciderCandidate {
+	const row = object(value, label);
+	const spec = requiredString(row, "spec", label);
+	const name = requiredString(row, "label", label);
+	if (spec === "" || name === "") fail(label);
+	return {
+		spec,
+		label: name,
+		provider: requiredString(row, "provider", label),
+		authenticated: requiredBool(row, "authenticated", label),
+	};
+}
+
+function parseDeciderList(value: unknown, label: string): DeciderList {
+	const body = object(value, label);
+	const raw = body["candidates"];
+	if (!Array.isArray(raw)) fail(label);
+	const candidates = raw.map((entry) => parseDeciderCandidate(entry, label));
+	const specs = new Set(candidates.map((candidate) => candidate.spec));
+	if (specs.size !== candidates.length) fail(label);
+	return {
+		selected: requiredString(body, "selected", label),
+		resolved: requiredString(body, "resolved", label),
+		candidates,
+	};
+}
+
+export function parseDeciderListResponse(value: unknown): DeciderList {
+	return parseDeciderList(value, "dalgona/decider/list");
+}
+
+export function parseDeciderSetResponse(value: unknown): DeciderList {
+	return parseDeciderList(value, "dalgona/decider/set");
+}
+
+function parseDeciderCheckError(
+	value: unknown,
+	label: string,
+): DeciderCheckError {
+	const row = object(value, label);
+	const kind = row["kind"];
+	if (!isDeciderCheckKind(kind)) fail(label);
+	return { kind, message: requiredString(row, "message", label) };
+}
+
+export function parseDeciderCheckResponse(value: unknown): DeciderCheck {
+	const label = "dalgona/decider/check";
+	const body = object(value, label);
+	const ok = requiredBool(body, "ok", label);
+	const elapsedMs = requiredNumber(body, "elapsedMs", label);
+	if (!Number.isInteger(elapsedMs) || elapsedMs < 0) fail(label);
+	const raw = body["error"];
+	const error = raw === null ? undefined : parseDeciderCheckError(raw, label);
+	if (ok === (error !== undefined)) fail(label);
+	return {
+		ok,
+		model: requiredString(body, "model", label),
+		elapsedMs,
+		...(error === undefined ? {} : { error }),
 	};
 }

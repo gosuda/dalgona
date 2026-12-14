@@ -8,7 +8,7 @@ The `/usage` surface MUST render typed four-kind quota snapshots (`windows`, `ba
 
 ## Scope
 
-This decision applies to `dalgona/auth/*` descriptors, `dalgona/usage/read` snapshots, and the TUI, Web, and Gio `/login` and `/usage` panels. [oauth.md](../spec/oauth.md) defines the sign-in flows and the 19-provider built-in roster. [config.md](../spec/config.md) defines environment overrides and declarative provider tables.
+This decision applies to `dalgona/auth/*` descriptors, `dalgona/usage/read` snapshots, and the TUI, Web, and Gio `/login` and `/usage` panels. [oauth.md](../spec/oauth.md) defines the sign-in flows and the 19 built-in chat providers and eight additional decision-only sign-ins. [config.md](../spec/config.md) defines environment overrides and declarative provider tables.
 
 ## Enforcement
 

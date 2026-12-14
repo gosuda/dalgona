@@ -44,7 +44,7 @@ var Commands = [...]Command{
 	{Name: terminalRoute, Label: "Terminal", Summary: "Open or attach a terminal", Needs: NeedsThread},
 	{Name: diagnosticsRoute, Label: "Diagnostics", Summary: "Run diagnostics"},
 	{Name: "failures", Label: "Failures", Summary: "Inspect failure records and reporting consent"},
-	{Name: "preset", Label: "Preset", Summary: "Choose a model preset"},
+	{Name: "preset", Label: "Preset", Summary: "Choose a model preset or configure the Decider"},
 	{Name: "usage", Label: "Usage", Summary: "Inspect thread spend and provider quotas"},
 	{Name: "flow", Label: "Callers", Summary: "Inspect updated and untouched callers", Needs: NeedsThread},
 	{Name: "agents", Label: "Agents", Summary: "Inspect subagent topology and status", Needs: NeedsThread},

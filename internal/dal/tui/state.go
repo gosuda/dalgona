@@ -52,38 +52,39 @@ type caller interface {
 }
 
 type model struct {
-	conn          connInfo
-	thread        threadInfo
-	live          liveState
-	input         inputState
-	screen        screenState
-	out           outState
-	watchdog      uiWatchdog
-	notice        string
-	noticeError   bool
-	noticeRetry   bool
-	noticePrinted bool
-	noticeN       int
-	hint          hintState
-	queue         []followup
-	leaving       bool
-	quitting      bool
-	suspending    bool
-	approvals     []approval
-	list          *listPanel
-	confirm       *confirmation
-	login         *loginPanel
-	help          *helpPanel
-	info          *infoPanel
-	machines      *machinePanel
-	matchSeq      int
-	listSeq       int
-	review        *reviewState
-	settings      *settingsPanel
-	saving        *settingsPanel
-	prefs         map[string]string
-	pending       *pendingResume
-	prefsSeq      uint64
+	pendingDecider *deciderState
+	conn           connInfo
+	thread         threadInfo
+	live           liveState
+	input          inputState
+	screen         screenState
+	out            outState
+	watchdog       uiWatchdog
+	notice         string
+	noticeError    bool
+	noticeRetry    bool
+	noticePrinted  bool
+	noticeN        int
+	hint           hintState
+	queue          []followup
+	leaving        bool
+	quitting       bool
+	suspending     bool
+	approvals      []approval
+	list           *listPanel
+	confirm        *confirmation
+	login          *loginPanel
+	help           *helpPanel
+	info           *infoPanel
+	machines       *machinePanel
+	matchSeq       int
+	listSeq        int
+	review         *reviewState
+	settings       *settingsPanel
+	saving         *settingsPanel
+	prefs          map[string]string
+	prefsSeq       uint64
+	pending        *pendingResume
 }
 
 const pendingResumeLimit = 4096

@@ -52,6 +52,7 @@ func unitName(u textinput.Unit) string {
 type field struct {
 	editor *platform.Editor
 	label  string
+	hint   string
 	policy textinput.Policy
 	secret bool
 	fault  string
@@ -158,6 +159,9 @@ func (f *field) box(gtx layout.Context, s *scene, e *platform.Editor) layout.Dim
 	inner.Constraints.Min.X = inner.Constraints.Max.X
 	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 		semantic.LabelOp(f.label).Add(gtx.Ops)
+		if f.hint != "" {
+			semantic.DescriptionOp(f.hint).Add(gtx.Ops)
+		}
 		return e.Layout(gtx, platform.EditorStyle{
 			Shaper: s.env.Shaper, Font: giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
 			Size: unit.Sp(theme.InputTextSize), Text: chrome.Material(gtx, p.Text), Selection: chrome.Material(gtx, selectionTint(p)),
@@ -187,7 +191,11 @@ func (f *field) recordField(gtx layout.Context, size image.Point, e *platform.Ed
 	if f.secret {
 		role = platform.RoleSecureField
 	}
-	n := platform.SemanticNode{ID: platform.NodeID(f.semanticID()), Role: role, Name: f.label, Description: f.fault, Action: "edit"}
+	description := f.fault
+	if description != "" && f.hint != "" {
+		description += " "
+	}
+	n := platform.SemanticNode{ID: platform.NodeID(f.semanticID()), Role: role, Name: f.label, Description: description + f.hint, Action: "edit"}
 	access.Add(gtx, image.Rectangle{Max: size}, n, access.Actions{Editor: e, Rejected: func(err error) { f.fault = faultNotice(err, f.policy) }})
 }
 

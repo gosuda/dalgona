@@ -446,6 +446,9 @@ func resolveEnvCredentials(lookup func(string) string, provider, apiEnv string) 
 		return nil
 	}
 	id := strings.ToLower(strings.TrimSpace(provider))
+	if id == WorkersAI {
+		return workersEnvCredentials(lookup)
+	}
 	seen := make(map[string]struct{}, 4)
 	var out []Credential
 	if name := strings.TrimSpace(apiEnv); name != "" {

@@ -48,7 +48,6 @@ The model list MUST keep only unique ids with `model_picker_enabled` true.
 It MUST read context limits, output limits, and declared reasoning efforts.
 Copilot MUST report no image support.
 Missing context limits MUST use the configured limit or 128000.
-Copilot has no static role preset.
 Exchange refusals MUST NOT trigger login, credential rotation, identity changes, fallback, or restriction retries.
 An exchange 401 MUST ask the user to inspect the account.
 An exchange 403 or 404 MUST ask the user to check access and service availability.
@@ -173,7 +172,7 @@ The Anthropic, OpenAI, and Google adapters MUST report images for each listed mo
 
 Static role presets MUST match the preset table in [model-presets.md](../decisions/model-presets.md). Providers without a static preset MUST use their first offered model for `smol` and `slow`. An unavailable preset MUST return the thread model and this exact log line: `roles.<name> preset <id> is not offered; using <model>`.
 
-Providers MUST take their static preset identifiers from the native model guides of OpenAI, Anthropic, and Google, as cited in `docs/dal/decisions/model-presets.md`, dated 2026-11-08.
+Providers MUST take static preset identifiers from the [selection record](../decisions/model-presets.md) dated 2026-12-13.
 
 An explicit reasoning effort MUST match a level of the model's `efforts` capability before any network call. A declared level that the model does not offer MUST fail the request of a top-level turn. The error MUST be `model <model_id> does not support reasoning effort <requested>; supported: [<levels>]`. A thread that is not top-level, such as an advisor or a subagent, MUST NOT fail for that reason. It MUST send the highest declared level below the requested level. It MUST send no effort level when no declared level is below the requested level. The level order is `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. A declared level outside that order is never a fallback. A model that declares no effort level leaves the capability unknown. An unknown capability MUST send the request without an effort level. An empty effort or `default` MUST send no effort level. The `effort` field of a turn MUST win over a keyword effort. A keyword effort `max` MUST apply only when the model declares `max`. An unsupported keyword effort MUST be ignored.
 
@@ -224,7 +223,9 @@ Tier 1 and Tier 2 fallback selection MUST enforce `usage_reserve_pct` (default `
 
 ## Provider quota fetchers and spend ledger
 
-`internal/dal/auth` MUST provide 19 built-in model providers. The providers are `anthropic`, `antigravity`, `chatgpt`, `commandcode`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `kimi`, `minimax`, `moonshot`, `muse-code`, `openai`, `opencode-go`, `openrouter`, `qwen`, `xai`, `zai`. `login` MUST accept `--api-key -` for secret-safe stdin or TTY input and `--add` for multi-slot enrollment. `logout` MUST accept `--slot <n>` to remove one slot.
+The registry MUST provide 19 built-in chat providers. The providers are `anthropic`, `antigravity`, `chatgpt`, `commandcode`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `kimi`, `minimax`, `moonshot`, `muse-code`, `openai`, `opencode-go`, `openrouter`, `qwen`, `xai`, `zai`. `login` MUST accept `--api-key -` for secret-safe stdin or TTY input and `--add` for multi-slot enrollment. `logout` MUST accept `--slot <n>` to remove one slot.
+
+The decision-only sign-in providers are `typesafe`, `subq`, `liquid`, `baseten`, `nace`, `perplexity`, `inception` and `cloudflare-workers-ai`. The chat registry, model list and built-in presets MUST exclude those providers. OpenRouter, Gemini and OpenAI MUST share their provider credentials with [decision clients](decide.md).
 
 `internal/dal/auth` MUST provide non-blocking provider quota fetchers for built-in providers. Each `/usage` row MUST use one of four kinds: `windows`, `balance`, `localOnly`, or `unavailable`. `/usage` MUST display zero raw token counts. The `qwen` and `openai` providers MUST classify quota as `localOnly` and MUST NOT scrape browser cookies or remote consoles.
 

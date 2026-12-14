@@ -575,7 +575,7 @@ func TestLoginRefusedKeyKeepsFieldAndEscClearsIt(t *testing.T) {
 	m, _ = drive(t, m, resultMsg{op: "loginKeyStart", value: &rpc.AuthStatus{TransactionID: "tx-1", State: rpc.AuthStateAwaitingInput}})
 	m, _ = drive(t, m, resultMsg{op: "loginKeySubmit", value: &rpc.AuthStatus{TransactionID: "tx-1", State: rpc.AuthStateFailed, Error: "401 invalid key"}})
 	requireLoginField(t, m, "a refused key", loginAPIKey, "sk-bad")
-	assertContains(t, stripANSI(m.View().Content), "API key for anthropic", "401 invalid key")
+	assertContains(t, stripANSI(m.View().Content), "API key", "anthropic", "401 invalid key")
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	requireLoginField(t, m, "Esc on the key field", loginMethods, "")
 	content := stripANSI(m.View().Content)

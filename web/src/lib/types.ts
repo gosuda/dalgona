@@ -403,6 +403,7 @@ export interface LoginProvider {
 	readonly order?: number;
 	readonly aliases?: readonly string[];
 	readonly slots?: readonly AuthSlotSummary[];
+	readonly keyHint?: string;
 }
 
 export interface AuthChallenge {

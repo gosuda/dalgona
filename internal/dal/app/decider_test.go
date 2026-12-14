@@ -13,13 +13,12 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/dal/decide"
 )
 
 func TestDecideWithoutHostDeclinesThroughFallback(t *testing.T) {
 	j := &judges{
 		roles: &roleResolver{},
-		spec:  decide.Spec{Adapter: decide.AdapterLLM, Model: "smol"},
+		cfg:   config.Config{ApprovalDecider: config.ApprovalDeciderConfig{Decider: "llm:smol"}},
 	}
 	got, err := j.decider().Decide(t.Context(), agent.Action{Thread: "thread-x"})
 	if err != nil {
@@ -153,6 +152,8 @@ func TestDeciderRoutesConfiguredJudgeOnReadyHost(t *testing.T) {
 
 	for _, tc := range []judgeDecisionExpectation{
 		{score: 0.95, allow: true},
+		{score: 0.90, allow: true},
+		{score: 0.8999, allow: false},
 		{score: 0.20, allow: false},
 	} {
 		recorder.setScore(tc.score)
@@ -268,9 +269,9 @@ func TestJudgeFallbackCatchesConstructionFailures(t *testing.T) {
 			contains: []string{"fallback from llm:nope/judge-primary: judge model nope/judge-primary: unknown provider nope"},
 		},
 		{
-			name: "missing credential falls back to smol", decider: "decisions:typesafe/jev-1.14", smol: "local/qwen-small",
+			name: "missing credential falls back to smol", decider: "decisions:openrouter/typesafe/jev-1.14", smol: "local/qwen-small",
 			allow: true, by: "decider:local/qwen-small",
-			contains: []string{"fallback from decisions:typesafe/jev-1.14", "openrouter"},
+			contains: []string{"fallback from decisions:openrouter/typesafe/jev-1.14", "openrouter"},
 		},
 		{
 			name: "primary http failure falls back to smol", decider: "llm:broken/judge-primary", smol: "local/qwen-small",
@@ -285,6 +286,9 @@ func TestJudgeFallbackCatchesConstructionFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j, threadID := fallbackJudges(t, tc.decider, tc.smol)
+			if err := j.creds.store.SetAPIKey("missing", "fixture"); err != nil {
+				t.Fatal(err)
+			}
 			assertFallbackDecision(t, j, threadID, tc)
 		})
 	}
@@ -310,11 +314,20 @@ func assertFallbackDecision(t *testing.T, j *judges, threadID string, tc judgeFa
 	}
 }
 
+func TestDeciderPropagatesSelectionError(t *testing.T) {
+	j := &judges{roles: &roleResolver{}}
+	j.cfg.ApprovalDecider.Decider = "llm:"
+	_, err := j.decider().Decide(t.Context(), agent.Action{Thread: "thread-x"})
+	if err == nil || !strings.Contains(err.Error(), "decide: spec must be") {
+		t.Fatalf("decision error = %v, want invalid selection", err)
+	}
+}
+
 func TestNewJudgesNamesTheDeciderKey(t *testing.T) {
 	var cfg config.Config
 	cfg.ApprovalDecider.Decider = "llm:"
 	_, err := newJudges(t.Context(), cfg, nil, nil)
-	if want := "config: [approval_decider] decider: decide: spec must be decisions:<id> or llm:<role or id>"; err == nil || err.Error() != want {
+	if want := "config: [approval_decider] decider: decide: spec must be decisions:<vendor>/<model> or llm:<role or id>"; err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
 	}
 }

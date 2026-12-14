@@ -20,23 +20,61 @@ An unsupported question type MUST fail. Missing required criteria MUST fail. Cho
 
 ## Adapter specifications
 
-`Parse` MUST accept `decisions:<id>` and `llm:<role or id>`. It MUST return the adapter name and the complete model or role identifier. It MUST reject an unknown adapter, a missing colon, or an empty identifier with `decide: spec must be decisions:<id> or llm:<role or id>`.
+`Parse` MUST accept `decisions:<vendor>/<model>`, `llm:<role>` and `llm:<provider>/<model>`.
+It MUST return the adapter and the complete identifier.
+It MUST reject unknown adapters, unknown decision vendors and empty identifiers.
+The first slash separates the sign-in provider from the model.
+Further slashes MUST remain part of the model.
+OpenRouter Jev MUST use `decisions:openrouter/typesafe/jev-1.14`.
+A `typesafe` prefix MUST route directly to TypeSafe.
+When the selected vendor lacks credentials, sign-in guidance MUST also name any signed-in vendor's selection that routes the same model.
 
 ## Decisions adapter
 
-The Decisions adapter MUST send `POST https://openrouter.ai/api/alpha/decisions`. A configured base URL MAY replace this endpoint in tests or deployments.
+Every vendor MUST use JSON over HTTP POST.
+The adapter MUST send `Content-Type: application/json` and `Accept: application/json`.
+It MUST obtain the selected provider's key under the request context before sending any data.
+All vendors except Gemini MUST use `Authorization: Bearer <token>`.
+Gemini MUST use `x-goog-api-key` instead.
+OpenAI MUST use the OpenAI API key and MUST NOT use ChatGPT sign-in.
 
-The request MUST have `Content-Type: application/json`, `Accept: application/json`, and `Authorization: Bearer <token>`. The token callback MUST receive the request context. A token callback failure MUST stop the request.
+| Vendor | Default model | Codec | Endpoint | Batch size |
+| --- | --- | --- | --- | --- |
+| `typesafe` | `jev-latest` | System One | `https://api.typesafe.ai/v1/systemone` | 32 |
+| `openrouter` | `typesafe/jev-1.14` | System One | `https://openrouter.ai/api/alpha/decisions` | 32 |
+| `subq` | `subq-snap-1.3` | System One | `https://api.subq.ai/v1/systemone` | 256 |
+| `liquid` | `d1.3` | System One | `https://api.liquid.ai/decisions/v1/systemone` | 128 |
+| `baseten` | `decision-models/baseten-bison-latest` | System One | `https://inference.baseten.co/v1/systemone` | 256 |
+| `nace` | `drex-latest` | System One | `https://console.nace.ai/v1/systemone` | 512 |
+| `perplexity` | `pplx-decider-latest` | System One | `https://api.perplexity.ai/v1/decisions` | 32 |
+| `google` | `gemini-decision-1` | Gemini | `https://generativelanguage.googleapis.com/v1beta/decisions` | 1000 |
+| `inception` | `mercury-decide` | System One | `https://api.inceptionlabs.ai/v1/decisions` | 32 |
+| `cloudflare-workers-ai` | `@cf/cloudflare/clef` | System One | `https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}` | 64 |
+| `openai` | `gpt-6-luna` | OpenAI | `https://api.openai.com/v1/decisions` | 400 |
 
-The JSON body MUST contain `model`, `state`, and `questions`. Question names MUST have a deterministic order. Criteria and answers MUST use the shapes in the [Decisions API schema](https://openrouter.ai/docs/api/api-reference/alphadecisions/submit-a-decisions-request.md). The [Jev guide](https://openrouter.ai/docs/guides/community/jev) defines the typed question semantics.
+Perplexity and Inception use a local batch size of 32, not a vendor limit.
+Baseten MUST also limit batches to 512 options, counting each noul as two.
+The adapter MUST split oversized requests in question name order and merge answers by name.
+All batches MUST share one deadline.
+A failed batch MUST discard all partial answers.
 
-The adapter MUST decode the response as a stream. It MUST read the top-level `answers` object and ignore unknown response fields. Every requested answer MUST exist. Its `type` MUST match its question type. Its required value MUST exist. A refusal, type mismatch, missing answer, malformed number, or malformed JSON MUST fail.
+System One MUST send `model`, `state` and named `questions` and read named `answers`.
+Workers AI MUST put the complete model path in the URL and its final segment in `model`.
+It MUST read `result.answers` and MUST NOT expose the account ID or token in errors.
+Gemini MUST send `input` instead of `state` and map noul guidance to `true_description` and `false_description`.
+OpenAI MUST send `input` and an array of named `predicate`, `choice` or `score` questions.
+It MUST map choices to `choices` and ordered scores to `levels`.
+It MUST read named answers from the response array and map predicate `probability` to `noul`.
+Both input codecs MUST send structured state as JSON text.
 
-A refusal is an answer whose `type` is `refusal`.
-
-Probabilities MUST decode as an object of numeric values. Choice and score answers MAY include confidence and probabilities. Noul answers use their `noul` number directly.
-
-A non-2xx response MUST fail with its HTTP status. The error body MUST be limited to 1 MiB.
+The decoder MUST stream the response and ignore unknown fields.
+It MUST reject malformed JSON, missing answers, mismatched types and invalid scores with `ErrAnswer`.
+The decoder MUST reject successful HTTP bodies larger than 1 MiB with `ErrAnswer`, even when the first MiB contains a valid answer.
+An answer with type `refusal` MUST return both `ErrRefusal` and `ErrAnswer`.
+It MUST NOT count as approval.
+A non-2xx response MUST preserve its HTTP status and limit the error body to 1 MiB.
+HTTP 401 and 403 MUST report `ErrSignIn`.
+HTTP 429 MUST preserve `Retry-After` for cooldown.
 
 ## LLM adapter
 
@@ -56,7 +94,29 @@ A shorter caller deadline MUST take precedence. Cancellation and deadline errors
 
 ## Fallback
 
-`WithFallback` wraps one primary client and one smol client. It returns the primary unchanged when no smol client is supplied. It also returns the primary unchanged when both canonical model identities are known and equal.
+The approval decider and judge factories MUST read the live `approval_decider.decider` and `roles.smol` settings for each new decision.
+An explicit per-call judge selection takes precedence.
+Clearing the decider setting restores automatic selection.
+Automatic selection MUST prefer `decisions:typesafe/jev-latest` with a TypeSafe credential.
+Otherwise it MUST choose `decisions:openrouter/typesafe/jev-1.14` with an OpenRouter credential or `llm:smol` without one.
+Other native vendors MUST require explicit selection.
+
+`WithFallback` MUST use one ordered sequence:
+
+1. Try the selected primary.
+2. Try `roles.smol` when configured, otherwise the active preset's `smol` model.
+3. Try the active preset's `smol` fallbacks in order.
+
+Without an active preset, step 3 MUST use each signed-in chat provider's built-in smol model in provider priority order.
+Providers without a built-in smol model MUST contribute nothing to that step.
+User presets MUST supply their own smol model and fallback order.
+The smol phase MUST skip providers without usable credentials.
+It MUST NOT list catalogs, match model names or substitute the thread model.
+Selecting `llm:smol` MUST start directly at step 2.
+
+Each known adapter and resolved provider/model identity MUST be tried at most once, ignoring case.
+Different adapters remain distinct.
+With no other candidate, `WithFallback` returns the primary client unchanged.
 
 Each call returns `context.Cause(ctx)` first when the parent context is already done. It checks parent cancellation before each attempt and before accepting a result.
 
@@ -72,9 +132,19 @@ The cooldown map is host owned, mutex protected and memory only. It is keyed by 
 
 A cooldown hit supplies a `*CooldownError` as the primary cause and skips the primary request. The skip does not extend the expiry.
 
-The smol attempt gets a separate fresh 8-second deadline, bounded by the caller context. Its success returns the smol answering model. `Result.Fallback` holds `<primary model>: <primary error>`.
+The smol phase gets a separate fresh 8-second deadline, bounded by the caller context.
+All smol attempts MUST share that deadline.
+A candidate already cooling down as a primary MUST be skipped without extending its cooldown.
+The fallback chain MUST disable provider retries so each candidate gets one attempt.
+A rate-limited smol candidate MUST record its own cooldown by the primary cooldown rule.
 
-A failed smol attempt returns a `*FallbackError` that stores both original typed causes. Its `Unwrap` returns both causes without replacing them with strings.
+The first valid answer ends selection, even when its score declines approval.
+A successful fallback reports the answering model and stores `<primary model>: <primary error>` in `Result.Fallback`.
+If no model answers, the approval decider MUST decline.
+Fallback MUST NOT change the threshold or bypass an approval check.
+
+A single failure returns its original cause.
+Multiple failures return a `*FallbackError` whose `Unwrap` preserves every typed cause, including cancellation during fallback.
 
 `Result.Model` names the answering model, never the requested role. An empty answering model or a missing answer fails as an answer category error.
 

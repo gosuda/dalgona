@@ -14,6 +14,18 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
+func TestLoginMalformedWorkersAIKeyShowsFormatSentence(t *testing.T) {
+	store, err := auth.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := CLIEnv{Stdin: strings.NewReader("only-token\n"), Stdout: io.Discard}
+	err = Login(t.Context(), store, auth.WorkersAI, env)
+	if err == nil || err.Error() != "Enter the account ID, a colon, then the API token" {
+		t.Fatalf("malformed Workers AI key message = %v", err)
+	}
+}
+
 func TestLoginRunnerServiceAPIKeyStoresTheRemoteToken(t *testing.T) {
 	for _, service := range []string{"sprites", "sandbox0", "cloudflare"} {
 		t.Run(service, func(t *testing.T) {

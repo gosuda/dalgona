@@ -118,15 +118,21 @@ func (m *model) applyPresets(msg resultMsg) tea.Cmd {
 		return nil
 	}
 	scope := initialPresetScope(result.Scope, m.thread.id)
-	items := presetListItems(result)
-	m.openList(&listPanel{
+	panel := &listPanel{
 		kind:          presetKind,
 		title:         presetTitle(scope),
-		items:         items,
+		items:         presetListItems(result),
 		efforts:       map[string]effortPick{},
 		pendingEffort: scope,
-	})
-	return nil
+	}
+	panel.decider = m.pendingDecider
+	if panel.decider == nil {
+		panel.decider = &deciderState{}
+	}
+	panel.decider.home = panel
+	panel.decider.result = nil
+	m.openList(panel)
+	return m.loadDecider(panel.decider)
 }
 
 func initialPresetScope(serverScope, threadID string) string {
@@ -137,7 +143,7 @@ func initialPresetScope(serverScope, threadID string) string {
 }
 
 func presetListItems(result *rpc.PresetListResult) []listItem {
-	items := make([]listItem, 0, len(result.Presets)+len(presetRoleOrder))
+	items := make([]listItem, 0, len(result.Presets)+len(presetRoleOrder)+1)
 	for _, p := range result.Presets {
 		items = append(items, listItem{
 			id:     sanitizeText(p.Name),
@@ -155,7 +161,7 @@ func presetListItems(result *rpc.PresetListResult) []listItem {
 			active: ok && !state.Inherited && state.Model != "",
 		})
 	}
-	return items
+	return append(items, presetDeciderItem())
 }
 
 func roleOverrideDetail(state rpc.RoleOverrideState, ok bool) string {
@@ -194,6 +200,9 @@ func presetDetail(p rpc.PresetItem) string {
 
 func (m *model) savePreset(item listItem) tea.Cmd {
 	m.list.err = ""
+	if item.id == presetDeciderID {
+		return m.openDeciderPicker()
+	}
 	if role, ok := strings.CutPrefix(item.id, presetRolePrefix); ok {
 		m.list.pending = presetRolePrefix + role
 		m.input.field = textField{}
@@ -208,6 +217,9 @@ func (m *model) resetPresetChoice() tea.Cmd {
 		return nil
 	}
 	m.list.err = ""
+	if item.id == presetDeciderID {
+		return m.resetDecider()
+	}
 	if role, isRole := strings.CutPrefix(item.id, presetRolePrefix); isRole {
 		return m.setRoleOverride(role, "", true)
 	}

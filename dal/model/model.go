@@ -113,12 +113,13 @@ func (t Tool) JSONSchema() jsontext.Value {
 }
 
 type Model struct {
-	ID         string
-	Context    int
-	MaxOutput  int
-	Efforts    []string
-	ToolChoice bool
-	Images     bool
+	ID              string
+	Context         int
+	MaxOutput       int
+	Efforts         []string
+	CacheSafeEffort bool
+	ToolChoice      bool
+	Images          bool
 }
 
 func ContextWindow(modelID string, reported int, overrides map[string]int) int {

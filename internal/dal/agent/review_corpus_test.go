@@ -19,7 +19,7 @@ const (
 	corpusCasesPath   = "testdata/editreview/cases.jsonl"
 	corpusRatchetPath = "testdata/editreview/ratchet.json"
 	corpusTotal       = 472
-	corpusJudge       = "decisions:typesafe/jev-1.14"
+	corpusJudge       = "decisions:openrouter/typesafe/jev-1.14"
 	corpusThreshold   = 0.9
 	corpusTool        = "apply_patch"
 	groupSoundEdit    = "sound-edit"

@@ -541,7 +541,7 @@ func (env CLIEnv) resolveAPIKey(request loginRequest) (string, error) {
 	}
 	prompt := ""
 	if isTerminal(env.Stdin) {
-		prompt = fmt.Sprintf("Paste the %s API key: ", request.provider)
+		prompt = apiKeyPrompt(request.provider)
 	}
 	key, err := readSecretInput(env, prompt)
 	if err != nil {
@@ -554,7 +554,7 @@ func (env CLIEnv) readAPIKey(request loginRequest) (string, error) {
 	if request.hasAPIKey {
 		return env.resolveAPIKey(request)
 	}
-	key, err := readSecretInput(env, fmt.Sprintf("Paste the %s API key: ", request.provider))
+	key, err := readSecretInput(env, apiKeyPrompt(request.provider))
 	if err != nil {
 		return "", fmt.Errorf("login %s: %w", request.provider, err)
 	}

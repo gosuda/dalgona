@@ -289,7 +289,8 @@ func TestLoginRejectsUnknownAndEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = Login(t.Context(), store, "nope", CLIEnv{Stdin: strings.NewReader(""), Stdout: io.Discard})
-	if err == nil || !strings.HasPrefix(err.Error(), `unknown provider "nope"; known providers: anthropic, antigravity, chatgpt`) {
+	want := `unknown provider "nope"; known providers: ` + strings.Join(auth.Providers(), ", ")
+	if err == nil || err.Error() != want {
 		t.Fatalf("unknown provider error = %v", err)
 	}
 	err = Login(t.Context(), store, "openai", CLIEnv{Stdin: strings.NewReader("\n"), Stdout: io.Discard})

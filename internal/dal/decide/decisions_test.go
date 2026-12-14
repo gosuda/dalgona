@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/decide"
@@ -30,7 +31,7 @@ func TestDecisionsAskDecodesTypedAnswers(t *testing.T) {
 	})
 	client := decide.NewDecisions(decide.DecisionsConfig{
 		BaseURL: server.URL + "/api/alpha/decisions",
-		Model:   "typesafe/jev-1.14",
+		Model:   "openrouter/typesafe/jev-1.14",
 		Token: func(context.Context) (string, error) {
 			return "test-token", nil
 		},
@@ -91,7 +92,7 @@ func TestDecisionsAskRejectsInvalidResponses(t *testing.T) {
 			})
 			client := decide.NewDecisions(decide.DecisionsConfig{
 				BaseURL: server.URL,
-				Model:   "typesafe/jev-1.14",
+				Model:   "openrouter/typesafe/jev-1.14",
 				Token:   func(context.Context) (string, error) { return "token", nil },
 			})
 			questions := map[string]decide.Question{"is_bug": {Type: decide.TypeNoul}}
@@ -127,7 +128,7 @@ func TestDecisionsAskRejectsInvalidQuestions(t *testing.T) {
 			})
 			client := decide.NewDecisions(decide.DecisionsConfig{
 				BaseURL: server.URL,
-				Model:   "typesafe/jev-1.14",
+				Model:   "openrouter/typesafe/jev-1.14",
 				Token:   func(context.Context) (string, error) { return "token", nil },
 			})
 			questions := map[string]decide.Question{"question": test.question}
@@ -157,13 +158,41 @@ func TestDecisionsAskHonorsConfiguredTimeout(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 	client := decide.NewDecisions(decide.DecisionsConfig{
 		BaseURL: server.URL,
-		Model:   "typesafe/jev-1.14",
+		Model:   "openrouter/typesafe/jev-1.14",
 		Token:   func(context.Context) (string, error) { return "token", nil },
 		Timeout: 25 * time.Millisecond,
 	})
 	_, err := client.Ask(t.Context(), jsontext.Value(`{"ticket":"x"}`), map[string]decide.Question{"is_bug": {Type: decide.TypeNoul}})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Ask error = %v", err)
+	}
+}
+
+type rateLimitedTransport struct{}
+
+func (rateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	_ = req.Body.Close()
+	return &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{"Retry-After": {"120"}},
+		Body:       io.NopCloser(iotest.ErrReader(context.DeadlineExceeded)),
+	}, nil
+}
+
+func TestDecisionsAskPreservesDeadlineDuringRateLimitBodyRead(t *testing.T) {
+	t.Parallel()
+	client := decide.NewDecisions(decide.DecisionsConfig{
+		Model:      "openrouter/typesafe/jev-1.14",
+		Token:      func(context.Context) (string, error) { return "token", nil },
+		HTTPClient: &http.Client{Transport: rateLimitedTransport{}},
+	})
+	_, err := client.Ask(t.Context(), jsontext.Value(`{}`), map[string]decide.Question{"is_bug": {Type: decide.TypeNoul}})
+	httpErr, ok := errors.AsType[*decide.HTTPError](err)
+	if !ok || httpErr.Status != http.StatusTooManyRequests || httpErr.RetryAfter != 120*time.Second {
+		t.Fatalf("Ask error = %v, want 429 with 120s cooldown", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Ask lost body read deadline: %v", err)
 	}
 }
 
@@ -175,7 +204,7 @@ func TestDecisionsAskReturnsTypedHTTPError(t *testing.T) {
 	})
 	client := decide.NewDecisions(decide.DecisionsConfig{
 		BaseURL: server.URL,
-		Model:   "typesafe/jev-1.14",
+		Model:   "openrouter/typesafe/jev-1.14",
 		Token:   func(context.Context) (string, error) { return "token", nil },
 	})
 	_, err := client.Ask(t.Context(), jsontext.Value(`{"ticket":"x"}`), map[string]decide.Question{"is_bug": {Type: decide.TypeNoul}})

@@ -111,7 +111,7 @@ func NewHost(ctx context.Context, opts Options) (*agent.Host, func() error, erro
 		ProvidersWithKey: func(provider, key string) (*model.Registry, error) {
 			return creds.registryWithKey(liveConfig(), provider, key)
 		},
-		ProviderIDs: providerIDs(cfg), Decider: judges.decider(), EditJudge: editJudgeFor(product, judges.resolve), Extension: extra.Extension, EditFeedback: cfg.EditReview.Feedback,
+		ProviderIDs: providerIDs(cfg), Decider: judges.decider(), PrimaryDecision: judges.primaryClient, EffortJudge: judges.resolve, EditJudge: editJudgeFor(product, judges.resolve), Extension: extra.Extension, EditFeedback: cfg.EditReview.Feedback,
 		Runner: extra.Runner, Product: product, Logger: opts.Logger, Skills: extra.Skills,
 		ToolsGeneration: extra.ToolsGeneration,
 		MCPStatus:       extra.MCPStatus,

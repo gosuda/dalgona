@@ -93,7 +93,7 @@ To use a live provider, sign in with `bin/dal login <provider>` or `bin/dalgona 
 
 ## Features
 
-- Sign in with 11 OAuth providers (`antigravity`, `anthropic`, `chatgpt`, `copilot`, `cursor`, `devin`, `kimi`, `muse-code`, `openrouter`, `xai`, `zai`) or 15 API-key providers, add multi-slot credentials with `--add`, and rotate slots or cross-model fallback chains before the first stream delta emits.
+- Sign in with 11 OAuth providers (`antigravity`, `anthropic`, `chatgpt`, `copilot`, `cursor`, `devin`, `kimi`, `muse-code`, `openrouter`, `xai`, `zai`) or use API keys. The 19 chat providers and the decision model vendors overlap. For decision models, use `/login` to sign in to `typesafe`, `subq`, `liquid`, `baseten`, `nace`, `perplexity`, `inception`, `cloudflare-workers-ai`, `google`, `openai`, or `openrouter`. Add multi-slot credentials with `--add`, and rotate slots or cross-model fallback chains before the first stream delta emits.
 - Switch between built-in `Balanced`, `Deep`, and `Light` 4-role presets (`default`, `slow`, `smol`, `advisor`) or custom `[presets.<name>]` ensembles with `/preset`, and inspect live quota bars, balance, or local-only status with `/usage`.
 - Review compact AST summaries on multi-symbol refactors or inspect cross-file callers with `/flow`. At medium verbosity, the terminal shows up to 24 diff lines per file, plus one more if that would be the only line hidden. Press Ctrl+O for the full diff.
 - Keep thread history in append-only JSONL journals with repairable Pebble mirrors, avoid background LLM compaction below 80% context occupancy, and restore original file snapshots with `recall_block`.
@@ -241,10 +241,10 @@ Prefix these commands and flags with `dal` or `dalgona`:
 
 | Command | Purpose |
 | --- | --- |
-| `/preset [name]` | Switch built-in (`Balanced`, `Deep`, `Light`) or custom 4-role presets and thread overrides. |
+| `/preset [name]` | Switch built-in (`Balanced`, `Deep`, `Light`) or custom 4-role presets and thread overrides. Open `/preset` and choose Decider to select and check a decision model, sign in to a missing provider, or return to Automatic. The decider is separate from the four chat roles. |
 | `/model [id]` | Choose or set a single model and reasoning effort. |
 | `/usage [refresh]` | Inspect provider quota bars, balance, or local-only status. |
-| `/login [provider]` | Open grouped sign-in (`Signed in`, `Providers`, `Runners`) or sign in to a provider. |
+| `/login [provider]` | Open grouped sign-in (`Signed in`, `Providers`, `Runners`) or sign in to a provider. For OpenAI decisions use an OpenAI API key, not ChatGPT sign-in. For Workers AI enter `<32 lowercase hex account digits>:<API token>`, not a Cloudflare runner credential. |
 | `/resume [id]`, `/new` | Search or open an earlier thread, or start a new one. |
 | `/clear` | Confirm while the thread is idle to reset model context. Keep the same thread and its history. Use `/new` for a separate thread. |
 | `/exit` | Exit the terminal, disconnect this Web client, or close this desktop window. Other clients stay connected. You can exit during a turn. |
@@ -306,6 +306,8 @@ wire = "chat-completions"
 base_url = "http://127.0.0.1:8080/v1"
 api_key_env = "LOCAL_API_KEY"
 ```
+
+Breaking change: native decision models in `[approval_decider] decider` use `decisions:<vendor>/<model>`. If you used `decisions:typesafe/jev-1.14` for OpenRouter, change it to `decisions:openrouter/typesafe/jev-1.14`. `decisions:typesafe/<model>` now goes directly to the TypeSafe API. To use TypeSafe, sign in there and choose `decisions:typesafe/jev-latest`. Clear the setting to restore automatic selection.
 
 Dalgona-only tables such as `[daltoki]`, `[runners.<name>]`, `[remotes.<name>]`, `[mcp_servers.<name>]`, `[web]`, and `[edit_review]` load only in `~/.dalgona/config.toml`. `dal` rejects them on load. Read [docs/dal/spec/config.md](docs/dal/spec/config.md) for every configuration key and validation bound, and [docs/dalgona/spec/daltoki.md](docs/dalgona/spec/daltoki.md) for `daltoki` coordinator settings.
 

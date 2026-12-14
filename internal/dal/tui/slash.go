@@ -394,7 +394,7 @@ var commands = []command{
 	{name: "mail", args: "[on|off]", summary: "Show the mail status, or turn run-on-mail on or off"},
 	{name: "review", summary: "Review uncommitted changes, a branch, or a commit"},
 	{name: "copy", args: "[code|cmd]", summary: "Copy an answer, a code block, or a command"},
-	{name: "preset", args: "[name]", summary: "Choose a 3-role model preset, or set one by name"},
+	{name: "preset", args: "[name]", summary: "Choose a preset or decider, or set a preset by name"},
 	{name: "usage", args: "[refresh]", summary: "Show spend ledger and provider quotas"},
 	{name: "flow", args: "[symbol|path]", summary: "Show 1-hop callers of changed symbols"},
 	{name: "agents", summary: "Show subagent workers and open topology"},

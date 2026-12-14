@@ -1,4 +1,5 @@
 <script lang="ts">
+import { untrack } from "svelte";
 import Panel from "#lib/components/panels/Panel.svelte";
 import { oneLine } from "#lib/oneLine.ts";
 import { rankItems } from "#lib/rank-items.ts";
@@ -129,6 +130,14 @@ $effect(() => {
 	picked = null;
 	pickedMode = null;
 	pickedSignInFlow = null;
+});
+
+$effect(() => {
+	if (!open) return;
+	const focus = untrack(() => session.loginFocus);
+	if (focus === null) return;
+	session.loginFocus = null;
+	picked = focus;
 });
 
 $effect(() => {
@@ -409,7 +418,7 @@ function close(): void {
 
 							{#if activeMethod === "apiKey"}
 								<form class="detail-form" onsubmit={submitKey}>
-									<label for="{uid}-key">API key for {chosen.id}</label>
+									<label for="{uid}-key">API key for {chosen.displayName}</label>
 									<input
 										id="{uid}-key"
 										type="password"
@@ -417,11 +426,14 @@ function close(): void {
 										spellcheck="false"
 										bind:value={apiKey}
 										readonly={keyBusy}
-										aria-describedby="{uid}-error"
+										aria-describedby={chosen.keyHint ? `${uid}-hint ${uid}-error` : `${uid}-error`}
 										oninput={() => (formError = null)}
 										{@attach oneLine((message) => (formError = message))}
 										{@attach clusterDeletion}
 									/>
+									{#if chosen.keyHint}
+										<p id="{uid}-hint" class="dim">{chosen.keyHint}</p>
+									{/if}
 									<div class="detail-actions">
 										<button type="submit" class="point" aria-disabled={keyBusy ? "true" : undefined}>Log in</button>
 									</div>

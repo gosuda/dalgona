@@ -631,6 +631,8 @@ func (m *model) applyHumaneResult(msg resultMsg) (tea.Cmd, bool) {
 		return m.applyPresets(msg), true
 	case "presetSet":
 		return m.applyPresetSet(msg), true
+	case deciderListOp, deciderSetOp, deciderCheckOp:
+		return m.applyDecider(msg), true
 	case "agentsRead":
 		return m.applyAgentsRead(msg), true
 	case "mcpToggle":

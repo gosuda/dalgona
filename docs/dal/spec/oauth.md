@@ -4,7 +4,18 @@ The `chatgpt` entry MUST take its client values from Codex `codex-rs/login/src/s
 
 The OAuth package (`internal/dal/auth/oauth`) MUST expose provider-neutral authorization flows. It MUST NOT import `internal/dal/auth`. `ProviderByID` MUST return entries for ChatGPT, Claude, Google Antigravity, Devin, Cursor, Copilot, Muse Code, xAI Grok, Z.AI, OpenRouter, and Kimi Code. Each entry MUST use the client identifiers, scopes, endpoints, and parameter names of its named donor.
 
-The built-in LLM roster (`Providers`) MUST contain 19 providers. Those providers are `antigravity`, `anthropic`, `chatgpt`, `commandcode`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `kimi`, `minimax`, `moonshot`, `muse-code`, `openai`, `opencode-go`, `openrouter`, `qwen`, `xai`, and `zai`. `RunnerServices` MUST return `cloudflare`, `sandbox0`, and `sprites`.
+The built-in chat roster MUST contain 19 providers. Those providers are `antigravity`, `anthropic`, `chatgpt`, `commandcode`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `kimi`, `minimax`, `moonshot`, `muse-code`, `openai`, `opencode-go`, `openrouter`, `qwen`, `xai`, and `zai`. `RunnerServices` MUST return `cloudflare`, `sandbox0`, and `sprites`.
+
+`Providers` MUST also include `typesafe`, `subq`, `liquid`, `baseten`, `nace`, `perplexity`, `inception` and `cloudflare-workers-ai`.
+The first seven MUST accept `TYPESAFE_API_KEY`, `SUBQ_API_KEY`, `LIQUID_API_KEY`, `BASETEN_API_KEY`, `NACE_API_KEY`, `PERPLEXITY_API_KEY` and `INCEPTION_API_KEY`, respectively.
+Each MUST offer API key sign-in.
+Decision vendor API key prompts MUST show the vendor display name and sign-in hint.
+Gemini, OpenAI and OpenRouter prompts MUST explain that one sign-in enables both chat and the decision model.
+Workers AI MUST accept one value containing 32 lowercase hexadecimal account digits, a colon and a nonempty API token.
+It MUST also accept `CLOUDFLARE_ACCOUNT_ID` with `CLOUDFLARE_API_TOKEN`.
+The server MUST NOT accept either variable alone or a `cloudflare` runner credential for Workers AI.
+The store MUST mask the combined credential and its parts.
+An invalid value MUST fail with `Enter the account ID, a colon, then the API token`.
 
 `Provider` describes authorization, token, device, poll, key-exchange, identity, and refresh endpoints. It also describes client credentials, scopes, loopback binding, advertised redirect URIs, port fallback, custom headers, and extra parameters. `PollURL` and `RefreshURL` MAY differ from `TokenURL`.
 

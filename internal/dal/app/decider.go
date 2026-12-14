@@ -5,18 +5,17 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/decide"
-)
-
-const (
-	defaultDecisionsDecider = "decisions:typesafe/jev-1.14"
-	defaultLLMDecider       = "llm:smol"
+	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 )
 
 type roleResolver struct {
@@ -30,23 +29,27 @@ func (r *roleResolver) set(host *agent.Host) {
 	r.mu.Unlock()
 }
 
+func (r *roleResolver) current() *agent.Host {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.host
+}
+
+var errHostNotReady = errors.New("decider: host is not ready")
+
 func (r *roleResolver) resolve(ctx context.Context, target, threadModel string) (string, error) {
 	if strings.Contains(target, "/") {
 		return target, nil
 	}
-	r.mu.Lock()
-	host := r.host
-	r.mu.Unlock()
+	host := r.current()
 	if host == nil {
-		return "", errors.New("decider: host is not ready")
+		return "", errHostNotReady
 	}
 	return host.ResolveRole(ctx, target, threadModel)
 }
 
 func (r *roleResolver) threadModel(threadID, fallback string) string {
-	r.mu.Lock()
-	host := r.host
-	r.mu.Unlock()
+	host := r.current()
 	if host == nil {
 		return fallback
 	}
@@ -59,9 +62,7 @@ func (r *roleResolver) threadModel(threadID, fallback string) string {
 }
 
 func (r *roleResolver) config(fallback config.Config) config.Config {
-	r.mu.Lock()
-	host := r.host
-	r.mu.Unlock()
+	host := r.current()
 	if host == nil {
 		return fallback
 	}
@@ -72,68 +73,128 @@ type judges struct {
 	cfg       config.Config
 	creds     *credentials
 	roles     *roleResolver
-	spec      decide.Spec
 	cooldowns *decide.Cooldowns
 
 	fallbackLogOnce sync.Once
 }
 
-func newJudges(ctx context.Context, cfg config.Config, creds *credentials, roles *roleResolver) (*judges, error) {
-	value := cfg.ApprovalDecider.Decider
-	if value == "" {
-		value = defaultLLMDecider
-		if _, err := creds.stored(ctx, "openrouter", ""); err == nil {
-			value = defaultDecisionsDecider
+func newJudges(_ context.Context, cfg config.Config, creds *credentials, roles *roleResolver) (*judges, error) {
+	if value := cfg.ApprovalDecider.Decider; value != "" {
+		if _, err := decide.Parse(value); err != nil {
+			return nil, fmt.Errorf("config: [approval_decider] decider: %w", err)
 		}
 	}
-	spec, err := decide.Parse(value)
-	if err != nil {
-		return nil, fmt.Errorf("config: [approval_decider] decider: %w", err)
-	}
-	return &judges{cfg: cfg, creds: creds, roles: roles, spec: spec, cooldowns: decide.NewCooldowns(nil)}, nil
+	return &judges{cfg: cfg, creds: creds, roles: roles, cooldowns: decide.NewCooldowns(nil)}, nil
+}
+
+type liveDecider struct {
+	judges *judges
 }
 
 func (j *judges) decider() agent.Decider {
-	return agent.NewFactoryDecider(j.resolve, j.cfg.ApprovalDecider.Threshold, j.cfg.Product)
+	return liveDecider{judges: j}
+}
+
+func (d liveDecider) Decide(ctx context.Context, action agent.Action) (agent.Decision, error) {
+	j := d.judges
+	client, name, err := j.resolve(ctx, action.Thread)
+	if err != nil {
+		return agent.Decision{}, err
+	}
+	return agent.NewDecider(client, name, j.cfg.ApprovalDecider.Threshold, j.cfg.Product).Decide(ctx, action)
+}
+
+func (j *judges) primaryClient(ctx context.Context, spec decide.Spec) (decide.Client, error) {
+	cfg := j.roles.config(j.cfg)
+	if spec.Adapter == decide.AdapterLLM && spec.Model == "smol" {
+		spec.Model = cfg.Roles.Smol
+		if spec.Model == "" && cfg.Preset == "" {
+			return decide.WithFallback(decide.Named{}, nil, j.smolCandidates(cfg)...), nil
+		}
+		if spec.Model == "" {
+			role, _ := cfg.ResolvePresetRole("smol", j.smolProviders(cfg)...)
+			if role.Model == "" {
+				return nil, decide.ErrMissingSmolHead
+			}
+			spec.Model = role.Model
+		}
+	}
+	return j.buildClient(ctx, spec, cfg.Model)
 }
 
 func (j *judges) resolve(ctx context.Context, threadID string) (decide.Client, string, error) {
-	return j.client(ctx, j.spec, j.roles.threadModel(threadID, j.cfg.Model))
+	return j.client(ctx, "", j.roles.threadModel(threadID, j.cfg.Model))
 }
 
 func (j *judges) judge(ctx context.Context, modelSpec, threadModel string) (decide.Client, error) {
-	spec := j.spec
-	if modelSpec != "" {
-		parsed, err := decide.Parse(modelSpec)
-		if err != nil {
-			parsed = decide.Spec{Adapter: decide.AdapterLLM, Model: modelSpec}
-		}
-		spec = parsed
-	}
-	client, _, err := j.client(ctx, spec, threadModel)
+	client, _, err := j.client(ctx, modelSpec, threadModel)
 	return client, err
 }
 
-func (j *judges) client(ctx context.Context, spec decide.Spec, threadModel string) (decide.Client, string, error) {
-	primary := lazyJudgeClient{j: j, spec: spec, threadModel: threadModel}
-	smolSpec := decide.Spec{Adapter: decide.AdapterLLM, Model: "smol"}
-	smol := lazyJudgeClient{j: j, spec: smolSpec, threadModel: threadModel, smol: true}
-	model := j.modelName(ctx, spec, threadModel)
-	client := decide.WithFallback(
-		decide.Named{Client: primary, Model: spec.Adapter + ":" + model},
-		decide.Named{Client: smol, Model: decide.AdapterLLM + ":" + j.modelName(ctx, smolSpec, threadModel)},
-		j.cooldowns,
-	)
-	return client, model, nil
+func (j *judges) primarySpec(ctx context.Context, configured, override string) (decide.Spec, error) {
+	if override != "" {
+		spec, err := decide.Parse(override)
+		if err != nil && !strings.HasPrefix(override, decide.AdapterDecisions+":") && !strings.HasPrefix(override, decide.AdapterLLM+":") {
+			return decide.Spec{Adapter: decide.AdapterLLM, Model: override}, nil
+		}
+		return spec, err
+	}
+	return decide.Parse(decide.Resolve(configured, func(id string) bool {
+		_, err := j.creds.stored(ctx, id, "")
+		return err == nil
+	}))
 }
 
-func (j *judges) modelName(ctx context.Context, spec decide.Spec, threadModel string) string {
-	if spec.Adapter == decide.AdapterLLM {
-		if resolved, err := j.roles.resolve(ctx, spec.Model, threadModel); err == nil {
-			return resolved
+func (j *judges) client(ctx context.Context, override, threadModel string) (decide.Client, string, error) {
+	cfg := j.roles.config(j.cfg)
+	spec, err := j.primarySpec(ctx, cfg.ApprovalDecider.Decider, override)
+	if err != nil {
+		return nil, "", fmt.Errorf("config: [approval_decider] decider: %w", err)
+	}
+	tier := j.smolCandidates(cfg)
+	if spec.Adapter == decide.AdapterLLM && spec.Model == "smol" && j.roles.current() != nil {
+		return decide.WithFallback(decide.Named{}, j.cooldowns, tier...), spec.Model, nil
+	}
+	if spec.Adapter == decide.AdapterLLM && !strings.Contains(spec.Model, "/") {
+		lookup, cancel := context.WithTimeout(ctx, 8*time.Second)
+		resolved, resolveErr := j.roles.resolve(lookup, spec.Model, threadModel)
+		cancel()
+		if resolveErr == nil {
+			spec.Model = resolved
 		}
 	}
-	return spec.Model
+	primary := decide.Named{
+		Client: lazyJudgeClient{j: j, spec: spec, threadModel: threadModel},
+		Model:  spec.Adapter + ":" + spec.Model,
+	}
+	return decide.WithFallback(primary, j.cooldowns, tier...), spec.Model, nil
+}
+
+func (j *judges) smolProviders(cfg config.Config) []string {
+	signedIn := auth.AuthenticatedProviders(j.creds.store)
+	for id, provider := range cfg.Providers {
+		if _, ok := j.creds.store.EnvCredential(id, provider.APIKeyEnv); ok {
+			signedIn = append(signedIn, id)
+		}
+	}
+	return signedIn
+}
+
+func (j *judges) smolCandidates(cfg config.Config) []decide.Named {
+	if j.roles.current() == nil {
+		return nil
+	}
+	ids := cfg.SmolTier(j.smolProviders(cfg))
+	tier := make([]decide.Named, 0, len(ids))
+	for _, id := range ids {
+		provider, _, _ := strings.Cut(strings.ToLower(id), "/")
+		if !j.creds.usable(provider, cfg.Providers[provider].APIKeyEnv) {
+			continue
+		}
+		spec := decide.Spec{Adapter: decide.AdapterLLM, Model: id}
+		tier = append(tier, decide.Named{Client: lazyJudgeClient{j: j, spec: spec, smol: true}, Model: decide.AdapterLLM + ":" + id})
+	}
+	return tier
 }
 
 type lazyJudgeClient struct {
@@ -144,41 +205,69 @@ type lazyJudgeClient struct {
 }
 
 func (l lazyJudgeClient) Ask(ctx context.Context, state jsontext.Value, questions map[string]decide.Question) (decide.Result, error) {
-	client, _, err := l.j.buildClient(ctx, l.spec, l.threadModel)
+	client, err := l.j.buildClient(ctx, l.spec, l.threadModel)
 	if err != nil {
 		if l.smol {
-			l.j.logFallbackUnavailable(err)
+			l.j.fallbackLogOnce.Do(func() {
+				l.j.creds.log.Error("judge fallback unavailable: " + l.j.creds.store.Mask(err.Error()))
+			})
 		}
 		return decide.Result{}, err
 	}
 	return client.Ask(ctx, state, questions)
 }
 
-func (j *judges) logFallbackUnavailable(err error) {
-	j.fallbackLogOnce.Do(func() {
-		j.creds.log.Error("judge fallback unavailable: " + j.creds.store.Mask(err.Error()))
-	})
+func (j *judges) decisionToken(modelID string) decide.TokenFunc {
+	vendor, _, _ := strings.Cut(modelID, "/")
+	token := j.creds.apiKey(vendor, "")
+	return func(ctx context.Context) (string, error) {
+		key, err := token(ctx)
+		if err == nil {
+			return key, nil
+		}
+		router, _ := decide.LookupVendor("openrouter")
+		direct, hosted := strings.CutPrefix(modelID, router.ID+"/")
+		if direct != router.Model {
+			return "", err
+		}
+		alternate, selection := router.ID, router.Spec()
+		if hosted {
+			alternate, _, _ = strings.Cut(direct, "/")
+			selection = decide.AdapterDecisions + ":" + direct
+		}
+		if _, routeErr := j.creds.apiKey(alternate, "")(ctx); routeErr == nil {
+			return "", fmt.Errorf("%w or select %s", err, selection)
+		}
+		return "", err
+	}
 }
 
-func (j *judges) buildClient(ctx context.Context, spec decide.Spec, threadModel string) (decide.Client, string, error) {
+func (j *judges) buildClient(ctx context.Context, spec decide.Spec, threadModel string) (decide.Client, error) {
 	if spec.Adapter == decide.AdapterDecisions {
-		return decide.NewDecisions(decide.DecisionsConfig{Model: spec.Model, Token: j.creds.apiKey("openrouter", "")}), spec.Model, nil
+		return decide.NewDecisions(decide.DecisionsConfig{Model: spec.Model, Token: j.decisionToken(spec.Model)}), nil
 	}
 	resolved, err := j.roles.resolve(ctx, spec.Model, threadModel)
 	if err != nil {
-		return nil, "", fmt.Errorf("judge model %s: %w", spec.Model, err)
+		return nil, fmt.Errorf("judge model %s: %w", spec.Model, err)
 	}
+	rpcserver.PublishDeciderModel(ctx, resolved)
 	providerID, modelName, err := model.ParseModelID(resolved)
 	if err != nil {
-		return nil, "", fmt.Errorf("judge model %s: %w", resolved, err)
+		return nil, fmt.Errorf("judge model %s: %w", resolved, err)
 	}
-	registry, err := j.creds.registry(j.roles.config(j.cfg), nil)
+	providerID = strings.ToLower(providerID)
+	provider, err := j.judgeProvider(j.roles.config(j.cfg), providerID)
 	if err != nil {
-		return nil, "", err
+		return nil, fmt.Errorf("judge model %s: unknown provider %s: %w", resolved, providerID, err)
 	}
-	provider, ok := registry.Provider(providerID)
-	if !ok {
-		return nil, "", fmt.Errorf("judge model %s: unknown provider %s", resolved, providerID)
-	}
-	return decide.NewLLM(resolved, provider, modelName), resolved, nil
+	return decide.NewLLM(providerID+"/"+modelName, provider, modelName), nil
+}
+
+func (j *judges) judgeProvider(cfg config.Config, id string) (model.Provider, error) {
+	retry := model.DefaultRetryOptions()
+	retry.StartTimeout, retry.IdleTimeout = cfg.StreamStartTimeout, cfg.StreamIdleTimeout
+	return buildProvider(providerBuildSpec{
+		id: id, cfg: cfg, creds: j.creds, retry: retry,
+		windows: contextWindows(cfg.Models)[id], cacheDir: filepath.Join(cfg.Home, "cache"),
+	})
 }

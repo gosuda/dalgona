@@ -30,6 +30,7 @@ type presetPanel struct {
 	list            pending
 	save            pending
 	roleCall        pending
+	decider         deciderPicker
 	loaded          bool
 	scope           string
 	active          string
@@ -81,12 +82,13 @@ func (p *presetPanel) release(out *[]state.Intent) {
 	p.list.release(out)
 	p.save.release(out)
 	p.roleCall.release(out)
+	p.decider.update.release(out)
+	p.decider.check.release(out)
 	p.roleModel.clear()
 }
 
 func (p *presetPanel) load(s *scene) {
 	p.readErr = ""
-	p.endpoint = defaultEndpoint(s.env, p.thread.Endpoint)
 	p.list.startCall(s, func(id state.CallID) state.Call {
 		return state.PresetListCall(id, p.endpoint, rpc.PresetListParams{ThreadID: p.thread.Thread})
 	})
@@ -345,11 +347,14 @@ func (p *presetPanel) startRoleSave(s *scene) {
 
 func (p *presetPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	if !p.loaded && p.readErr == "" && !p.list.running() {
+		p.endpoint = defaultEndpoint(s.env, p.thread.Endpoint)
 		p.load(s)
+		p.loadDecider(s)
 	}
 	p.settle(s)
 	p.handleClicks(gtx, s)
-	content := p.body(s)
+	p.updateDecider(gtx, s)
+	content := append(p.decider.rows(s), p.body(s)...)
 	if p.saveErr != "" {
 		content = append(content, s.alert("Could not switch preset: "+p.saveErr))
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
 )
 
@@ -35,7 +36,7 @@ func loginWithMode(ctx context.Context, store *auth.Store, provider string, env 
 		}
 		return saveStoreCredential(store, provider, credentialFrom(token), add)
 	case slices.Contains(auth.APIKeyProviders(), provider):
-		key, err := readSecretInput(env, fmt.Sprintf("Paste the %s API key: ", provider))
+		key, err := readSecretInput(env, apiKeyPrompt(provider))
 		if err != nil {
 			return fmt.Errorf("login %s: %w", provider, err)
 		}
@@ -43,6 +44,13 @@ func loginWithMode(ctx context.Context, store *auth.Store, provider string, env 
 	default:
 		return fmt.Errorf("unknown provider %q; known providers: %s", provider, strings.Join(auth.Providers(), ", "))
 	}
+}
+
+func apiKeyPrompt(provider string) string {
+	if vendor, ok := decide.LookupVendor(provider); ok {
+		return vendor.Label + "\n" + vendor.KeyHint + "\nAPI key: "
+	}
+	return fmt.Sprintf("Paste the %s API key: ", provider)
 }
 
 func LoginDevice(ctx context.Context, store *auth.Store, provider string, env CLIEnv) error {
@@ -68,6 +76,11 @@ func saveStoreCredential(store *auth.Store, provider string, cred auth.Credentia
 }
 
 func saveStoreAPIKey(store *auth.Store, provider, key string, add bool) error {
+	if provider == auth.WorkersAI {
+		if _, _, err := auth.ParseWorkersAIKey(key); err != nil {
+			return auth.ErrInvalidWorkersAIKey
+		}
+	}
 	return saveStoreCredential(store, provider, auth.Credential{Type: "api_key", Key: key}, add)
 }
 

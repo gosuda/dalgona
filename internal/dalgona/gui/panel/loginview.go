@@ -278,7 +278,12 @@ func (l *loginPanel) beginLabel(flow string) string {
 }
 
 func (l *loginPanel) keyRows(s *scene) []layout.Widget {
+	d, _ := l.chosen()
+	l.key.hint = d.KeyHint
 	out := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return l.key.layout(gtx, s) }}
+	if d.KeyHint != "" {
+		out = append(out, s.note(d.KeyHint))
+	}
 	if l.flow.flow == rpc.AuthFlowAPIKey {
 		out = append(out, l.outcomeRows(s, rpc.AuthFlowAPIKey)...)
 	}

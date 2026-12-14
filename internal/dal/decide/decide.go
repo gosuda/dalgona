@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/gosuda/dalgona/dal/model"
 )
 
 const askTimeout = 8 * time.Second
@@ -53,16 +55,33 @@ type Spec struct {
 }
 
 func Parse(value string) (Spec, error) {
-	adapter, modelID, ok := strings.Cut(value, ":")
-	if !ok || modelID == "" || (adapter != AdapterDecisions && adapter != AdapterLLM) {
-		return Spec{}, errors.New("decide: spec must be decisions:<id> or llm:<role or id>")
+	adapter, modelID, _ := strings.Cut(value, ":")
+	if modelID == "" || strings.ContainsAny(modelID, " \t\r\n") {
+		return Spec{}, errors.New("decide: spec must be decisions:<vendor>/<model> or llm:<role or id>")
+	}
+	switch adapter {
+	case AdapterDecisions:
+		if vendor, _ := nativeModel(modelID); vendor.ID == "" {
+			return Spec{}, errors.New("decide: expected a known decision vendor and a model")
+		}
+	case AdapterLLM:
+		if strings.Contains(modelID, "/") {
+			if _, _, err := model.ParseModelID(modelID); err != nil {
+				return Spec{}, err
+			}
+		}
+	default:
+		return Spec{}, errors.New("decide: unknown adapter")
 	}
 	return Spec{Adapter: adapter, Model: modelID}, nil
 }
 
 var (
-	ErrAnswer  = errors.New("decide: invalid answer")
-	ErrRequest = errors.New("decide: invalid request")
+	ErrAnswer          = errors.New("decide: invalid answer")
+	ErrRequest         = errors.New("decide: invalid request")
+	ErrRefusal         = errors.New("decide: model refused the question")
+	ErrSignIn          = errors.New("decide: sign in required")
+	ErrMissingSmolHead = errors.New("decide: missing smol head")
 )
 
 type categoryError struct {

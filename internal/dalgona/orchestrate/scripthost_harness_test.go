@@ -408,7 +408,7 @@ func (s *judgeServer) client(_ context.Context, modelName, _ string) (decide.Cli
 		modelName = productDefaultDecisionsModel
 	}
 	return decide.NewDecisions(decide.DecisionsConfig{
-		BaseURL: s.server.URL, Model: modelName, HTTPClient: s.server.Client(),
+		BaseURL: s.server.URL, Model: "openrouter/" + modelName, HTTPClient: s.server.Client(),
 		Token: func(context.Context) (string, error) { return "token", nil },
 	}), nil
 }

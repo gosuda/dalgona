@@ -38,3 +38,21 @@ func TestSettingsDismissBeforeReadKeepsStartupDisplay(t *testing.T) {
 		}
 	}
 }
+
+func TestDeciderExpiredLinkReleasesSave(t *testing.T) {
+	t.Parallel()
+	caller := newDeciderCaller()
+	caller.list.Selected = typesafeSpec
+	m, _ := openDeciderPanel(t, caller)
+	m, save := pickDecider(t, m, 3)
+	if save == nil {
+		t.Fatal("missing decider save")
+	}
+	m.expireMachineLink()
+	m.conn.link.Generation++
+	m, open := submitSlash(t, m, "/preset")
+	m, load := drive(t, m, open())
+	m, _ = drive(t, m, load())
+	m = pressKeys(t, m, press(tea.KeyUp, 0, ""), press(tea.KeyEnter, 0, ""))
+	assertContains(t, dockText(m), "Choose a decider")
+}

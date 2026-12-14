@@ -186,6 +186,7 @@ type listPanel struct {
 	search        *resumeSearch
 	copies        []copyTarget
 	openedAt      time.Time
+	decider       *deciderState
 }
 
 func (p *listPanel) visible(query string) []listItem {

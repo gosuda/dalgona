@@ -71,13 +71,13 @@ The approval mode MUST be the top-level scalar `approval`. Its allowed values ar
 approval = "auto"
 
 [approval_decider]
-decider = "decisions:typesafe/jev-1.14"
+decider = "decisions:openrouter/typesafe/jev-1.14"
 threshold = 0.9
 ```
 
 `approval_cfg` and `[approval]` are not valid configuration keys.
 
-The decider MUST be `decisions:<id>` or `llm:<role or id>`. The identifier MUST NOT be empty. The threshold MUST be in `(0, 1]`. Validation errors MUST name `[approval_decider] decider` or `[approval_decider] threshold`.
+The decider MUST be `decisions:<vendor>/<model>` or `llm:<role or id>`. An empty value MUST restore automatic selection. A native selection MUST name a registered vendor and a nonempty model. Model names MAY contain slashes. The threshold MUST be in `(0, 1]`. Validation errors MUST name `[approval_decider] decider` or `[approval_decider] threshold`. For OpenRouter, users MUST replace `decisions:typesafe/jev-1.14` with `decisions:openrouter/typesafe/jev-1.14`. The former now selects the direct TypeSafe API.
 
 The `[edit_review]` table MUST set the opt-in edit review, and it MUST be dalgona only. Its key `enabled` MUST be a boolean, and it defaults to `false`.
 
@@ -147,6 +147,12 @@ The table lists 17 interactive settings for `dalgona` and 14 for `dal`. Each pro
 | `notifications` | `true`, `false` | `true` | `notifications` | `dal`, `dalgona` |
 
 The desktop MUST offer only the `usage_reserve_pct` options returned by `dalgona/settings/read`, in reply order.
+
+Both products MUST accept `approval_decider.decider` in the [decision model grammar](decide.md).
+
+Only `dalgona/decider/set` MAY write `approval_decider.decider` through the protocol. Generic writes MUST reject that key. The settings panel MUST NOT list it.
+
+An empty model or decider selection MUST restore automatic selection. The next decision MUST use the saved settings without a restart.
 
 The `auto` theme MUST follow the system and use `night` or `day`. The `auto-soft` theme MUST follow the system and use `soft-night` or `soft-day`. The `status_hide` key MUST NOT name `model`.
 

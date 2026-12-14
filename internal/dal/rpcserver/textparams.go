@@ -42,6 +42,8 @@ var methodTexts = map[string]textExtractor{
 	methodWorkspaceExec:          locatedTexts(textLocation{path: "text", policy: workspaceExecPolicy}),
 	rpc.MethodPresetSet:          directTexts("name"),
 	rpc.MethodRoleSet:            directTexts("model"),
+	rpc.MethodDeciderSet:         directTexts("spec"),
+	rpc.MethodDeciderCheck:       directTexts("spec"),
 	rpc.MethodRecipeRun:          directTexts("target", "prompt", "cwd", "args"),
 	rpc.MethodSymbolSearch:       directTexts("cwd", "query"),
 	rpc.MethodBtwAsk:             directTexts("question"),

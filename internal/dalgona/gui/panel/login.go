@@ -76,6 +76,9 @@ func targetKey(t rpc.AuthTarget) string {
 func (l *loginPanel) open(r shell.Route) {
 	orphans, picker := l.orphans, l.picker
 	*l = loginPanel{endpoint: r.Thread.Endpoint, thread: r.Thread.Thread, orphans: orphans, picker: picker, opened: make(chan error, 1)}
+	if r.Context != "" {
+		l.picked = targetKey(rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: r.Context})
+	}
 	l.filter = newField("Filter providers", linePolicy)
 	l.key = newField("API key", keyPolicy)
 	l.key.secret = true

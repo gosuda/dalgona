@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/decide"
 )
 
 const (
@@ -91,24 +92,6 @@ var (
 	builtinOrder    = []string{PresetBalanced, PresetDeep, PresetLight}
 )
 
-var providerRoleDefaults = map[string]model.Preset{
-	"zai":         {Default: "glm-5.3", Slow: "glm-5.4", Smol: "glm-5.3-flash"},
-	"xai":         {Default: "grok-4.6", Slow: "grok-4.7", Smol: "grok-4.20-0309-non-reasoning"},
-	"muse-code":   {Default: "muse-spark-1.3", Slow: "muse-wonder-1.0", Smol: "muse-ember-1.0"},
-	"devin":       {Default: "swe-1-6", Slow: "swe-1-6", Smol: "swe-1-6"},
-	"cursor":      {Default: "claude-opus-5-5", Slow: "claude-fable-5-1", Smol: "claude-haiku-5-5"},
-	"antigravity": {Default: "gemini-3.8-flash", Slow: "gemini-4-argon", Smol: "gemini-3.5-flash-lite"},
-	"copilot":     {Default: "gpt-6.1-sol", Slow: "gpt-6-astra-1m", Smol: "gpt-6-luna-1m"},
-	"openrouter":  {Default: "anthropic/claude-opus-5-5", Slow: "anthropic/claude-fable-5-1", Smol: "anthropic/claude-haiku-5-5"},
-	"deepseek":    {Default: "deepseek-v4-pro", Slow: "deepseek-v4-pro", Smol: "deepseek-v4-flash"},
-	"opencode-go": {Default: "kimi-k2.7-code", Slow: "kimi-k3.1-pro", Smol: "deepseek-v4-flash"},
-	"commandcode": {Default: "claude-sonnet-5", Slow: "claude-fable-5-1", Smol: "claude-haiku-5-5"},
-	"minimax":     {Default: "MiniMax-M4", Slow: "MiniMax-M4", Smol: "MiniMax-M3.1-Flash"},
-	"qwen":        {Default: "qwen3.7-plus", Slow: "qwen3.8-max", Smol: "qwen3.8-flash"},
-	"kimi":        {Default: "kimi-for-coding", Slow: "k3.1-pro", Smol: "k3"},
-	"moonshot":    {Default: "kimi-k2.7-code", Slow: "kimi-k3.1-pro", Smol: "kimi-k3"},
-}
-
 var providerPriority = []string{
 	"anthropic",
 	"openai",
@@ -142,7 +125,7 @@ func ValidPresetRole(role string) bool {
 func BuiltinPresets(authenticatedProviders ...string) []PresetSpec {
 	ordered := orderPresetProviders(authenticatedProviders)
 	primary := ordered[0]
-	primarySet := roleModelsFor(primary)
+	primarySet := model.Presets[primary]
 	fallbacks := ordered[1:]
 	return []PresetSpec{
 		buildBuiltinPreset(PresetBalanced, primary, primarySet, fallbacks, presetProfile{defaultRole: "default", defaultEffort: "medium", slowRole: "slow", slowEffort: "high", smolRole: "smol", smolEffort: "low", advisorRole: "slow", advisorEffort: "medium"}),
@@ -195,13 +178,14 @@ func orderPresetProviders(authenticated []string) []string {
 	}
 	present := make(map[string]bool, len(authenticated))
 	for _, provider := range authenticated {
-		if id := strings.ToLower(strings.TrimSpace(provider)); id != "" {
+		id := strings.ToLower(strings.TrimSpace(provider))
+		if vendor, _ := decide.LookupVendor(id); id != "" && !vendor.DecisionsOnly {
 			present[id] = true
 		}
 	}
 	var ordered []string
 	for _, id := range providerPriority {
-		if present[id] {
+		if _, ok := model.PresetFor(id); present[id] && ok {
 			ordered = append(ordered, id)
 		}
 	}
@@ -209,17 +193,6 @@ func orderPresetProviders(authenticated []string) []string {
 		return []string{"anthropic", "openai", "google"}
 	}
 	return ordered
-}
-
-func roleModelsFor(provider string) model.Preset {
-	if preset, ok := model.PresetFor(provider); ok {
-		return preset
-	}
-	if preset, ok := providerRoleDefaults[provider]; ok {
-		return preset
-	}
-	preset, _ := model.PresetFor("anthropic")
-	return preset
 }
 
 func selectRoleModel(set model.Preset, role string) string {
@@ -240,7 +213,7 @@ func qualifyRoleModel(provider, modelName string) string {
 func collectRoleFallbacks(providers []string, role, primaryModel string) []string {
 	var out []string
 	for _, provider := range providers {
-		candidate := qualifyRoleModel(provider, selectRoleModel(roleModelsFor(provider), role))
+		candidate := qualifyRoleModel(provider, selectRoleModel(model.Presets[provider], role))
 		if candidate != primaryModel && !slices.Contains(out, candidate) {
 			out = append(out, candidate)
 		}

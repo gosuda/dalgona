@@ -7,11 +7,11 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth"
 )
 
-func TestBuiltinProviderRegistryCoversAllNineteenProviders(t *testing.T) {
+func TestBuiltinProviderRegistryCoversChatAndDecisionProviders(t *testing.T) {
 	want := []string{
-		"anthropic", "antigravity", "chatgpt", "commandcode", "copilot", "cursor",
-		"deepseek", "devin", "google", "kimi", "minimax", "moonshot", "muse-code",
-		"openai", "opencode-go", "openrouter", "qwen", "xai", "zai",
+		"anthropic", "antigravity", "baseten", "chatgpt", "cloudflare-workers-ai", "commandcode", "copilot", "cursor",
+		"deepseek", "devin", "google", "inception", "kimi", "liquid", "minimax", "moonshot", "muse-code",
+		"nace", "openai", "opencode-go", "openrouter", "perplexity", "qwen", "subq", "typesafe", "xai", "zai",
 	}
 	got := auth.Providers()
 	if !slices.Equal(got, want) {

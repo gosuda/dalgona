@@ -286,6 +286,13 @@ func (m *model) loginProvidersView() panelView {
 	return view
 }
 
+func loginProviderName(p rpc.AuthDescriptor) string {
+	if p.KeyHint != "" && p.DisplayName != "" {
+		return sanitizeText(p.DisplayName)
+	}
+	return sanitizeText(p.Target.ID)
+}
+
 func (m *model) appendGroupedProviderRows(view *panelView, items []rpc.AuthDescriptor, selected int) {
 	idCells, stateCells := m.loginColumnWidths(items)
 	th := m.screen.dockTheme()
@@ -299,7 +306,7 @@ func (m *model) appendGroupedProviderRows(view *panelView, items []rpc.AuthDescr
 		if i == selected {
 			view.cursor = len(view.body)
 		}
-		row := m.screen.pad(sanitizeText(p.Target.ID), idCells) + "  " +
+		row := m.screen.pad(loginProviderName(p), idCells) + "  " +
 			m.screen.pad(loginStateSummary(p), stateCells) + "  " +
 			loginAffordanceText(p)
 		view.body = append(view.body, row)
@@ -309,7 +316,7 @@ func (m *model) appendGroupedProviderRows(view *panelView, items []rpc.AuthDescr
 func (m *model) loginColumnWidths(items []rpc.AuthDescriptor) (int, int) {
 	idCells, stateCells := 0, 0
 	for _, p := range items {
-		idCells = max(idCells, m.screen.cells(sanitizeText(p.Target.ID)))
+		idCells = max(idCells, m.screen.cells(loginProviderName(p)))
 		stateCells = max(stateCells, m.screen.cells(loginStateSummary(p)))
 	}
 	return idCells, stateCells
@@ -317,8 +324,8 @@ func (m *model) loginColumnWidths(items []rpc.AuthDescriptor) (int, int) {
 
 func (m *model) loginMethodsView() panelView {
 	panel := m.login
-	id := sanitizeText(panel.provider.Target.ID)
-	view := panelView{kind: "login", layout: panelLogin, title: "Log in to " + id, cursor: panel.cursor, scroll: panel.scroll}
+	name := loginProviderName(panel.provider)
+	view := panelView{kind: "login", layout: panelLogin, title: "Log in to " + name, cursor: panel.cursor, scroll: panel.scroll}
 	offset := m.appendSlotSummary(&view, panel.provider.Slots)
 	if len(panel.methods) == 0 {
 		view.body = append(view.body, m.loginUnavailableNote(panel.provider))
@@ -362,12 +369,17 @@ func (m *model) loginUnavailableNote(provider rpc.AuthDescriptor) string {
 
 func (m *model) loginKeyView() panelView {
 	panel := m.login
-	id := sanitizeText(panel.provider.Target.ID)
+	name := loginProviderName(panel.provider)
+	body := m.screen.wrap(name, panelBodyWidth(&m.screen))
+	body = append(body, m.screen.wrap("Type the key. It is saved only when this provider accepts it.", panelBodyWidth(&m.screen))...)
+	if hint := sanitizeText(panel.provider.KeyHint); hint != "" {
+		body = append(body, m.screen.dockTheme().paint(roleDim, hint))
+	}
 	return panelView{
 		kind:    "login",
 		layout:  panelLogin,
-		title:   "API key for " + id,
-		body:    []string{"Type the key. It is saved only when " + id + " accepts it."},
+		title:   "API key",
+		body:    body,
 		actions: loginActions(panel.err, loginKeyHint),
 		cursor:  -1,
 	}

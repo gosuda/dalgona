@@ -494,7 +494,7 @@ func TestRuntime_advisorRequestUsesRoleModelMediumEffortAndOnlyGrantedTools(t *t
 	h := newHarness(t, func(cfg *config.Config) {
 		cfg.Model, cfg.Advisor.Review, cfg.Advisor.Tools = "openai/gpt-6.1-sol", config.AdvisorReviewAgentEnd, []string{"read"}
 	})
-	h.model.models = []string{"gpt-6.1-sol", "gpt-6-astra"}
+	h.model.models = []string{"gpt-6.1-sol", "gpt-6.3-astra"}
 	h.model.push(roleAdvisor, calls(call{id: "x1", name: "exec", args: `{"command":"ls"}`}), text("done"))
 	h.write("secret.txt", "mention-body-7731\n")
 	thread, _ := h.start()
@@ -506,8 +506,8 @@ func TestRuntime_advisorRequestUsesRoleModelMediumEffortAndOnlyGrantedTools(t *t
 		t.Fatalf("primary effort = %q, want the keyword's max", effort(primary))
 	}
 	request := h.model.request(roleAdvisor, 0)
-	if request["model"] != "gpt-6-astra" {
-		t.Fatalf("advisor model = %v, want the slow preset gpt-6-astra", request["model"])
+	if request["model"] != "gpt-6.3-astra" {
+		t.Fatalf("advisor model = %v, want the slow preset gpt-6.3-astra", request["model"])
 	}
 	if effort(request) != "medium" {
 		t.Fatalf("advisor effort = %q, want medium", effort(request))
@@ -532,7 +532,7 @@ func TestRuntime_entryModelAdvisorResolvesThroughConfiguredRoles(t *testing.T) {
 	}{
 		{name: "roles advisor wins", roles: config.RolesConfig{Advisor: "openai/gpt-6-luna", Slow: "openai/gpt-6-terra"}, want: "gpt-6-luna"},
 		{name: "roles slow is second", roles: config.RolesConfig{Slow: "openai/gpt-6-terra"}, want: "gpt-6-terra"},
-		{name: "the slow preset is third", want: "gpt-6-astra"},
+		{name: "the slow preset is third", want: "gpt-6.3-astra"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -542,7 +542,7 @@ func TestRuntime_entryModelAdvisorResolvesThroughConfiguredRoles(t *testing.T) {
 					Model: "advisor", Review: config.AdvisorReviewAgentEnd, Interval: 1, Sync: config.AdvisorSyncOff, Enabled: true,
 				}}
 			})
-			h.model.models = []string{"gpt-6.1-sol", "gpt-6-astra"}
+			h.model.models = []string{"gpt-6.1-sol", "gpt-6.3-astra"}
 			thread, _ := h.start()
 			h.submit(thread, "review this turn")
 			h.model.waitRequests(roleAdvisor, 1)
