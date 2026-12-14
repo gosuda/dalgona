@@ -145,6 +145,7 @@ var uiaRoles = [...]uiaRoleMapping{
 	RoleDialog:       {uiaPaneControlType, 0},
 	RoleMenu:         {uiaMenuControlType, 0},
 	RoleStatus:       {uiaStatusBarControlType, 0},
+	RoleSeparator:    {50038, 0},
 	RoleError:        {uiaTextControlType, 0},
 }
 

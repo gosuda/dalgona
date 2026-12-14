@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gioui.org/gesture"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
@@ -412,6 +413,19 @@ func groupByWorkspace(rows []laneRow) ([]workspaceGroup, bool) {
 	return groups, hasCwd
 }
 
+func updateHeading(gtx layout.Context, hover *gesture.Click) {
+	for {
+		if _, ok := gtx.Event(key.FocusFilter{Target: hover}); !ok {
+			break
+		}
+	}
+	for {
+		if _, ok := hover.Update(gtx.Source); !ok {
+			break
+		}
+	}
+}
+
 func (s *Shell) workspaceHeading(f frame, cwd string) layout.Widget {
 	label := cmp.Or(textinput.Escaped(folderLabel(cwd)), "Other")
 	return func(gtx layout.Context) layout.Dimensions {
@@ -421,13 +435,9 @@ func (s *Shell) workspaceHeading(f frame, cwd string) layout.Widget {
 			Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.Dim, MaxLines: 1,
 		}
 		hover, tip := s.nav.wsHover(cwd)
-		for {
-			if _, ok := hover.Update(gtx.Source); !ok {
-				break
-			}
-		}
+		updateHeading(gtx, hover)
 		return tip.Layout(gtx, chrome.TooltipSpec{
-			Shaper: s.shaper, Palette: p, Text: textinput.Escaped(cwd), Hovered: hover.Hovered(),
+			Shaper: s.shaper, Palette: p, Text: textinput.Escaped(cwd), Hovered: hover.Hovered(), Focused: gtx.Focused(hover),
 		}, func(gtx layout.Context) layout.Dimensions {
 			dims := layout.Inset{Top: logical(theme.Space3), Bottom: logical(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return chrome.DrawText(gtx, s.shaper, st, label)
@@ -435,7 +445,11 @@ func (s *Shell) workspaceHeading(f frame, cwd string) layout.Widget {
 			if cwd != "" {
 				stack := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 				hover.Add(gtx.Ops)
+				access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{Role: platform.RoleHeading, Level: 3, Name: label, Description: textinput.Escaped(cwd), Focusable: true}, access.Actions{Tag: hover})
 				stack.Pop()
+				if gtx.Focused(hover) {
+					chrome.FocusRing(gtx, p.Text, dims.Size, 0)
+				}
 			}
 			return dims
 		})

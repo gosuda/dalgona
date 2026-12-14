@@ -27,6 +27,7 @@ type Env struct {
 	Clipboard        func() platform.ClipboardReader
 	Wake             func()
 	Still            bool
+	Opaque           bool
 	Inactive         bool
 	Modal            bool
 	Docked           bool

@@ -33,7 +33,7 @@ func roleClass(r Role) semantic.ClassOp {
 	case RoleTextField, RoleSecureField:
 		return semantic.Editor
 	case RoleDocument, RoleHeading, RoleList, RoleListItem, RoleTable, RoleRow, RoleColumnHeader, RoleRowHeader, RoleCell,
-		RoleCode, RoleMath, RoleFigure, RoleImage, RoleTerminal, RoleDialog, RoleMenu, RoleStatus, RoleError:
+		RoleCode, RoleMath, RoleFigure, RoleImage, RoleTerminal, RoleDialog, RoleMenu, RoleStatus, RoleSeparator, RoleError:
 	}
 	return semantic.Unknown
 }

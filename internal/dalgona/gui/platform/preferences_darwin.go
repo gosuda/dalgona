@@ -15,6 +15,13 @@ import (
 	"unsafe"
 )
 
+func ReducedTransparency(ctx context.Context) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	return bool(C.dalgona_preferences_reduce_transparency()), nil
+}
+
 func ReducedMotion(ctx context.Context) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err

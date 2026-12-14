@@ -39,6 +39,7 @@ const (
 	RoleDialog
 	RoleMenu
 	RoleStatus
+	RoleSeparator
 	RoleError
 )
 

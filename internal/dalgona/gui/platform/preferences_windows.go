@@ -4,6 +4,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -81,6 +82,28 @@ type windowMessage struct {
 type registeredClass struct {
 	name     *uint16
 	instance windows.Handle
+}
+
+func ReducedTransparency(ctx context.Context) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, personalizeKey, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return true, fmt.Errorf("read Windows transparency effects: check personalization settings: %w", err)
+	}
+	defer k.Close()
+	enabled, _, err := k.GetIntegerValue("EnableTransparency")
+	if errors.Is(err, registry.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return true, fmt.Errorf("read Windows transparency effects: check personalization settings: %w", err)
+	}
+	return enabled == 0, nil
 }
 
 func ReducedMotion(ctx context.Context) (bool, error) {

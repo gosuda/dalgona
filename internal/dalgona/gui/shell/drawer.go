@@ -251,6 +251,14 @@ func (s *Shell) updateDrawerTabs(gtx layout.Context) {
 }
 
 func (s *Shell) updateDrawerResize(gtx layout.Context) {
+	if s.drawerDocked() && s.drawer.maxW > 0 {
+		current := s.clampDrawerForLayout(s.drawer.width)
+		limits := dividerRange{int(theme.DrawerMinWidth), s.drawer.maxW, -1}
+		next := limits.width(gtx, &s.drawer.resize, current)
+		if next != current {
+			s.setDrawerWidth(gtx, next)
+		}
+	}
 	pxPerDp := max(gtx.Metric.PxPerDp, 0.01)
 	for {
 		ev, ok := s.drawer.resize.Update(gtx.Metric, gtx.Source, gesture.Horizontal)
@@ -274,15 +282,18 @@ func (s *Shell) applyDrawerDrag(gtx layout.Context, ev pointer.Event, pxPerDp fl
 			s.drawer.resizeStart = ev.Position.X
 		}
 		deltaDp := int(math.Round(float64((ev.Position.X - s.drawer.resizeStart) / pxPerDp)))
-		next := s.clampDrawerForLayout(s.drawer.resizeBase - deltaDp)
-		if next != s.drawer.width {
-			s.drawer.width = next
-			s.notifyDrawer()
-			gtx.Execute(op.InvalidateCmd{})
-		}
+		s.setDrawerWidth(gtx, s.drawer.resizeBase-deltaDp)
 	case pointer.Release, pointer.Cancel:
 		s.drawer.resizing = false
 	case pointer.Move, pointer.Enter, pointer.Leave, pointer.Scroll:
+	}
+}
+
+func (s *Shell) setDrawerWidth(gtx layout.Context, width int) {
+	if next := s.clampDrawerForLayout(width); next != s.drawer.width {
+		s.drawer.width = next
+		s.notifyDrawer()
+		gtx.Execute(op.InvalidateCmd{})
 	}
 }
 
@@ -342,9 +353,8 @@ func (s *Shell) paintDrawerResizeEdge(gtx layout.Context, p theme.Palette, leftX
 	edgeW := chrome.Dp(gtx, drawerResizeEdge)
 	left := max(0, leftX-edgeW/2)
 	rect := image.Rect(left, 0, left+edgeW, height)
+	s.divider(gtx, p, rect, &s.drawer.resize, "Inspection drawer width")
 	defer clip.Rect(rect).Push(gtx.Ops).Pop()
-	pointer.CursorColResize.Add(gtx.Ops)
-	s.drawer.resize.Add(gtx.Ops)
 	if s.drawer.resizing {
 		border := chrome.Dp(gtx, theme.BorderWidth)
 		chrome.FillRect(gtx, p.Strong, image.Rect(leftX-border, 0, leftX+border, height))
@@ -516,7 +526,7 @@ func (s *Shell) paintDrawerTab(gtx layout.Context, p theme.Palette, click *widge
 func (s *Shell) drawerHideButton(gtx layout.Context, p theme.Palette) layout.Dimensions {
 	tip := drawerHideLabel + " (" + shortcutText("Mod+Shift+D") + ")"
 	return s.drawer.hideTip.Layout(gtx, chrome.TooltipSpec{
-		Shaper: s.shaper, Palette: p, Text: tip, Hovered: s.drawer.hide.Hovered(), AlignRight: true,
+		Shaper: s.shaper, Palette: p, Text: tip, Hovered: s.drawer.hide.Hovered(), Focused: gtx.Focused(&s.drawer.hide), AlignRight: true,
 	}, func(gtx layout.Context) layout.Dimensions {
 		return s.control(gtx, p, button{
 			click:   &s.drawer.hide,
@@ -537,7 +547,7 @@ func (s *Shell) drawerToggleButton(gtx layout.Context, p theme.Palette) layout.D
 		tip += " · Terminal session active"
 	}
 	return s.drawer.toggleTip.Layout(gtx, chrome.TooltipSpec{
-		Shaper: s.shaper, Palette: p, Text: tip, Hovered: s.drawer.toggle.Hovered(), AlignRight: true,
+		Shaper: s.shaper, Palette: p, Text: tip, Hovered: s.drawer.toggle.Hovered(), Focused: gtx.Focused(&s.drawer.toggle), AlignRight: true,
 	}, func(gtx layout.Context) layout.Dimensions {
 		return s.paintDrawerToggle(gtx, p, activePTY)
 	})

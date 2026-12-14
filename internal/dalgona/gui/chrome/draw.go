@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 
+	"gioui.org/f32"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -55,6 +56,17 @@ func FillRRect(gtx layout.Context, c color.NRGBA, r image.Rectangle, radius int)
 }
 
 func StrokeRRect(gtx layout.Context, c color.NRGBA, r image.Rectangle, radius, width int) {
+	if width <= 0 || r.Empty() {
+		return
+	}
+	if 2*width >= min(r.Dx(), r.Dy()) {
+		FillRRect(gtx, c, r, radius)
+		return
+	}
+	half := float32(width) / 2
+	defer op.Affine(f32.Affine2D{}.Offset(f32.Pt(half, half))).Push(gtx.Ops).Pop()
+	r.Max = r.Max.Sub(image.Pt(width, width))
+	radius = InnerRadius(radius, width/2)
 	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: clip.UniformRRect(r, radius).Path(gtx.Ops), Width: float32(width)}.Op())
 }
 
@@ -89,7 +101,7 @@ func OuterRadius(inner, outset int) int {
 func FocusRing(gtx layout.Context, c color.NRGBA, size image.Point, radius int) {
 	offset := Dp(gtx, theme.FocusOffset)
 	width := Dp(gtx, theme.FocusWidth)
-	grow := offset + width/2
+	grow := offset + width
 	r := image.Rectangle{Min: image.Pt(-grow, -grow), Max: size.Add(image.Pt(grow, grow))}
 	StrokeRRect(gtx, c, r, OuterRadius(radius, grow), width)
 }
@@ -103,7 +115,7 @@ func Clickable(gtx layout.Context, click *widget.Clickable, ring color.NRGBA, ra
 		})
 		if gtx.Focused(click) {
 			width := Dp(gtx, theme.FocusWidth)
-			inset := Dp(gtx, theme.FocusOffset) + width/2
+			inset := Dp(gtx, theme.FocusOffset)
 			bounds := image.Rectangle{Max: dims.Size.Sub(image.Pt(Dp(gtx, scrollbarTrackWidth), 0))}.Inset(inset)
 			StrokeRRect(gtx, ring, bounds, InnerRadius(radius, inset), width)
 		}

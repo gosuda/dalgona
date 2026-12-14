@@ -121,6 +121,7 @@ func (t *Transcript) paintRailMarker(gtx layout.Context, env shell.Env, p *pane,
 		Palette: t.palette,
 		Text:    d.turn.preview,
 		Hovered: m.click.Hovered(),
+		Focused: mgtx.Focused(&m.click),
 		Above:   d.above,
 	}, draw)
 }

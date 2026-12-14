@@ -309,7 +309,7 @@ func (s *Shell) card(gtx layout.Context, f frame, spec cardSpec) {
 	p := f.palette
 	size := gtx.Constraints.Max
 	scrim := image.Rectangle{Max: size}
-	chrome.Scrim(gtx, f.theme, false, scrim)
+	chrome.Scrim(gtx, f.theme, f.opaque, scrim)
 	if spec.backdropDismiss {
 		scrimStack := clip.Rect(scrim).Push(gtx.Ops)
 		s.panel.scrimClick.Add(gtx.Ops)

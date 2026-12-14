@@ -450,7 +450,7 @@ func (win *window) drainDrops() {
 }
 
 func (win *window) shellFrame(v *state.View, l look) shell.Frame {
-	return shell.Frame{Theme: win.app.themeFor(v, win, l), View: v, Still: l.still, Inactive: !win.focused}
+	return shell.Frame{Theme: win.app.themeFor(v, win, l), View: v, Still: l.still, Opaque: l.opaque, Inactive: !win.focused}
 }
 
 func (win *window) semanticsActive() bool {

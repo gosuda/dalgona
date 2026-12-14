@@ -267,9 +267,9 @@ func (t *Transcript) drawFocusRing(gtx layout.Context) {
 		return
 	}
 	width := chrome.Dp(gtx, theme.FocusWidth)
-	inset := chrome.Dp(gtx, theme.FocusOffset) + width/2
+	inset := chrome.Dp(gtx, theme.FocusOffset)
 	bounds := image.Rectangle{Max: gtx.Constraints.Max}.Inset(inset)
-	chrome.StrokeRRect(gtx, t.palette.Text, bounds, chrome.Dp(gtx, theme.RadiusEdit), width)
+	chrome.StrokeRRect(gtx, t.palette.Text, bounds, chrome.OuterRadius(chrome.Dp(gtx, theme.RadiusEdit), width/2), width)
 }
 
 func (t *Transcript) layoutInput(gtx layout.Context, env shell.Env, p *pane) {

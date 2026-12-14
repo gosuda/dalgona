@@ -134,7 +134,7 @@ func (b *btwPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 func (b *btwPanel) body(s *scene) []layout.Widget {
 	out := []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions {
-			return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: s.env.Theme, Edge: chrome.BarBottom}, func(gtx layout.Context) layout.Dimensions {
+			return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: s.env.Theme, Edge: chrome.BarBottom, Opaque: s.env.Opaque}, func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: dpUnit(theme.Space2), Bottom: dpUnit(theme.Space2), Left: dpUnit(theme.Space3), Right: dpUnit(theme.Space3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return b.question.layout(gtx, s)
 				})
