@@ -401,26 +401,27 @@ describe("Power Pack composer helpers", () => {
 
 	test("reverse history ranks a prefix above a subsequence and keeps recency on ties", () => {
 		const list = ["a_b_c old", "abc newest", "xabc"];
-		expect(searchHistoryReverse(list, "abc")).toEqual([
+		expect(searchHistoryReverse(list, "abc").map(({ item }) => item)).toEqual([
 			"abc newest",
 			"xabc",
 			"a_b_c old",
 		]);
-		expect(searchHistoryReverse(["abc one", "abc two"], "abc")).toEqual([
-			"abc two",
-			"abc one",
-		]);
+		expect(
+			searchHistoryReverse(["abc one", "abc two"], "abc").map(
+				({ item }) => item,
+			),
+		).toEqual(["abc two", "abc one"]);
 		expect(searchHistoryReverse(list, "acb")).toEqual([]);
 	});
 
 	test("searches prompt history newest-first and deduplicates", () => {
 		const list = ["fix build", "add test", "fix lint", "add test"];
-		expect(searchHistoryReverse(list, "")).toEqual([
+		expect(searchHistoryReverse(list, "").map(({ item }) => item)).toEqual([
 			"add test",
 			"fix lint",
 			"fix build",
 		]);
-		expect(searchHistoryReverse(list, "FIX")).toEqual([
+		expect(searchHistoryReverse(list, "FIX").map(({ item }) => item)).toEqual([
 			"fix lint",
 			"fix build",
 		]);

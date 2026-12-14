@@ -529,7 +529,7 @@ An explicit `off` MUST send `dangerFullAccess`. Without a choice the client MUST
 Inline pickers hide while a request card is open.
 The primary submit control MUST read `Send` while idle, `Stop` while working with empty input, and `Steer` when text or attachments exist.
 Activating `Stop` MUST interrupt the running turn, and a secondary `Stop` control MUST stay available when drafting during a turn.
-Floating `/` and `@` completion popups MUST overlay above the composer card without shifting input height or animating on entrance.
+Floating `/` and `@` completion popups MUST overlay above the composer card without shifting input height or animating on entrance. Slash, mention and prompt history completions MUST mark only the ranker's matched spans in the winning field using the command palette's emphasis.
 Completion lists MUST fit between the visible header and composer and keep the keyboard selection visible. Completion help MUST NOT overlap the message label. Compact layouts MUST expose full picker values to touch and keyboard users.
 
 While a turn runs, Alt+Enter MUST queue the message as a follow-up. Enter MUST steer the turn instead.

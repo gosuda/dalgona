@@ -35,6 +35,7 @@ type fileRequest struct {
 }
 
 type completionItem struct {
+	match     ranker.Match
 	primary   string
 	secondary string
 	insert    string
@@ -188,7 +189,7 @@ func (c *completion) receiveRoles(cv state.CallView) {
 	c.roleState = state.CallSucceeded
 	for _, role := range []string{rpc.PresetRoleSmol, rpc.PresetRoleSlow, rpc.PresetRoleDefault, rpc.PresetRoleAdvisor} {
 		if id := result.Roles[role].Model; id != "" {
-			c.roles = append(c.roles, ranker.Candidate{ID: role, Fields: []string{role, id}})
+			c.roles = append(c.roles, modelCandidate(role, id))
 		}
 	}
 }
@@ -256,24 +257,24 @@ func (c *completion) items(env frame) []completionItem {
 	}
 	out = append(out, models...)
 	if spec.wantSymbols {
-		out = appendSymbolCompletionItems(out, c.symbols)
+		out = appendSymbolCompletionItems(out, c.symbols, spec.fileQuery)
 	}
 	return out
 }
 
 func appendFileCompletionItems(out []completionItem, paths []string, spec mentionSpec, limit int) []completionItem {
 	if spec.folderOnly {
-		for _, dir := range matchingFolders(paths, spec.fileQuery, limit) {
-			out = append(out, completionItem{primary: dir, secondary: "folder", insert: dir})
-		}
+		out = append(out, matchingFolders(paths, spec.fileQuery, limit)...)
 	}
 	for _, p := range paths {
 		if len(out) >= limit {
 			break
 		}
+		base := path.Base(strings.ReplaceAll(p, `\`, "/"))
 		target := p + spec.lineSuffix
 		out = append(out, completionItem{
-			primary:   path.Base(strings.ReplaceAll(p, `\`, "/")) + spec.lineSuffix,
+			match:     ranker.FileMatch(spec.fileQuery, base, p),
+			primary:   base + spec.lineSuffix,
 			secondary: target,
 			insert:    target,
 		})
@@ -281,7 +282,7 @@ func appendFileCompletionItems(out []completionItem, paths []string, spec mentio
 	return out
 }
 
-func matchingFolders(paths []string, query string, limit int) []string {
+func matchingFolders(paths []string, query string, limit int) []completionItem {
 	var dirs []ranker.Candidate
 	seen := make(map[string]bool, len(paths))
 	for _, p := range paths {
@@ -294,19 +295,21 @@ func matchingFolders(paths []string, query string, limit int) []string {
 		dirs = append(dirs, ranker.Candidate{ID: dir, Fields: []string{dir}})
 	}
 	matches := ranker.Rank(query, dirs, limit)
-	out := make([]string, len(matches))
+	out := make([]completionItem, len(matches))
 	for i, match := range matches {
-		out[i] = dirs[match.Index].ID
+		dir := dirs[match.Index].ID
+		out[i] = completionItem{primary: dir, secondary: "folder", insert: dir, match: match}
 	}
 	return out
 }
 
-func appendSymbolCompletionItems(out []completionItem, symbols []rpc.SymbolMatch) []completionItem {
+func appendSymbolCompletionItems(out []completionItem, symbols []rpc.SymbolMatch, query string) []completionItem {
 	for _, sym := range symbols {
 		if len(out) >= fileRowLimit {
 			break
 		}
 		out = append(out, completionItem{
+			match:     ranker.FileMatch(query, sym.Name, ""),
 			primary:   sym.Name,
 			secondary: formatSymbolSecondary(sym),
 			insert:    formatSymbolInsert(sym),
@@ -387,7 +390,7 @@ func (c *completion) boundTo(d *Dock) bool {
 func completionRows(items []completionItem) []listRow {
 	rows := make([]listRow, len(items))
 	for i, it := range items {
-		rows[i] = listRow{primary: it.primary, secondary: it.secondary}
+		rows[i] = listRow{primary: it.primary, secondary: it.secondary, match: it.match}
 	}
 	return rows
 }

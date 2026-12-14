@@ -350,6 +350,15 @@ func checkSymbolMentionCompletion(t *testing.T) {
 	if !hSym.shows("ParseToken") {
 		t.Fatal("symbol search result not shown in completion list")
 	}
+	var marked strings.Builder
+	for part, matched := range hSym.dock.files.shown[0].match.Runs(0, "ParseToken", 0) {
+		if matched {
+			marked.WriteString(part)
+		}
+	}
+	if marked.String() != "Parse" {
+		t.Fatalf("marked symbol text = %q, want Parse", marked.String())
+	}
 	hSym.press(key.NameReturn, 0)
 	if hSym.text() != "fix @internal/parser.go:L18-L40 " {
 		t.Fatalf("symbol insert = %q", hSym.text())

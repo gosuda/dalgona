@@ -266,6 +266,9 @@ Page movement MUST count only visible item rows, excluding the preview and hints
 The list MUST filter its items by the text of the input line.
 The list MUST rank items with the shared completion ranker.
 The ranker MUST order matches as exact, prefix, substring, subsequence, then trigram overlap of at least half the query trigrams.
+Command, model, file and symbol completions MUST mark matched spans in the winning field with the keyword mark style.
+Model completions MUST rank sanitized labels and display names and mark only matching characters in the displayed text.
+From window height 5, the completion popup MUST keep the selected result visible.
 Ties MUST keep list order.
 A model row MUST match its id and its display name.
 A `/resume` row MUST match its title, preview, and id.

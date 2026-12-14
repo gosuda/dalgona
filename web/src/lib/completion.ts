@@ -120,12 +120,12 @@ function subsequence(query: string[], field: string[], spans: Span[]): number {
 	return -1;
 }
 
-class Ranker {
+export class Ranker {
 	readonly query: string[] = [];
 	readonly prefix: Uint32Array;
-	readonly seen = new Map<string, number>();
+	readonly seen: Map<string, number> = new Map();
 	readonly field: string[] = [];
-	generation = 0;
+	generation: number = 0;
 	spans: Span[] = [];
 
 	constructor(text: string) {

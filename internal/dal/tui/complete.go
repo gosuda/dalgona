@@ -114,7 +114,7 @@ func commandItems(query string, machines bool) []listItem {
 	items := make([]listItem, len(matches))
 	for i, match := range matches {
 		c := offered[match.Index]
-		items[i] = listItem{id: c.name, label: commandLabel(c), detail: c.summary}
+		items[i] = listItem{id: c.name, label: commandLabel(c), detail: c.summary, match: match, matchOffset: 1}
 	}
 	return items
 }
@@ -287,25 +287,24 @@ func modelMentionItems(models []rpc.Model, query string, floor, limit int) []lis
 	models = mentionEffortModels(models, query)
 	candidates := make([]ranker.Candidate, len(models))
 	for i, item := range models {
-		candidates[i] = ranker.Candidate{ID: item.ID, Fields: []string{item.ID, item.DisplayName}}
+		candidates[i] = ranker.Candidate{ID: item.ID, Fields: []string{sanitizeText(item.ID), sanitizeText(item.DisplayName)}}
 	}
 	var items []listItem
 	for _, match := range ranker.Rank(query, candidates, 0) {
 		if match.Score < floor || len(items) == limit {
 			break
 		}
-		item := models[match.Index]
+		item := candidates[match.Index]
 		if (textinput.Field{Name: "path"}).Check(item.ID) != nil {
 			continue
 		}
-		items = append(items, listItem{id: item.ID, label: sanitizeText(item.ID), detail: modelMentionDetail(item)})
+		items = append(items, listItem{id: item.ID, label: item.Fields[0], detail: modelMentionDetail(item.Fields[0], item.Fields[1]), match: match})
 	}
 	return items
 }
 
-func modelMentionDetail(item rpc.Model) string {
-	name := sanitizeText(item.DisplayName)
-	if name == "" || name == sanitizeText(item.ID) {
+func modelMentionDetail(label, name string) string {
+	if name == "" || name == label {
 		return "model"
 	}
 	return "model · " + name
@@ -511,12 +510,12 @@ func (c *completion) refreshMentions(models []rpc.Model) {
 		c.items = modelMentionItems(models, rest, 0, popupItems)
 	} else {
 		matches := modelMentionItems(models, c.query, mentionModelFloor, mentionModelRows)
-		c.items = buildSearchPopupItems(c.search, matches)
+		c.items = buildSearchPopupItems(c.search, matches, c.query)
 	}
 	c.cursor = min(c.cursor, max(0, len(c.items)-1))
 }
 
-func buildSearchPopupItems(msg searchResultMsg, models []listItem) []listItem {
+func buildSearchPopupItems(msg searchResultMsg, models []listItem, query string) []listItem {
 	items := make([]listItem, 0, popupItems)
 	seen := make(map[string]struct{}, popupItems)
 	limit := popupItems - len(models)
@@ -532,11 +531,14 @@ func buildSearchPopupItems(msg searchResultMsg, models []listItem) []listItem {
 	}
 	appendDirItems(msg.dirs, add)
 	appendFileItems(msg.files, msg.suffix, add)
+	for i := range items {
+		items[i].matchPath(query, msg.suffix)
+	}
 	limit = popupItems
 	for _, item := range models {
 		add(item)
 	}
-	appendSymbolItems(msg.symbols, add)
+	appendSymbolItems(msg.symbols, query, add)
 	return items
 }
 
@@ -563,12 +565,13 @@ func appendFileItems(files []fileHit, suffix string, add func(listItem)) {
 	}
 }
 
-func appendSymbolItems(symbols []rpc.SymbolMatch, add func(listItem)) {
+func appendSymbolItems(symbols []rpc.SymbolMatch, query string, add func(listItem)) {
 	for _, sym := range symbols {
 		if sym.Name == "" || (textinput.Field{Name: "symbol"}).Check(sym.Name) != nil {
 			continue
 		}
-		add(listItem{id: sym.Name, label: sanitizeText(sym.Name), detail: symbolHitDetail(sym)})
+		label := sanitizeText(sym.Name)
+		add(listItem{id: sym.Name, label: label, detail: symbolHitDetail(sym), match: ranker.FileMatch(query, label, "")})
 	}
 }
 
@@ -725,7 +728,9 @@ func (m *model) popupLines() []string {
 	}
 	labelCells = min(labelCells, bodyWidth/2)
 	lines := make([]string, 0, rows)
-	for i := range rows {
+	first := max(0, popup.cursor+1-rows)
+	for row := range rows {
+		i := first + row
 		if i >= len(popup.items) {
 			line := ""
 			if i == len(popup.items) {
@@ -736,14 +741,11 @@ func (m *model) popupLines() []string {
 		}
 		item := popup.items[i]
 		selected := i == popup.cursor
-		label := th.paint(roleText, item.label)
-		if selected {
-			label = th.paintBold(roleText, item.label)
-		}
+		label := th.popupText(item, selected)
 		detail := ""
 		if item.detail != "" {
 			label = m.screen.pad(m.screen.fit(label, labelCells), labelCells)
-			detail = "  " + th.paint(roleDim, item.detail)
+			detail = "  " + th.popupDetail(item)
 		}
 		lines = append(lines, m.screen.fit(panelRowPrefix(th, selected)+label+detail, width))
 	}
