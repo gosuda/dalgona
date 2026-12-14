@@ -76,11 +76,25 @@ func openComponent(parent windows.Handle, name string, directory bool) (windows.
 		options |= windows.FILE_DIRECTORY_FILE
 	}
 	handle, err := createComponent(&attributes, options)
-	if errors.Is(err, windows.STATUS_INVALID_PARAMETER) {
+	switch {
+	case errors.Is(err, windows.STATUS_INVALID_PARAMETER):
 		attributes.Attributes &^= windows.OBJ_DONT_REPARSE
 		return openReparsePointRefused(&attributes, options)
+	case directory && errors.Is(err, windows.STATUS_NOT_A_DIRECTORY):
+		return 0, refuseNonDirectory(&attributes, options&^windows.FILE_DIRECTORY_FILE, err)
 	}
 	return handle, err
+}
+
+func refuseNonDirectory(attributes *windows.OBJECT_ATTRIBUTES, options uint32, notDirectory error) error {
+	handle, err := openReparsePointRefused(attributes, options)
+	if errors.Is(err, windows.STATUS_REPARSE_POINT_ENCOUNTERED) {
+		return err
+	}
+	if err == nil {
+		_ = windows.CloseHandle(handle)
+	}
+	return notDirectory
 }
 
 func openReparsePointRefused(attributes *windows.OBJECT_ATTRIBUTES, options uint32) (windows.Handle, error) {
