@@ -72,7 +72,7 @@ func TestPairNeedsExplicitAccountTrust(t *testing.T) {
 func TestPairJoinReadsTheCodeFromStandardInput(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("DALGONA_HOME", home)
-	const refusal = "dalgona: pairing code is missing or invalid\n"
+	const refusal = "dalgona: pairing code is missing or invalid; paste the separate code on the second line\n"
 	cases := []struct {
 		name    string
 		code    string

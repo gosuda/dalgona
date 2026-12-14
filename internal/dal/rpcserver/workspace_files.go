@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 	"time"
@@ -493,6 +494,6 @@ func (s *server) workspaceRemove(ctx context.Context, params jsontext.Value) (js
 func removalPermission(h *workspaceHandle, rel string) workspacePermission {
 	return workspacePermission{
 		ThreadID: h.threadID, RunnerID: h.runnerID, BindingRevision: h.binding, Root: h.root, Rights: []string{"write"},
-		Reason: "Delete " + rel + " and everything inside it from " + h.root + " on runner " + h.runnerID + ". This cannot be undone.",
+		Reason: fmt.Sprintf("Delete %s and everything inside it from %s on runner %s. This cannot be undone.", rel, h.root, h.runnerID),
 	}
 }

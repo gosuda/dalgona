@@ -530,7 +530,7 @@ func submitRemoteAPIKey(ctx context.Context, session *cliSession, transactionID,
 		return err
 	}
 	if done.State != rpc.AuthStateSucceeded {
-		return errors.New(cmp.Or(done.Error, "the login did not complete"))
+		return errors.New(cmp.Or(done.Error, "sign-in did not finish; run login again"))
 	}
 	return nil
 }
@@ -843,7 +843,7 @@ func (env CLIEnv) connect(ctx context.Context) (*cliSession, error) {
 	return s, nil
 }
 
-var errConnectionLost = errors.New("the daemon connection closed")
+var errConnectionLost = errors.New("the daemon connection closed; reconnect and check the result before retrying")
 
 type watchedConn struct {
 	io.ReadWriteCloser
@@ -871,7 +871,7 @@ func (s *cliSession) latest(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if len(list.Data) == 0 {
-		return "", errors.New("no thread to continue")
+		return "", errors.New("no thread to continue; omit -c to start a thread")
 	}
 	return list.Data[0].ID, nil
 }
@@ -885,7 +885,7 @@ func (s *cliSession) awaitLogin(ctx context.Context, loginID string) error {
 		return errors.Join(err, s.cancelLogin(ctx, loginID))
 	}
 	if !note.Success {
-		return errors.New(cmp.Or(note.Error, "the login did not complete"))
+		return errors.New(cmp.Or(note.Error, "sign-in did not finish; run login again"))
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json/jsontext"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -128,9 +129,9 @@ func grantableBlockedDir(dir string) (string, bool) {
 }
 
 func rootGrantQuestions(blockedDir, hint string) []Question {
-	text := "Sandbox blocked write access to " + blockedDir + ". Allow write access?"
+	text := fmt.Sprintf("Sandbox blocked write access to %s. Allow write access?", blockedDir)
 	if hint != "" {
-		text = hint + " Allow write access to " + blockedDir + "?"
+		text = fmt.Sprintf("%s Allow write access to %s?", hint, blockedDir)
 	}
 	return []Question{{
 		Kind:   QuestionKindSandboxRootGrant,
@@ -140,12 +141,12 @@ func rootGrantQuestions(blockedDir, hint string) []Question {
 			{
 				ID:          OptionIDSandboxGrantOnce,
 				Label:       rootGrantOnceLabel,
-				Description: "Retry this command once with temporary write access to " + blockedDir + ".",
+				Description: fmt.Sprintf("Retry this command once with temporary write access to %s.", blockedDir),
 			},
 			{
 				ID:          OptionIDSandboxGrantThread,
 				Label:       rootGrantThreadLabel,
-				Description: "Grant write access to " + blockedDir + " for this thread and retry.",
+				Description: fmt.Sprintf("Grant write access to %s for this thread and retry.", blockedDir),
 			},
 			{
 				ID:          OptionIDSandboxDeny,

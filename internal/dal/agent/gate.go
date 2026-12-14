@@ -357,7 +357,7 @@ func replyVerdict(reply Reply) verdict {
 	case ReplyAccept:
 		return accept("user")
 	case ReplyAcceptSession:
-		return verdict{allow: true, decision: "accept_session", by: "user", reason: "allowed for this session"}
+		return verdict{allow: true, decision: "accept_session", by: "user", reason: "allowed for this thread"}
 	case ReplyCancel:
 		return verdict{decision: "cancel", by: "user", reason: cancelledReason, cancel: true}
 	case ReplyDecline:

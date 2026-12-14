@@ -720,7 +720,7 @@ func (a *actor) recordAppend(events []event.Event, state event.State, raws [][]b
 		a.sizes = append(a.sizes, len(raws[i]))
 		a.publish(Update{Kind: UpdateEvent, Thread: a.t.id, Seq: seq, Event: item})
 		if effort, ok := item.(event.TurnEffort); ok && effort.CacheWarning {
-			a.publish(Update{Kind: UpdateWarning, Thread: a.t.id, Warning: "Changing reasoning effort can invalidate the prompt cache and increase costs. Keep the same effort to reuse cached prompts."})
+			a.publish(Update{Kind: UpdateWarning, Thread: a.t.id, Warning: "Changing thinking effort can invalidate the prompt cache and increase costs. Keep the same effort to reuse cached prompts."})
 		}
 	}
 	a.t.host.noteAppend(a.t.id, a.head(), state)

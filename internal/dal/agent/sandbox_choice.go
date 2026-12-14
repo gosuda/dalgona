@@ -184,7 +184,7 @@ func (t *Thread) askSandbox(ctx context.Context, callID, cause, approval string)
 	pending := &sandboxAsk{done: make(chan struct{})}
 	t.sandboxPending = pending
 	t.sandboxStateMu.Unlock()
-	warning := "Sandbox unavailable: " + cause + ". Choose how commands in this thread run."
+	warning := fmt.Sprintf("Sandbox unavailable: %s. Choose how commands in this thread run.", cause)
 	_, _ = ask(ctx, t, func(a *actor) bool {
 		a.publish(Update{Kind: UpdateWarning, Thread: a.t.id, Warning: warning})
 		return true
@@ -201,7 +201,7 @@ func sandboxQuestions(cause, approval string) []Question {
 	return []Question{{
 		Kind:   QuestionKindSandboxChoice,
 		Header: "Sandbox",
-		Text:   "The harness sandbox is not available: " + cause + ". How should commands in this thread run?",
+		Text:   fmt.Sprintf("The harness sandbox is not available: %s. How should commands in this thread run?", cause),
 		Options: []QuestionOption{
 			{
 				ID:          OptionIDSandboxAccept,
