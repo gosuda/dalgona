@@ -100,20 +100,30 @@ func (c *completion) selected() string {
 	return c.items[c.cursor].id
 }
 
-func commandItems(query string, machines bool) []listItem {
-	offered := make([]command, 0, len(commands))
-	candidates := make([]ranker.Candidate, 0, len(commands))
+var machineCommands, localCommands = commandCandidates()
+
+func commandCandidates() ([]ranker.Candidate, []ranker.Candidate) {
+	all := make([]ranker.Candidate, 0, len(commands))
+	local := make([]ranker.Candidate, 0, len(commands))
 	for _, c := range commands {
-		if c.name == "machines" && !machines {
-			continue
+		candidate := ranker.Candidate{ID: c.name, Fields: []string{c.name}}
+		all = append(all, candidate)
+		if c.name != "machines" {
+			local = append(local, candidate)
 		}
-		offered = append(offered, c)
-		candidates = append(candidates, ranker.Candidate{ID: c.name, Fields: []string{c.name}})
+	}
+	return all, local
+}
+
+func commandItems(query string, machines bool) []listItem {
+	candidates := localCommands
+	if machines {
+		candidates = machineCommands
 	}
 	matches := ranker.Rank(query, candidates, popupItems)
 	items := make([]listItem, len(matches))
 	for i, match := range matches {
-		c := offered[match.Index]
+		c := commandNamed(candidates[match.Index].ID)
 		items[i] = listItem{id: c.name, label: commandLabel(c), detail: c.summary, match: match, matchOffset: 1}
 	}
 	return items
