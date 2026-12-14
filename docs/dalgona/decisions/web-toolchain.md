@@ -8,17 +8,18 @@ Scope: `web/package.json` and `web/pnpm-lock.yaml`. Enforcement: `just web` inst
 
 ## Grounded pins
 
-Grounded on 2026-11-12. Rows moved on 2026-11-19 and 2026-12-10 re-grounded on those dates. Each row gives an exact dependency or devDependency pin in `web/package.json`. The release date is the `time` entry of that version in `https://registry.npmjs.org/<package>`. The user-event 14.6.10 timestamp was read on 2026-11-15 and is linked below. For pins unchanged since 2026-11-15, the OSV column retains the result of the `POST https://api.osv.dev/v1/querybatch` request of 2026-11-15 that `dependencies.md` describes. Rows moved on 2026-11-19 (including the drift refresh to svelte 5.58.0, @sveltejs/kit 3.3.1, and vitest 5.1.1) and rows moved on 2026-12-10 (to the current table pins) carry `none` from the corresponding OSV batch queries documented in `## Evidence`.
+The web pins below come from the npm registry. The release date is the UTC date in that version's `time` entry. On 2026-12-14, the [OSV batch query](https://api.osv.dev/v1/querybatch) returned no advisories for the selected web and worker packages. Earlier checks remain under Evidence.
 
 |Package|Pin|Released|Use|OSV batch|
 |---|---|---|---|---|
+|@d2lang/d2|0.4.0|2026-12-09|D2 diagram rendering|none|
 |happy-dom|21.0.4|2026-10-20|DOM environment of the `dom` Vitest project|none|
 |@testing-library/svelte|5.4.2|2026-06-23|renders Svelte components in tests, with its `svelteTesting` Vite plugin|none|
 |@testing-library/dom|10.4.2|2026-09-13|queries that `@testing-library/svelte` uses|none|
-|@testing-library/user-event|14.6.14|2026-12-02|user input in component tests|none|
+|@testing-library/user-event|14.6.15|2026-12-10|user input in component tests|none|
 |ajv|8.20.0|2026-04-24|JSON Schema check of the parsers in the schema test|none|
 |@sveltejs/vite-plugin-svelte|7.3.3|2026-12-03|Svelte compiler plugin for the Vite build|none|
-|@fontsource-variable/bricolage-grotesque|5.3.1|2026-12-06|Bricolage Grotesque for titles and control labels|none|
+|@fontsource-variable/bricolage-grotesque|5.3.2|2026-12-12|Bricolage Grotesque for titles and control labels|none|
 |@fontsource-variable/hanken-grotesk|5.3.1|2026-12-06|Hanken Grotesk for body text|none|
 |pretendard|1.3.9|2023-11-05|Hangul fallback, loaded by unicode-range subset|none|
 |marked|18.4.1|2026-12-08|Markdown rendering of model text|none|
@@ -27,24 +28,37 @@ Grounded on 2026-11-12. Rows moved on 2026-11-19 and 2026-12-10 re-grounded on t
 
 ## Tooling and framework pins
 
-Originally grounded on 2026-11-11 at the latest stable releases except pnpm and TypeScript. Rows moved on 2026-11-19 and 2026-12-10 re-grounded on those dates. TypeScript stays at 6.0.3 by the invariant above. On 2026-12-10, `pnpm` moved from 12.21.0 to 12.28.0 in `web/package.json` and `deploy/cloudflare/package.json`, `svelte`, `@sveltejs/kit`, `svelte-check`, `vite`, `vitest`, and `@biomejs/biome` moved to their current pins, and Node.js moved to `26.15.0`. For unchanged npm pins, the OSV column retains the result of the `POST https://api.osv.dev/v1/querybatch` request of 2026-11-15. Rows marked `supplementary query` or moved on 2026-12-10 carry results from the exact-version queries recorded in `## Evidence`. The Node.js row is not an npm package and was not sent to OSV.
+The web project and Cloudflare worker share a pnpm version. TypeScript stays at 6.0.3 in the web project because svelte-check 4.8.0 accepts TypeScript 5, 6 or 7.1 and later within 7.x, but not 7.0.2. The Node.js runtime is not an npm package.
 
 |Package|Pin|Released|Use|OSV batch|
 |---|---|---|---|---|
 |pnpm (`web/package.json`, `deploy/cloudflare/package.json`)|12.29.0|2026-12-10|package manager|none (supplementary query)|
 |Node.js (`.github/workflows/ci.yml`)|26.15.0|2026-12-09|CI Active LTS runtime. `https://nodejs.org/dist/index.json` lists v26.15.0 (`2026-12-07`, `lts: Lithium`), and the December 2026 Node.js security releases (`2026-12-09`) name v26.15.0 as fixing `CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, and `CVE-2026-143948`.|not queried|
-|svelte|5.60.2|2026-12-04|UI framework|none|
+|svelte|5.61.0|2026-12-13|UI framework|none|
 |@sveltejs/kit|3.5.2|2026-12-08|app framework and build|none|
 |@sveltejs/adapter-static|4.0.1|2026-10-29|static build output|none|
-|svelte-check|4.7.9|2026-11-30|Svelte type check|none|
+|svelte-check|4.8.0|2026-12-11|Svelte type check|none|
 |typescript|6.0.3|2026-04-16|type check. The pin MUST stay at 6.0.3.|none|
 |vite|8.4.2|2026-12-08|bundler|none|
 |vitest|5.1.2|2026-11-25|unit tests|none|
 |@biomejs/biome|2.6.10|2026-12-03|lint and format|none|
 
+## Cloudflare worker pins
+
+|Package|Pin|Released|Use|OSV batch|
+|---|---|---|---|---|
+|@biomejs/biome|2.6.11|2026-12-12|lint and format|none|
+|@types/node|26.6.12|2026-12-10|Node.js declarations|none|
+|@cloudflare/workers-types|5.20261210.1|2026-12-11|worker declarations|none|
+|wrangler|4.173.1|2026-12-10|worker development and deployment|none|
+
 ## Evidence
 
 On 2026-12-14, both manifests moved to pnpm 12.29.0. The [npm registry](https://registry.npmjs.org/pnpm) listed it as `latest` with `time["12.29.0"]` equal to `2026-12-10T00:47:55.497Z`. The exact-version OSV batch query returned no advisories.
+
+On 2026-12-14, npm release dates for the web updates came from [D2](https://registry.npmjs.org/@d2lang%2fd2), [Bricolage Grotesque](https://registry.npmjs.org/@fontsource-variable%2fbricolage-grotesque), [user-event](https://registry.npmjs.org/@testing-library%2fuser-event), [Svelte](https://registry.npmjs.org/svelte) and [svelte-check](https://registry.npmjs.org/svelte-check). The [svelte-check peer dependencies](https://registry.npmjs.org/svelte-check/4.8.0) exclude TypeScript 7.0.2.
+
+The same review checked [Biome](https://registry.npmjs.org/@biomejs/biome), [Node types](https://registry.npmjs.org/@types/node), [Workers types](https://registry.npmjs.org/@cloudflare/workers-types) and [Wrangler](https://registry.npmjs.org/wrangler) for the worker. The web project kept Biome 2.6.10 because 2.6.11 changes union formatting in three source files.
 
 Official npm registry metadata read on 2026-11-15 gives these exact-version publication timestamps (UTC):
 
