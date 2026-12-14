@@ -31,7 +31,7 @@ Originally grounded on 2026-11-11 at the latest stable releases except pnpm and 
 
 |Package|Pin|Released|Use|OSV batch|
 |---|---|---|---|---|
-|pnpm (`web/package.json`, `deploy/cloudflare/package.json`)|12.28.0|2026-12-07|package manager|none (supplementary query)|
+|pnpm (`web/package.json`, `deploy/cloudflare/package.json`)|12.29.0|2026-12-10|package manager|none (supplementary query)|
 |Node.js (`.github/workflows/ci.yml`)|26.15.0|2026-12-09|CI Active LTS runtime. `https://nodejs.org/dist/index.json` lists v26.15.0 (`2026-12-07`, `lts: Lithium`), and the December 2026 Node.js security releases (`2026-12-09`) name v26.15.0 as fixing `CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, and `CVE-2026-143948`.|not queried|
 |svelte|5.60.2|2026-12-04|UI framework|none|
 |@sveltejs/kit|3.5.2|2026-12-08|app framework and build|none|
@@ -43,6 +43,8 @@ Originally grounded on 2026-11-11 at the latest stable releases except pnpm and 
 |@biomejs/biome|2.6.10|2026-12-03|lint and format|none|
 
 ## Evidence
+
+On 2026-12-14, both manifests moved to pnpm 12.29.0. The [npm registry](https://registry.npmjs.org/pnpm) listed it as `latest` with `time["12.29.0"]` equal to `2026-12-10T00:47:55.497Z`. The exact-version OSV batch query returned no advisories.
 
 Official npm registry metadata read on 2026-11-15 gives these exact-version publication timestamps (UTC):
 
