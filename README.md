@@ -7,7 +7,7 @@ Forged on hardcore systems. Tailored by nerd, crafted for humans.
 
 [![CI](https://github.com/gosuda/dalgona/actions/workflows/ci.yml/badge.svg)](https://github.com/gosuda/dalgona/actions/workflows/ci.yml) [![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)
 
-`dal` and `dalgona` give you a coding harness that keeps thread history append-only, terminal scrollback stable, and model fallback safe before any token streams. `dal` runs in-process without a daemon for local terminal, SSH, and `tmux` work. `dalgona` adds a per-user daemon, a desktop and mobile Web UI, a native Gio desktop client, Starlark orchestration workflows, remote runners, MCP tools, an Agent Client Protocol endpoint, and the `daltoki` GitHub coordinator. Both products keep separate homes and thread journals, so you can start with `dal` and adopt `dalgona` when you need multi-client or remote sessions.
+`dal` and `dalgona` give you a coding harness that keeps thread history append-only, terminal scrollback stable, and model fallback safe before any token streams. `dal` runs in-process without a daemon for local terminal, SSH, and `tmux` work. `dalgona` adds a per-user daemon, a desktop and mobile Web UI, a native Gio desktop client, Starlark orchestration workflows, remote runners, MCP tools, an Agent Client Protocol endpoint, and the `daltoki` GitHub coordinator. Both products keep separate homes and thread journals, so you can start with `dal` and adopt `dalgona` when you need multi-client or remote threads.
 
 Built on the systems engineering discipline behind [`gosuda`](https://github.com/gosuda) ([`bitcoin-rs`](https://github.com/gosuda/bitcoin-rs), [`sloplint`](https://github.com/gosuda/sloplint), [`LoGOs`](https://github.com/gosuda/LoGOs), [`portal-tunnel`](https://github.com/gosuda/portal-tunnel), [`gglint`](https://github.com/gosuda/gglint), and [`gvx-serverless-actions-runner`](https://github.com/gosuda/gvx-serverless-actions-runner)) and [`metaphoric-dev`](https://github.com/metaphoric-dev). Project home: [dalgona.si](https://dalgona.si).
 
@@ -89,7 +89,7 @@ bin/dal login
 just live-check-dal
 ```
 
-To use a live provider, sign in with `bin/dal login <provider>` or `bin/dalgona login <provider>`, verify your setup with `bin/dalgona doctor`, and launch `bin/dal --preset Balanced` or `bin/dalgona --preset Balanced` in any workspace. Because each product keeps its own home (`~/.dal` and `~/.dalgona`), sign in for each binary you plan to run. See [Usage](#usage) for provider sessions, daemon startup, and remote boxes.
+To use a live provider, sign in with `bin/dal login <provider>` or `bin/dalgona login <provider>`, verify your setup with `bin/dalgona doctor`, and launch `bin/dal --preset Balanced` or `bin/dalgona --preset Balanced` in any workspace. Because each product keeps its own home (`~/.dal` and `~/.dalgona`), sign in for each binary you plan to run. See [Usage](#usage) for provider sign-in, daemon startup, and remote boxes.
 
 ## Features
 
@@ -104,9 +104,9 @@ To use a live provider, sign in with `bin/dal login <provider>` or `bin/dalgona 
 
 ## Usage
 
-### Run local coding sessions with `dal`
+### Run local coding threads with `dal`
 
-Sign in once, then open an interactive terminal session or run a single headless turn inside any workspace:
+Sign in once, then open an interactive terminal thread or run a single headless turn inside any workspace:
 
 ```sh
 bin/dal login anthropic
@@ -130,7 +130,7 @@ Run either terminal client in a herdr pane to report its status and resume comma
 
 ### Run the daemon, Web UI, ACP, and Starlark workflows with `dalgona`
 
-Sign in and start a multi-client session with `--preset Balanced` (`dalgona` starts its per-user daemon automatically), or manage the background daemon directly:
+Sign in and start a multi-client thread with `--preset Balanced` (`dalgona` starts its per-user daemon automatically), or manage the background daemon directly:
 
 ```sh
 bin/dalgona login
@@ -326,9 +326,13 @@ just desktop-check-static
 just live-tui-e2e
 ```
 
+For a browser check, start `just live-up-dalgona`, run `just live-browser-dalgona` with Chrome or Chromium installed, then stop the stack with `just live-down-dalgona`.
+
 ### Contributing
 
-Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code, [REVIEW.md](REVIEW.md) before reviewing changes, and [AGENTS.md](AGENTS.md) for repository agent rules. Report security issues privately under [SECURITY.md](SECURITY.md). Run `just verify` before every commit, keep changes single-concern using the repository commit rules, and open pull requests targeting `main`.
+Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code, [REVIEW.md](REVIEW.md) before reviewing changes, and [AGENTS.md](AGENTS.md) for repository agent rules. Report security issues privately under [SECURITY.md](SECURITY.md).
+
+Run `just hook-install` once after cloning. The pre-commit hook runs `just verify-hook` against the staged tree. Stage any edits to the hook files and `justfile` before committing. Run `just verify` before every commit, keep changes single-concern using the repository commit rules, and open pull requests targeting `main`.
 
 ## License
 

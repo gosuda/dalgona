@@ -45,6 +45,17 @@ A new merge-group ref MUST start with an isolated cache instead of restoring ano
 `just verify` MUST run `verify-go` and `verify-shared`.
 The CI jobs MUST together run every check from the full verification command.
 
+The pre-commit hook MUST run `just verify-hook` to snapshot the index with `git write-tree`.
+Lefthook and Just read working files before this check, so the bootstrap remains trusted.
+The hook MUST reject and name content mismatches against the index for `justfile`, `lefthook.yml`, and any present `lefthook-local.yml`.
+It MUST run `just verify` on that tree ID's export under a user-owned `0700` directory outside `/tmp`.
+The export MUST include staged files marked `export-ignore`.
+Staged changes under `internal/dalgona/gui` or `cmd/dalgona-gui` MUST run `just desktop-check-static` before `just verify`.
+Checks MUST ignore ancestor Go and pnpm workspaces, inherited Go flags, uv configuration, and external pnpmfiles.
+The hook MUST report failed steps and reject a different final tree ID even after failure.
+It MUST remove the export on exit without changing staged content or working files.
+`just hook-install` MUST install the hook with the pinned `lefthook` tool.
+
 | CI job | Checks |
 |---|---|
 | `lint` | `fmt-check`, `vet`, `lint` |
@@ -56,6 +67,9 @@ The CI jobs MUST together run every check from the full verification command.
 
 The Go matrix MUST preserve these check names and MUST disable fail-fast.
 Linux Go lanes MUST install the graphics development packages needed to build the native client.
+CI and box image jobs MUST verify each `just` archive against a pinned SHA-256 digest before extraction or execution.
+The pin tests MUST check the download URL and SHA-256 digest for each supported runner in both workflows.
+These jobs MUST disable checkout credential persistence.
 
 The Linux `test` job MUST keep the race detector and `-count=1`.
 Native tests MUST keep `-count=1`.
@@ -71,6 +85,8 @@ The `web` job MUST install `uv` so the model and specification checks run with t
 Every Python check in the workflow MUST use `uv run --no-project --python 3.15`.
 Web tests use Node and happy-dom. Cloudflare tests use local runtime stubs.
 Those tests MUST run once on Linux. They do not certify a live browser or Cloudflare deployment.
+CI MUST NOT count component tests as a live browser run.
+The Linux desktop job MUST run `just live-browser-dalgona` against the isolated live fixture in headless Chrome.
 
 ## Failure reporting
 
@@ -92,6 +108,10 @@ The `web` job uploads its `dist` artifact for the native jobs to download before
 Each native Go host MUST run vet, build, and tests.
 The Linux lint and vulnerability jobs supply shared static and advisory checks.
 Each native desktop host MUST retain its GUI-specific checks and packaging validation.
+The macOS and Windows desktop jobs MUST run GUI integration tests with `gui,guiintegration`.
+The GUI integration test binary MUST run the application loop on the main thread.
+Windows notification tests MAY skip when the installed shortcut or notification permission is missing.
+Native packaging checks MUST assemble and verify a universal DMG and a native MSI without publishing or requiring distribution credentials.
 The `desktop-check` recipe MUST compose `desktop-check-static` and `desktop-check-gui` without copying their commands.
 A failing native job MUST NOT cancel the other native jobs.
 
@@ -108,14 +128,22 @@ The native jobs MUST use the check names `Verify (macos-latest)` and `Verify (wi
 If the `web` job fails or skips, each native check MUST fail before tool setup.
 Workflow cancellation MUST still cancel the native jobs.
 
+The Linux desktop job MUST exercise GUI integration tests under X11 and assemble the Debian package.
+Scheduled, manual, and tag runs MUST build all six release targets with and without the report client overlay.
+CI MUST verify both commands for each target and confirm the report client identifier in every overlaid `dalgona` binary.
+
 ## Box image
 
 `just dist` MUST build both commands for every release target.
+Release builds MUST reject tracked changes and nonignored untracked files outside the generated web and release output directories.
 `just box-dist` MUST build only `dalgona` for Linux amd64 and arm64, with CGO disabled.
 Both recipes MUST copy `THIRD_PARTY_NOTICES.md` beside their binaries.
 The box image workflow and `just box-image` MUST use `box-dist`.
 The image workflow MUST use the same isolated Go setup preload and cache-path guard as CI.
 It MUST disable setup-go caching and unset `GOCACHEPROG` before compiling box binaries.
 The image MUST retain both Linux architectures.
+Before publishing, the image workflow MUST start the Linux amd64 image and check that the server accepts connections.
+The smoke check MUST supply a temporary box token and require HTTP 401 from an unauthenticated request.
+Local `box-image` builds MUST produce a multi-platform OCI archive under `dist/`.
 The box image publish job MUST use the GitHub Actions runner
 `depot-ubuntu-24.04-8`.

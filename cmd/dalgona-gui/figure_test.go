@@ -10,11 +10,10 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 )
 
-func TestMain(m *testing.M) {
+func serveFigureChildIfRequested() {
 	if figure.IsChild(os.Args) {
 		os.Exit(serveFigureChild())
 	}
-	os.Exit(m.Run())
 }
 
 func TestDesktopFigureSupervisorMatchesChildManifest(t *testing.T) {

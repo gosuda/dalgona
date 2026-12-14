@@ -6,12 +6,19 @@ fail() {
     exit 1
 }
 
-: "${DALGONA_MACOS_SIGN_IDENTITY:?desktop-package: set DALGONA_MACOS_SIGN_IDENTITY to a Developer ID Application identity}"
-: "${DALGONA_MACOS_NOTARY_PROFILE:?desktop-package: set DALGONA_MACOS_NOTARY_PROFILE to an existing notarytool keychain profile}"
-case "$DALGONA_MACOS_SIGN_IDENTITY" in
-    'Developer ID Application: '*) ;;
-    *) fail 'DALGONA_MACOS_SIGN_IDENTITY must name a Developer ID Application identity' ;;
-esac
+if [ "${1:-}" = --check-only ]; then
+    identity=-
+    timestamp=--timestamp=none
+else
+    : "${DALGONA_MACOS_SIGN_IDENTITY:?desktop-package: set DALGONA_MACOS_SIGN_IDENTITY to a Developer ID Application identity}"
+    : "${DALGONA_MACOS_NOTARY_PROFILE:?desktop-package: set DALGONA_MACOS_NOTARY_PROFILE to an existing notarytool keychain profile}"
+    case "$DALGONA_MACOS_SIGN_IDENTITY" in
+        'Developer ID Application: '*) ;;
+        *) fail 'DALGONA_MACOS_SIGN_IDENTITY must name a Developer ID Application identity' ;;
+    esac
+    identity="$DALGONA_MACOS_SIGN_IDENTITY"
+    timestamp=--timestamp
+fi
 host=$(go env GOHOSTOS)
 [ "$host" = darwin ] || fail 'the universal DMG must be built on macOS with Xcode'
 
@@ -78,9 +85,8 @@ iconutil -c icns -o "$resources/dalgona.icns" "$iconset"
 cp LICENSE.md THIRD_PARTY_NOTICES.md assets/brand/dalgona.svg "$resources/"
 ln -s /Applications "$volume/Applications"
 
-identity="$DALGONA_MACOS_SIGN_IDENTITY"
-codesign --force --sign "$identity" --timestamp --options runtime --identifier com.gosuda.dalgona.daemon "$macos/dalgona"
-codesign --force --sign "$identity" --timestamp --options runtime "$app"
+codesign --force --sign "$identity" "$timestamp" --options runtime --identifier com.gosuda.dalgona.daemon "$macos/dalgona"
+codesign --force --sign "$identity" "$timestamp" --options runtime "$app"
 codesign --verify --deep --strict "$app"
 
 notarize() {
@@ -96,18 +102,22 @@ notarize() {
     fi
 }
 
-ditto -c -k --keepParent "$app" "$work/dalgona.zip"
-notarize "$work/dalgona.zip"
-xcrun stapler staple "$app"
+if [ "$identity" != - ]; then
+    ditto -c -k --keepParent "$app" "$work/dalgona.zip"
+    notarize "$work/dalgona.zip"
+    xcrun stapler staple "$app"
+fi
 
 name="dalgona-gui_${version}_universal.dmg"
 dmg="$work/$name"
 hdiutil create -srcfolder "$volume" -volname dalgona -format UDZO -o "$dmg"
-codesign --sign "$identity" --timestamp --identifier com.gosuda.dalgona.dmg "$dmg"
-notarize "$dmg"
-xcrun stapler staple "$dmg"
-xcrun stapler validate "$dmg"
-codesign --verify --strict "$dmg"
+if [ "$identity" != - ]; then
+    codesign --sign "$identity" --timestamp --identifier com.gosuda.dalgona.dmg "$dmg"
+    notarize "$dmg"
+    xcrun stapler staple "$dmg"
+    xcrun stapler validate "$dmg"
+    codesign --verify --strict "$dmg"
+fi
 hdiutil verify "$dmg"
 
 mkdir "$mount"
@@ -115,7 +125,9 @@ hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
 mounted=yes
 app="$mount/dalgona.app"
 codesign --verify --deep --strict "$app"
-xcrun stapler validate "$app"
+if [ "$identity" != "-" ]; then
+    xcrun stapler validate "$app"
+fi
 for program in dalgona-gui dalgona; do
     xcrun lipo "$app/Contents/MacOS/$program" -verify_arch x86_64 arm64
 done
@@ -125,5 +137,10 @@ cmp assets/brand/dalgona.svg "$app/Contents/Resources/dalgona.svg"
 test -s "$app/Contents/Resources/dalgona.icns"
 hdiutil detach "$mount"
 mounted=no
+if [ "$identity" = "-" ]; then
+    printf 'desktop-package: verified test DMG without distribution signing or notarization\n'
+    exit 0
+fi
 mv -f "$dmg" "dist/$name"
 printf 'desktop-package: dist/%s verified; clean-system install, launch, upgrade, rollback and uninstall did not run\n' "$name"
+
