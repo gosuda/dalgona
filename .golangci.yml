@@ -153,7 +153,7 @@ linters:
           files:
             - "**/internal/dal/tui/**"
             - "**/internal/dalgona/webui/**"
-            - "**/internal/dalgona/herdr/**"
+            - "**/cmd/internal/herdr/**"
             - "**/internal/dalgona/acp/**"
           deny:
             - pkg: "github.com/gosuda/dalgona/internal/dal/journal"
@@ -407,8 +407,6 @@ linters:
             - pkg: "github.com/gosuda/dalgona/internal/dalgona/discovery"
               desc: dal must stay free of dalgona batteries
             - pkg: "github.com/gosuda/dalgona/internal/dalgona/webui"
-              desc: dal must stay free of dalgona batteries
-            - pkg: "github.com/gosuda/dalgona/internal/dalgona/herdr"
               desc: dal must stay free of dalgona batteries
             - pkg: "github.com/gosuda/dalgona/internal/dalgona/ratchet"
               desc: dal must stay free of dalgona batteries

@@ -7,8 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log" //nolint:depguard // slog.SetDefault changes the standard logger's writer and flags without restoring them
+	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -756,13 +759,51 @@ func (env CLIEnv) models(ctx context.Context) error {
 	return nil
 }
 
-func (env CLIEnv) interactive(ctx context.Context, f cliFlags) error {
+type terminalLog struct {
+	file *os.File
+	mu   sync.Mutex
+	err  error
+}
+
+func (l *terminalLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n, err := l.file.Write(p)
+	if l.err == nil {
+		l.err = err
+	}
+	return n, err
+}
+
+func (l *terminalLog) close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return errors.Join(l.err, l.file.Close())
+}
+
+func (env CLIEnv) interactive(ctx context.Context, f cliFlags) (result error) {
 	if env.TUI == nil {
 		return errors.New("app: interactive terminal is not wired")
 	}
 	cwd, err := env.prepareWorkspace(ctx, &f)
 	if err != nil {
 		return err
+	}
+	if env.Home != "" {
+		if err := auth.ProtectHomeDir(env.Home); err != nil {
+			return fmt.Errorf("protect terminal log directory: %w", err)
+		}
+		path := filepath.Join(env.Home, string(env.Product)+".log")
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return fmt.Errorf("open terminal log: %w", err)
+		}
+		output := &terminalLog{file: file}
+		defer func() { result = errors.Join(result, output.close()) }()
+		defer log.SetFlags(log.Flags())
+		defer log.SetOutput(log.Writer())
+		defer slog.SetDefault(slog.Default())
+		slog.SetDefault(slog.New(slog.NewTextHandler(output, nil)))
 	}
 	return env.TUI(ctx, TUIOptions{
 		OnStatus: env.OnStatus, OnChildSpawned: env.OnChildSpawned, Stdin: env.Stdin, Stdout: env.Stdout,

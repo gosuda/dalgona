@@ -184,6 +184,8 @@ Each Unicode glyph MUST have East Asian Width `N`, `Na`, or `H`. A Nerd Font gly
 ## Layout
 
 The dock MUST be the last rows of the screen. From the top, it holds a faint hairline (`─`), the composer, an open panel, the live row, and the status band.
+The terminal client MUST route default logger diagnostics to `<home>/<product>.log` while it owns the screen.
+If a log write fails, the client MUST report the error after the terminal returns and exit unsuccessfully.
 
 The dock MUST keep its height. Only a key press, a paste, the opening or closing of a panel, or a window resize MAY change it. A failed send or steer that puts its text back in the composer MAY also change it.
 
