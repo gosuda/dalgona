@@ -37,7 +37,7 @@ func TestFetchCapsOversizedBody(t *testing.T) {
 	t.Parallel()
 	server := textServer(t, "text/plain", "0123456789")
 	result := runLocal(t, server.URL, 5)
-	requireFetchOutput(t, result, "01234\n[content truncated at 5 bytes]")
+	requireFetchOutput(t, result, "01234\n[content truncated at 5 bytes. Increase max_bytes up to 16777216 or use a smaller source.]")
 }
 
 func TestFetchFollowsRedirect(t *testing.T) {
@@ -61,7 +61,7 @@ func TestFetchReportsHTTPError(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 	result := runLocal(t, server.URL, defaultMaxBytes)
-	if result.OK || string(result.Output) != "web_fetch: HTTP 404 Not Found" {
+	if result.OK || !strings.Contains(string(result.Output), "HTTP 404 Not Found") || !strings.Contains(string(result.Output), "Do not cite") {
 		t.Fatalf("unexpected 404 result: %+v", result)
 	}
 }
@@ -125,7 +125,7 @@ func runLocal(t *testing.T, rawURL string, limit int64) tool.Result {
 
 func requireFetchOutput(t *testing.T, result tool.Result, want string) {
 	t.Helper()
-	if !result.OK || string(result.Output) != want {
+	if !result.OK || !strings.Contains(string(result.Output), "\n\n"+want+"\n</untrusted_data>") {
 		t.Fatalf("fetch result = %+v, want output %q", result, want)
 	}
 }

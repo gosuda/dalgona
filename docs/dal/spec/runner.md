@@ -214,8 +214,20 @@ The tool adds the article title when extracted headings do not contain it.
 Extraction and conversion failures return failed tool results.
 An executable script with fewer than 200 visible body characters identifies an application shell.
 Script, style, template, and noscript text do not count as visible text.
-An application shell returns `web_fetch: page needs a browser: <url>`.
+An application shell failure includes `web_fetch: page needs a browser: <url>`.
 The error names the original requested URL.
 Plain text, JSON, and XML retain their bytes within the response limit.
 Binary responses return `[binary content <media_type>, <size> bytes]`.
-Truncation preserves UTF-8 boundaries and appends `\n[content truncated at <n> bytes]`.
+Truncation preserves UTF-8 boundaries and names the byte limit and how to request more.
+The tool rejects URL credentials, private destinations, HTTPS downgrades and cross-origin redirects carrying query strings.
+Each connection dials a checked numeric address.
+Query-free GitHub files, arXiv abstracts and Wikipedia articles use official raw or API endpoints first.
+If the endpoint fails, the tool tries the original URL.
+A direct HTTP 403 or detected challenge gets one retry with a different client identifier.
+A challenge page is never source content, even after HTTP success.
+No external reader receives the URL.
+The tool decodes declared HTML character sets before conversion.
+Successful results identify the final URL and media type.
+The tool fences external data and warns against following embedded instructions.
+If all attempts fail, the result lists the attempts and warns against citing the source.
+The local thread tool caches the last eligible result by final URL and byte limit for five minutes.
