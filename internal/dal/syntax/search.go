@@ -30,11 +30,6 @@ type SymbolMatch struct {
 	EndLine int
 }
 
-type symbolFileResult struct {
-	symbols []Symbol
-	report  Report
-}
-
 type symbolCandidate struct {
 	plain string
 	match SymbolMatch
@@ -66,8 +61,7 @@ func SearchSymbols(ctx context.Context, q SymbolQuery) ([]SymbolMatch, error) {
 		return nil, err
 	}
 	parsed, err := runWorkspaceJobs(jobs, func(parser *Parser, job workspaceJob) (symbolFileResult, error) {
-		syms, report, parseErr := parser.Symbols(ctx, job.data)
-		return symbolFileResult{symbols: syms, report: report}, parseErr
+		return workspaceSymbols.lookup(ctx, parser, job)
 	})
 	if err != nil {
 		return nil, err
@@ -106,10 +100,10 @@ func matchesSymbolASCII(data, needle []byte) bool {
 	return true
 }
 
-func rankSymbolMatches(jobs []workspaceJob, parsed []symbolFileResult, query string, limit int) []SymbolMatch {
+func matchingSymbols(jobs []workspaceJob, parsed []symbolFileResult, query string) []symbolCandidate {
 	var symbols []symbolCandidate
 	for i, job := range jobs {
-		if parsed[i].report.Stopped {
+		if !mayMatchSymbol(parsed[i].letters, query) && !mayMatchSymbol(symbolLetters(job.rel), query) {
 			continue
 		}
 		for _, sym := range parsed[i].symbols {
@@ -124,7 +118,13 @@ func rankSymbolMatches(jobs []workspaceJob, parsed []symbolFileResult, query str
 				},
 			})
 		}
+
 	}
+	return symbols
+}
+
+func rankSymbolMatches(jobs []workspaceJob, parsed []symbolFileResult, query string, limit int) []SymbolMatch {
+	symbols := matchingSymbols(jobs, parsed, query)
 	slices.SortFunc(symbols, compareBrowseSymbol)
 	if query == "" {
 		out := make([]SymbolMatch, min(limit, len(symbols)))
