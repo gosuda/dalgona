@@ -202,6 +202,7 @@ A `turn/started` notification for a turn already shown as `Done`, `Stopped`, or 
 The client MUST keep the highest applied `seq` for each thread. It MUST ignore a `thread/status/changed` whose `seq` is lower, as `docs/dal/spec/protocol.md` requires.
 
 The status band sits at the end of the header. It shows these items in this order: model, effort, approval, sandbox, folder, queue, context, and mark.
+Only the status band MAY show the Dalgona moon mark, including when no thread is open.
 The client MUST NOT render an item whose id is in `statusHide`. The client MUST NOT hide `model`.
 
 - Model shows the model name. Activating it MUST open the model panel.
@@ -341,6 +342,7 @@ The counter MUST start from the turn start that the server reports, in `turn/sta
 A thread that waits for a user answer or an approval MUST show `Waiting`.
 During a rate-limit wait the tag MUST show `rate limited · retrying in <m>m <ss>s · esc stops` in place of the counter until `dalgona/retry/wait` reports zero.
 A finished row MUST NOT tick.
+After an agent message, reasoning row, or command finishes, the client MUST ignore later starts, deltas, and completions for that item in that turn.
 
 ### Approvals
 

@@ -36,6 +36,7 @@ describe("DiagramViewer pan-zoom modal", () => {
 			name: "Diagram · svg",
 		}) as HTMLDialogElement;
 		expect(dialog.open).toBe(true);
+		expect(dialog.querySelectorAll("img.mark")).toHaveLength(0);
 		expect(
 			dialog.querySelector(
 				"[role=alert],[role=status],[role=log],[aria-live],output",

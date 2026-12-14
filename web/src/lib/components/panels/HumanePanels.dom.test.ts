@@ -316,6 +316,9 @@ describe("Humane Harness Svelte 5 panels and views", () => {
 
 		expect(showSpy).toHaveBeenCalledTimes(1);
 		expect(showModalSpy).not.toHaveBeenCalled();
+		expect(
+			screen.getByRole("dialog").querySelectorAll("img.mark"),
+		).toHaveLength(0);
 
 		const field = screen.getByLabelText("Side question");
 		await fireEvent.input(field, { target: { value: "Which validator?" } });

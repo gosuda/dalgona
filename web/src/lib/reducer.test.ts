@@ -32,11 +32,18 @@ import type {
 	TranscriptItem,
 } from "./types";
 
-function agent(id: string, text: string, complete: boolean): TranscriptItem {
+function agent(
+	id: string,
+	text: string,
+	complete: boolean,
+): Extract<TranscriptItem, { kind: "agentMessage" }> {
 	return { id, turnId: "turn-1", kind: "agentMessage", text, complete };
 }
 
-function command(id: string, output: string): TranscriptItem {
+function command(
+	id: string,
+	output: string,
+): Extract<TranscriptItem, { kind: "commandExecution" }> {
 	return {
 		id,
 		turnId: "turn-1",
@@ -65,6 +72,44 @@ function thread(turns: ThreadDetail["turns"]): ThreadDetail {
 }
 
 describe("transcript reducer", () => {
+	test.each([
+		["agent", agent("row", "final", true)],
+		[
+			"reasoning",
+			{ id: "row", kind: "reasoning", text: "final", complete: true },
+		],
+		["command", { ...command("row", "final"), status: "completed" }],
+		["command", { ...command("row", "final"), status: "failed" }],
+	] as const)(
+		"keeps the first finished %s row through late deltas and repeated completion (%#)",
+		(channel, item) => {
+			const ids = { threadId: "thread-1", turnId: "turn-1" };
+			const done = reduceNotification(emptyTranscript(ids.threadId), {
+				...ids,
+				type: "itemCompleted",
+				item,
+			});
+			const late = reduceNotification(done, {
+				...ids,
+				type: "delta",
+				channel,
+				itemId: item.id,
+				delta: " late",
+			});
+			const repeated = reduceNotification(late, {
+				...ids,
+				type: "itemCompleted",
+				item:
+					item.kind === "commandExecution"
+						? { ...item, output: "replacement" }
+						: { ...item, text: "replacement" },
+			});
+			const expected = [{ ...item, turnId: ids.turnId }];
+			expect.soft(late.items).toEqual(expected);
+			expect(repeated.items).toEqual(expected);
+		},
+	);
+
 	test("keeps repeated tool ids distinct by turn during resume and live updates", () => {
 		const first = command("call-patch", "first");
 		const second = command("call-patch", "second");
