@@ -230,7 +230,7 @@ func (r *listReader) uvarint() uint64 {
 		return 0
 	}
 	v, n := binary.Uvarint(r.buf)
-	if n <= 0 {
+	if n <= 0 || (n > 1 && r.buf[n-1] == 0) {
 		r.failf("display list holds a malformed count")
 		return 0
 	}
@@ -243,7 +243,7 @@ func (r *listReader) varint() int32 {
 		return 0
 	}
 	v, n := binary.Varint(r.buf)
-	if n <= 0 || v < math.MinInt32 || v > math.MaxInt32 {
+	if n <= 0 || (n > 1 && r.buf[n-1] == 0) || v < math.MinInt32 || v > math.MaxInt32 {
 		r.failf("display list holds a malformed index")
 		return 0
 	}
@@ -310,7 +310,12 @@ func (r *listReader) run() TextRun {
 		return run
 	}
 	run.Weight = uint16(weight)
-	run.Italic = r.byte() == 1
+	italic := r.byte()
+	if italic > 1 {
+		r.failf("text run holds a malformed italic flag")
+		return run
+	}
+	run.Italic = italic == 1
 	run.Face = Face(r.byte())
 	run.Baseline = Baseline(r.byte())
 	run.Fill = r.paint()

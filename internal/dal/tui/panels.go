@@ -288,7 +288,7 @@ func (s *screenState) appendHints(lines []string, text string, width int) []stri
 			start = end
 		}
 		if s.cells(hint) > limit {
-			lines = append(lines, s.greedyRows(hint, limit)...)
+			lines = append(lines, s.greedyRows(hint, limit, plainSpace)...)
 			start = next + len(sep)
 		}
 		end = next + len(sep)

@@ -366,6 +366,21 @@ func TestRowStartSkipsOnlyWholeSpaceClusters(t *testing.T) {
 	}
 }
 
+func TestWrapNeverDropsNonSpaceScalarsAtBreaks(t *testing.T) {
+	t.Parallel()
+	for _, method := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
+		screen := screenState{method: method}
+		for _, text := range []string{"  \u200cc\ufeffd", "\u200cc", "x \u200cy", "a\u3000\u0301b", "x \u200d", "a \u0301\u0302b", "a b"} {
+			for width := 1; width <= viewMaxWidth; width++ {
+				rows := screen.wrap(text, width)
+				if got, want := strings.Join(strings.Fields(strings.Join(rows, "")), ""), strings.Join(strings.Fields(text), ""); got != want {
+					t.Fatalf("method %v width %d: wrap(%q) = %q, got %q, want %q", method, width, text, rows, got, want)
+				}
+			}
+		}
+	}
+}
+
 func TestWrapKeepsTheMarkOfAWideSpaceInsideARow(t *testing.T) {
 	t.Parallel()
 	for _, method := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
@@ -422,7 +437,7 @@ func fullWrapLine(s *screenState, line string, n int) []string {
 	if s.rowsFit(rows, n) && s.rowsKeep(line, rows) {
 		return rows
 	}
-	return s.greedyRows(line, n)
+	return s.greedyRows(line, n, plainSpace)
 }
 
 func FuzzWrapLineMatchesFullWrap(f *testing.F) {
@@ -440,7 +455,7 @@ func FuzzWrapLineMatchesFullWrap(f *testing.F) {
 		if cluster {
 			s.method = ansi.GraphemeWidth
 		}
-		if got, want := s.wrapLine(line, n), fullWrapLine(&s, line, n); !slices.Equal(got, want) {
+		if got, want := s.wrapLine(line, n, plainSpace), fullWrapLine(&s, line, n); !slices.Equal(got, want) {
 			t.Fatalf("wrapLine(%q, %d) = %q, want %q", line, n, got, want)
 		}
 	})

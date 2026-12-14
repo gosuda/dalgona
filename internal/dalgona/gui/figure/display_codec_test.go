@@ -22,6 +22,29 @@ func emptyListHeader() []byte {
 	return appendUvarint(b, 0)
 }
 
+func TestDecodeListRejectsNoncanonicalFields(t *testing.T) {
+	const header = "FDL100000000"
+	const chunk = header + "\x00\x00\x00\x00\x01" + "\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+	const run = "\x01\x01a\x00\x00\x20\x41\x90\x03"
+	const tail = "\x00\x00\x00\x00\x00\xff\x01" + "\x00\x00\x00\x00\x00\x00\x00\x00" + "\x00\x00"
+	for name, wire := range map[string]string{
+		"tile count":      header + "\x00\x00\x00\x00\x00\x80\x00\x00",
+		"operation count": header + "\x00\x00\x00\x00\x00\x00\x80\x80\x00",
+		"title length":    header + "\x81\x00a\x00\x00\x00\x00\x00\x00",
+		"negative label":  chunk + "\x81\x00" + run + "\x00" + tail,
+		"italic":          chunk + "\x01" + run + "\x02" + tail,
+	} {
+		if l, err := DecodeList([]byte(wire)); l != nil || codeOf(err) != FailureProtocol {
+			t.Errorf("%s: got list %v, error %v, want no list and a protocol failure", name, l, err)
+		}
+	}
+	for _, wire := range []string{chunk + "\x01" + run + "\x00" + tail, chunk + "\x01" + run + "\x01" + tail} {
+		if l, err := DecodeList([]byte(wire)); err != nil || string(EncodeList(l)) != wire {
+			t.Errorf("canonical text run %x did not round trip: %v", wire, err)
+		}
+	}
+}
+
 func TestDecodeListRejectsSectionBeyondOperationLimit(t *testing.T) {
 	b := emptyListHeader()
 	b = appendUvarint(b, 1_000_000)

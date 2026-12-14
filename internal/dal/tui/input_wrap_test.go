@@ -552,7 +552,7 @@ func checkRowsAgainstWrapper(t *testing.T, screen screenState, text string, widt
 	editor := newEditor()
 	editor.SetValue(text)
 	rows := editor.rows(&screen, width)
-	want := screen.wrap(text, editorCells(width))
+	want := screen.wrapExpanded(screen.expand(text), editorCells(width), editorSpaceCluster)
 	if len(rows) != len(want) {
 		t.Fatalf("method %v width %d %q: %d rows, want %d: %+v", screen.method, width, text, len(rows), len(want), rows)
 	}
