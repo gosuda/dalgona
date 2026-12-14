@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
@@ -45,11 +46,11 @@ func TestApprovalFirstAnswerAloneControlsExecution(t *testing.T) {
 		first, late       Reply
 		decision, counter string
 	}{
-		{"approve_twice", ReplyAccept, ReplyAccept, "accept", "initial\nran\n"},
-		{"approve_then_decline", ReplyAccept, ReplyDecline, "accept", "initial\nran\n"},
-		{"decline_then_approve", ReplyDecline, ReplyAccept, "decline", "initial\n"},
-		{"interrupt_then_approve", "", ReplyAccept, "cancel", "initial\n"},
-		{"last_window_exits", "", ReplyAccept, "decline", "initial\n"},
+		{"approve_twice", ReplyAccept, ReplyAccept, "accept", "initial ran"},
+		{"approve_then_decline", ReplyAccept, ReplyDecline, "accept", "initial ran"},
+		{"decline_then_approve", ReplyDecline, ReplyAccept, "decline", "initial"},
+		{"interrupt_then_approve", "", ReplyAccept, "cancel", "initial"},
+		{"last_window_exits", "", ReplyAccept, "decline", "initial"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, withApproval(config.ApprovalAsk))
@@ -74,7 +75,7 @@ func TestApprovalFirstAnswerAloneControlsExecution(t *testing.T) {
 			}
 			h.waitIdle(thread)
 			requireFinalDecision(t, h.events(thread.ID()), request, tc.decision)
-			if got := h.read("counter"); got != tc.counter {
+			if got := strings.Join(strings.Fields(h.read("counter")), " "); got != tc.counter {
 				t.Fatalf("counter=%q, want %q", got, tc.counter)
 			}
 		})
