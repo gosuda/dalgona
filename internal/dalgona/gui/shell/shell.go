@@ -229,7 +229,6 @@ func (s *Shell) prepare(fr Frame) frame {
 
 func (s *Shell) withWindowCommands(gtx layout.Context) layout.Context {
 	if s.commandValues == nil {
-		s.commands.Exit = s.exit
 		s.commandValues = map[string]any{platform.WindowCommandsKey: &s.commands}
 	}
 	if gtx.Values == nil {
@@ -239,9 +238,6 @@ func (s *Shell) withWindowCommands(gtx layout.Context) layout.Context {
 	}
 	if s.commands.Focus == nil {
 		s.commands.Focus = s.focus.focusedNow
-	}
-	if s.parts.Composer != nil {
-		s.commands.Composer = s.parts.Composer.FocusTag()
 	}
 	return gtx
 }
