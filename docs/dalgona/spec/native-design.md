@@ -430,6 +430,7 @@ Point ink MUST reach 4.5:1 against its fill.
 High-contrast settings MUST preserve visible edges, selection cues, and focus rings.
 Text scaling MUST preserve every action and label through wrapping or scrolling.
 Screen readers MUST receive discrete turn and request announcements.
+Each distinct event MUST be announced once, even when consecutive events have identical wording.
 They MUST NOT receive every streamed token as an announcement.
 The [platform contract](native-platform.md) defines the required operating-system bridges.
 The [verification contract](native-verification.md) defines the assistive-technology checks.

@@ -240,24 +240,20 @@ func TestNoticesAnnounceOnceThroughTheirChannel(t *testing.T) {
 	}
 }
 
-func TestRepeatedAnnouncementReachesTheBridgeOnce(t *testing.T) {
+func TestDistinctFailuresWithIdenticalTextReachBridgeOnceEach(t *testing.T) {
 	h := newHarness(t)
-	v := connectedView().View()
-	h.settle(v)
-	env := h.composer.envs[len(h.composer.envs)-1]
-	done := platform.Announcement{Kind: platform.AnnounceCompletion, Text: "Done in Release"}
-	for range 3 {
-		env.Announce(done)
+	for _, id := range []uint64{1, 2} {
+		v := noticesView(state.Notice{ID: id, Endpoint: local, Text: "queue full", Tone: state.NoticeError}).View()
+		h.settle(v)
 		h.frame(v)
 	}
-	env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: "Done in Deploy"})
 	count := 0
 	for _, a := range h.announced {
-		if a == done {
+		if a.Kind == platform.AnnounceFailure && a.Text == "queue full" {
 			count++
 		}
 	}
-	if count != 1 || h.announced[len(h.announced)-1].Text != "Done in Deploy" {
+	if count != 2 {
 		t.Fatalf("bridge received %v", h.announced)
 	}
 }
