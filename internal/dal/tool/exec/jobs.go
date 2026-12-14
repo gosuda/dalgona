@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,7 +45,7 @@ type JobTable struct {
 	active       map[string]*bgJob
 	expired      map[string]*bgJob
 	expiring     map[string]chan error
-	expiryErr    error
+	expiryErrors []error
 	expiredOrder []string
 	usedIDs      map[string]struct{}
 }
@@ -73,14 +74,16 @@ func (t *Tool) Close() error {
 	if table == nil {
 		return nil
 	}
-	jobs, expiring, expiryErr := table.drainAll()
-	err := errors.Join(expiryErr, t.closeJobs(jobs))
-	for _, result := range expiring {
-		if expiryErr := <-result; expiryErr != nil {
-			err = errors.Join(err, expiryErr)
+	jobs, expiring, errs := table.drainAll()
+	if err := t.closeJobs(jobs); err != nil {
+		errs = append(errs, err)
+	}
+	for _, id := range slices.Sorted(maps.Keys(expiring)) {
+		if err := <-expiring[id]; err != nil {
+			errs = append(errs, err)
 		}
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 type stopTarget struct {
@@ -480,15 +483,15 @@ func (j *JobTable) finishExpiry(id string, result chan error, err error) {
 	defer j.mu.Unlock()
 	if j.expiring[id] == result {
 		delete(j.expiring, id)
-		if j.expiryErr == nil {
-			j.expiryErr = err
+		if err != nil {
+			j.expiryErrors = append(j.expiryErrors, err)
 		}
 	} else {
 		result <- err
 	}
 }
 
-func (j *JobTable) drainAll() ([]*bgJob, map[string]chan error, error) {
+func (j *JobTable) drainAll() ([]*bgJob, map[string]chan error, []error) {
 	j.mu.Lock()
 	list := j.allLocked()
 	clear(j.active)
@@ -496,10 +499,10 @@ func (j *JobTable) drainAll() ([]*bgJob, map[string]chan error, error) {
 	j.expiredOrder = nil
 	expiring := j.expiring
 	j.expiring = nil
-	expiryErr := j.expiryErr
-	j.expiryErr = nil
+	errs := j.expiryErrors
+	j.expiryErrors = nil
 	j.mu.Unlock()
-	return list, expiring, expiryErr
+	return list, expiring, errs
 }
 
 func formatJobSummary(job *bgJob) string {
