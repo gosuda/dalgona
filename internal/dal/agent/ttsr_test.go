@@ -410,6 +410,44 @@ func TestSecondTriggerAfterRecoveryKeepsAnswer(t *testing.T) {
 	}
 }
 
+func TestTriggerCorrectionMasksRuleInstructions(t *testing.T) {
+	t.Parallel()
+	const secret = `synthetic-violet"north\west`
+	correctionFor := func(t *testing.T, phrase, body string) string {
+		t.Helper()
+		h := newHarness(t, withCatalog(t))
+		if err := h.cfg.Auth.SetAPIKey("stub", secret); err != nil {
+			t.Fatal(err)
+		}
+		h.write(".dalgona/rules/no-println.md", "---\ntrigger: "+phrase+"\n---\n"+body)
+		h.model.push(text(phrase), text("clean"))
+		thread := h.start()
+		h.submit(thread, "explain")
+		h.waitIdle(thread)
+		requireTriggerAnswer(t, h.events(thread.ID()), "clean", 1)
+
+		correction := strings.Join(userTexts(h.model.request(1)), "\n")
+		if strings.Contains(correction, secret) || strings.Contains(correction, `synthetic-violet\"north\\west`) {
+			t.Fatal("corrective request contains the raw or escaped rule secret")
+		}
+		return correction
+	}
+
+	t.Run("body", func(t *testing.T) {
+		correction := correctionFor(t, "println", "Use structured logging with "+secret+" and keep the request ID.")
+		if !strings.Contains(correction, "Use structured logging with {{secret:auth:stub}} and keep the request ID.") {
+			t.Fatal("corrective request did not preserve the rule instructions around the masked value")
+		}
+	})
+	t.Run("phrase", func(t *testing.T) {
+		const body = "Use structured logging and keep the request ID."
+		correction := correctionFor(t, secret, body)
+		if !strings.Contains(correction, `contained "{{secret:auth:stub}}"`) || !strings.Contains(correction, body) {
+			t.Fatal("corrective request did not quote the masked trigger phrase and preserve the rule instructions")
+		}
+	})
+}
+
 func TestTriggerIgnoredAfterSideEffect(t *testing.T) {
 	t.Parallel()
 	var runs atomic.Int32

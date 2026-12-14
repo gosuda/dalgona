@@ -531,9 +531,13 @@ func ttsrStatusNotice(trip *ttsrTripError, recovering bool) string {
 	return "stream aborted (" + trip.rule + ")"
 }
 
-func ttsrCorrectivePrompt(trip *ttsrTripError) string {
-	if trip.body != "" {
-		return fmt.Sprintf("Your previous answer contained %q, which rule %s forbids. Follow this rule and answer the user request again.\n%s", trip.detail, strings.TrimPrefix(trip.rule, "rule:"), trip.body)
+func (h *Host) ttsrCorrectivePrompt(trip *ttsrTripError) (string, error) {
+	if trip.body == "" {
+		return h.mask("Your previous response stream was aborted due to " + trip.rule + ". Continue cleanly from the user request without control tokens or repetition.")
 	}
-	return "Your previous response stream was aborted due to " + trip.rule + ". Continue cleanly from the user request without control tokens or repetition."
+	detail, err := h.mask(trip.detail)
+	if err != nil {
+		return "", err
+	}
+	return h.mask(fmt.Sprintf("Your previous answer contained %q, which rule %s forbids. Follow this rule and answer the user request again.\n%s", detail, strings.TrimPrefix(trip.rule, "rule:"), trip.body))
 }

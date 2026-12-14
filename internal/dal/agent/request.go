@@ -148,20 +148,24 @@ func (w *worker) handleTTSRTrip(ctx context.Context, v view, partial *reply, tri
 	if !eligible {
 		return view{}, nil, trip
 	}
+	corrective, err := w.t.host.ttsrCorrectivePrompt(trip)
+	if err != nil {
+		return view{}, nil, err
+	}
 	action := event.GuardAction{
 		TurnID: w.turnID,
 		Kind:   event.GuardActionStreamRecovery,
 		Rule:   trip.rule,
 		Reason: event.CutText(trip.Error(), event.MaxInlineBytes),
 	}
-	if _, err := w.t.appendEvents(context.WithoutCancel(ctx), action); err != nil {
+	if _, err = w.t.appendEvents(context.WithoutCancel(ctx), action); err != nil {
 		return view{}, nil, err
 	}
 	nextView, nextMessages, err := w.context(ctx)
 	if err != nil {
 		return view{}, nil, err
 	}
-	nextMessages = append(nextMessages, model.Message{Role: "user", Text: ttsrCorrectivePrompt(trip)})
+	nextMessages = append(nextMessages, model.Message{Role: "user", Text: corrective})
 	return nextView, nextMessages, nil
 }
 

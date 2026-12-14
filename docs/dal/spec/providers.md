@@ -276,7 +276,8 @@ An untrusted thread MUST load trigger rules from `<home>/rules` only.
 The consumer MUST match trigger phrases as exact bytes on visible answer text only, independent of chunk boundaries.
 A trigger match MUST trip as rule `rule:<name>` only when the attempt has zero side effects and the prompt has no `stream_recovery` yet.
 A match that cannot recover MUST NOT abort the stream.
-The corrective request MUST carry the rule body.
+Before retrying, the host MUST mask the entire corrective prompt, including the matched phrase and the trigger rule body.
+If masking fails, the runtime MUST NOT send the corrective request.
 A trigger rule MUST fire at most once per thread, judged from journaled `guard.action` rules.
 
 When a TTSR detector trips, the consumer MUST abort the stream immediately with zero tool calls executed. A tripped stream MUST NOT switch credentials or models mid-stream. The runtime MUST close the partial `assistant.message` append-only with the same `item_id` and `stop_reason` set to `ttsr_aborted`. The runtime MUST emit a plain status notice to clients.

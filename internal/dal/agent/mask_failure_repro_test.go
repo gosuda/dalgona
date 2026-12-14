@@ -41,6 +41,44 @@ func TestReproMaskFailureFailsClosed(t *testing.T) {
 	}
 }
 
+func TestTriggerCorrectionMaskFailureStopsBeforeRecovery(t *testing.T) {
+	const phrase = `token-"abcdefgh"`
+	authHome := t.TempDir()
+	store, err := auth.NewWithPatterns(authHome, []string{phrase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Auth = store
+	})
+	thread := h.start()
+	ctx := t.Context()
+	if err = thread.Append(ctx,
+		event.TurnStarted{TurnID: "turn-1"},
+		event.UserMessage{ItemID: "u1", TurnID: "turn-1", Kind: "prompt", Text: "go"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	w := &worker{t: thread, turnID: "turn-1", turnCtx: ctx, attempt: &attemptGuard{}}
+	v, _, err := w.context(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := h.journalBytes(thread.ID())
+	breakAuthHome(t, authHome)
+	trip := &ttsrTripError{rule: "rule:no-token", detail: phrase, body: "Omit the token."}
+	_, messages, err := w.handleTTSRTrip(ctx, v, nil, trip)
+	if err == nil || !strings.Contains(err.Error(), "secret masking failed") {
+		t.Errorf("correction error = %v, want secret masking failure", err)
+	}
+	if len(messages) != 0 || h.model.count() != 0 {
+		t.Errorf("got %d messages and %d model requests, want no retry", len(messages), h.model.count())
+	}
+	if h.journalBytes(thread.ID()) != before {
+		t.Error("trigger correction appended to the journal despite masking failure")
+	}
+}
+
 func TestProjectInstructionsAreMaskedBeforeStore(t *testing.T) {
 	const secret = "token-abcdefgh1234"
 	store, err := auth.NewWithPatterns(t.TempDir(), []string{`token-[a-z0-9]{8,}`})
