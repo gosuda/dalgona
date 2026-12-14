@@ -15,7 +15,7 @@ import (
 
 type transcript struct {
 	host        *Host
-	thread      *Thread
+	imageCache  *verifiedImages
 	pruned      map[string]bool
 	names       map[string]string
 	order       map[string]int
@@ -37,10 +37,14 @@ type userTurn struct {
 }
 
 func (t *Thread) messages(v view) ([]model.Message, error) {
+	return t.host.projectMessages(v, &t.images)
+}
+
+func (h *Host) projectMessages(v view, images *verifiedImages) ([]model.Message, error) {
 	path := v.contextPath()
 	kept, summary := afterCompaction(path)
 	b := &transcript{
-		host: t.host, thread: t, pruned: prunedCalls(path), names: make(map[string]string), order: make(map[string]int),
+		host: h, imageCache: images, pruned: prunedCalls(path), names: make(map[string]string), order: make(map[string]int),
 		outstanding: make(map[string]bool),
 	}
 	if summary != "" {
@@ -176,7 +180,7 @@ func (b *transcript) user(e event.UserMessage) {
 }
 
 func (b *transcript) images(images []event.Image) []model.Image {
-	out, err := b.thread.imageParts(images)
+	out, err := b.imageParts(images)
 	b.keep(err)
 	return out
 }

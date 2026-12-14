@@ -110,15 +110,19 @@ func (t *Thread) runSideRequest(ctx context.Context, prep sidePrepared) (string,
 }
 
 func (t *Thread) sideQuestionSystem(v view) (string, error) {
-	if v.state.CurrentBaseGeneration != 0 {
-		base := v.state.PromptBases[v.state.CurrentBaseGeneration]
-		if t.host.memoryReadLimit() == 0 {
-			return base, nil
-		}
-		mem := v.state.MemoryVersions[v.state.CurrentMemoryGeneration]
-		return prompt.AppendMemory(base, mem), nil
+	if v.state.CurrentBaseGeneration == 0 {
+		return t.host.mask(t.system)
 	}
-	return t.host.mask(t.system)
+	return t.host.recordedSystem(v), nil
+}
+
+func (h *Host) recordedSystem(v view) string {
+	base := v.state.PromptBases[v.state.CurrentBaseGeneration]
+	if h.memoryReadLimit() == 0 {
+		return base
+	}
+	mem := v.state.MemoryVersions[v.state.CurrentMemoryGeneration]
+	return prompt.AppendMemory(base, mem)
 }
 
 func sideQuestionPrompt(question string) string {

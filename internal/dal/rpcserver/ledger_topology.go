@@ -685,12 +685,12 @@ func (s *server) threadExport(ctx context.Context, params jsontext.Value) (jsont
 	default:
 		return nil, invalidParams("format must be markdown, json or context")
 	}
+	if format == "context" {
+		return s.exportThreadContext(ctx, p.ThreadID)
+	}
 	thread, err := s.open(ctx, p.ThreadID)
 	if err != nil {
 		return nil, err
-	}
-	if format == "context" {
-		return exportThreadContext(ctx, thread)
 	}
 	info, ok := s.info(p.ThreadID)
 	if !ok {
@@ -711,14 +711,17 @@ func (s *server) threadExport(ctx context.Context, params jsontext.Value) (jsont
 	})
 }
 
-func exportThreadContext(ctx context.Context, thread *agent.Thread) (jsontext.Value, error) {
-	content, _, exportErr := thread.ExportContext(ctx)
+func (s *server) exportThreadContext(ctx context.Context, id string) (jsontext.Value, error) {
+	if err := s.requireThread(id); err != nil {
+		return nil, err
+	}
+	content, _, exportErr := s.host.ExportContext(ctx, id)
 	if exportErr != nil {
-		return nil, internalError(exportErr)
+		return nil, hostError(exportErr, id, "")
 	}
 	return rpc.Marshal(rpc.ThreadExportResult{
 		Content:  string(content),
-		Filename: safeExportName(thread.ID()) + ".context.json",
+		Filename: safeExportName(id) + ".context.json",
 	})
 }
 

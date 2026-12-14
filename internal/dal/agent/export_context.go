@@ -10,31 +10,47 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 )
 
-func (t *Thread) ExportContext(ctx context.Context) ([]byte, uint64, error) {
-	type snapshot struct {
-		view   view
-		prompt requestContext
+func (h *Host) ExportContext(ctx context.Context, id string) ([]byte, uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
 	}
-	s, err := ask(ctx, t, func(a *actor) snapshot {
-		return snapshot{a.view(), a.currentContext()}
-	})
+	thread, err := h.activeThread(ctx, id)
 	if err != nil {
 		return nil, 0, err
 	}
-	if s.prompt.baseGeneration == 0 {
+	if thread != nil {
+		return thread.ExportContext(ctx)
+	}
+	loaded, err := h.load(id)
+	if err != nil {
+		return nil, 0, err
+	}
+	return h.exportContext(view{records: loaded.records, state: loaded.state}, &verifiedImages{})
+}
+
+func (t *Thread) ExportContext(ctx context.Context) ([]byte, uint64, error) {
+	v, err := t.view(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	return t.host.exportContext(v, &t.images)
+}
+
+func (h *Host) exportContext(v view, images *verifiedImages) ([]byte, uint64, error) {
+	if v.state.CurrentBaseGeneration == 0 {
 		return nil, 0, errors.New("export: thread has no context yet")
 	}
-	messages, err := t.messages(s.view)
+	messages, err := h.projectMessages(v, images)
 	if err != nil {
 		return nil, 0, err
 	}
-	head := s.view.head()
+	head := v.head()
 	var buf bytes.Buffer
-	e := &contextEncoder{JSONEncoder: model.NewJSONEncoder(&buf), host: t.host}
+	e := &contextEncoder{JSONEncoder: model.NewJSONEncoder(&buf), host: h}
 	e.BeginObject()
 	e.Key("head")
 	e.RawToken(jsontext.Uint(head))
-	e.maskedStringKey("system", s.prompt.system())
+	e.maskedStringKey("system", h.recordedSystem(v))
 	e.Key("messages")
 	e.BeginArray()
 	for _, message := range withoutImages(messages) {
@@ -89,7 +105,11 @@ func encodeContextCall(e *contextEncoder, call model.ToolCall) {
 	e.BeginObject()
 	e.maskedStringKey("id", call.ID)
 	e.maskedStringKey("name", call.Name)
-	e.maskedValueKey("args", call.Args)
+	if call.Freeform {
+		e.maskedStringKey("args", string(call.Args))
+	} else {
+		e.maskedValueKey("args", call.Args)
+	}
 	e.BoolKey("freeform", call.Freeform)
 	e.BoolKey("resolved", call.Resolved)
 	if call.Signature != "" {
