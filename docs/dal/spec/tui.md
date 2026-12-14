@@ -102,6 +102,14 @@ The band MUST show these items in this order: `model`, `effort`, `approval`, `sa
 
 During an active turn, the effort glyph MUST use `dalgona/turn/effort` for that thread and turn. The client MUST ignore a different thread or turn id. Before resolution, the client MUST hide the glyph. A resolved empty effort MUST hide the glyph, not use the thread default. Active resume MUST restore the optional `turnEffort`, including an empty string. Completion, interruption, failure, and thread switch MUST clear this value. When idle, the band MUST use the unchanged thread default. A model without declared effort levels MUST keep the effort item hidden.
 
+When the effort in effect is `auto`, the `effort` item MUST show the word `auto` as text.
+After a `dalgona/turn/effort` notification with `auto` true for the shown thread and turn, it MUST show `auto · ` and the glyph of the picked level.
+Before a pick, and when idle, it MUST show `auto` alone.
+A notification with `auto` false or missing MUST show the plain glyph.
+Active resume MUST restore `turnEffortAuto` together with `turnEffort`.
+The client MUST NOT store the picked level as the thread effort.
+The `auto` entry MUST NOT count as a rank in the glyph index.
+
 Resume MUST take the active turn id and `turnEffort` from the same `thread/resume` response. It MUST NOT read a second snapshot to obtain the turns. A resume result MUST NOT replace newer turn or effort notifications that the client has already applied. A `turn/start` result that changes the tracked turn and a `turn/completed` for any turn of the thread are newer turn information. Each turn that the snapshot does not show in progress MUST count as ended. When the snapshot has no turn in progress, the client MUST clear the plan field, the rate-limit wait, the retry notice, and the interrupt notice.
 
 A resume that finds a turn in progress can miss the start of an answer in that turn. When a delta comes for an answer that the client does not hold, the client MUST NOT print blocks from the deltas of that answer. It MUST print the answer from the text of its `item/completed`, and it MUST print each block once.
@@ -319,6 +327,7 @@ The input line MUST show the mode of the top panel, as the table below gives.
 
 The model picker MUST list the preset models first, as `default`, `smol`, and `slow` rows, then every visible model.
 Tab and Shift+Tab MUST cycle the effort of the highlighted model.
+The model panel MUST offer `auto` exactly as `model/list` supplies it and MUST NOT add it.
 Enter MUST write `model` with `config/value/write`, and MUST write `model_reasoning_effort` after it when the effort changed.
 A failed write MUST keep the model picker open and MUST show `Could not save` in its hint row.
 
@@ -640,7 +649,7 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | Alt+Q | Opens the queue panel, which lists each queued follow-up as `<i>. <first line>` |
 | Alt+Up, empty composer | Moves the newest queued follow-up back into the composer |
 | `?`, empty composer | Opens the help panel. It lists each key with its action, then one status line for each shown status item. Each action wraps at the body width. Keys wider than the key column take their own row. `?` or Esc closes it. Up and Down scroll one line, and PgUp and PgDn scroll a page |
-| `/help` | Opens the help panel |
+| `/help` | Opens the help panel. Help MUST describe `/clear`, `/exit`, their queue priority, model mentions, `/preset` Decider, full output and diffs, and `DAL_NO_MOTION=1`. |
 | `/exit` | Quits the TUI even while offline, during a turn, or before a thread opens. It flushes pending rows and prints the usual exit row. It sends no prompt, interrupt, or server shutdown request |
 | `/` in a panel | A plain panel or picker with no active filter MUST close and start a composer command. Starting a panel command MUST preserve the draft, chips, caret and undo history. Esc or completion of a non-consuming command MUST restore the draft. Settings MUST discard edits as Esc does. In a text field or active filter, Enter on exactly `/exit` MUST quit as in the composer. Approval, question and confirmation prompts MUST keep their key bindings. Use Ctrl+C twice to quit there. |
 | Esc | Closes an open command palette first and keeps the draft. Otherwise clears a non-empty list filter first. With an empty filter, closes the list panel. While a turn runs or waits, the first Esc shows `Esc again to interrupt` in the live row. A second Esc within 2000 ms sends `turn/interrupt` on the active turn. That Esc MUST show `interrupt requested; wait for turn completion before sending` before the reply arrives. One Esc interrupts during a rate-limit wait. Alt+Esc, which a terminal sends for two Esc bytes that arrive together, MUST act as two Esc presses. Any other key clears the pending hint |

@@ -259,6 +259,12 @@ export type AppNotification =
 			readonly turn: TurnSnapshot;
 	  }
 	| {
+			readonly type: "turnEffort";
+			readonly threadId: string;
+			readonly turnId: string;
+			readonly pick: EffortPick;
+	  }
+	| {
 			readonly type: "retryWait";
 			readonly threadId: string;
 			readonly turnId: string;
@@ -527,10 +533,16 @@ export interface ThreadListResult {
 	readonly nextCursor: string | null;
 }
 
+export interface EffortPick {
+	readonly effort: string | null;
+	readonly auto: boolean;
+}
+
 export interface ThreadStartResult {
 	readonly cwd: string;
 	readonly thread: ThreadDetail;
 	readonly status: StatusInfo;
+	readonly turnEffort: EffortPick | null;
 	readonly usage: TokenUsage | null;
 }
 

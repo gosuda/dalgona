@@ -31,8 +31,9 @@ type transcript struct {
 }
 
 type userTurn struct {
-	text   string
-	images []model.Image
+	text       string
+	images     []model.Image
+	promptTurn string
 }
 
 func (t *Thread) messages(v view) ([]model.Message, error) {
@@ -163,6 +164,9 @@ func (b *transcript) turnJudged(e event.TurnJudged) {
 
 func (b *transcript) user(e event.UserMessage) {
 	turn := userTurn{text: b.renderUser(e), images: b.images(e.Images)}
+	if e.Kind == string(InputPrompt) {
+		turn.promptTurn = e.TurnID
+	}
 	if e.Kind == string(InputFollowup) && !b.toolFree {
 		b.followups = append(b.followups, turn)
 		return
@@ -257,7 +261,7 @@ func (b *transcript) emitUser(turn userTurn) {
 		b.deferred = append(b.deferred, turn)
 		return
 	}
-	b.messages = append(b.messages, model.Message{Role: "user", Text: turn.text, Images: turn.images})
+	b.messages = append(b.messages, model.Message{Role: "user", Text: turn.text, Images: turn.images, PromptTurn: turn.promptTurn})
 }
 
 func (b *transcript) emitFollowups() {

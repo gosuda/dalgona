@@ -217,6 +217,9 @@ type (
 		StreamID        string           `json:"streamId"`
 		CutOrdinal      string           `json:"cutOrdinal"`
 		ActiveTurnID    string           `json:"activeTurnId,omitzero"`
+		ReasoningEffort string           `json:"reasoningEffort,omitzero"`
+		TurnEffort      *string          `json:"turnEffort,omitzero"`
+		TurnEffortAuto  bool             `json:"turnEffortAuto,omitzero"`
 		PendingRequests []PendingRequest `json:"pendingRequests"`
 		NewestCursor    string           `json:"newestCursor"`
 		OldestCursor    string           `json:"oldestCursor"`

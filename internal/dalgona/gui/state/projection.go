@@ -80,6 +80,7 @@ type projection struct {
 	applied      uint64
 	thread       rpc.Thread
 	activeTurn   string
+	turnEffort   *TurnEffort
 	turns        []*turnState
 	turnByID     map[string]*turnState
 	requests     []*request
@@ -154,6 +155,9 @@ func newProjection(snap rpc.HistorySnapshot, cut uint64) *projection {
 		turnByID: map[string]*turnState{},
 	}
 	p.thread.Turns = nil
+	if snap.ActiveTurnID != "" && snap.TurnEffort != nil {
+		p.setEffort(TurnEffort{Level: *snap.TurnEffort, Auto: snap.TurnEffortAuto})
+	}
 	for _, pending := range snap.PendingRequests {
 		p.requests = append(p.requests, &request{id: pending.RequestID, thread: snap.Thread.ID, method: pending.Method, details: pending.Details})
 	}
@@ -227,10 +231,10 @@ func (p *projection) applyTurn(raw jsontext.Value, completed bool) error {
 	}
 	t.meta, t.live = note.Turn, true
 	switch {
-	case !completed:
-		p.activeTurn = t.id
-	case p.activeTurn == t.id:
-		p.activeTurn = ""
+	case !completed && p.activeTurn != t.id:
+		p.activeTurn, p.turnEffort = t.id, nil
+	case completed && p.activeTurn == t.id:
+		p.activeTurn, p.turnEffort = "", nil
 	}
 	if completed {
 		t.waitFor, t.waitAt = 0, time.Time{}

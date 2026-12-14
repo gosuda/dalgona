@@ -256,6 +256,9 @@ func (n TurnEffortNotification) Encode(o *Writer) {
 	o.Str("threadId", n.ThreadID)
 	o.Str("turnId", n.TurnID)
 	o.Str("effort", n.Effort)
+	if n.Auto {
+		o.Bool("auto", true)
+	}
 	o.Close()
 }
 

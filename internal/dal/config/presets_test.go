@@ -135,6 +135,32 @@ func assertCustomPresetConfig(t *testing.T, cfg config.Config) {
 	}
 }
 
+func TestAutoEffortSurvivesConfigAndPresetResolution(t *testing.T) {
+	cfg, err := loadConfig(t, config.ProductDalgona, `
+reasoning = "auto"
+preset = "work"
+[roles]
+smol_effort = "auto"
+[presets.work]
+default = "openai/gpt-6.1-sol"
+effort = "auto"
+[presets.work.roles.slow]
+model = "openai/gpt-6-astra"
+effort = "auto"
+`, "", config.Flags{})
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	requireConfigValue(t, cfg.Reasoning, config.ReasoningAuto)
+	requireConfigValue(t, cfg.Roles.SmolEffort, "auto")
+	for _, role := range []string{"default", "slow"} {
+		resolved, ok := cfg.ResolvePresetRole(role)
+		if !ok || resolved.Effort != "auto" {
+			t.Fatalf("ResolvePresetRole(%s) = (%+v, %v), want effort \"auto\"", role, resolved, ok)
+		}
+	}
+}
+
 func TestLoad_PresetReserveMemoryLSPValidationErrors(t *testing.T) {
 	cases := []struct {
 		name string

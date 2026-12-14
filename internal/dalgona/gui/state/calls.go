@@ -67,9 +67,10 @@ type (
 
 type (
 	openCall struct {
-		key     ThreadKey
-		link    client.Link
-		replace string
+		key         ThreadKey
+		link        client.Link
+		replace     string
+		roleWritten bool
 	}
 	pageCall struct {
 		key     ThreadKey
@@ -174,7 +175,8 @@ func (m *machine) open(ep *endpointState, ts *threadState) {
 	}
 	ts.cut.reopen()
 	ts.refresh = false
-	ts.opening = m.call(ep, openCall{key: ts.key, link: ep.link, replace: params.ReplaceHistoryID}, methodOpen, params)
+	call := openCall{key: ts.key, link: ep.link, replace: params.ReplaceHistoryID}
+	ts.opening = m.call(ep, call, methodOpen, params)
 	m.touch(ts)
 }
 
@@ -195,7 +197,7 @@ func (c openCall) resume(m *machine, r resultMsg) {
 		m.openFailed(ep, ts, r.err)
 		return
 	}
-	if err := m.establish(ep, ts, r.raw); err != nil {
+	if err := m.establish(ep, ts, r.raw, c); err != nil {
 		m.resync(ep, err)
 		return
 	}
@@ -235,7 +237,7 @@ func (m *machine) openFailed(ep *endpointState, ts *threadState, err error) {
 	}
 }
 
-func (m *machine) establish(ep *endpointState, ts *threadState, raw jsontext.Value) error {
+func (m *machine) establish(ep *endpointState, ts *threadState, raw jsontext.Value, call openCall) error {
 	snap, err := decode[rpc.HistorySnapshot](raw)
 	if err != nil {
 		return err
@@ -248,6 +250,12 @@ func (m *machine) establish(ep *endpointState, ts *threadState, raw jsontext.Val
 	if err != nil {
 		return err
 	}
+	meta := m.meta[ts.key]
+	if !call.roleWritten {
+		meta.effort = snap.ReasoningEffort
+	}
+	meta.turnEffort = nil
+	m.meta[ts.key] = meta
 	ts.proj, ts.queue, ts.fetching, ts.paging, ts.err, ts.pageErr, ts.missing = newProjection(snap, cut), nil, 0, 0, nil, nil, false
 	ts.pages = pageStore{}
 	if ts.starting != snap.ActiveTurnID {

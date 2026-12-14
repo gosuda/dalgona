@@ -31,8 +31,8 @@ type SettingEdit struct {
 var statusItems = []string{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark"}
 
 var (
-	reasoningOptions          = []string{"default", "low", "medium", "high", "xhigh", "max"}
-	roleEffortOptions         = []string{"", "default", "low", "medium", "high", "xhigh", "max"}
+	reasoningOptions          = []string{"default", "auto", "low", "medium", "high", "xhigh", "max"}
+	roleEffortOptions         = append([]string{""}, reasoningOptions...)
 	sandboxModeOptions        = []string{string(SandboxReadOnly), string(SandboxWorkspaceWrite), string(SandboxOff)}
 	sandboxNetworkOptions     = []string{string(SandboxNetworkAllow), string(SandboxNetworkDeny)}
 	sandboxUnavailableOptions = []string{

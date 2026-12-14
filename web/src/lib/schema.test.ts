@@ -434,6 +434,7 @@ const threadStartValue = {
 		sandbox: "workspace-write",
 		effort: null,
 	},
+	turnEffort: null,
 	usage: null,
 };
 
@@ -722,6 +723,21 @@ describe("dalgona schema conformance", () => {
 				type: "childSpawned",
 				threadId: "thread-1",
 				childId: "child-1",
+			},
+		},
+		{
+			title: "dalgona/turn/effort",
+			fixture: {
+				auto: true,
+				effort: "high",
+				threadId: "thread-1",
+				turnId: "turn-1",
+			},
+			parsed: {
+				type: "turnEffort",
+				threadId: "thread-1",
+				turnId: "turn-1",
+				pick: { effort: "high", auto: true },
 			},
 		},
 		{

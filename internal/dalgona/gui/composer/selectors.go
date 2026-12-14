@@ -16,7 +16,6 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
-	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -58,14 +57,19 @@ type selectorOption struct {
 	openModelPanel bool
 }
 
+type selectorTarget struct {
+	thread state.ThreadKey
+	kind   selectorKind
+}
+
 type quickSelectors struct {
-	open        selectorKind
-	pills       [4]widget.Clickable
-	opts        []widget.Clickable
-	list        layout.List
-	bar         chrome.Scrollbar
-	pendingCall state.CallID
-	pendingEp   client.EndpointID
+	open     selectorKind
+	pills    [4]widget.Clickable
+	opts     []widget.Clickable
+	list     layout.List
+	bar      chrome.Scrollbar
+	pending  map[selectorTarget]*state.SelectorWrite
+	failures map[state.DraftKey]string
 }
 
 type selectorState struct {
@@ -73,6 +77,7 @@ type selectorState struct {
 	hasEp    bool
 	model    string
 	effort   string
+	turn     *state.TurnEffort
 	approval string
 	sandbox  string
 	efforts  []rpc.ReasoningEffortOption
@@ -96,30 +101,29 @@ func readEscapeKey(gtx layout.Context) bool {
 	}
 }
 
-func (q *quickSelectors) settle(d *Dock, env frame) {
-	if q.pendingCall == "" {
-		return
-	}
-	cv, ok := env.view.Call(q.pendingCall)
-	if !ok || cv.State == state.CallRunning {
-		return
-	}
-	id, ep := q.pendingCall, q.pendingEp
-	q.pendingCall, q.pendingEp = "", ""
-	env.Submit(state.CancelCall{ID: id})
-	switch cv.State {
-	case state.CallSucceeded:
-		env.Submit(state.RefreshEndpoint{Endpoint: ep})
-	case state.CallFailed:
-		if cv.Err != nil {
-			d.notice.fail(cv.Err.Error())
+func (q *quickSelectors) settle(d *Dock) {
+	for target, write := range q.pending {
+		select {
+		case err := <-write.Done:
+			delete(q.pending, target)
+			if err == nil {
+				continue
+			}
+			if q.failures == nil {
+				q.failures = make(map[state.DraftKey]string)
+			}
+			q.failures[write.Draft] = err.Error()
+		default:
 		}
-	case state.CallRunning, state.CallUnknown:
+	}
+	if text, ok := q.failures[d.key]; ok {
+		d.notice.fail(text)
+		delete(q.failures, d.key)
 	}
 }
 
 func (q *quickSelectors) update(gtx layout.Context, d *Dock, env frame) {
-	q.settle(d, env)
+	q.settle(d)
 	if env.Modal {
 		q.close()
 		return
@@ -179,21 +183,24 @@ func (q *quickSelectors) applyOption(d *Dock, env frame, st selectorState, opt s
 }
 
 func (q *quickSelectors) submitSetting(d *Dock, env frame, st selectorState, kind selectorKind, value string) {
-	edits := settingEdits(kind, st, value)
-	if len(edits) == 0 {
-		return
+	id := state.CallID("composer-setting-" + string(env.Window) + "-" + strconv.FormatUint(d.nextTicket(), 10))
+	target := selectorTarget{thread: state.ThreadKey{Endpoint: st.ep.ID}, kind: kind}
+	write := &state.SelectorWrite{Draft: draftKey(env), Done: make(chan error, 1)}
+	var call state.Call
+	if kind == selectorEffort && env.Thread.Thread != "" {
+		target.thread.Thread = env.Thread.Thread
+		call = state.RoleSetCall(id, st.ep.ID, rpc.RoleSetParams{Scope: rpc.PresetScopeThread, ThreadID: env.Thread.Thread, Role: rpc.PresetRoleDefault, Effort: value})
+	} else {
+		edits := settingEdits(kind, st, value)
+		write.Setting = edits[0].KeyPath
+		call = state.Call{ID: id, Endpoint: st.ep.ID, Method: "config/batchWrite", Params: settingBatch{Edits: edits}}
 	}
-	if q.pendingCall != "" {
-		env.Submit(state.CancelCall{ID: q.pendingCall})
+	if q.pending == nil {
+		q.pending = make(map[selectorTarget]*state.SelectorWrite)
 	}
-	id := state.CallID("composer-setting-" + strconv.FormatUint(d.nextTicket(), 10))
-	q.pendingCall, q.pendingEp = id, st.ep.ID
-	env.Submit(state.Call{
-		ID:       id,
-		Endpoint: st.ep.ID,
-		Method:   "config/batchWrite",
-		Params:   settingBatch{Edits: edits},
-	})
+	q.pending[target] = write
+	call.Selector = write
+	env.Submit(call)
 }
 
 func (q *quickSelectors) cycleMode(d *Dock, env frame) bool {
@@ -266,6 +273,7 @@ func readSelectorState(env frame) selectorState {
 	if tv != nil {
 		st.model = cmp.Or(tv.Model, tv.Thread.Model)
 		st.effort, st.approval, st.sandbox = tv.Effort, tv.Approval, tv.Sandbox
+		st.turn = tv.TurnEffort
 	}
 	st.model = cmp.Or(st.model, ep.Config.Model)
 	st.approval = normalizeApproval(cmp.Or(st.approval, ep.Approval, ep.Config.ApprovalPolicy))
@@ -375,9 +383,13 @@ func modelSelectorOptions(st selectorState) []selectorOption {
 func effortSelectorOptions(st selectorState) []selectorOption {
 	out := make([]selectorOption, 0, len(st.efforts))
 	for _, e := range st.efforts {
+		detail := e.Description
+		if detail == e.ReasoningEffort {
+			detail = ""
+		}
 		out = append(out, selectorOption{
 			label:  e.ReasoningEffort,
-			detail: e.Description,
+			detail: detail,
 			value:  e.ReasoningEffort,
 			active: e.ReasoningEffort == st.effort,
 		})
@@ -406,6 +418,7 @@ type pillSpec struct {
 	idx          int
 	shown        string
 	semanticName string
+	reserve      string
 }
 
 func (q *quickSelectors) widgets(env frame, look dockLook) []layout.Widget {
@@ -424,17 +437,25 @@ func (q *quickSelectors) selectorPills(st selectorState, modal bool, look dockLo
 	var out []layout.Widget
 	if st.model != "" || len(st.models) > 0 {
 		label := cmp.Or(st.model, "Model")
-		out = append(out, q.pillWidget(pillSpec{selectorModel, 0, label, "Model: " + label}, modal, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorModel, 0, label, "Model: " + label, ""}, modal, st, look))
 	}
-	if len(st.efforts) >= 2 && st.effort != "" {
-		out = append(out, q.pillWidget(pillSpec{selectorEffort, 1, st.effort, "Effort: " + st.effort}, modal, st, look))
+	if len(st.efforts) >= 2 {
+		shown, level := st.turn.Display(st.effort)
+		spec := pillSpec{kind: selectorEffort, idx: 1, shown: shown, semanticName: "Effort: " + shown}
+		if shown == "" {
+			spec.shown, spec.semanticName = "Effort", "Effort"
+		}
+		if shown != level {
+			spec.reserve = "auto · medium"
+		}
+		out = append(out, q.pillWidget(spec, modal, st, look))
 	}
 	if st.approval != "" {
-		out = append(out, q.pillWidget(pillSpec{selectorApproval, 2, st.approval, "Approval: " + st.approval}, modal, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorApproval, 2, st.approval, "Approval: " + st.approval, ""}, modal, st, look))
 	}
 	if st.sandbox != "" {
 		shown := sandboxDisplay(st.sandbox)
-		out = append(out, q.pillWidget(pillSpec{selectorSandbox, 3, shown, "Sandbox: " + shown}, modal, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorSandbox, 3, shown, "Sandbox: " + shown, ""}, modal, st, look))
 	}
 	return out
 }
@@ -485,6 +506,12 @@ func (q *quickSelectors) drawPill(gtx layout.Context, click *widget.Clickable, s
 		call, txt := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
 			return chrome.PaintText(gtx, look.shaper, st, spec.shown+" ▾")
 		})
+		if spec.reserve != "" {
+			_, budget := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.PaintText(gtx, look.shaper, st, spec.reserve+" ▾")
+			})
+			txt.Size.X = max(txt.Size.X, budget.Size.X)
+		}
 		size := image.Pt(txt.Size.X+2*padX, max(chrome.Dp(gtx, theme.TagHeight), txt.Size.Y+2*padY))
 		box := image.Rectangle{Max: size}
 		switch {

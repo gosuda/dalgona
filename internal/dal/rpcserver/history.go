@@ -1,6 +1,7 @@
 package rpcserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -72,6 +73,8 @@ type historySnapshot struct {
 	spans      []turnSpan
 	created    event.SessionCreated
 	activeTurn string
+	effort     string
+	resolution event.TurnEffort
 	active     []frozenItem
 	expires    time.Time
 	reads      int
@@ -259,9 +262,14 @@ func (s *server) snapshotResult(ctx context.Context, native *nativeSession, thre
 		snap.release()
 		return nil, pubErr
 	}
+	var level *string
+	if snap.resolution.TurnID != "" {
+		level = &snap.resolution.Effort
+	}
 	raw, marshalErr := json.Marshal(rpc.HistorySnapshot{
 		HistoryID: snap.id, Thread: thread, PathRevision: snap.revision,
 		StreamID: native.streamID, CutOrdinal: rpc.FormatDecimal(cut.Ordinal), ActiveTurnID: snap.activeTurn,
+		ReasoningEffort: snap.effort, TurnEffort: level, TurnEffortAuto: snap.resolution.Auto,
 		PendingRequests: cut.Requests, NewestCursor: snap.cursor(historyCursor{turn: max(len(snap.spans)-1, 0)}),
 		OldestCursor: snap.cursor(historyCursor{}), ExpiresAt: rpc.FormatTimestamp(snap.expires),
 	})
@@ -324,7 +332,9 @@ func (s *server) index(snap *historySnapshot, w *watch, head uint64) error {
 	if err != nil {
 		return hostError(err, snap.threadID, "")
 	}
-	snap.indexRecords(records[:min(head, uint64(len(records)))], head)
+	records = records[:min(head, uint64(len(records)))]
+	snap.indexRecords(records, head)
+	snap.effort = cmp.Or(effortName(w.thread.SettingsAt(records).Effort), effortName(s.host.Config().Reasoning))
 	for i := range snap.active {
 		if err := snap.active[i].seal(); err != nil {
 			return err
@@ -341,6 +351,12 @@ func (snap *historySnapshot) indexRecords(records []event.Seqd, head uint64) {
 	}
 	if open := openTurnStart(snap.path); open < len(snap.path) && len(snap.spans) > 0 {
 		snap.activeTurn = turnIDAt(snap.path, snap.spans[len(snap.spans)-1])
+		for _, item := range slices.Backward(snap.path[open:]) {
+			if pick, ok := item.Event.(event.TurnEffort); ok && pick.TurnID == snap.activeTurn {
+				snap.resolution = pick
+				break
+			}
+		}
 	}
 	snap.revision = "r" + rpc.FormatDecimal(head)
 }

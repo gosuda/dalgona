@@ -41,7 +41,7 @@ const roleOrder: readonly {
 	{ id: "advisor", title: "Advisor" },
 ];
 
-const effortChoices = ["", "low", "medium", "high", "xhigh", "max"] as const;
+const roleEffortLevels = ["low", "medium", "high", "xhigh", "max"] as const;
 
 let { session, open }: Props = $props();
 const uid = $props.id();
@@ -64,6 +64,14 @@ let roleEfforts = $state<Record<PresetRole, string>>({
 	smol: "",
 	advisor: "",
 });
+const effortChoices = $derived([
+	"",
+	...(session.models.some((entry) => entry.efforts.includes("auto")) ||
+	Object.values(roleEfforts).includes("auto")
+		? ["auto"]
+		: []),
+	...roleEffortLevels,
+]);
 let loadSeq = 0;
 
 let decider = $state<DeciderList | null>(null);

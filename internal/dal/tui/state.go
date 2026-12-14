@@ -139,6 +139,7 @@ type threadInfo struct {
 	lastTurn         time.Duration
 	effort           string
 	turnEffort       *string
+	turnEffortAuto   bool
 	turnRevision     uint64
 	usage            rpc.ThreadTokenUsage
 	levels           map[string][]string

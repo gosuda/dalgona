@@ -19,10 +19,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-var (
-	canonicalRoles = [...]string{rpc.PresetRoleDefault, rpc.PresetRoleSlow, rpc.PresetRoleSmol, rpc.PresetRoleAdvisor}
-	roleEfforts    = [...]string{"low", "medium", "high", "xhigh", "max"}
-)
+var canonicalRoles = [...]string{rpc.PresetRoleDefault, rpc.PresetRoleSlow, rpc.PresetRoleSmol, rpc.PresetRoleAdvisor}
 
 type presetPanel struct {
 	thread          state.ThreadKey
@@ -53,7 +50,8 @@ type presetPanel struct {
 	roleResetBtns   [4]Button
 	roleModel       field
 	roleEffort      string
-	roleEffortBtns  [5]Button
+	roleOptions     []rpc.ReasoningEffortOption
+	roleEffortBtns  []Button
 	roleSaveBtn     Button
 	roleAction      string
 	readErr         string
@@ -144,7 +142,7 @@ func (p *presetPanel) settleSave(s *scene) {
 		return
 	}
 	p.saveErr = ""
-	s.env.Submit(state.RefreshEndpoint{Endpoint: p.endpoint})
+	s.refreshAfterSave(v, p.endpoint)
 	if wasReset {
 		p.selected = ""
 		s.announce(platform.AnnounceCompletion, "Thread preset reset to global default")
@@ -179,7 +177,7 @@ func (p *presetPanel) settleRole(s *scene) {
 	p.roleDone = p.roleAction
 	p.editRole = ""
 	p.roleModel.clear()
-	s.env.Submit(state.RefreshEndpoint{Endpoint: p.endpoint})
+	s.refreshAfterSave(v, p.endpoint)
 	s.announce(platform.AnnounceCompletion, p.roleDone)
 }
 
@@ -271,14 +269,51 @@ func (p *presetPanel) handleRoleClicks(gtx layout.Context, s *scene) {
 
 func (p *presetPanel) handleRoleEditorClicks(gtx layout.Context, s *scene) {
 	ev := p.roleModel.update(gtx, s.frame)
-	for i, effort := range roleEfforts {
+	for i, effort := range p.roleOptions {
 		if p.roleEffortBtns[i].Clicked(gtx) {
-			p.toggleRoleEffort(effort)
+			p.toggleRoleEffort(effort.ReasoningEffort)
 		}
+	}
+	p.updateRoleOptions(s)
+	if len(p.roleEffortBtns) < len(p.roleOptions) {
+		p.roleEffortBtns = make([]Button, len(p.roleOptions))
 	}
 	if (p.roleSaveBtn.Clicked(gtx) || ev.submit) && !p.roleCall.running() {
 		p.startRoleSave(s)
 	}
+}
+
+func (p *presetPanel) updateRoleOptions(s *scene) {
+	ep, _ := endpointView(s.env.View, p.endpoint)
+	id := cmp.Or(strings.TrimSpace(p.roleModel.text()), p.roleState(p.editRole).Model, ep.Config.Model)
+	p.roleOptions = nil
+	if id == "" {
+		return
+	}
+	for _, model := range ep.Models {
+		if model.ID != id && model.Model != id {
+			continue
+		}
+		p.roleOptions = model.SupportedReasoningEfforts
+		p.roleEffort = declaredRoleEffort(model, p.roleEffort)
+		return
+	}
+}
+
+func declaredRoleEffort(model rpc.Model, selected string) string {
+	if selected == "" {
+		return ""
+	}
+	var fallback string
+	for _, option := range model.SupportedReasoningEfforts {
+		switch option.ReasoningEffort {
+		case selected:
+			return selected
+		case model.DefaultReasoningEffort:
+			fallback = option.ReasoningEffort
+		}
+	}
+	return fallback
 }
 
 func (p *presetPanel) openRoleEditor(role string) {
@@ -322,6 +357,9 @@ func (p *presetPanel) startRoleReset(s *scene, role string) {
 
 func (p *presetPanel) startRoleSave(s *scene) {
 	model := strings.TrimSpace(p.roleModel.text())
+	if model != p.roleState(p.editRole).Model && p.roleOptions == nil {
+		p.roleEffort = ""
+	}
 	if model == "" && p.roleEffort == "" {
 		p.roleErr = "Enter a model or choose an effort."
 		return
@@ -492,6 +530,11 @@ func (p *presetPanel) roleSummaryRow(s *scene, idx int, role string, st rpc.Role
 		editKind = Secondary
 	}
 	p.roleResetBtns[idx].Disabled = st.Inherited || p.roleCall.running()
+	if role == rpc.PresetRoleDefault && p.scope == rpc.PresetScopeThread && st.Effort == "auto" {
+		if tv, ok := s.env.View.Thread(p.thread); ok && tv.Model == st.Model {
+			st.Effort, _ = tv.TurnEffort.Display(st.Effort)
+		}
+	}
 	summary := formatRoleSummary(role, st)
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -512,15 +555,15 @@ func (p *presetPanel) roleEditorRows(s *scene) []layout.Widget {
 	out := []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions { return p.roleModel.layout(gtx, s) },
 		func(gtx layout.Context) layout.Dimensions {
-			btns := make([]layout.Widget, 0, len(roleEfforts)+1)
-			for i, effort := range roleEfforts {
-				idx, label := i, effort
+			btns := make([]layout.Widget, 0, len(p.roleOptions)+1)
+			for i, effort := range p.roleOptions {
+				label := effort.ReasoningEffort
 				kind := Quiet
 				if p.roleEffort == label {
 					kind = Secondary
 				}
 				btns = append(btns, func(gtx layout.Context) layout.Dimensions {
-					return p.roleEffortBtns[idx].Layout(gtx, s.frame, s.env, label, kind)
+					return p.roleEffortBtns[i].Layout(gtx, s.frame, s.env, label, kind)
 				})
 			}
 			p.roleSaveBtn.Busy = ""

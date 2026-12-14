@@ -244,7 +244,7 @@ Prefix these commands and flags with `dal` or `dalgona`:
 | Command | Purpose |
 | --- | --- |
 | `/preset [name]` | Switch built-in (`Balanced`, `Deep`, `Light`) or custom 4-role presets and thread overrides. Open `/preset` and choose Decider to select and check a decision model, sign in to a missing provider, or return to Automatic. The decider is separate from the four chat roles. |
-| `/model [id]` | Choose or set a single model and reasoning effort. |
+| `/model [id]` | Choose a model and reasoning effort. Where offered, `auto` lets the decider pick an effort the model supports. Set `reasoning = "auto"` at the top of `config.toml` for this default. `approval = "auto"` controls tool approval separately. |
 | `/usage [refresh]` | Inspect provider quota bars, balance, or local-only status. |
 | `/login [provider]` | Open grouped sign-in (`Signed in`, `Providers`, `Runners`) or sign in to a provider. For OpenAI decisions use an OpenAI API key, not ChatGPT sign-in. For Workers AI enter `<32 lowercase hex account digits>:<API token>`, not a Cloudflare runner credential. |
 | `/resume [id]`, `/new` | Search or open an earlier thread, or start a new one. |

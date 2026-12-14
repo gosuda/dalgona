@@ -123,6 +123,10 @@ func TestPresetFourRolesAndRoleSetRoundtripAndSchema(t *testing.T) {
 		Roles:     listRes.Roles,
 	}
 	assertWireAndSchemaRoundtrip(t, "dalgona.role.set.result.json", roleRes)
+	roleSet.Effort, roleRes.Effort = "auto", "auto"
+	assertWireAndSchemaRoundtrip(t, "dalgona.role.set.params.json", roleSet)
+	assertWireAndSchemaRoundtrip(t, "dalgona.role.set.result.json", roleRes)
+	assertWireAndSchemaRoundtrip(t, "dalgona.turn.effort.json", TurnEffortNotification{ThreadID: "th-1", TurnID: "turn-1", Effort: "high", Auto: true})
 }
 
 func TestUsageFourKindQuotaRoundtripAndSchema(t *testing.T) {

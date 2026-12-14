@@ -3,6 +3,7 @@
 package panel
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
@@ -41,4 +42,19 @@ func TestKeyListExplainsCompositionAndTerminalOwnership(t *testing.T) {
 	h := keyList(t, contextTerminal, "linux")
 	h.want(imeNote, terminalNote, "Move between the controls", "Move focus out of the terminal")
 	h.reject("Send, or steer while a turn runs")
+}
+
+func TestComposerHelpOmitsNoSlashCommand(t *testing.T) {
+	h := keyList(t, contextComposer, "linux")
+	labels := h.labels()
+	for _, cmd := range shell.Commands {
+		if !slices.Contains(labels, "/"+cmd.Name) || !slices.Contains(labels, cmd.Summary) {
+			t.Errorf("missing command or summary for /%s", cmd.Name)
+		}
+	}
+}
+
+func TestComposerHelpExplainsModelSearchDeciderAndAutoEffort(t *testing.T) {
+	h := keyList(t, contextComposer, "linux")
+	h.want("paths, symbols, and models", "@m: lists preset roles first, then models.", "Decider", "auto on supported models")
 }

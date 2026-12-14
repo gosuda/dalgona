@@ -117,19 +117,32 @@ func encodeRequestWith(req model.Request, cfg Config, history reasoningHistory) 
 	if !cfg.DisableCustomTools {
 		customIDs = customToolCallIDs(req)
 	}
-	for _, message := range req.Messages {
+	for i, message := range req.Messages {
+		if effort := req.EffortPlan.Changes[i]; effort != "" {
+			encodeConfigurationUpdate(encoder, effort)
+		}
 		encodeMessage(encoder, message, customIDs, cfg.DisableCustomTools, history.replay(message))
 	}
 	encoder.EndArray()
 	encodeTools(encoder, req.Tools, cfg.DisableCustomTools)
 	encoder.BoolKey("stream", true)
 	encoder.BoolKey("store", false)
-	encodeReasoning(encoder, req.Reasoning, cfg.OmitReasoningSummary)
+	encodeReasoning(encoder, req.InitialEffort(), cfg.OmitReasoningSummary)
 	encoder.EndObject()
 	if err := encoder.Err(); err != nil {
 		return nil, fmt.Errorf("openai: encode request: %w", err)
 	}
 	return buffer.Bytes(), nil
+}
+
+func encodeConfigurationUpdate(encoder *model.JSONEncoder, effort string) {
+	encoder.BeginObject()
+	encoder.StringKey("type", "configuration_update")
+	encoder.Key("reasoning")
+	encoder.BeginObject()
+	encoder.StringKey("effort", effort)
+	encoder.EndObject()
+	encoder.EndObject()
 }
 
 func customToolCallIDs(req model.Request) map[string]bool {
@@ -319,7 +332,7 @@ func (p *Provider) Models(ctx context.Context) ([]model.Model, error) {
 	}
 	models := make([]model.Model, 0, len(payload.Data))
 	for _, item := range payload.Data {
-		models = append(models, model.Model{ID: item.ID, Context: model.ContextWindow(item.ID, 0, p.cfg.ContextWindows), ToolChoice: !p.cfg.OmitToolChoice, Images: true})
+		models = append(models, model.Model{ID: item.ID, Context: model.ContextWindow(item.ID, 0, p.cfg.ContextWindows), ToolChoice: !p.cfg.OmitToolChoice, Images: true, CacheSafeEffort: model.SupportsConfigurationUpdate(item.ID)})
 	}
 	return models, nil
 }

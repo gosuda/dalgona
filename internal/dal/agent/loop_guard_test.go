@@ -215,7 +215,7 @@ func TestLoopGuardWrapupTTSRAbortedDoesNotConsumeWrapupTurn(t *testing.T) {
 		{Seq: 3, Event: event.AssistantMessage{ItemID: "a1", TurnID: "t1", Text: "partial", StopReason: ttsrStopReason, ContextSeq: 2}},
 		{Seq: 4, Event: event.GuardAction{TurnID: "t1", Kind: event.GuardActionStreamRecovery, Rule: ttsrRuleControlLeak}},
 	}
-	system, tools, err := applyWrapupRequest(view{records: path}, "base", []model.Tool{{Name: "read"}})
+	system, tools, err := applyWrapupRequest(path, "base", []model.Tool{{Name: "read"}})
 	if err != nil || tools != nil || !strings.Contains(system, loopFinalDirective) {
 		t.Fatalf("wrap-up after ttsr_aborted = (%q, %v, %v), want tools=nil and wrapup directive", system, tools, err)
 	}
@@ -246,7 +246,7 @@ func TestLoopGuardWrapupAllowsExactlyOneToolFreeTurnAndSurvivesRecovery(t *testi
 		{Seq: 1, Event: event.UserMessage{ItemID: "u1", TurnID: "t1", Text: "go", Kind: "prompt"}},
 		{Seq: 2, Event: event.GuardAction{TurnID: "t1", Kind: event.GuardActionLoopWrapup, Rule: "identical"}},
 	}
-	system, tools, err := applyWrapupRequest(view{records: path}, "base", []model.Tool{{Name: "read"}})
+	system, tools, err := applyWrapupRequest(path, "base", []model.Tool{{Name: "read"}})
 	if err != nil || tools != nil || !strings.Contains(system, loopFinalDirective) {
 		t.Fatalf("first wrap-up request = (%q, %v, %v), want tools=nil and wrapup directive", system, tools, err)
 	}
@@ -254,7 +254,7 @@ func TestLoopGuardWrapupAllowsExactlyOneToolFreeTurnAndSurvivesRecovery(t *testi
 		Seq:   3,
 		Event: event.AssistantMessage{ItemID: "a1", TurnID: "t1", Text: "done", StopReason: "stop", ContextSeq: 2},
 	}})
-	if _, _, err = applyWrapupRequest(view{records: withAssistant}, "base", nil); !errors.Is(err, errLoopWrapupExhausted) {
+	if _, _, err = applyWrapupRequest(withAssistant, "base", nil); !errors.Is(err, errLoopWrapupExhausted) {
 		t.Fatalf("second wrap-up turn err = %v, want errLoopWrapupExhausted", err)
 	}
 	withNextUser := slices.Concat(withAssistant, []event.Seqd{{
@@ -262,7 +262,7 @@ func TestLoopGuardWrapupAllowsExactlyOneToolFreeTurnAndSurvivesRecovery(t *testi
 		Event: event.UserMessage{ItemID: "u2", TurnID: "t2", Text: "new prompt", Kind: "prompt"},
 	}})
 	wantTools := []model.Tool{{Name: "read"}}
-	_, restoredTools, err := applyWrapupRequest(view{records: withNextUser}, "base", wantTools)
+	_, restoredTools, err := applyWrapupRequest(withNextUser, "base", wantTools)
 	if err != nil || len(restoredTools) != 1 {
 		t.Fatalf("new user prompt did not restore tools: len=%d err=%v", len(restoredTools), err)
 	}

@@ -72,6 +72,9 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	if err != nil {
 		return model.AttemptResult{Status: http.StatusUnauthorized, Err: err}
 	}
+	if len(req.EffortPlan.Changes) != 0 {
+		addEffortBeta(httpReq.Header)
+	}
 	httpReq.Header.Set("anthropic-version", "2023-06-01")
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
@@ -135,14 +138,14 @@ func setBearerOAuth(header http.Header, token string) {
 }
 
 func encodeRequest(req model.Request) ([]byte, error) {
-	spec := resolveThinkingSpec(req.Model, req.Reasoning)
+	spec := resolveThinkingSpec(req.Model, req.InitialEffort())
 	var buffer bytes.Buffer
 	encoder := model.NewJSONEncoder(&buffer)
 	encoder.BeginObject()
 	encoder.StringKey("model", req.Model)
 	encoder.IntKey("max_tokens", spec.maxTokens)
 	encodeSystem(encoder, req.System)
-	encodeMessages(encoder, req.Messages, req.Reasoning)
+	encodeMessages(encoder, req)
 	encodeTools(encoder, req.Tools)
 	encoder.BoolKey("stream", true)
 	encodeThinkingSpec(encoder, spec)
@@ -163,11 +166,17 @@ func encodeSystem(encoder *model.JSONEncoder, system string) {
 	encoder.EndArray()
 }
 
-func encodeMessages(encoder *model.JSONEncoder, messages []model.Message, reasoning string) {
+func encodeMessages(encoder *model.JSONEncoder, req model.Request) {
+	messages := req.Messages
+	reasoning := req.InitialEffort()
 	encoder.Key("messages")
 	encoder.BeginArray()
 	lastUser := lastUserMessage(messages)
 	for index := 0; index < len(messages); index++ {
+		if effort := req.EffortPlan.Changes[index]; effort != "" {
+			encodeEffortChange(encoder, effort)
+			reasoning = effort
+		}
 		if toolResultsOnly(messages[index]) {
 			end := toolResultGroupEnd(messages, index)
 			encodeToolResultGroup(encoder, messages[index:end+1], end == lastUser)
@@ -502,12 +511,13 @@ func (p *Provider) Models(ctx context.Context) ([]model.Model, error) {
 		}
 		for _, item := range page.Data {
 			models = append(models, model.Model{
-				ID:         item.ID,
-				Context:    model.ContextWindow(item.ID, item.MaxInput, p.cfg.ContextWindows),
-				MaxOutput:  item.MaxOutput,
-				Efforts:    supportedEfforts(item.Capabilities.Effort),
-				ToolChoice: true,
-				Images:     true,
+				ID:              item.ID,
+				Context:         model.ContextWindow(item.ID, item.MaxInput, p.cfg.ContextWindows),
+				MaxOutput:       item.MaxOutput,
+				Efforts:         supportedEfforts(item.Capabilities.Effort),
+				CacheSafeEffort: supportsPerMessageEffort(item.ID),
+				ToolChoice:      true,
+				Images:          true,
 			})
 		}
 		if !page.HasMore || page.LastID == "" {

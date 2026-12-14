@@ -125,6 +125,12 @@ func TestNewThreadStartsThenSendsAndTheStatusBandReadsItsFacts(t *testing.T) {
 	withOwner(t, func(t *testing.T, p *fakePort) {
 		p.caps.ReceiptMethods = append(p.caps.ReceiptMethods, methodThreadStart)
 		statusBandHandlers(p)
+		p.handle(methodOpen, func(_ context.Context, c portCall) (any, error) {
+			return rpc.HistorySnapshot{
+				HistoryID: "h", PathRevision: "path", StreamID: streamOf(c.link), CutOrdinal: "0",
+				Thread: row("t-new", 99), ReasoningEffort: "high",
+			}, nil
+		})
 		p.owner.Submit(NewThread{Window: "w1", Endpoint: "local", Draft: Draft{Text: "hello there", Revision: 1}})
 		v := settled(p)
 		key := ThreadKey{Endpoint: "local", Thread: "t-new"}
@@ -139,6 +145,117 @@ func TestNewThreadStartsThenSendsAndTheStatusBandReadsItsFacts(t *testing.T) {
 		accepts, known := v.AcceptsImages(key)
 		if facts := [5]any{tv.Model, tv.Approval, tv.Effort, accepts, known}; facts != [5]any{"m1", "never", "high", true, true} {
 			t.Fatalf("thread facts model, approval, effort, images, known: %v", facts)
+		}
+	})
+}
+
+func TestEffortStartAndResumeSeedThePickBeforeHistoryOpens(t *testing.T) {
+	for _, request := range []Call{
+		{ID: "start", Endpoint: "local", Method: methodThreadStart, Params: rpc.ThreadStartParams{}},
+		{ID: "resume", Endpoint: "local", Method: "thread/resume", Params: rpc.ThreadResumeParams{ThreadID: localThread.Thread, ExcludeTurns: true}},
+	} {
+		t.Run(request.Method, func(t *testing.T) {
+			withOwner(t, func(t *testing.T, p *fakePort) {
+				p.handle(request.Method, func(context.Context, portCall) (any, error) {
+					return rpc.ThreadStartResponse{
+						Thread: row(localThread.Thread, 1), ReasoningEffort: "auto", TurnEffort: new("medium"), TurnEffortAuto: true,
+					}, nil
+				})
+				open := holdSandboxReply(p, methodOpen)
+				p.owner.Submit(request)
+				settled(p)
+				p.owner.Submit(OpenView{Window: "w1", Thread: localThread})
+				tv := threadView(t, p, localThread)
+				if label, _ := tv.TurnEffort.Display(tv.Effort); label != "auto · medium" || tv.Effort != "auto" {
+					t.Fatalf("bootstrap label %q, setting %q", label, tv.Effort)
+				}
+				open <- answer{result: rpc.HistorySnapshot{
+					HistoryID: "h", PathRevision: "path", StreamID: streamOf(p.link("local")), CutOrdinal: "0",
+					Thread: row(localThread.Thread, 1), ActiveTurnID: "next", ReasoningEffort: "auto",
+				}}
+				tv = threadView(t, p, localThread)
+				if label, _ := tv.TurnEffort.Display(tv.Effort); label != "auto" {
+					t.Fatalf("new snapshot inherited an older pick: %q", label)
+				}
+			})
+		})
+	}
+}
+
+func TestEmptyHistoryEffortClearsResumedOverride(t *testing.T) {
+	withOwner(t, func(t *testing.T, p *fakePort) {
+		statusBandHandlers(p)
+		p.handle("thread/resume", func(context.Context, portCall) (any, error) {
+			return rpc.ThreadStartResponse{Thread: row(localThread.Thread, 1), ReasoningEffort: "auto"}, nil
+		})
+		open := holdSandboxReply(p, methodOpen)
+		p.owner.Submit(Call{ID: "resume", Endpoint: "local", Method: "thread/resume", Params: rpc.ThreadResumeParams{ThreadID: localThread.Thread, ExcludeTurns: true}})
+		settled(p)
+		p.owner.Submit(OpenView{Window: "w1", Thread: localThread})
+		if got := threadView(t, p, localThread).Effort; got != "auto" {
+			t.Fatalf("resume effort %q, want auto", got)
+		}
+		open <- answer{result: rpc.HistorySnapshot{
+			HistoryID: "h", PathRevision: "path", StreamID: streamOf(p.link("local")), CutOrdinal: "0",
+			Thread: row(localThread.Thread, 1),
+		}}
+		if got := threadView(t, p, localThread).Effort; got != "low" {
+			t.Fatalf("empty snapshot retained %q, want endpoint effort low", got)
+		}
+	})
+}
+
+func TestEffortResumeAndLivePicksStayOnTheirOwnTurn(t *testing.T) {
+	withOwner(t, func(t *testing.T, p *fakePort) {
+		p.handle(methodOpen, func(_ context.Context, c portCall) (any, error) {
+			return rpc.HistorySnapshot{
+				HistoryID: "h", PathRevision: "path", StreamID: streamOf(c.link), CutOrdinal: "0",
+				Thread: row(localThread.Thread, 1), ActiveTurnID: "first", ReasoningEffort: "auto",
+				TurnEffort: new("high"), TurnEffortAuto: true,
+			}, nil
+		})
+		p.owner.Submit(OpenView{Window: "w1", Thread: localThread})
+		check := func(want string) {
+			t.Helper()
+			tv := threadView(t, p, localThread)
+			if got, _ := tv.TurnEffort.Display(tv.Effort); got != want || tv.Effort != "auto" {
+				t.Fatalf("turn %q displayed %q, setting %q, want %q with setting auto", tv.ActiveTurn, got, tv.Effort, want)
+			}
+		}
+		check("auto · high")
+		link, id := p.link("local"), localThread.Thread
+		p.event(link, id, "turn/completed", turnNote{Turn: liveTurn{ID: "first", Status: "completed"}})
+		check("auto")
+		p.event(link, id, "turn/started", turnNote{Turn: liveTurn{ID: "second", Status: turnInProgress}})
+		check("auto")
+		p.event(link, id, "dalgona/turn/effort", rpc.TurnEffortNotification{ThreadID: id, TurnID: "second", Effort: "low", Auto: true})
+		check("auto · low")
+		p.event(link, id, "dalgona/turn/effort", rpc.TurnEffortNotification{ThreadID: id, TurnID: "first", Effort: "xhigh", Auto: true})
+		p.event(link, id, "dalgona/turn/effort", rpc.TurnEffortNotification{ThreadID: "other", TurnID: "second", Effort: "medium"})
+		check("auto · low")
+		p.event(link, id, "turn/completed", turnNote{Turn: liveTurn{ID: "second", Status: "completed"}})
+		p.event(link, id, "turn/started", turnNote{Turn: liveTurn{ID: "third", Status: turnInProgress}})
+		p.event(link, id, "dalgona/turn/effort", rpc.TurnEffortNotification{ThreadID: id, TurnID: "third", Effort: "medium"})
+		check("medium")
+	})
+}
+
+func TestEffortRoleSaveUpdatesOnlyTheTargetThread(t *testing.T) {
+	withOwner(t, func(t *testing.T, p *fakePort) {
+		statusBandHandlers(p)
+		p.handle(rpc.MethodRoleSet, func(context.Context, portCall) (any, error) {
+			return rpc.RoleSetResult{Scope: rpc.PresetScopeThread, ThreadID: localThread.Thread, Role: rpc.PresetRoleDefault, Effort: "auto"}, nil
+		})
+		other := ThreadKey{Endpoint: "box", Thread: localThread.Thread}
+		p.owner.Submit(OpenView{Window: "w1", Thread: localThread})
+		p.owner.Submit(OpenView{Window: "w2", Thread: other})
+		settled(p)
+		p.owner.Submit(RoleSetCall("set", "local", rpc.RoleSetParams{ThreadID: localThread.Thread, Scope: rpc.PresetScopeThread, Role: rpc.PresetRoleDefault, Effort: "auto"}))
+		if got := threadView(t, p, localThread).Effort; got != "auto" {
+			t.Fatalf("saved effort remained %q", got)
+		}
+		if got := threadView(t, p, other).Effort; got != "low" {
+			t.Fatalf("thread on another endpoint changed to %q", got)
 		}
 	})
 }

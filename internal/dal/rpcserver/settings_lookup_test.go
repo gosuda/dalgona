@@ -96,6 +96,20 @@ func checkBatchOutcome(t *testing.T, ctx context.Context, s *server, path string
 	}
 }
 
+func TestCancelledAutoEffortCannotBypassCommitCheck(t *testing.T) {
+	s, path := settingsLookupServer(t, settingsLister{lookup: func(context.Context) ([]model.Model, error) {
+		t.Fatal("auto must not query the catalog")
+		return nil, nil
+	}})
+	before := fileVersion(t, path)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := s.configValueWrite(ctx, jsontext.Value(`{"keyPath":"reasoning","value":"auto"}`))
+	if data, ok := rpc.ErrorDataOf(err); !ok || data.Kind != rpc.ErrorCancelled || fileVersion(t, path) != before {
+		t.Fatalf("cancelled auto write: %v, file unchanged = %t", err, fileVersion(t, path) == before)
+	}
+}
+
 func TestCancelRequestDuringSettingsLookupPreventsCommit(t *testing.T) {
 	started := make(chan struct{})
 	s, path := settingsLookupServer(t, settingsLister{lookup: func(ctx context.Context) ([]model.Model, error) {

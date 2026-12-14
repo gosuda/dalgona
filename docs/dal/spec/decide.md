@@ -18,6 +18,25 @@ An unsupported question type MUST fail. Missing required criteria MUST fail. Cho
 
 `Answer.Noul` and `Answer.Score` MUST be nil when the answer does not have that value. `Answer.Probabilities` and `Answer.Confidence` MUST preserve the values returned by a Decisions model. An LLM adapter MUST NOT invent these values. It MUST return nil probabilities and zero confidence.
 
+## Automatic reasoning effort
+
+The agent MUST use the approval decider and its fallback chain for `auto`.
+The effort judge MUST receive only a user prompt or a task assigned to a spawned child.
+Mail and generated reminders MUST bypass the judge and reuse the thread's previous eligible automatic pick for this model in the current context.
+Without such a pick, these turns MUST use the model default among eligible levels.
+One four-second deadline MUST cover client selection, the primary request and all fallback attempts.
+Thread shutdown MUST NOT wait for an effort judge that ignores cancellation.
+Each open thread MUST allow at most one outstanding effort judge call.
+The agent MUST ask one `choice` question named `effort`.
+The state MUST contain only `task` and `model`, masked under [secret masking](secrets.md).
+The agent MUST limit the user or delegated task text to 2000 UTF-8 bytes and the model identifier to 1024 bytes.
+Options MUST be the model's declared levels among `low`, `medium`, `high` and `xhigh`.
+The agent MUST NOT select `max`.
+A single eligible level MUST bypass the judge.
+Without an eligible level, the request MUST omit reasoning effort.
+On failure or an invalid answer, the agent MUST reuse the previous eligible pick for this model in the current context.
+Without a previous pick, it MUST use `medium` when available, otherwise the first eligible level.
+
 ## Adapter specifications
 
 `Parse` MUST accept `decisions:<vendor>/<model>`, `llm:<role>` and `llm:<provider>/<model>`.

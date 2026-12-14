@@ -100,7 +100,7 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 			b.detailOf[it.id] = it.detail
 		}
 	}
-	add(effortItem(ep.Models, model, tv.Effort))
+	add(effortItem(ep.Models, model, tv.Effort, tv.TurnEffort))
 	add(bandItem{id: bandApproval, glyph: cmp.Or(approvalGlyphs[tv.Approval], tv.Approval), label: "Approval " + tv.Approval, detail: "approval " + tv.Approval}, tv.Approval != "")
 	outer := tv.OuterSandbox || ep.Capabilities.Sandbox != nil && ep.Capabilities.Sandbox.OuterSandbox
 	add(sandboxItem(tv.EffectiveSandbox, outer), tv.EffectiveSandbox != "")
@@ -127,19 +127,29 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	return b
 }
 
-func effortItem(models []rpc.Model, model, effort string) (bandItem, bool) {
+func effortItem(models []rpc.Model, model, effort string, pick *state.TurnEffort) (bandItem, bool) {
 	i := slices.IndexFunc(models, func(m rpc.Model) bool { return m.ID == model || m.Model == model })
-	if i < 0 {
+	if i < 0 || len(models[i].SupportedReasoningEfforts) < 2 {
 		return bandItem{}, false
 	}
-	levels := models[i].SupportedReasoningEfforts
-	effort = cmp.Or(effort, models[i].DefaultReasoningEffort)
-	rank := slices.IndexFunc(levels, func(o rpc.ReasoningEffortOption) bool { return o.ReasoningEffort == effort })
-	if len(levels) < 2 || rank < 0 {
-		return bandItem{}, false
+	label, level := pick.Display(cmp.Or(effort, models[i].DefaultReasoningEffort))
+	glyph := effortGlyph(models[i].SupportedReasoningEfforts, level)
+	it := bandItem{id: bandEffort, glyph: glyph, label: "Effort " + label, detail: "effort " + label}
+	if label != level {
+		it.count = label
 	}
-	glyph := effortGlyphs[int(math.Round(float64(rank*3)/float64(len(levels)-1)))]
-	return bandItem{id: bandEffort, glyph: glyph, label: "Effort " + effort, detail: "effort " + effort}, true
+	return it, glyph != "" || it.count != ""
+}
+
+func effortGlyph(levels []rpc.ReasoningEffortOption, level string) string {
+	if levels[0].ReasoningEffort == "auto" {
+		levels = levels[1:]
+	}
+	rank := slices.IndexFunc(levels, func(o rpc.ReasoningEffortOption) bool { return o.ReasoningEffort == level })
+	if rank < 0 {
+		return ""
+	}
+	return effortGlyphs[int(math.Round(float64(rank*3)/float64(max(1, len(levels)-1))))]
 }
 
 func normalizeSandboxMode(mode string) string {
@@ -438,9 +448,29 @@ func (b *band) itemContent(gtx layout.Context, shaper *text.Shaper, name theme.N
 	}
 	icon := chrome.TextStyle{Face: platform.IconFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingTight, Color: p.Dim, MaxLines: 1}
 	count := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: p.Dim, MaxLines: 1}
+	if it.id == bandEffort && it.count != "" {
+		return autoEffortContent(gtx, shaper, it, icon, count)
+	}
 	parts := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, shaper, icon, it.glyph) }}
 	if it.count != "" {
 		parts = append(parts, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, shaper, count, it.count) })
 	}
 	return row(gtx, theme.Space1, parts...)
+}
+
+func autoEffortContent(gtx layout.Context, shaper *text.Shaper, it bandItem, icon, count chrome.TextStyle) layout.Dimensions {
+	return row(gtx, theme.Space1, func(gtx layout.Context) layout.Dimensions {
+		width := gtx.Sp(unit.Sp(icon.Size))
+		gtx.Constraints.Min.X = min(width, gtx.Constraints.Max.X)
+		if it.glyph == "" {
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		}
+		return chrome.PaintText(gtx, shaper, icon, it.glyph)
+	}, func(gtx layout.Context) layout.Dimensions {
+		_, budget := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+			return chrome.PaintText(gtx, shaper, count, "auto · medium")
+		})
+		gtx.Constraints.Min.X = budget.Size.X
+		return chrome.PaintText(gtx, shaper, count, it.count)
+	})
 }

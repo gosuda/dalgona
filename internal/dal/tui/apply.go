@@ -335,6 +335,7 @@ func (m *model) applyTurnEffort(params jsontext.Value) error {
 	}
 	if e.ThreadID == m.thread.id && m.thread.turnID != "" && e.TurnID == m.thread.turnID {
 		m.thread.turnEffort = &e.Effort
+		m.thread.turnEffortAuto = e.Auto
 		m.thread.turnRevision++
 	}
 	return nil

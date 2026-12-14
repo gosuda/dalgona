@@ -27,6 +27,7 @@ import type {
 	CapabilitiesReadResult,
 	CommandExecResult,
 	EditReview,
+	EffortPick,
 	FileChange,
 	FileMatch,
 	FlowCaller,
@@ -716,10 +717,17 @@ export function parseThreadStartResponse(value: unknown): ThreadStartResult {
 		parseEffectiveSandboxMode(body) ?? body["sandbox"],
 		body["reasoningEffort"],
 	);
+	const turnEffort = body["turnEffort"];
 	return {
 		cwd: requiredString(body, "cwd", "thread/start"),
 		thread: threadDetail(body["thread"]),
 		status: sandboxFallback === null ? status : { ...status, sandboxFallback },
+		turnEffort:
+			typeof turnEffort === "string" && turnEffort !== ""
+				? effortPick(turnEffort, body["turnEffortAuto"])
+				: body["turnEffortAuto"] === true
+					? effortPick(null, true)
+					: null,
 		usage:
 			body["tokenUsage"] === undefined
 				? null
@@ -1228,6 +1236,28 @@ function threadStatusNotice(params: Members): AppNotification | null {
 		seq: typeof params["seq"] === "number" ? params["seq"] : 0,
 		status: activity(params["status"]),
 		activeFlags: threadFlags(params["status"]),
+	};
+}
+
+function turnEffortNotice(params: Members): AppNotification | null {
+	if (
+		typeof params["threadId"] !== "string" ||
+		typeof params["turnId"] !== "string"
+	) {
+		return null;
+	}
+	return {
+		type: "turnEffort",
+		threadId: params["threadId"],
+		turnId: params["turnId"],
+		pick: effortPick(params["effort"], params["auto"]),
+	};
+}
+
+function effortPick(effort: unknown, auto: unknown): EffortPick {
+	return {
+		effort: typeof effort === "string" && effort !== "" ? effort : null,
+		auto: auto === true,
 	};
 }
 
@@ -1869,6 +1899,10 @@ const notifications: Readonly<Record<string, NotificationSpec>> = {
 		required: ["advisor", "delivery", "note", "severity", "threadId"],
 		parse: advisorNoteNotice,
 	},
+	"dalgona/turn/effort": {
+		required: ["threadId", "turnId", "effort"],
+		parse: turnEffortNotice,
+	},
 	"dalgona/retry/wait": {
 		required: ["remainingMs", "threadId", "turnId"],
 		parse: retryWaitNotice,
@@ -2217,7 +2251,14 @@ export function parsePresetListResponse(value: unknown): PresetListResult {
 	};
 }
 
-const allowedEfforts = new Set(["low", "medium", "high", "xhigh", "max"]);
+const allowedEfforts = new Set([
+	"auto",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max",
+]);
 
 export function parseRoleSetResponse(value: unknown): RoleSetResult {
 	const label = "dalgona/role/set";

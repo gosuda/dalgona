@@ -191,7 +191,7 @@ func (e SessionCreated) Validate() error {
 		return err
 	}
 	if e.Effort != "" {
-		if err := oneOf("effort", e.Effort, "low", "medium", "high", "xhigh", "max"); err != nil {
+		if err := oneOf("effort", e.Effort, "auto", "low", "medium", "high", "xhigh", "max"); err != nil {
 			return err
 		}
 	}
@@ -235,11 +235,22 @@ func (e TurnStarted) Validate() error {
 type TurnEffort struct {
 	TurnID string
 	Effort string
+	Model  string
+	Auto   bool
 }
 
 func (TurnEffort) Type() string { return TypeTurnEffort }
 func (e TurnEffort) Validate() error {
-	return required(map[string]string{"turn_id": e.TurnID})
+	if e.Effort == "auto" {
+		return errors.New("turn effort must be resolved")
+	}
+	if err := required(map[string]string{"turn_id": e.TurnID}); err != nil {
+		return err
+	}
+	if e.Auto && e.Effort != "" {
+		return oneOf("effort", e.Effort, "low", "medium", "high", "xhigh")
+	}
+	return nil
 }
 
 type TurnCompleted struct {
@@ -319,7 +330,7 @@ func (e UserMessage) validateSettings() error {
 		name, value string
 		allowed     []string
 	}{
-		{"effort", e.Effort, []string{"low", "medium", "high", "xhigh", "max"}},
+		{"effort", e.Effort, []string{"auto", "low", "medium", "high", "xhigh", "max"}},
 		{"approval", e.Approval, []string{"auto", "yolo", "ask"}},
 		{"sandbox", e.Sandbox, []string{"read-only", "workspace-write", "off"}},
 	}

@@ -385,7 +385,7 @@ func mergePresetDoc(existing PresetSpec, name string, entry presetDoc) PresetSpe
 	for roleName, roleDoc := range entry.Roles {
 		spec.Roles[roleName] = mergePresetRoleDoc(spec.Roles[roleName], roleDoc)
 	}
-	return normalizePresetSpec(name, spec)
+	return spec
 }
 
 func mergePresetRoleDoc(existing PresetRoleSpec, entry presetRoleDoc) PresetRoleSpec {
@@ -422,7 +422,9 @@ func mergeLSP(target *LSPConfig, source lspDoc) {
 func (c *Config) validatePresets() []error {
 	var errs []error
 	for _, name := range slices.Sorted(maps.Keys(c.Presets)) {
-		errs = append(errs, c.validatePresetEntry(name, c.Presets[name])...)
+		spec := c.Presets[name]
+		errs = append(errs, c.validatePresetEntry(name, spec)...)
+		c.Presets[name] = normalizePresetSpec(name, spec)
 	}
 	if c.Preset != "" {
 		if err := c.validateActivePreset(); err != nil {
@@ -459,8 +461,8 @@ func (c *Config) validatePresetEntry(name string, spec PresetSpec) []error {
 	errs = append(errs, c.validatePresetModelField(table, "slow", spec.Slow)...)
 	errs = append(errs, c.validatePresetModelField(table, "smol", spec.Smol)...)
 	errs = append(errs, c.validatePresetModelField(table, "advisor", spec.Advisor)...)
-	if spec.Effort != "" && !one(spec.Effort, effortAllowset...) {
-		errs = append(errs, c.valueError(table+".effort", "["+table+"] effort must be one of "+strings.Join(effortAllowset, ", ")))
+	if spec.Effort != "" && !one(spec.Effort, reasoningOptions[1:]...) {
+		errs = append(errs, c.valueError(table+".effort", "["+table+"] effort must be one of "+strings.Join(reasoningOptions[1:], ", ")))
 	}
 	for _, fb := range spec.Fallbacks {
 		errs = append(errs, c.validatePresetModelField(table, "fallbacks", fb)...)
@@ -478,8 +480,9 @@ func (c *Config) validatePresetRoles(table string, roles map[string]PresetRoleSp
 		}
 		role := roles[roleName]
 		errs = append(errs, c.validatePresetModelField(table, "roles."+roleName+".model", role.Model)...)
-		if role.Effort != "" && !one(role.Effort, effortAllowset...) {
-			errs = append(errs, c.valueError(table+".roles."+roleName+".effort", "["+table+"] effort must be one of "+strings.Join(effortAllowset, ", ")))
+		if role.Effort != "" && !one(role.Effort, reasoningOptions[1:]...) {
+			roleTable := table + ".roles." + roleName
+			errs = append(errs, c.valueError(roleTable+".effort", "["+roleTable+"] effort must be one of "+strings.Join(reasoningOptions[1:], ", ")))
 		}
 		for _, fb := range role.Fallbacks {
 			errs = append(errs, c.validatePresetModelField(table, "roles."+roleName+".fallbacks", fb)...)

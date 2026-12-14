@@ -24,7 +24,7 @@ const (
 type worker struct {
 	t              *Thread
 	turnID         string
-	turnEffort     *string
+	turnEffort     event.TurnEffort
 	continuation   bool
 	registry       *model.Registry
 	conversationID string

@@ -10,8 +10,22 @@ const maxToolCallIDBytes = 64
 
 var effortLadder = [...]string{"minimal", "low", "medium", "high", "xhigh", "max"}
 
+func AutoEffortLevel(level string) bool {
+	return level == "low" || level == "medium" || level == "high" || level == "xhigh"
+}
+
+func DefaultEffort(levels []string) string {
+	if slices.Contains(levels, "medium") {
+		return "medium"
+	}
+	if len(levels) > 0 {
+		return levels[0]
+	}
+	return "none"
+}
+
 func ClampEffort(requested string, supported []string) string {
-	if requested == "" || requested == "default" || len(supported) == 0 {
+	if requested == "" || requested == "default" || requested == "auto" || len(supported) == 0 {
 		return ""
 	}
 	if slices.Contains(supported, requested) {

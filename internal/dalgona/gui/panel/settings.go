@@ -479,7 +479,7 @@ func (p *settingsPanel) settleSave(s *scene) {
 		return
 	}
 	if v.State == state.CallSucceeded {
-		s.env.Submit(state.RefreshEndpoint{Endpoint: p.endpoint})
+		s.refreshAfterSave(v, p.endpoint)
 		s.announce(platform.AnnounceCompletion, "Settings saved")
 		s.close()
 		return

@@ -46,6 +46,21 @@ func TestModelPanelOffersOnlyVisibleModelsWithDescriptions(t *testing.T) {
 	}
 }
 
+func TestModelPanelOffersAutoOnceAndSavesItInsteadOfTheDefault(t *testing.T) {
+	model := sampleModels[0]
+	model.SupportedReasoningEfforts = append([]rpc.ReasoningEffortOption{{ReasoningEffort: "auto", Description: "auto"}}, threeEfforts()...)
+	h := modelPanelWith(t, []rpc.Model{model}, rpc.ConfigValues{Model: model.ID, ModelReasoningEffort: "high"})
+	if got := h.radios(); !slices.Equal(got, []string{"Slowpoke", "auto", "low", "medium", "high"}) {
+		t.Fatalf("effort choices differ from the model list: %v", got)
+	}
+	h.choose("auto")
+	h.click("Use model")
+	edits := params[batchWrite](t, h.call("config/batchWrite")).Edits
+	if len(edits) != 2 || edits[1] != replaceEdit("model_reasoning_effort", "auto") {
+		t.Fatalf("auto selection was replaced: %+v", edits)
+	}
+}
+
 func TestModelPanelOmitsDuplicatePresetsSection(t *testing.T) {
 	h := modelPanelWith(t, sampleModels, rpc.ConfigValues{Model: "openai/main", ModelReasoningEffort: "medium"})
 	h.reject("Presets", "default · Main · medium", "smol · Tiny · low", "slow · Slowpoke · high")

@@ -153,6 +153,7 @@ type (
 		EffectiveSandbox  *EffectiveSandbox `json:"effectiveSandbox,omitzero"`
 		ReasoningEffort   string            `json:"reasoningEffort,omitzero"`
 		TurnEffort        *string           `json:"turnEffort,omitzero"`
+		TurnEffortAuto    bool              `json:"turnEffortAuto,omitzero"`
 		TokenUsage        *ThreadTokenUsage `json:"tokenUsage,omitzero"`
 		SandboxFallback   *SandboxFallback  `json:"sandboxFallback,omitzero"`
 		Thread            Thread            `json:"thread"`
@@ -291,6 +292,7 @@ type (
 		ThreadID string `json:"threadId"`
 		TurnID   string `json:"turnId"`
 		Effort   string `json:"effort"`
+		Auto     bool   `json:"auto,omitzero"`
 	}
 	ErrorNotification struct {
 		ThreadID  string    `json:"threadId"`

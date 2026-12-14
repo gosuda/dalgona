@@ -10,11 +10,18 @@ import {
 import Mark from "#lib/components/Mark.svelte";
 import { countLabel } from "#lib/labels.ts";
 import type { CandyStatus } from "#lib/reducer.ts";
-import type { ModelOption, StatusInfo, TokenUsage } from "#lib/types.ts";
+import { effortView, isAutoView, pickableLevels } from "#lib/session/effort.ts";
+import type {
+	EffortPick,
+	ModelOption,
+	StatusInfo,
+	TokenUsage,
+} from "#lib/types.ts";
 
 interface Props {
 	status: StatusInfo;
 	threadTitle?: string;
+	effortPick?: EffortPick | null;
 	models: readonly ModelOption[];
 	selectedModel: string;
 	modelDisabled: boolean;
@@ -29,6 +36,7 @@ interface Props {
 let {
 	status,
 	threadTitle,
+	effortPick = null,
 	models,
 	selectedModel,
 	modelDisabled,
@@ -42,9 +50,14 @@ let {
 
 const hidden = $derived(new Set(statusHide));
 const model = $derived(models.find((entry) => entry.id === status.model));
-const levels = $derived(model?.efforts ?? []);
-const effort = $derived(status.effort ?? model?.defaultEffort ?? null);
-const rank = $derived(effort === null ? -1 : levels.indexOf(effort));
+const levels = $derived(pickableLevels(model?.efforts ?? []));
+const supplied = $derived(model?.efforts ?? []);
+const view = $derived(
+	effortView(status.effort ?? model?.defaultEffort ?? null, effortPick),
+);
+const effort = $derived(view?.label ?? null);
+const rank = $derived(view?.level == null ? -1 : levels.indexOf(view.level));
+const autoText = $derived(view !== null && isAutoView(view));
 const fraction = $derived(usage === null ? null : contextFraction(usage));
 const percent = $derived(fraction === null ? 0 : Math.round(fraction * 100));
 const sandboxGlyph = $derived(
@@ -69,7 +82,8 @@ const queueLabel = $derived(
 	`${countLabel(queued, "follow-up", "follow-ups")} queued`,
 );
 const shown = $derived({
-	effort: levels.length >= 2 && rank >= 0 && !hidden.has("effort"),
+	effort:
+		supplied.length >= 2 && (rank >= 0 || autoText) && !hidden.has("effort"),
 	approval: !hidden.has("approval"),
 	sandbox: !hidden.has("sandbox"),
 	folder: folder !== "" && !hidden.has("folder"),
@@ -110,9 +124,14 @@ const thirdRow = $derived(shown.context || shown.mark);
 					<div class="item" data-item="effort">
 						<dt class="sr-only">Effort</dt>
 						<dd>
-							<span class="glyph" role="img" aria-label="Effort {effort}"
-								>{effortGlyph(rank, levels.length)}</span
-							>
+							{#if rank >= 0}
+								<span class="glyph" role="img" aria-label="Effort {effort}"
+									>{effortGlyph(rank, levels.length)}</span
+								>
+							{/if}
+							{#if autoText}
+								<span class="effort-auto">{effort}</span>
+							{/if}
 						</dd>
 					</div>
 				{/if}
@@ -319,6 +338,17 @@ const thirdRow = $derived(shown.context || shown.mark);
 		line-height: 1;
 	}
 
+	[data-item="effort"] {
+		width: 8rem;
+		max-width: 100%;
+		justify-content: flex-end;
+	}
+
+	.effort-auto {
+		font-size: var(--size-small);
+		line-height: 1;
+	}
+
 	.gauge .percent {
 		font-weight: var(--weight-strong);
 	}
@@ -374,12 +404,13 @@ const thirdRow = $derived(shown.context || shown.mark);
 			max-width: 100%;
 		}
 
-		.band-more {
-			display: block;
+		[data-item="effort"] {
+			width: 4rem;
 		}
 
-		.band .candy-word {
-			display: none;
+		.effort-auto {
+			white-space: normal;
+			overflow-wrap: anywhere;
 		}
 
 		.candy-word {
@@ -394,6 +425,10 @@ const thirdRow = $derived(shown.context || shown.mark);
 		}
 
 		@container band (max-width: 26rem) {
+			.band {
+				column-gap: var(--space-1);
+			}
+
 			[data-item="queue"] {
 				display: none;
 			}

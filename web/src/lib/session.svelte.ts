@@ -51,6 +51,13 @@ import {
 	type SessionLocation,
 } from "./session/connection.svelte";
 import {
+	type EffortPicks,
+	noEffortPicks,
+	pickForTurn,
+	withSeed,
+	withTurnPick,
+} from "./session/effort";
+import {
 	fetchAdvisor,
 	fetchThreadPage,
 	recoverOlderThreadPage,
@@ -98,6 +105,7 @@ import type {
 	BtwAskResult,
 	BugBundleResult,
 	ConnectionState,
+	EffortPick,
 	FileChange,
 	FileMatch,
 	FlowQueryResult,
@@ -188,6 +196,13 @@ import type { Verbosity } from "./verbosity";
 
 export type { RpcPort };
 
+function roleEdits(model: string, effort: string): Record<string, JsonValue> {
+	return {
+		...(model === "" ? {} : { model }),
+		...(effort === "" ? {} : { effort }),
+	};
+}
+
 export class Session {
 	private readonly conn: ConnectionDriver;
 	private readonly applyThemeSetting: (setting: ThemeSetting) => void;
@@ -262,6 +277,7 @@ export class Session {
 	notices: readonly Notice[] = $state.raw([]);
 	private refusalId: number | null = null;
 	private pendingResume: string | null = null;
+	private resuming: { threadId: string; picks: EffortPicks } | null = null;
 	private settingsNoticeId: number = $state(0);
 	settingsConflict: boolean = $state(false);
 	settingsFailure: Notice | undefined = $derived(
@@ -269,6 +285,18 @@ export class Session {
 	);
 	statusSeq: Readonly<Record<string, number>> = $state.raw({});
 	retryWaits: Readonly<Record<string, RetryWait>> = $state.raw({});
+	running: boolean = $derived(this.transcript.turnStatus === "inProgress");
+	private effortPicks: EffortPicks = $state.raw(noEffortPicks);
+	effortPick: EffortPick | null = $derived(
+		this.activeThreadId === null
+			? null
+			: pickForTurn(
+					this.effortPicks,
+					this.activeThreadId,
+					this.transcript.turnId,
+					this.running,
+				),
+	);
 	reviewNote: string | null = $state(null);
 	completedThreadIds: ReadonlySet<string> = $state.raw(new Set());
 	verbosity: Verbosity = $state("medium");
@@ -289,7 +317,6 @@ export class Session {
 		desktopState(notificationPermission()),
 	);
 
-	running: boolean = $derived(this.transcript.turnStatus === "inProgress");
 	topology: TopologyReadResult | null = $derived(
 		this.activeThreadId === null
 			? null
@@ -442,6 +469,28 @@ export class Session {
 				if (updated === null) return;
 				this.statusSeq = updated.statusSeq;
 				this.threads = updated.threads;
+			},
+			turnEffort: (notification) => {
+				if (this.resuming?.threadId === notification.threadId) {
+					this.resuming.picks = withTurnPick(
+						this.resuming.picks,
+						notification.threadId,
+						notification.turnId,
+						notification.pick,
+					);
+				}
+				if (
+					notification.threadId !== this.activeThreadId ||
+					notification.turnId !== this.transcript.turnId ||
+					!this.running
+				)
+					return;
+				this.effortPicks = withTurnPick(
+					noEffortPicks,
+					notification.threadId,
+					notification.turnId,
+					notification.pick,
+				);
 			},
 			retryWait: (notification) => {
 				this.retryWaits = nextRetryWaits(
@@ -866,26 +915,31 @@ export class Session {
 	): Promise<void> {
 		const generation = this.conn.generation;
 		const threadId = scope === "thread" ? this.requireThread() : undefined;
-		const trimmedModel = model.trim();
-		const trimmedEffort = effort.trim();
-		const params: JsonValue = reset
-			? {
-					...(threadId === undefined ? {} : { threadId }),
-					scope,
-					role,
-					reset: true,
-				}
-			: {
-					...(threadId === undefined ? {} : { threadId }),
-					scope,
-					role,
-					...(trimmedModel === "" ? {} : { model: trimmedModel }),
-					...(trimmedEffort === "" ? {} : { effort: trimmedEffort }),
-				};
-		await this.conn
+		const params: JsonValue = {
+			scope,
+			role,
+			...(threadId === undefined ? {} : { threadId }),
+			...(reset ? { reset: true } : roleEdits(model.trim(), effort.trim())),
+		};
+		const result = await this.conn
 			.requireClient()
 			.call("dalgona/role/set", params, parseRoleSetResponse);
-		await this.loadConfig(generation).catch(() => undefined);
+		if (generation !== this.conn.generation) return;
+		if (scope === "global") {
+			await this.loadConfig(generation).catch(() => undefined);
+		} else if (
+			role === "default" &&
+			threadId === this.activeThreadId &&
+			this.threadStatus !== null
+		) {
+			const fallback = result.inherited ? this.configStatus : this.threadStatus;
+			this.threadStatus = {
+				...this.threadStatus,
+				model: result.model ?? fallback.model,
+				effort: result.effort ?? fallback.effort,
+			};
+			this.selectedModel = this.threadStatus.model;
+		}
 		await this.loadModels(generation).catch(() => undefined);
 		if (scope === "global") await this.loadSettings(generation);
 	}
@@ -1161,6 +1215,7 @@ export class Session {
 	}
 
 	private beginSelection(kind: "idle" | "resume" | "start"): number {
+		this.resuming = null;
 		this.loadingTranscript = kind === "resume";
 		this.startingThread = kind === "start";
 		return ++this.selectionGeneration;
@@ -1180,6 +1235,8 @@ export class Session {
 		source: "user" | "reconnect" = "user",
 	): Promise<void> {
 		const selection = this.beginSelection("resume");
+		const resume = { threadId, picks: noEffortPicks };
+		this.resuming = resume;
 		try {
 			const result = await this.conn
 				.requireClient()
@@ -1211,6 +1268,7 @@ export class Session {
 				await this.readThread(threadId, selection);
 				if (selection !== this.selectionGeneration) return;
 			}
+			this.effortPicks = withSeed(resume.picks, threadId, result.turnEffort);
 		} catch (error) {
 			if (selection === this.selectionGeneration) {
 				this.reportFailure(
@@ -1228,6 +1286,7 @@ export class Session {
 			}
 		} finally {
 			if (selection === this.selectionGeneration) {
+				this.resuming = null;
 				this.loadingTranscript = false;
 				await this.resumePendingThread();
 			}
@@ -1252,6 +1311,7 @@ export class Session {
 			this.clearRefusal();
 			this.activeThreadId = threadId;
 			this.openCwd = result.cwd;
+			this.effortPicks = noEffortPicks;
 			this.transcript = transcriptForThread(result.thread);
 			this.syncShownRequest();
 			this.threadStatus = result.status;
@@ -2264,6 +2324,7 @@ export class Session {
 			notification.turn.id === this.transcript.turnId
 		) {
 			this.clearRefusal();
+			this.effortPicks = noEffortPicks;
 		}
 		if (notification.type === "turnCompleted") {
 			const { [notification.threadId]: wait, ...others } = this.retryWaits;

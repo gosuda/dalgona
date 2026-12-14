@@ -55,18 +55,26 @@ func (s *server) modelList(ctx context.Context, _ jsontext.Value) (jsontext.Valu
 	current := s.host.Config().Model
 	response := rpc.ModelListResponse{Data: make([]rpc.Model, 0, len(models))}
 	for _, m := range models {
-		efforts := make([]rpc.ReasoningEffortOption, 0, len(m.Efforts))
-		for _, effort := range m.Efforts {
-			efforts = append(efforts, rpc.ReasoningEffortOption{ReasoningEffort: effort, Description: effort})
-		}
+		efforts := reasoningOptions(m.Efforts)
 		response.Data = append(response.Data, rpc.Model{
 			ID: m.ID, Model: m.ID, DisplayName: m.ID, IsDefault: m.ID == current,
-			DefaultReasoningEffort: defaultEffort(m.Efforts), SupportedReasoningEfforts: efforts,
+			DefaultReasoningEffort: model.DefaultEffort(m.Efforts), SupportedReasoningEfforts: efforts,
 			ContextWindow: m.Context, Provider: provider(m.ID), Presets: presetRoles(m.ID),
 			InputModalities: inputModalities(m.Images),
 		})
 	}
 	return rpc.Marshal(response)
+}
+
+func reasoningOptions(levels []string) []rpc.ReasoningEffortOption {
+	options := make([]rpc.ReasoningEffortOption, 0, len(levels)+1)
+	if slices.ContainsFunc(levels, model.AutoEffortLevel) {
+		options = append(options, rpc.ReasoningEffortOption{ReasoningEffort: "auto", Description: "auto"})
+	}
+	for _, level := range levels {
+		options = append(options, rpc.ReasoningEffortOption{ReasoningEffort: level, Description: level})
+	}
+	return options
 }
 
 func presetRoles(id string) []string {
@@ -92,16 +100,6 @@ func inputModalities(images bool) []string {
 		return []string{"text", "image"}
 	}
 	return []string{"text"}
-}
-
-func defaultEffort(efforts []string) string {
-	switch {
-	case slices.Contains(efforts, "medium"):
-		return "medium"
-	case len(efforts) > 0:
-		return efforts[0]
-	}
-	return "none"
 }
 
 func (s *server) configRead(context.Context, jsontext.Value) (jsontext.Value, error) {
@@ -312,7 +310,7 @@ func (s *server) configValueWrite(ctx context.Context, params jsontext.Value) (j
 }
 
 func (s *server) refuseUnsupportedEffort(ctx context.Context, modelID, effort string) error {
-	if effort == "" {
+	if effort == "" || effort == string(config.ReasoningAuto) {
 		return nil
 	}
 	models, err := s.host.Models(ctx)

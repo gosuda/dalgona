@@ -5,6 +5,7 @@ package composer
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/png"
 	"os"
@@ -871,17 +872,34 @@ func TestFloatingSlashPopupDoesNotShiftEditorPosition(t *testing.T) {
 	}
 }
 
-func TestInlineQuickSelectorsWriteConfigAndRefreshWithZeroIdleFrames(t *testing.T) {
+func TestApprovalChangeKeepsPendingThreadEffortUntilReply(t *testing.T) {
 	h := quickSelectorHarness(t)
 	h.click("Effort: medium")
 	h.click("high")
-	call := assertBatchWriteCall(t, h, "model_reasoning_effort", "high")
-	h.view.calls[call.ID] = state.CallView{ID: call.ID, Endpoint: testEndpoint, State: state.CallSucceeded}
-	h.frame()
-	refreshes := intentsOf[state.RefreshEndpoint](h)
-	if len(refreshes) != 1 || refreshes[0].Endpoint != testEndpoint {
-		t.Fatalf("refreshes = %+v", refreshes)
+	role := assertThreadEffort(t, h, "high")
+	h.click("Approval: ask")
+	h.click("auto")
+	calls := intentsOf[state.Call](h)
+	if len(calls) != 2 || calls[1].Method != "config/batchWrite" {
+		t.Fatalf("missing approval change: %+v", calls)
 	}
+	if len(intentsOf[state.CancelCall](h)) != 0 {
+		t.Fatal("approval change discarded the pending thread effort")
+	}
+	role.Selector.Done <- errors.New("effort refused")
+	h.frame()
+	if h.dock.notice.text != "effort refused" {
+		t.Fatalf("late effort failure missing: %q", h.dock.notice.text)
+	}
+}
+
+func TestInlineQuickSelectorsSetThreadEffortWithZeroIdleFrames(t *testing.T) {
+	h := quickSelectorHarness(t)
+	h.click("Effort: medium")
+	h.click("high")
+	call := assertThreadEffort(t, h, "high")
+	close(call.Selector.Done)
+	h.frame()
 	h.click("Approval: ask")
 	h.press(key.NameEscape, 0)
 	if h.dock.selectors.isOpen() {
@@ -927,6 +945,57 @@ func quickSelectorHarness(t *testing.T) *harness {
 	}}
 	h.focus()
 	return h
+}
+
+func assertThreadEffort(t *testing.T, h *harness, effort string) state.Call {
+	t.Helper()
+	calls := intentsOf[state.Call](h)
+	want := rpc.RoleSetParams{Scope: rpc.PresetScopeThread, ThreadID: testThread, Role: rpc.PresetRoleDefault, Effort: effort}
+	if len(calls) != 1 || calls[0].Endpoint != testEndpoint || calls[0].Method != rpc.MethodRoleSet || calls[0].Params != want {
+		t.Fatalf("thread effort %q must not change global config: %+v", effort, calls)
+	}
+	return calls[0]
+}
+
+func TestEffortSelectorPreservesAutoAndDoesNotShiftApprovalWhenPicked(t *testing.T) {
+	h := quickSelectorHarness(t)
+	m := &h.view.endpoints[0].Models[0]
+	m.SupportedReasoningEfforts = append([]rpc.ReasoningEffortOption{{ReasoningEffort: "auto", Description: "auto"}}, m.SupportedReasoningEfforts...)
+	tv := h.view.threads[testThreadKey]
+	tv.Effort = "auto"
+	h.frame()
+	before, ok := h.node("Approval: ask")
+	if !ok || !h.shows("Effort: auto") {
+		t.Fatal("missing effort or approval before the first pick")
+	}
+	tv.TurnEffort = &state.TurnEffort{Level: "high", Auto: true}
+	h.frame()
+	after, ok := h.node("Approval: ask")
+	if !ok || before.Desc.Bounds != after.Desc.Bounds || !h.shows("Effort: auto · high") {
+		t.Fatalf("auto pick changed the selector layout or lost its label: %v to %v", before.Desc.Bounds, after.Desc.Bounds)
+	}
+	h.press(key.NameTab, key.ModShift)
+	assertThreadEffort(t, h, "low")
+}
+
+func TestEffortSelectorSavesAutoForDraftAndThread(t *testing.T) {
+	for _, draft := range []bool{false, true} {
+		h := quickSelectorHarness(t)
+		ep := &h.view.endpoints[0]
+		ep.Config = rpc.ConfigValues{Model: ep.Models[0].ID, ModelReasoningEffort: "medium"}
+		ep.Models[0].SupportedReasoningEfforts = append([]rpc.ReasoningEffortOption{{ReasoningEffort: "auto", Description: "auto"}}, ep.Models[0].SupportedReasoningEfforts...)
+		if draft {
+			h.env.Thread = state.ThreadKey{Endpoint: testEndpoint}
+		}
+		h.frame()
+		h.click("Effort: medium")
+		h.click("auto")
+		if draft {
+			assertBatchWriteCall(t, h, "model_reasoning_effort", "auto")
+		} else {
+			assertThreadEffort(t, h, "auto")
+		}
+	}
 }
 
 func assertBatchWriteCall(t *testing.T, h *harness, keyPath string, value any) state.Call {

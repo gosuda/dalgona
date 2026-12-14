@@ -150,6 +150,9 @@ func (r ThreadStartResponse) Encode(o *Writer) {
 	if r.TurnEffort != nil {
 		o.Str("turnEffort", *r.TurnEffort)
 	}
+	if r.TurnEffortAuto {
+		o.Bool("turnEffortAuto", true)
+	}
 	if r.TokenUsage != nil {
 		o.Key("tokenUsage")
 		r.TokenUsage.Encode(o)

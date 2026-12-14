@@ -20,6 +20,7 @@ type TaskRequest struct {
 	Cwd            string
 	Runner         string
 	Model          string
+	Effort         string
 	EditStyle      string
 	ReadOnly       bool
 	Advisor        bool
@@ -32,10 +33,10 @@ func (taskTool) Spec() tool.Spec {
 	return tool.Spec{
 		Name: taskName,
 		Description: "Start a subagent in a child thread to work on `prompt`. " +
-			"Optional `runner` names a configured runner, `model` names a role or provider/model, and `edit_style` overrides the patch edit style. " +
-			"Set `advisor` to true to attach the advisor to the subagent. " +
+			"Optional `runner` names a configured runner, `model` names a role (default, slow, smol, advisor) or a listed provider/model with an optional :effort suffix, and `edit_style` overrides the patch edit style. " +
+			"Both the optional effort and the model suffix accept auto, low, medium, high, or xhigh. The suffix takes precedence. " +
 			"Calls in one message run together. The result is JSON text: {\"data\": <value>} when the subagent succeeded, or {\"error\": \"<text>\"} when it failed.",
-		Schema: jsontext.Value(`{"type":"object","properties":{"prompt":{"type":"string"},"runner":{"type":"string"},"model":{"type":"string"},"edit_style":{"type":"string"},"advisor":{"type":"boolean"}},"required":["prompt"],"additionalProperties":false}`),
+		Schema: jsontext.Value(`{"type":"object","properties":{"prompt":{"type":"string"},"runner":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string","enum":["auto","low","medium","high","xhigh"]},"edit_style":{"type":"string"},"advisor":{"type":"boolean"}},"required":["prompt"],"additionalProperties":false}`),
 	}
 }
 
@@ -46,29 +47,34 @@ func (tt taskTool) Run(ctx context.Context, call tool.Call, _ tool.Env) (tool.Re
 	if err != nil {
 		return tool.Result{}, err
 	}
+	if value := req.disallowedEffort(); value != "" {
+		v, viewErr := tt.t.view(ctx)
+		if viewErr != nil {
+			return tool.Result{}, viewErr
+		}
+		if _, admitted := childOf(v.state, unescapedCall(call.ID)); !admitted {
+			const reason = "requests disallowed effort, choose auto, low, medium, high, or xhigh"
+			return tool.Result{}, &TaskModelError{Value: value, Reason: reason, Product: tt.t.host.Config().Product}
+		}
+	}
 	return tt.t.spawnChild(ctx, call.ID, req)
+}
+
+func (req TaskRequest) disallowedEffort() string {
+	if req.Effort == string(config.ReasoningMax) {
+		return req.Effort
+	}
+	if _, suffix, ok := strings.CutLast(strings.TrimSpace(req.Model), ":"); ok && strings.EqualFold(suffix, string(config.ReasoningMax)) {
+		return req.Model
+	}
+	return ""
 }
 
 func parseTask(raw jsontext.Value) (TaskRequest, error) {
 	var req TaskRequest
 	decoder := jsontext.NewDecoder(bytes.NewReader(raw))
 	err := model.ReadObjectFields(decoder, func(name string) error {
-		var err error
-		switch name {
-		case "prompt":
-			req.Prompt, err = model.ReadString(decoder)
-		case "runner":
-			req.Runner, err = model.ReadString(decoder)
-		case "model":
-			req.Model, err = model.ReadString(decoder)
-		case "edit_style":
-			req.EditStyle, err = model.ReadString(decoder)
-		case "advisor":
-			req.Advisor, err = model.ReadBool(decoder)
-		default:
-			err = decoder.SkipValue()
-		}
-		return err
+		return req.readTaskField(decoder, name)
 	})
 	if err != nil {
 		return TaskRequest{}, err
@@ -79,9 +85,33 @@ func parseTask(raw jsontext.Value) (TaskRequest, error) {
 	return req, nil
 }
 
+func (req *TaskRequest) readTaskField(decoder *jsontext.Decoder, name string) error {
+	var err error
+	switch name {
+	case "prompt":
+		req.Prompt, err = model.ReadString(decoder)
+	case "runner":
+		req.Runner, err = model.ReadString(decoder)
+	case "model":
+		req.Model, err = model.ReadString(decoder)
+	case "effort":
+		req.Effort, err = model.ReadString(decoder)
+	case "edit_style":
+		req.EditStyle, err = model.ReadString(decoder)
+	case "advisor":
+		req.Advisor, err = model.ReadBool(decoder)
+	default:
+		err = decoder.SkipValue()
+	}
+	return err
+}
+
 func validateTaskRequest(req TaskRequest) error {
 	if req.Prompt == "" {
 		return errors.New("task needs a prompt")
+	}
+	if req.Effort != "" && req.Effort != autoEffort && effortRank(req.Effort) < 1 {
+		return fmt.Errorf("agent: unknown task effort %q", req.Effort)
 	}
 	return validateTaskEditStyle(req.EditStyle)
 }

@@ -45,5 +45,6 @@ export function moonGlyph(fraction: number): string {
 }
 
 export function effortGlyph(rank: number, levels: number): string {
-	return effortGlyphs[Math.round((rank * 3) / (levels - 1))] ?? "";
+	const intervals = Math.max(1, levels - 1);
+	return effortGlyphs[Math.round((rank * 3) / intervals)] ?? "";
 }

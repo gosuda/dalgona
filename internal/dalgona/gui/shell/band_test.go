@@ -75,20 +75,61 @@ func TestModelStaysWhenHiddenAndHiddenItemsLeave(t *testing.T) {
 }
 
 func TestEffortNeedsTwoLevelsAndUsesItsRank(t *testing.T) {
-	if _, ok := effortItem([]rpc.Model{{ID: "m", SupportedReasoningEfforts: []rpc.ReasoningEffortOption{{ReasoningEffort: "high"}}}}, "m", "high"); ok {
+	if _, ok := effortItem([]rpc.Model{{ID: "m", SupportedReasoningEfforts: []rpc.ReasoningEffortOption{{ReasoningEffort: "high"}}}}, "m", "high", nil); ok {
 		t.Error("a single effort level still shows")
 	}
 	levels := []rpc.ReasoningEffortOption{{ReasoningEffort: "low"}, {ReasoningEffort: "medium"}, {ReasoningEffort: "high"}}
 	want := map[string]string{"low": effortGlyphs[0], "medium": effortGlyphs[2], "high": effortGlyphs[3]}
 	for effort, glyph := range want {
-		it, ok := effortItem([]rpc.Model{{ID: "m", SupportedReasoningEfforts: levels}}, "m", effort)
+		it, ok := effortItem([]rpc.Model{{ID: "m", SupportedReasoningEfforts: levels}}, "m", effort, nil)
 		if !ok || it.glyph != glyph {
 			t.Errorf("effort %q glyph %q, want %q", effort, it.glyph, glyph)
 		}
 	}
-	it, _ := effortItem([]rpc.Model{{ID: "m", DefaultReasoningEffort: "low", SupportedReasoningEfforts: levels}}, "m", "")
+	it, _ := effortItem([]rpc.Model{{ID: "m", DefaultReasoningEffort: "low", SupportedReasoningEfforts: levels}}, "m", "", nil)
 	if it.label != "Effort low" {
 		t.Errorf("unset thread effort shows %q, want the model default", it.label)
+	}
+}
+
+func TestAutoEffortUsesOnlyConcreteRanksAndKeepsTheBandStable(t *testing.T) {
+	snap, _ := bandSnapshot(nil, []string{"auto", "low", "medium", "high", "xhigh"}, nil)
+	tv := snap.Threads[0]
+	tv.Effort = "auto"
+	h, _ := openBand(t, snap, image.Pt(1600, 800))
+	before, ok := h.button("Effort auto")
+	if !ok {
+		t.Fatal("the band omitted auto before the pick")
+	}
+	tv.TurnEffort = &state.TurnEffort{Level: "xhigh", Auto: true}
+	v := snap.View()
+	h.settle(v)
+	after, ok := h.button("Effort auto · xhigh")
+	if !ok || after.Desc.Bounds.Dx() != before.Desc.Bounds.Dx() {
+		t.Fatalf("pick changed the effort width or lost auto: %v to %v", before.Desc.Bounds, after.Desc.Bounds)
+	}
+	h.click(v, "Effort auto · xhigh")
+	if !h.has("effort auto · xhigh") {
+		t.Fatalf("details lost the automatic level: %v", h.labels())
+	}
+}
+
+func TestEffortGlyphIgnoresAutoAndShowsNoInventedPick(t *testing.T) {
+	snap, _ := bandSnapshot(nil, []string{"auto", "low", "medium", "high", "xhigh"}, nil)
+	models := snap.Endpoints[0].Models
+	for _, tc := range []struct {
+		pick         *state.TurnEffort
+		glyph, label string
+	}{
+		{nil, "", "auto"},
+		{&state.TurnEffort{Level: "low", Auto: true}, effortGlyphs[0], "auto · low"},
+		{&state.TurnEffort{Level: "medium", Auto: true}, effortGlyphs[1], "auto · medium"},
+		{&state.TurnEffort{Level: "high"}, effortGlyphs[2], "high"},
+	} {
+		it, ok := effortItem(models, "gpt-test", "auto", tc.pick)
+		if !ok || it.glyph != tc.glyph || it.label != "Effort "+tc.label {
+			t.Errorf("pick %+v: got %+v, want %q and glyph %q", tc.pick, it, tc.label, tc.glyph)
+		}
 	}
 }
 

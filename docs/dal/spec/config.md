@@ -39,6 +39,9 @@ Validation errors MUST include the file, line, server table, and invalid key.
 
 The default approval mode is `auto`. The default `[sandbox]` table sets `mode = "workspace-write"`, `network = "allow"`, and `on_unavailable = "adaptive"`. The default tool mode is `eval-first` for both products. `tool_mode = "normal"` restores the full tool list. `tool_mode = "eval-only"` limits model-visible tools to `ask`, `yield`, and `eval`. The default runner is `local`. The default reasoning level is `default`.
 
+`reasoning` MUST accept `default`, `auto`, `low`, `medium`, `high`, `xhigh`, and `max`.
+`auto` requests [automatic reasoning effort](decide.md#automatic-reasoning-effort) and MUST NOT appear in a model's `efforts` capability.
+
 The loader MUST reject `compaction_threshold` outside `[0, 1]`. Zero selects the default threshold.
 The loader MUST reject negative `compaction_keep_tokens` values.
 
@@ -314,9 +317,9 @@ Custom presets MAY be defined under `[presets.<name>]` tables. Each preset name 
 | `fallbacks` | `[]` | Ordered fallback model ids in `provider/model` form |
 | `roles` | `{}` | Optional per-role `default`, `slow`, `smol`, and `advisor` overrides |
 
-Each per-role entry inside `roles` MAY set `model`, `effort`, and `fallbacks`. Model ids MUST use `provider/model` form. Effort values MUST be `low`, `medium`, `high`, `xhigh`, or `max`.
+Each per-role entry inside `roles` MAY set `model`, `effort`, and `fallbacks`. Model ids MUST use `provider/model` form. Preset and role effort values MUST be `auto`, `low`, `medium`, `high`, `xhigh`, or `max`.
 
-The top-level `[roles]` table MAY set global role overrides `smol`, `slow`, `advisor`, `smol_effort`, `slow_effort`, and `advisor_effort`. Role effort overrides MUST be empty or one of `default`, `low`, `medium`, `high`, `xhigh`, or `max`.
+The top-level `[roles]` table MAY set global role overrides `smol`, `slow`, `advisor`, `smol_effort`, `slow_effort`, and `advisor_effort`. Role effort overrides MUST be empty or one of `default`, `auto`, `low`, `medium`, `high`, `xhigh`, or `max`.
 
 The top-level `usage_reserve_pct` key sets the quota percentage reserved for interactive user turns over subagents. Its default MUST be `10`. Values outside `0` to `100` MUST fail configuration loading. A value of `0` disables the subagent reserve.
 

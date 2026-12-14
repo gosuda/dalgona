@@ -85,8 +85,15 @@ func (p *projection) applyEffort(raw jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	p.turn(note.TurnID).effort = note.Effort
+	if note.ThreadID == p.thread.ID && note.TurnID != "" && note.TurnID == p.activeTurn {
+		p.setEffort(TurnEffort{Level: note.Effort, Auto: note.Auto})
+	}
 	return nil
+}
+
+func (p *projection) setEffort(e TurnEffort) {
+	p.turnEffort = &e
+	p.turn(p.activeTurn).effort = e.Level
 }
 
 func (p *projection) applyNote(raw jsontext.Value) error {

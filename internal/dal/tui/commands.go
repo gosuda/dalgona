@@ -706,6 +706,7 @@ type resumedThread struct {
 	rpc.ThreadReadResponse
 	effort          string
 	turnEffort      *string
+	turnEffortAuto  bool
 	turnRevision    *uint64
 	approval        string
 	sandbox         string
@@ -1094,6 +1095,7 @@ func (m *model) restoreActiveTurn(response *resumedThread) {
 		}
 		m.thread.turnID = turn.ID
 		m.thread.turnEffort = response.turnEffort
+		m.thread.turnEffortAuto = response.turnEffortAuto
 		m.live.caughtUp = turn.ID
 	}
 	if m.thread.turnID == "" || m.turnEnded(m.live.planTurn) {

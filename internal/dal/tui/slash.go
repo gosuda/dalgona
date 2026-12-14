@@ -325,7 +325,7 @@ func (m *model) resumeThread(id string) tea.Cmd {
 		}
 		return resultMsg{op: "resumed", seq: seq, value: &resumedThread{
 			ThreadReadResponse: rpc.ThreadReadResponse{Thread: resumed.Thread, EffectiveSandbox: resumed.EffectiveSandbox},
-			effort:             resumed.ReasoningEffort, turnEffort: resumed.TurnEffort, turnRevision: &revision,
+			effort:             resumed.ReasoningEffort, turnEffort: resumed.TurnEffort, turnEffortAuto: resumed.TurnEffortAuto, turnRevision: &revision,
 			approval: resumed.ApprovalPolicy, sandbox: resumed.Sandbox.Type, sandboxFallback: resumed.SandboxFallback, model: resumed.Model, cwd: resumed.Cwd, resumeSeq: seq,
 		}}
 	})
