@@ -112,7 +112,7 @@ A failure MUST NOT block or slow a turn.
 Each command MUST stop after 5 seconds.
 The reporter MUST reject command output above 64 KiB on stdout.
 On timeout, the reporter MUST stop the command and its process group.
-If the command fails, the reporter MUST stop its process group and preserve the command error.
+If a command fails, the command runner MUST stop its process group and return the command error to the reporter.
 
 While the worker is busy, only the newest status for each endpoint and thread MUST wait.
 A replaced entry MUST move to the end of the queue.
@@ -126,16 +126,17 @@ A full queue MUST NOT drop the release.
 
 The reporter MUST log the first failure of a TUI run with `log/slog`.
 It MUST NOT log any later failure of that run.
-A failed command MUST return control to the worker without an error.
+The reporter MUST NOT pass the error to the worker.
 
 ## Subagent panes
 
-`[herdr] subagent_panes` is a `dalgona` setting.
+`[herdr] subagent_panes` is a `dalgona` boolean setting that defaults to `false`.
+When it is `false`, the reporter MUST NOT open subagent panes.
 `dal` has no pane support, because a second process cannot attach to its in-process thread.
 Subagent panes MUST run only for the local endpoint.
 A remote workspace path MUST NOT become the working directory of a local pane.
 
-For each spawned subagent, the reporter MUST first run this command:
+When enabled, the reporter MUST first run this command for each local subagent spawn:
 
 ```text
 <HERDR_BIN_PATH> pane split <pane> --direction right --cwd <cwd> --no-focus

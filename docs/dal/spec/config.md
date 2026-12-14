@@ -51,6 +51,12 @@ Dal and Dalgona accept two top-level stream timeouts as Go duration strings.
 The loader accepts zero and negative durations but rejects malformed strings and values outside the signed 64-bit nanosecond range.
 Providers can apply their own defaults or minimums.
 
+## herdr settings
+
+| Key | Type | Default | Product | Meaning |
+|---|---|---|---|---|
+| `herdr.subagent_panes` | Boolean | `false` | `dalgona` | Open a [herdr pane](herdr.md#subagent-panes) for each local subagent when herdr is active |
+
 ## Sandbox settings
 
 The `[sandbox]` table configures local harness confinement in both products.
