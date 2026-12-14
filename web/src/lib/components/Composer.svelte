@@ -1575,6 +1575,7 @@ function onKeydown(event: KeyboardEvent): void {
 		background: var(--surface);
 		color: var(--text);
 		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 
 	form:has(.error:not(:empty)) .composer-popup:has(:global(.no-match)) {
@@ -1676,7 +1677,7 @@ function onKeydown(event: KeyboardEvent): void {
 		gap: var(--space-1);
 		min-width: 10rem;
 		border: var(--border-width) solid var(--strong);
-		border-radius: var(--radius-control);
+		border-radius: calc(var(--radius-control) + var(--space-1) + var(--border-width));
 		background: var(--surface);
 		padding: var(--space-1);
 	}

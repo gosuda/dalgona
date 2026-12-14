@@ -163,6 +163,7 @@ function downloadExport(): void {
 	.export-preview {
 		max-height: 18rem;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 		padding: var(--space-3);
 		border: var(--border-width) solid var(--line);
 		border-radius: var(--radius-tag);

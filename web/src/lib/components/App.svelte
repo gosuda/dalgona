@@ -808,6 +808,10 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		font-size: var(--size-small);
 	}
 
+	.parent-back:dir(rtl) > [aria-hidden="true"] {
+		scale: -1 1;
+	}
+
 	.parent-back-label {
 		overflow: hidden;
 		text-overflow: ellipsis;

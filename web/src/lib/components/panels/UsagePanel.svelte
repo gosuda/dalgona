@@ -384,6 +384,7 @@ $effect(() => {
 	.table-wrap {
 		max-width: 100%;
 		overflow-x: auto;
+		overscroll-behavior-x: contain;
 	}
 
 	.usage-table {

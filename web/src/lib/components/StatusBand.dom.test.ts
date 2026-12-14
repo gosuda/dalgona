@@ -154,6 +154,16 @@ describe("StatusBand", () => {
 		).toContain(selectedModel);
 	});
 
+	test("scrolling the expanded status list stops at its edges", () => {
+		const { container } = render(StatusBand, {
+			props: props(),
+		});
+		const list = container.querySelector("details.band-more ul");
+		expect(
+			list && getComputedStyle(list).getPropertyValue("overscroll-behavior"),
+		).toBe("contain");
+	});
+
 	test("lists every shown segment under Status details", () => {
 		const { container } = render(StatusBand, {
 			props: props({ queued: 2 }),

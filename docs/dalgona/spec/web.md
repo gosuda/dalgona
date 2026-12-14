@@ -145,6 +145,9 @@ No real browser or IME evidence is recorded.
 
 ### Layout
 
+- Completion popups, expanded status lists and export previews MUST contain vertical scrolling. Usage tables, preformatted text in dialogs and rendered diagrams in dialogs MUST contain horizontal scrolling.
+- Composer picker menus MUST add their padding and border width to the button radius for concentric corners.
+- The parent thread arrow MUST point right in right-to-left text and left in left-to-right text.
 - Above 52rem the page has two columns, the thread list and the workspace. `Cmd/Ctrl+B` and the header sidebar control MUST collapse and restore the desktop sidebar. The workspace holds the thread header with its status band, the transcript, and the composer. The transcript scrolls inside its own column.
 - At 52rem or narrower the sidebar MUST open as a slide-over drawer over a scrim and close on Escape, scrim tap, or thread selection. The document scrolls behind the workspace without horizontal overflow at 320px or 375px.
 - The sidebar MUST group threads by working directory (`cwd`) and provide an inline filter field and a `Waiting` triage toggle.

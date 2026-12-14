@@ -437,6 +437,10 @@ dialog.panel[open]:not(.instant)::backdrop {
 	overflow-x: auto;
 }
 
+dialog :is(pre, .diagram-rendered) {
+	overscroll-behavior-x: contain;
+}
+
 .markdown .diagram-rendered svg {
 	max-width: 100%;
 	height: auto;
