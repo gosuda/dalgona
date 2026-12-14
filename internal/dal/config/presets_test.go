@@ -93,7 +93,7 @@ func assertOpenAIGooglePresets(t *testing.T, presets []config.PresetSpec) {
 	requireConfigValue(t, light.Advisor, "openai/gpt-6.3-astra")
 	requireConfigValue(t, light.Roles["advisor"].Effort, "medium")
 	requireConfigValue(t, balanced.Advisor, "openai/gpt-6.3-astra")
-	if !slices.Equal(balanced.Roles["advisor"].Fallbacks, []string{"google/gemini-4-argon"}) {
+	if !slices.Equal(balanced.Roles["advisor"].Fallbacks, []string{"google/gemini-4-carbon"}) {
 		t.Fatalf("Balanced advisor fallbacks = %v", balanced.Roles["advisor"].Fallbacks)
 	}
 }
