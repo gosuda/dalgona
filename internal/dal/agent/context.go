@@ -44,6 +44,7 @@ func (t *Thread) messages(v view) ([]model.Message, error) {
 		outstanding: make(map[string]bool),
 	}
 	if summary != "" {
+		summary += summaryPointer(path)
 		b.messages = append(b.messages, model.Message{Role: "user", Text: summary})
 	} else if v.state.ClearedAt != 0 {
 		b.carryPendingMail(kept, v.state.Mail)

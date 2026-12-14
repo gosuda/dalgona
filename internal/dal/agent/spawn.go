@@ -44,7 +44,7 @@ func (t *Thread) withThreadTools(tools []tool.Tool) []tool.Tool {
 		return tools
 	}
 	if t.created.Parent != "" {
-		return append(tools, yieldTool{})
+		return t.registerBuiltinTools(append(tools, yieldTool{}))
 	}
 	tools = t.registerBuiltinTools(append(tools, asktool.New(t)))
 	if t.host.cfg.Product == config.ProductDalgona {

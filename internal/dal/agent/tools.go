@@ -1297,11 +1297,14 @@ func (t *Thread) registerBuiltinTools(tools []tool.Tool) []tool.Tool {
 	for _, item := range tools {
 		present[item.Spec().Name] = struct{}{}
 	}
-	builtins := []tool.Tool{recallBlockTool{thread: t}}
-	if !t.created.ReadOnly && !t.created.DisableThreadSearch {
-		builtins = append(builtins, threadSearchTool{host: t.host})
+	builtins := []tool.Tool{threadReadTool{thread: t}}
+	if t.created.Parent == "" {
+		builtins = append(builtins, recallBlockTool{thread: t})
+		if !t.created.ReadOnly && !t.created.DisableThreadSearch {
+			builtins = append(builtins, threadSearchTool{host: t.host})
+		}
+		builtins = append(builtins, webfetch.NewSearch())
 	}
-	builtins = append(builtins, webfetch.NewSearch())
 	for _, item := range builtins {
 		if _, ok := present[item.Spec().Name]; !ok {
 			tools = append(tools, item)

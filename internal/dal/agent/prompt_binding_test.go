@@ -153,7 +153,7 @@ func TestPromptBindingMemoryCapToolSet(t *testing.T) {
 	h.runRounds()
 	got := requestToolNames(h.model.request(0))
 	slices.Sort(got)
-	want := []string{"ask", "exec", "patch", "read", "recall_block", "search", "task", "thread_search", "websearch"}
+	want := []string{"ask", "exec", "patch", "read", "recall_block", "search", "task", "thread_read", "thread_search", "websearch"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("tools=%v, want %v", got, want)
 	}
