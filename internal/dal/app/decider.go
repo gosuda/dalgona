@@ -216,9 +216,22 @@ func (l lazyJudgeClient) Ask(ctx context.Context, state jsontext.Value, question
 	}
 	result, err := client.Ask(ctx, state, questions)
 	if errors.Is(err, decide.ErrSignIn) {
-		l.j.creds.log.Error("decision sign-in failed", "error", l.j.creds.store.Mask(err.Error()))
+		l.j.creds.log.Error("decision sign-in failed", "error", l.signInDetail(err))
 	}
 	return result, err
+}
+
+func (l lazyJudgeClient) signInDetail(err error) string {
+	provider, _, _ := strings.Cut(l.spec.Model, "/")
+	provider = strings.ToLower(provider)
+	env := l.j.roles.config(l.j.cfg).Providers[provider].APIKeyEnv
+	detail := err.Error()
+	for _, credential := range l.j.creds.store.EnvCredentials(provider, env) {
+		if credential.Key != "" {
+			detail = strings.ReplaceAll(detail, credential.Key, "[redacted]")
+		}
+	}
+	return l.j.creds.store.Mask(detail)
 }
 
 func (j *judges) decisionToken(modelID string) decide.TokenFunc {

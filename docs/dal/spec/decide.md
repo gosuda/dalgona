@@ -104,6 +104,8 @@ HTTP 429 MUST preserve `Retry-After` for cooldown.
 
 ## LLM adapter
 
+Provider errors with HTTP 401 or 403 MUST report rejected credentials and keep provider details in the masked product log.
+
 The LLM adapter MUST use the supplied `model.Provider` and model identifier. It MUST place the state and questions in one user message. It MUST set a system prompt that requires only one JSON object and no other text. The prompt MUST define the score scale as the expected zero-based index into the criteria.
 
 The response object MUST map each question name to its direct value. It MUST contain every requested name and no other name. Duplicate names MUST fail. Choice values MUST be strings. Noul and score values MUST be numbers. A score outside `0` through `len(criteria)-1` MUST fail. The adapter MUST NOT accept Markdown fences, prose, explanations, tool calls, and separate answer objects.
