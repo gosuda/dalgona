@@ -4,11 +4,33 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/decide"
 )
+
+func TestDeciderDeclineNamesSignInProvider(t *testing.T) {
+	for _, id := range []string{"typesafe/jev-latest", "openrouter/typesafe/jev-1.14"} {
+		client := decide.NewDecisions(decide.DecisionsConfig{
+			Model: id,
+			Token: func(context.Context) (string, error) { return "", decide.ErrSignIn },
+		})
+		got, err := NewDecider(client, id, 0.9, config.ProductDal).Decide(t.Context(), Action{})
+		provider, _, _ := strings.Cut(id, "/")
+		if err != nil || got.Allow || !strings.Contains(got.Reason, "/login "+provider) {
+			t.Errorf("%s decline = %+v, error = %v", id, got, err)
+		}
+	}
+}
+
+func TestDeciderInvalidScoreDeclinesWithRecovery(t *testing.T) {
+	got, err := NewDecider(&stubAskClient{noul: 2}, "judge", 0.9, config.ProductDal).Decide(t.Context(), Action{})
+	if err != nil || got.Allow || !strings.Contains(got.Reason, "out of range") || !strings.Contains(got.Reason, "Select another model") {
+		t.Fatalf("invalid score: %+v, error = %v", got, err)
+	}
+}
 
 type stubAskClient struct {
 	noul  float64

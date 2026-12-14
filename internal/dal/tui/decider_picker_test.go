@@ -20,9 +20,10 @@ const (
 
 type deciderCaller struct {
 	humaneCaller
-	list   rpc.DeciderListResponse
-	setErr error
-	checks map[string]rpc.DeciderCheckResponse
+	list       rpc.DeciderListResponse
+	setErr     error
+	failMethod string
+	checks     map[string]rpc.DeciderCheckResponse
 }
 
 func newDeciderCaller() *deciderCaller {
@@ -44,6 +45,9 @@ func newDeciderCaller() *deciderCaller {
 }
 
 func (c *deciderCaller) Call(ctx context.Context, method string, params, result any) error {
+	if method == c.failMethod {
+		return errors.New("offline")
+	}
 	switch method {
 	case rpc.MethodDeciderList:
 		c.calls = append(c.calls, callRecord{method: method, params: params})
@@ -153,6 +157,10 @@ func TestDeciderUnauthenticatedCandidateOpensLoginInsteadOfSaving(t *testing.T) 
 		t.Fatal("the /preset panel stayed open over the login flow")
 	}
 	runCommand(t, m, cmd, "login flow sent no command")
+	m, _ = drive(t, m, newNotification(rpc.MethodAuthCompleted, []byte(`{"transactionId":"tx-1","target":{"kind":"provider","id":"nace"},"provider":"nace","state":"succeeded","success":true}`)))
+	assertShown(t, m, "/preset")
+	assertShown(t, m, "Decider")
+	assertShown(t, m, "choose nace")
 	for _, call := range caller.deciderCalls() {
 		if call.method == rpc.MethodDeciderSet {
 			t.Fatalf("an unauthenticated candidate was saved: %#v", call)
@@ -274,10 +282,25 @@ func TestDeciderSlowCheckKeepsInputAndOlderResultIsDropped(t *testing.T) {
 	}
 }
 
+func TestDeciderTransportFailuresOfferRetry(t *testing.T) {
+	for _, method := range []string{rpc.MethodDeciderList, rpc.MethodDeciderCheck} {
+		caller := newDeciderCaller()
+		caller.failMethod = method
+		m, _ := openDeciderPanel(t, caller)
+		if method == rpc.MethodDeciderCheck {
+			m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+			var cmd tea.Cmd
+			m, cmd = drive(t, m, press(tea.KeyEnter, 0, ""))
+			m, _ = drive(t, m, cmd())
+		}
+		assertContains(t, dockText(m), "offline", "Retry in /preset")
+	}
+}
+
 func TestDeciderEnterWithoutChangeChecksAgain(t *testing.T) {
 	t.Parallel()
 	caller := newDeciderCaller()
-	caller.checks[""] = rpc.DeciderCheckResponse{Error: &rpc.DeciderCheckError{Kind: "signin", Message: "401 from TypeSafe"}}
+	caller.checks[""] = rpc.DeciderCheckResponse{Error: &rpc.DeciderCheckError{Kind: "signin", Message: "Sign in with /login typesafe or select decisions:openrouter/typesafe/jev-1.14"}}
 	m, _ := openDeciderPanel(t, caller)
 
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
@@ -286,7 +309,7 @@ func TestDeciderEnterWithoutChangeChecksAgain(t *testing.T) {
 		t.Fatalf("Enter on the current decider did not return to the /preset panel: %#v", m.list)
 	}
 	m, _ = drive(t, m, cmd())
-	assertContains(t, dockText(m), "Automatic · TypeSafe · Sign in with /login typesafe")
+	assertContains(t, dockText(m), "Automatic · TypeSafe · Sign in with /login typesafe", "decisions:openrouter/typesafe/jev-1.14")
 	got := caller.deciderCalls()
 	last := got[len(got)-1]
 	if len(got) != 2 || last.method != rpc.MethodDeciderCheck || last.params != (rpc.DeciderCheckParams{}) {

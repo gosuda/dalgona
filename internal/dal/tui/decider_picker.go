@@ -179,7 +179,9 @@ func (m *model) chooseDecider(item listItem) tea.Cmd {
 	s := m.list.decider
 	if c, ok := s.candidate(item.id); ok && !c.Authenticated && c.Provider != "" {
 		m.closeList()
-		return m.openLogin(c.Provider)
+		cmd := m.openLogin(c.Provider)
+		m.deciderLogin = c.Provider
+		return cmd
 	}
 	m.returnToPresets()
 	if item.id == s.list.Selected {
@@ -241,7 +243,7 @@ func (s *deciderState) applyList(msg resultMsg) {
 	s.listReply = nil
 	if msg.err != nil {
 		s.loadFailed = true
-		s.home.err = sanitizeText(fmt.Sprintf("Could not read the decider: %s", failureCause(msg.err)))
+		s.home.err = sanitizeText(fmt.Sprintf("Could not read the decider: %s. Retry in /preset", failureCause(msg.err)))
 		return
 	}
 	s.list = *reply
@@ -284,7 +286,7 @@ func (s *deciderState) applyCheck(msg resultMsg) {
 	}
 	s.checkReply = nil
 	if msg.err != nil {
-		reply = &rpc.DeciderCheckResponse{Error: &rpc.DeciderCheckError{Kind: "network", Message: failureCause(msg.err)}}
+		reply = &rpc.DeciderCheckResponse{Error: &rpc.DeciderCheckError{Kind: "network", Message: "Decider check failed: " + failureCause(msg.err) + ". Retry in /preset"}}
 	}
 	s.result = reply
 	s.resultSpec = s.checkSpec
@@ -292,13 +294,11 @@ func (s *deciderState) applyCheck(msg resultMsg) {
 }
 
 func deciderCheckMessage(r *rpc.DeciderCheckResponse) string {
-	switch {
-	case r.OK:
-		return ""
-	case r.Error == nil:
-		return "Decider check failed"
-	case r.Error.Kind == deciderSignIn:
+	if r.OK {
 		return ""
 	}
-	return cmp.Or(sanitizeText(r.Error.Message), "Decider check failed")
+	if r.Error != nil && r.Error.Message != "" {
+		return sanitizeText(r.Error.Message)
+	}
+	return "Decider check failed. Retry in /preset"
 }

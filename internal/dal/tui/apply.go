@@ -305,7 +305,12 @@ func (m *model) applyLoginCompleted(params jsontext.Value) (tea.Cmd, error) {
 	}
 	if event.Success {
 		m.closeLogin()
-		m.noticef("Signed in to %s. Run /model to choose a model", event.Provider)
+		if m.deciderLogin != "" && event.Provider == m.deciderLogin {
+			m.noticef("Signed in to %s. Open /preset, select Decider and choose %s", event.Provider, event.Provider)
+		} else {
+			m.noticef("Signed in to %s. Run /model to choose a model", event.Provider)
+		}
+		m.deciderLogin = ""
 		return m.loadLevels(), nil
 	}
 	m.applyLoginFailure(event)

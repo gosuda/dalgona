@@ -7,6 +7,24 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/decide"
 )
 
+func TestDecisionKeyPromptGivesVendorKeySourceOrFormat(t *testing.T) {
+	for id, hint := range map[string]string{
+		"typesafe":   "console.typesafe.ai/keys",
+		"openrouter": "sk-or-v1-",
+		"subq":       "console.subq.ai",
+		"liquid":     "console.liquid.ai/dashboard/api-keys",
+		"baseten":    "app.baseten.co/settings/api_keys",
+		"perplexity": "pplx-",
+		"google":     "aistudio.google.com/apikey",
+		"inception":  "platform.inceptionlabs.ai/dashboard/api-keys",
+		"openai":     "platform.openai.com/api-keys",
+	} {
+		if prompt := apiKeyPrompt(id); !strings.Contains(prompt, hint) {
+			t.Errorf("%s prompt lacks %s: %q", id, hint, prompt)
+		}
+	}
+}
+
 func TestDecisionKeyPromptIdentifiesVendorAndCredential(t *testing.T) {
 	for v := range decide.Vendors() {
 		prompt := apiKeyPrompt(v.ID)

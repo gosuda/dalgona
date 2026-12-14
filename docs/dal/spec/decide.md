@@ -47,6 +47,13 @@ Further slashes MUST remain part of the model.
 OpenRouter Jev MUST use `decisions:openrouter/typesafe/jev-1.14`.
 A `typesafe` prefix MUST route directly to TypeSafe.
 When the selected vendor lacks credentials, sign-in guidance MUST also name any signed-in vendor's selection that routes the same model.
+For sign-in guidance, TypeSafe's `jev-latest` and `jev-1.14` MUST both count as routes to OpenRouter's `typesafe/jev-1.14`.
+Failed checks and approval requests MUST identify the failure and give a recovery step.
+Sign-in failures MUST include `/login <provider>` when the provider is known.
+Checks and approval declines MUST distinguish missing credentials from rejected credentials.
+A sign-in decline MUST give one login instruction in one sentence without the underlying error chain.
+After successful sign-in from Decider, clients MUST tell users how to reopen Decider and choose that vendor.
+Key prompts MUST give the vendor's documented key format or tell users where to create a key.
 
 ## Decisions adapter
 
