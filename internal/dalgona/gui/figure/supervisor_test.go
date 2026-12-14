@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -350,14 +351,35 @@ func TestChildRefusesInvocationWithoutWorkerPipes(t *testing.T) {
 }
 
 func TestSupervisorTimesOutWhenRendererStopsReading(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+		s := &Supervisor{worker: &workerProcess{stdin: writer}}
+		j := &job{request: envelope{Type: messageImage}, payload: []byte("image")}
+		started := time.Now()
+		o, healthy := s.exchange(j, RenderDeadline)
+		if healthy || o.Err == nil || o.Err.Code != FailureTimeout {
+			t.Fatalf("unread request outcome = %+v, healthy = %t, want timeout and worker retirement", o.Err, healthy)
+		}
+		if elapsed := time.Since(started); elapsed < 2*time.Second || elapsed > 2250*time.Millisecond {
+			t.Fatalf("unread request timed out after %s, want 2s to 2.25s from dispatch", elapsed)
+		}
+	})
+}
+
+func TestSupervisorReleasesSourceAfterUnreadRendererIsKilled(t *testing.T) {
 	s := newTestSupervisor(t, testChildDeaf)
+	if err := s.ensureWorker(); err != nil {
+		t.Fatal(err)
+	}
+	worker := s.worker
 	data := make([]byte, 1<<20)
 	released := make(chan struct{})
 	id, _, err := s.Image(ImageRequest{Format: ImagePNG, Data: data, Scale: 1, Viewport: [2]float64{640, 480}, Visible: true, ReleaseSource: func() { close(released) }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
 	o := awaitOutcome(t, s, id, RenderDeadline+TerminationGrace+5*time.Second)
 	select {
 	case <-released:
@@ -367,9 +389,7 @@ func TestSupervisorTimesOutWhenRendererStopsReading(t *testing.T) {
 	if o.Err == nil || o.Err.Code != FailureTimeout {
 		t.Fatalf("unread request outcome = %+v, want a timeout failure", o.Err)
 	}
-	if elapsed := time.Since(started); elapsed > RenderDeadline+TerminationGrace+time.Second {
-		t.Fatalf("unread request timed out after %s; the deadline plus grace is %s", elapsed, RenderDeadline+TerminationGrace)
-	}
+	requireKilled(t, worker)
 	if got := s.Launches(); got != 1 {
 		t.Fatalf("renderer launches = %d, want exactly one launch with no restart loop", got)
 	}

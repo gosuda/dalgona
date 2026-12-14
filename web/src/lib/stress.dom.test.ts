@@ -61,51 +61,6 @@ class RecordingObserver implements ResizeObserver {
 	}
 }
 
-const listenerCounts = new Map<string, { added: number; removed: number }>();
-let originalAdd: EventTarget["addEventListener"];
-let originalRemove: EventTarget["removeEventListener"];
-
-function countListeners(): Record<string, number> {
-	const out: Record<string, number> = {};
-	for (const [type, tally] of listenerCounts) {
-		out[type] = tally.added - tally.removed;
-	}
-	return out;
-}
-
-function startListenerCounting(): void {
-	originalAdd = EventTarget.prototype.addEventListener;
-	originalRemove = EventTarget.prototype.removeEventListener;
-	EventTarget.prototype.addEventListener = function (
-		this: EventTarget,
-		type: string,
-		listener: EventListenerOrEventListenerObject,
-		options?: boolean | AddEventListenerOptions,
-	) {
-		const tally = listenerCounts.get(type) ?? { added: 0, removed: 0 };
-		tally.added += 1;
-		listenerCounts.set(type, tally);
-		return originalAdd.call(this, type, listener, options);
-	} as typeof EventTarget.prototype.addEventListener;
-	EventTarget.prototype.removeEventListener = function (
-		this: EventTarget,
-		type: string,
-		listener: EventListenerOrEventListenerObject,
-		options?: boolean | EventListenerOptions,
-	) {
-		const tally = listenerCounts.get(type) ?? { added: 0, removed: 0 };
-		tally.removed += 1;
-		listenerCounts.set(type, tally);
-		return originalRemove.call(this, type, listener, options);
-	} as typeof EventTarget.prototype.removeEventListener;
-}
-
-function stopListenerCounting(): void {
-	EventTarget.prototype.addEventListener = originalAdd;
-	EventTarget.prototype.removeEventListener = originalRemove;
-	listenerCounts.clear();
-}
-
 class StressPort implements RpcPort {
 	private readonly handlers: RpcHandlers;
 	private readonly table: Record<string, (params: JsonValue) => JsonValue>;
@@ -240,12 +195,7 @@ async function settle(turns = 80): Promise<void> {
 }
 
 async function frame(): Promise<void> {
-	vi.useFakeTimers();
-	try {
-		await vi.advanceTimersByTimeAsync(50);
-	} finally {
-		vi.useRealTimers();
-	}
+	await vi.advanceTimersByTimeAsync(50);
 }
 
 async function appWithThread(
@@ -335,6 +285,7 @@ function deliver(port: StressPort, list: readonly AppNotification[]): void {
 }
 
 beforeEach(() => {
+	vi.useFakeTimers();
 	vi.stubGlobal("ResizeObserver", RecordingObserver);
 	RecordingObserver.instances = [];
 	RecordingObserver.observed = new Map();
@@ -348,31 +299,38 @@ afterEach(() => {
 });
 
 describe("mount cycles", () => {
-	test("forty cycles leak no listeners and no observer registrations", async () => {
-		installDockHeight();
-		startListenerCounting();
-		try {
-			for (let cycle = 0; cycle < 40; cycle += 1) {
+	test.each(Array.from({ length: 40 }, (_, index) => index + 1))(
+		"cycle %i leaks no listeners and no observer registrations",
+		async () => {
+			installDockHeight();
+			const listeners = [EventTarget.prototype, window].map(
+				(target: EventTarget) => ({
+					added: vi.spyOn(target, "addEventListener"),
+					removed: vi.spyOn(target, "removeEventListener"),
+				}),
+			);
+			try {
 				const session = new Session(
 					(_url, handlers) => new StressPort(handlers),
 				);
 				const { unmount } = render(App, { props: { session } });
-				await settle();
+				await tick();
 				window.dispatchEvent(new Event("resize"));
 				document.dispatchEvent(new Event("scroll"));
 				unmount();
+				await tick();
+				for (const { added, removed } of listeners) {
+					expect(removed.mock.calls.map(([type]) => type).sort()).toEqual(
+						added.mock.calls.map(([type]) => type).sort(),
+					);
+				}
+				expect(RecordingObserver.observed.size).toBe(0);
+				expect(RecordingObserver.instances.length).toBeGreaterThan(0);
+			} finally {
+				vi.restoreAllMocks();
 			}
-			await settle();
-			const net = countListeners();
-			for (const [type, count] of Object.entries(net)) {
-				expect(count, `listener type ${type}`).toBe(0);
-			}
-			expect(RecordingObserver.observed.size).toBe(0);
-			expect(RecordingObserver.instances.length).toBeGreaterThan(0);
-		} finally {
-			stopListenerCounting();
-		}
-	});
+		},
+	);
 });
 
 describe("resize and observer storms", () => {

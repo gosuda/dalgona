@@ -183,6 +183,7 @@ func TestPairingExchangeForwardsOneFrameOf1024Bytes(t *testing.T) {
 func TestPairingRoutesAreAbsentWithoutTLS(t *testing.T) {
 	stub := &pairingStub{requests: make(chan rpc.MachineRequest, 1)}
 	r := start(t, Config{Listen: "127.0.0.1:0", PairingDial: stub.dial}, builtSite(), refuseDial)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	cases := []pairingCase{
 		{"identity", http.MethodGet, rpc.MachineIdentityPath, nil, "", 404},
 		{"exchange", http.MethodPost, rpc.MachineExchangePath, http.Header{"Content-Type": {"application/octet-stream"}}, exchangeFrame, 404},
@@ -191,7 +192,7 @@ func TestPairingRoutesAreAbsentWithoutTLS(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if resp := c.send(t, http.DefaultClient, r.base); resp.StatusCode != c.status {
+			if resp := c.send(t, client, r.base); resp.StatusCode != c.status {
 				t.Fatalf("status %d, want %d", resp.StatusCode, c.status)
 			}
 			if got := stub.dials.Load(); got != 0 {

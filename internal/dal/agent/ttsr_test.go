@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -252,30 +253,33 @@ func TestLayer4SemanticProgressWatchdogCatchesKeepaliveStall(t *testing.T) {
 
 func TestLayer4SemanticWatchdogResetsOnProgressAndPausesInBand(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
-	thread := h.start()
-	inBand := newInBandCalls()
-	inBand.enter()
-	w := &worker{t: thread, turnID: "turn-ok", attempt: &attemptGuard{}, inBand: inBand}
-	stream := model.NewEventStream(t.Context(), 16)
-	go func() {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		thread := h.start()
+		inBand := newInBandCalls()
+		inBand.enter()
+		w := &worker{t: thread, turnID: "turn-ok", attempt: &attemptGuard{}, inBand: inBand}
+		stream := model.NewEventStream(t.Context(), 16)
+		ctx := withSemanticProgressTimeout(t.Context(), 50*time.Millisecond)
+		res := &reply{itemID: "item-ok"}
+		consumed := make(chan error, 1)
+		go func() { consumed <- w.consume(ctx, stream, res) }()
 		time.Sleep(90 * time.Millisecond)
 		inBand.leave()
+		time.Sleep(49 * time.Millisecond)
 		stream.Emit(model.TextDelta{Text: "hello"})
 		time.Sleep(30 * time.Millisecond)
 		stream.Emit(model.TextDelta{Text: " world"})
 		stream.Emit(model.Done{StopReason: "stop"})
 		stream.Finish(nil)
-	}()
 
-	ctx := withSemanticProgressTimeout(t.Context(), 50*time.Millisecond)
-	res := &reply{itemID: "item-ok"}
-	if err := w.consume(ctx, stream, res); err != nil {
-		t.Fatalf("consume failed despite in-band pause and progress: %v", err)
-	}
-	if res.text.String() != "hello world" {
-		t.Fatalf("text = %q, want %q", res.text.String(), "hello world")
-	}
+		if err := <-consumed; err != nil {
+			t.Fatalf("consume failed despite in-band pause and progress: %v", err)
+		}
+		if res.text.String() != "hello world" {
+			t.Fatalf("text = %q, want %q", res.text.String(), "hello world")
+		}
+	})
 }
 
 func TestLayer4SemanticWatchdogResetsFullBudgetOnInBandLeave(t *testing.T) {
