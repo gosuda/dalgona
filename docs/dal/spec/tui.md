@@ -590,7 +590,8 @@ With no matching command, the palette MUST keep its rows and MUST show `No match
 The palette MUST show the command descriptions in one column.
 Up and Down MUST move the highlight. With no matching command, Up and Down MUST act on the composer. Tab MUST complete the highlighted command to `/name `, and it MUST keep the text after the token. It MUST keep each chip of the draft. The palette MUST end the first token at a chip.
 Enter on a draft whose first token touches a chip MUST read the token as the command and the chip as its argument.
-Enter MUST run a highlighted command only when the draft is only its first token and the command takes no argument. Otherwise, Enter MUST complete the command and keep the rest of the draft.
+Enter MUST run the highlighted command when the draft contains only its first token and the command requires no argument.
+Otherwise, Enter MUST complete the command and keep the rest of the draft.
 For `/exit` and `/clear`, Enter on a partial match MUST complete the command without running it.
 An argument or attachment MUST keep the draft and show `usage: /exit` or `usage: /clear`.
 Esc MUST close the palette and keep the draft. Typing a character MUST reopen it.
@@ -770,6 +771,9 @@ The body holds at most six rows and scrolls with `up` and `down`. `up` and `down
 - `$ <command>` when the request has a command, and `cwd <cwd>` when it names a working directory. A clipped working directory MUST retain its tail and show `...` at the start of the path.
 - `reason: <reason>` when the request has a reason.
 - For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. Its diff lines use the columns of Transcript rows. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
+
+The card MUST wrap commands across available body rows with a two-cell continuation indent.
+When rows overflow, the card MUST mark hidden lines and show Ctrl+O for full view when space permits.
 
 Approval action rows MUST follow the same wrapping rule as other hints.
 The first row MUST read `y accept · a accept for thread`. During the 500 ms arming window it MUST read `y accept · arming… · a accept for thread` in dim text without fill. The second row MUST read `n decline · Esc cancel · Tab steer · Ctrl+O full view`. Steering MUST show `Enter steer · Tab card` and `Esc back to card · Ctrl+O full view`. Once armed, `y accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, armed `y accept` MUST be bold reverse video with no colour.
