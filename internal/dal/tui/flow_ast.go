@@ -165,7 +165,7 @@ func (m *model) astHeaderLines(summary rpc.ASTDiffSummary, collapsed bool) []str
 	for _, sym := range summary.Symbols {
 		lines = append(lines, t.paint(roleDim, formatASTSymbolLine(sym)))
 	}
-	lines = append(lines, t.paint(roleDim, fmt.Sprintf("… %d changed lines collapsed · ctrl+o full diff", summary.ChangedLines)))
+	lines = append(lines, t.paint(roleDim, "… "+pluralText(summary.ChangedLines, "changed line")+" collapsed · ctrl+o full diff"))
 	return lines
 }
 

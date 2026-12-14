@@ -155,6 +155,7 @@ No real browser or IME evidence is recorded.
 - At 320px nothing MUST clip or scroll sideways. Long tokens wrap anywhere.
 - The viewport meta tag MUST include `viewport-fit=cover` and `interactive-widget=resizes-content`. The client MUST sync `--vvh` and `--vv-offset` from `window.visualViewport`. The header, dock, sidebar drawer, and overlay sheets MUST pad all four `env(safe-area-inset-*)` edges.
 - The transcript follows new output only while the reader is within 32px of its end. Opening a thread follows its end. While no thread is open the client MUST NOT scroll to follow the transcript. While following, a `ResizeObserver` on `.transcript-inner` MUST keep streaming updates anchored to the end. Output that arrived after the client's last scroll or scroll event MUST NOT count as the reader leaving the end.
+- Transcript rows MUST have distinct keys even when a provider repeats a call id within one turn or across turns. Appending rows MUST preserve settled row keys for rendering, grouping and search. A render failure MUST show `Failed` and a `Reload` button.
 - Upward wheel input, downward touch drag, or `PageUp` on a scrollable transcript MUST disengage auto-follow immediately from pixel zero. A small upward scroll after that gesture MUST NOT snap back to the end.
 - The client MUST observe the actual scroll container: the transcript when it overflows, else its nearest scrolling ancestor, else the document. The client MUST resolve it on each scroll, so content that overflows only after it arrives is observed. Streaming MUST preserve the reader's position after scrolling away.
 - While a thread is open, the transcript MUST show Jump to latest whenever the reader is over 32px from the end. Whether a turn runs MUST NOT change that. The button MUST show appended items as `· N new`. Activating it MUST scroll to the end and focus the last row without changing that scroll position. Showing the button MUST NOT move focus.
@@ -276,9 +277,11 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - At `medium`, a reasoning row MUST render an inline collapsible `Thinking` block with line count and duration. While text streams, it MUST preview its last line.
 - At `medium`, consecutive completed read-only exploration tool calls MUST collapse into a consequence-named `Explore` group that expands inline.
 - Painting a streaming delta for the last item MUST read a bounded number of transcript items regardless of history length.
+- Exploration summaries MUST count completed calls as steps, including repeated calls to the same source.
+- Web and desktop MUST share exploration, edit and run aliases. Both MUST trim and lowercase names, then strip namespaces separated by `__`, `/`, `:` or `.`.
 - At `medium`, a command row MUST show its last 10 lines and the total line count, such as `Showing the last 10 of 40 lines`.
-- At `medium`, a diff card MUST show at most 60 lines of each file, then a line `… N more lines`.
-- At `low`, consecutive tool rows MUST join one consequence-named tool group ordered by `edit > run > tool > explore` that expands inline.
+- At `medium`, a diff card MUST show at most 24 lines of each file, then a line `… N more lines`.
+- At `low`, consecutive completed tool rows MUST form one expandable group ordered by `edit > run > tool > explore`. Declined and running calls MUST stay visible outside groups.
 - A failed tool row MUST show its last 10 lines at every level, and it MUST end its tool group.
 - The `Open full text` control of a row MUST open the review, which MUST show the full text of the row or group.
 - `Ctrl+O` MUST open the review for the latest finished row when focus is in the transcript or the composer.
@@ -286,7 +289,7 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - The review MUST close when another thread is shown.
 - The review MUST load spilled command output one page at a time from `dalgona/item/output/read`.
 - A spill descriptor with the wrong JSON type for path, bytes, or sha256 MUST fail validation without counting as no spill.
-- The levels, the default, the 10 and 60 line limits, the tool group line, and the `Thinking` line MUST match the Verbosity section of `docs/dal/spec/tui.md`. The command note, the diff note, and the end of a tool group follow this section.
+- The levels, the default, the 10 and 24 line limits, the tool group line, and the `Thinking` line MUST match the Verbosity section of `docs/dal/spec/tui.md`. The command note, the diff note, and the end of a tool group follow this section.
 
 ### Markdown
 

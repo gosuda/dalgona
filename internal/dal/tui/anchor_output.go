@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
@@ -24,16 +25,18 @@ var dockQuery = ansi.SaveCursor + ansi.CursorHorizontalAbsolute(dockQueryColumn)
 
 type dockWrittenMsg struct {
 	revision uint64
+	output   *dockOutput
 }
 
 type dockOutput struct {
-	writer     io.Writer
-	written    func(dockWrittenMsg)
-	mu         sync.Mutex
-	marker     [64]byte
-	markerN    int
-	queries    bool
-	chunkLimit int
+	writer      io.Writer
+	written     func(dockWrittenMsg)
+	mu          sync.Mutex
+	marker      [64]byte
+	markerN     int
+	queries     bool
+	chunkLimit  int
+	beforeErase atomic.Pointer[string]
 }
 
 type terminalDockOutput struct {
@@ -70,12 +73,35 @@ func dockWriteMarker(revision uint64) string {
 
 func (output *dockOutput) Write(p []byte) (int, error) {
 	output.mu.Lock()
-	n, revision, err := output.write(p)
+	n, revision, err := output.writeFrame(p)
 	output.mu.Unlock()
 	if revision != 0 {
-		go output.written(dockWrittenMsg{revision: revision})
+		go output.written(dockWrittenMsg{revision: revision, output: output})
 	}
 	return n, err
+}
+
+func (output *dockOutput) writeFrame(p []byte) (int, uint64, error) {
+	correction := output.beforeErase.Load()
+	if correction == nil {
+		return output.write(p)
+	}
+	at := bytes.Index(p, []byte(ansi.EraseScreenBelow))
+	if at < 0 || !output.beforeErase.CompareAndSwap(correction, nil) {
+		return output.write(p)
+	}
+	n, revision, err := output.write(p[:at])
+	if err != nil {
+		return n, revision, err
+	}
+	if _, _, correctionErr := output.write([]byte(*correction)); correctionErr != nil {
+		return n, revision, correctionErr
+	}
+	tail, receipt, err := output.write(p[at:])
+	if receipt != 0 {
+		revision = receipt
+	}
+	return n + tail, revision, err
 }
 
 func (output *dockOutput) write(p []byte) (consumed int, revision uint64, err error) {

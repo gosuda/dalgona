@@ -5,7 +5,10 @@ import (
 	"cmp"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -30,8 +33,10 @@ const (
 	verbosityLow     = "low"
 	verbosityMedium  = "medium"
 	verbosityHigh    = "high"
-	diffPreviewLines = 60
+	verbosityFull    = "full"
+	diffPreviewLines = 24
 	outputTailLines  = 10
+	toolHeadLines    = 3
 )
 
 type printedMsg struct{}
@@ -75,6 +80,9 @@ type liveItem struct {
 func (l *liveItem) settle(final rpc.Item) rpc.Item {
 	l.Text += string(l.text)
 	l.Output += string(l.output)
+	if final.Status == "declined" && len(final.Changes) == 0 {
+		final.Changes = l.Changes
+	}
 	return mergeItem(final, l.Item)
 }
 
@@ -211,10 +219,24 @@ func (m *model) keepEntry(key string, full []string) bool {
 	}
 	m.out.printed[key] = struct{}{}
 	m.out.entries = append(m.out.entries, newEntry(key, full))
-	if extra := len(m.out.entries) - maxReviewEntries; extra > 0 {
-		m.out.entries = slices.Clone(m.out.entries[extra:])
-	}
+	m.trimEntries()
 	return true
+}
+
+const droppedEntryKey = "review:dropped"
+
+func (m *model) trimEntries() {
+	if len(m.out.entries) <= maxReviewEntries {
+		return
+	}
+	kept := m.out.entries
+	if kept[0].key == droppedEntryKey {
+		kept = kept[1:]
+	}
+	cut := len(kept) - maxReviewEntries + 1
+	m.out.dropped += cut
+	notice := newEntry(droppedEntryKey, []string{rowGutter + pluralText(m.out.dropped, "older item") + " dropped from the review; it keeps the newest " + strconv.Itoa(maxReviewEntries-1)})
+	m.out.entries = append([]entry{notice}, kept[cut:]...)
 }
 
 func (s *screenState) level() string {
@@ -228,7 +250,7 @@ func (m *model) settleItem(key string, item rpc.Item, children []string) {
 	item = sanitizeItem(item)
 	level := m.screen.level()
 	if level == verbosityLow && groupedItem(item) {
-		if m.keepEntry(key, m.renderSettled(item, children, verbosityHigh)) {
+		if m.keepEntry(key, withAttachments(item, m.renderSettled(item, children, verbosityFull))) {
 			m.live.group = append(m.live.group, item)
 		}
 		return
@@ -236,10 +258,48 @@ func (m *model) settleItem(key string, item rpc.Item, children []string) {
 	m.flushGroup()
 	printed := m.renderSettled(item, children, level)
 	full := printed
-	if level != verbosityHigh && levelSensitive(item) {
-		full = m.renderSettled(item, children, verbosityHigh)
+	if levelSensitive(item) {
+		full = m.renderSettled(item, children, verbosityFull)
 	}
-	m.commitFull(key, printed, full)
+	m.commitFull(key, printed, withAttachments(item, full))
+}
+
+func withAttachments(item rpc.Item, lines []string) []string {
+	attached := attachmentLines(item)
+	if len(attached) == 0 {
+		return lines
+	}
+	if n := len(lines); n > 0 && lines[n-1] == "" {
+		lines = lines[:n-1]
+	}
+	return slices.Concat(lines, attached, []string{""})
+}
+
+func attachmentLines(item rpc.Item) []string {
+	var out []string
+	for _, image := range item.Images {
+		out = append(out, rowGutter+imageText(image))
+	}
+	if spill := item.Spill; spill != nil {
+		out = append(out, rowGutter+"full output spilled to "+sanitizeText(spill.Path)+" · "+byteText(spill.Bytes)+" · sha256 "+sanitizeText(spill.SHA256))
+	}
+	return out
+}
+
+func imageText(image rpc.ItemImage) string {
+	url := image.URL
+	if strings.HasPrefix(url, "data:") {
+		url = ""
+	}
+	parts := []string{"image " + cmp.Or(image.Name, image.AltText, "attachment"), image.Mime, byteText(image.Bytes), cmp.Or(image.Path, url)}
+	return sanitizeText(strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " · "))
+}
+
+func byteText(n int64) string {
+	if n == 1 {
+		return "1 byte"
+	}
+	return strconv.FormatInt(n, 10) + " bytes"
 }
 
 func itemKey(threadID, turnID, itemID string) string {
@@ -320,6 +380,7 @@ func (m *model) settle() tea.Cmd {
 		return nil
 	}
 	anchor.yielded = m.yieldsDock(geometry)
+	anchor.fitReserve(m.out.geometry, geometry)
 	anchor.needed = anchor.needed || !anchor.yielded
 	m.out.geometry = geometry
 	return m.armSettle()
@@ -333,7 +394,7 @@ func (m *model) armSettle() tea.Cmd {
 }
 
 func (m *model) currentGeometry() frameGeometry {
-	view := m.View()
+	view := m.rawFrame()
 	return frameGeometry{
 		rows:      lineCount(view.Content),
 		width:     m.screen.width,
@@ -368,9 +429,13 @@ func (m *model) drain() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	m.out.frozen = m.View()
+	m.out.frozen = m.frame()
 	m.out.printing = true
-	m.anchorState().prints++
+	anchor := m.anchorState()
+	anchor.prints++
+	if anchor.reserve > 0 {
+		anchor.reserve = max(0, anchor.reserve-lineCount(text))
+	}
 	printed := func() tea.Msg { return printedMsg{} }
 	return tea.Sequence(tea.Println(text), printed, m.landCaret())
 }
@@ -641,13 +706,13 @@ func (m *model) paintOpenFencePart(part string, ch byte, need int, leadSpaces bo
 
 const (
 	rowLeadCells     = 2
-	rowStateCells    = 8
+	rowStateCells    = 9
 	rowLeadWidth     = rowLeadCells + rowStateCells
-	rowLabelCells    = 9
+	rowLabelCells    = 20
 	rowMetaCells     = 9
 	rowDurationCells = 8
-	rowRightCells    = rowMetaCells + rowDurationCells
 	evalTool         = "eval"
+	readTool         = "read"
 )
 
 type row struct {
@@ -662,6 +727,7 @@ type row struct {
 	duration  string
 	body      []string
 	dimBody   bool
+	detail    []string
 }
 
 func (m *model) renderRow(r row) []string {
@@ -669,18 +735,55 @@ func (m *model) renderRow(r row) []string {
 	width := terminalWidth(s.width)
 	label := m.rowLabel(r.label)
 	state := m.rowState(r.state)
-	lead := rowLeadCells + s.cells(state) + s.cells(label)
-	subjectWidth := max(0, width-lead-rowRightCells)
-	line := s.pad(m.rowMark(r.mark), rowLeadCells) + state + label +
-		s.pad(s.fit(r.subject, subjectWidth), subjectWidth) +
-		s.pad(m.rowMeta(r), rowMetaCells) +
-		s.padLeft(s.theme.paint(roleDim, s.fit(r.duration, rowDurationCells)), rowDurationCells)
-	out := []string{strings.TrimRight(s.fit(line, width), " ")}
-	bodyWidth := max(1, width-lead)
-	for _, text := range r.body {
-		out = append(out, m.rowBody(text, lead, bodyWidth, r.dimBody)...)
+	meta := m.rowMeta(r)
+	if meta != "" {
+		meta = s.pad(meta, rowMetaCells)
 	}
-	return append(out, "")
+	duration := ""
+	if r.duration != "" {
+		duration = s.padLeft(s.theme.paint(roleDim, r.duration), rowDurationCells)
+	}
+	subjectWidth := max(0, width-rowLeadCells-s.cells(state)-s.cells(label)-s.cells(meta)-s.cells(duration))
+	subject := s.fit(r.subject, subjectWidth)
+	if meta != "" || duration != "" {
+		subject = s.pad(subject, subjectWidth)
+	}
+	head := s.pad(m.rowMark(r.mark), rowLeadCells) + state + label + subject + meta + duration
+	out := []string{strings.TrimRight(s.fit(head, width), " ")}
+	if subjectCut(s, r, subjectWidth) {
+		out = append(out, m.bodyRows(r.detail, false)...)
+	}
+	return append(append(out, m.bodyRows(r.body, r.dimBody)...), "")
+}
+
+func subjectCut(s *screenState, r row, width int) bool {
+	switch len(r.detail) {
+	case 0:
+		return false
+	case 1:
+		return r.detail[0] != r.subject || s.cells(r.subject) > width
+	}
+	return true
+}
+
+var bodyIndent = strings.Repeat(" ", rowLeadWidth)
+
+func (m *model) bodyRows(lines []string, dim bool) []string {
+	width := max(1, terminalWidth(m.screen.width)-rowLeadWidth)
+	var out []string
+	for _, text := range lines {
+		out = append(out, m.rowBody(text, rowLeadWidth, width, dim)...)
+	}
+	return out
+}
+
+func (m *model) stateRows(word string, text []string) []string {
+	rows := m.bodyRows(text, false)
+	if len(rows) == 0 {
+		rows = []string{""}
+	}
+	rows[0] = strings.TrimRight(rowGutter+m.rowState(word)+strings.TrimPrefix(rows[0], bodyIndent), " ")
+	return rows
 }
 
 func (m *model) rowMark(mark string) string {
@@ -695,21 +798,37 @@ func (m *model) rowMeta(r row) string {
 	if r.hasCounts {
 		return m.rowCounts(r.additions, r.deletions)
 	}
-	shown := s.fit(r.meta, rowMetaCells)
 	if r.state == "Failed" && strings.HasPrefix(r.meta, "exit ") && r.meta != "exit 0" {
-		return s.theme.paintBold(roleFailedText, shown)
+		return s.theme.paintBold(roleFailedText, r.meta)
 	}
-	return s.theme.paint(roleDim, shown)
+	return s.theme.paint(roleDim, r.meta)
 }
 
 func (m *model) rowCounts(additions, deletions int) string {
 	s := &m.screen
-	plain := fmt.Sprintf("+%d −%d", additions, deletions)
-	if s.cells(plain) > rowMetaCells || !s.theme.known {
-		return s.theme.paint(roleDim, s.fit(plain, rowMetaCells))
+	added, removed := "+"+strconv.Itoa(additions), "−"+strconv.Itoa(deletions)
+	if s.cells(added+" "+removed) > rowMetaCells {
+		added, removed = "+"+compactCount(additions), "−"+compactCount(deletions)
 	}
-	return s.theme.paintBold(roleAddedText, fmt.Sprintf("+%d", additions)) + " " +
-		s.theme.paint(roleFailedText, fmt.Sprintf("−%d", deletions))
+	if !s.theme.known {
+		return s.theme.paint(roleDim, added+" "+removed)
+	}
+	return s.theme.paintBold(roleAddedText, added) + " " + s.theme.paint(roleFailedText, removed)
+}
+
+func compactCount(n int) string {
+	if n < 1000 {
+		return strconv.Itoa(n)
+	}
+	return strconv.Itoa(n/1000) + "k"
+}
+
+func (m *model) countText(n int, word string) string {
+	text := pluralText(n, word)
+	if m.screen.cells(text) <= rowMetaCells {
+		return text
+	}
+	return compactCount(n) + " " + word + "s"
 }
 
 func (m *model) renderPrompt(text string) []string {
@@ -756,8 +875,7 @@ func (m *model) rowState(word string) string {
 	if word == "" {
 		return strings.Repeat(" ", rowStateCells)
 	}
-	shown := m.screen.fit(word, rowStateCells)
-	return m.screen.pad(m.stateText(shown), max(rowStateCells, m.screen.cells(shown)+1))
+	return m.screen.pad(m.stateText(word), max(rowStateCells, m.screen.cells(word)+1))
 }
 
 func (m *model) stateText(word string) string {
@@ -767,18 +885,23 @@ func (m *model) stateText(word string) string {
 	return m.screen.theme.paint(roleDim, word)
 }
 
+var statusWords = map[string]string{
+	"completed":        "Done",
+	"failed":           "Failed",
+	"systemError":      "Failed",
+	"declined":         "Declined",
+	"inProgress":       "Working",
+	"active":           "Working",
+	"awaitingApproval": "Waiting",
+	"interrupted":      "Stopped",
+	"timedOut":         "Timed out",
+	"idle":             "Ready",
+	"notLoaded":        "Ready",
+	"disconnected":     "Offline",
+}
+
 func statusWord(status string) string {
-	switch status {
-	case "completed":
-		return "Done"
-	case "failed":
-		return "Failed"
-	case "declined":
-		return "Declined"
-	case "inProgress":
-		return "Working"
-	}
-	return status
+	return cmp.Or(statusWords[status], status)
 }
 
 func textLines(text string) []string {
@@ -807,11 +930,29 @@ func tailoredLines(lines []string) []string {
 }
 
 func itemBody(item rpc.Item) []string {
-	return append(textLines(item.Text), tailoredLines(textLines(item.Output))...)
+	return visibleLines(append(textLines(item.Text), tailoredLines(textLines(item.Output))...))
+}
+
+func visibleLines(lines []string) []string {
+	if slices.ContainsFunc(lines, func(line string) bool { return strings.TrimSpace(line) != "" }) {
+		return lines
+	}
+	return nil
+}
+
+func expanded(level string) bool {
+	return level == verbosityHigh || level == verbosityFull
+}
+
+func fullDetail(level string, lines []string) []string {
+	if level != verbosityFull {
+		return nil
+	}
+	return lines
 }
 
 func (m *model) commandRow(item rpc.Item, level string) row {
-	r := row{mark: "$", subject: firstLine(item.Command), state: statusWord(item.Status), duration: durationText(item.DurationMs), body: m.levelBody(item, textLines(item.Output), level), dimBody: true}
+	r := row{mark: "$", subject: firstLine(item.Command), state: statusWord(item.Status), duration: durationText(item.DurationMs), body: m.levelBody(item, visibleLines(textLines(item.Output)), level), dimBody: true, detail: fullDetail(level, textLines(item.Command))}
 	if item.ExitCode != nil {
 		r.meta = fmt.Sprintf("exit %d", *item.ExitCode)
 	}
@@ -831,7 +972,7 @@ func changeLabel(kind string) string {
 }
 
 func (m *model) changeRow(change rpc.FileChange, state, level string) row {
-	r := row{label: changeLabel(change.Kind), subject: change.Path, state: state}
+	r := row{label: changeLabel(change.Kind), subject: change.Path, state: state, detail: fullDetail(level, []string{change.Path})}
 	if change.DiffOmitted {
 		r.body = []string{m.dimText("diff omitted, larger than 1 MiB")}
 		return r
@@ -846,7 +987,7 @@ func (m *model) adaptiveDiffBody(change rpc.FileChange, level string) []string {
 		return m.diffBody(change.Diff, level)
 	}
 	summary := *change.ASTSummary
-	collapsed := summary.CollapseBody && level != verbosityHigh
+	collapsed := summary.CollapseBody && !expanded(level)
 	header := m.astHeaderLines(summary, collapsed)
 	if collapsed && len(header) > 0 {
 		return header
@@ -858,7 +999,7 @@ func (m *model) diffBody(diff, level string) []string {
 	rows := parseDiff(diff)
 	width := numberWidth(rows)
 	cut := 0
-	if level != verbosityHigh && len(rows) > diffPreviewLines {
+	if !expanded(level) && len(rows) > diffPreviewLines+1 {
 		cut = len(rows) - diffPreviewLines
 		rows = rows[:diffPreviewLines]
 	}
@@ -867,7 +1008,7 @@ func (m *model) diffBody(diff, level string) []string {
 		out = append(out, m.diffRowText(r, width))
 	}
 	if cut > 0 {
-		out = append(out, m.screen.theme.paint(roleDim, fmt.Sprintf("… %d more lines · ctrl+o", cut)))
+		out = append(out, m.moreLines(cut))
 	}
 	return out
 }
@@ -875,22 +1016,25 @@ func (m *model) diffBody(diff, level string) []string {
 func (m *model) renderFileChange(item rpc.Item, level string) []string {
 	state := statusWord(item.Status)
 	if len(item.Changes) == 0 {
-		return m.renderRow(row{label: "File change", state: state})
+		return m.renderRow(row{label: "Change", state: state})
 	}
 	var out []string
 	if len(item.Changes) > 1 {
 		out = append(out, rowGutter+fmt.Sprintf("Changed %d files", len(item.Changes)))
 	}
 	for _, change := range item.Changes {
-		diffLevel := level
-		if item.Status == "failed" {
-			diffLevel = verbosityHigh
-		}
-		r := m.changeRow(change, state, diffLevel)
+		r := m.changeRow(change, state, changeLevel(item.Status, level))
 		r.body = m.levelBody(item, r.body, level)
 		out = append(out, m.renderRow(r)...)
 	}
 	return out
+}
+
+func changeLevel(status, level string) string {
+	if status == "failed" && !expanded(level) {
+		return verbosityHigh
+	}
+	return level
 }
 
 func toolLabel(tool string) string {
@@ -936,12 +1080,13 @@ func (m *model) evalLines(item rpc.Item, level string) []string {
 	r := row{label: "Eval", state: statusWord(item.Status), duration: durationText(item.DurationMs), body: m.levelBody(item, itemBody(item), level), dimBody: true}
 	switch {
 	case !decoded:
-	case level == verbosityHigh:
+	case expanded(level):
 		r.subject = firstLine(sanitizeText(args.Code))
+		r.detail = fullDetail(level, textLines(sanitizeText(args.Code)))
 	default:
 		r.subject = pluralText(len(textLines(sanitizeText(args.Code))), "line") + " of code"
 	}
-	if level != verbosityHigh && item.Status != "failed" {
+	if !expanded(level) && item.Status != "failed" {
 		r.body = nil
 	}
 	return m.renderRow(r)
@@ -949,17 +1094,102 @@ func (m *model) evalLines(item rpc.Item, level string) []string {
 
 func (m *model) tailLines(lines []string, keep int) []string {
 	extra := len(lines) - keep
-	if extra <= 0 {
+	if extra < 2 {
 		return lines
 	}
-	return append([]string{m.subtleText(fmt.Sprintf("… %d earlier lines", extra))}, lines[extra:]...)
+	return append([]string{m.subtleText("… " + pluralText(extra, "earlier line") + " · ctrl+o")}, lines[extra:]...)
+}
+
+func (m *model) moreLines(n int) string {
+	return m.dimText("… " + pluralText(n, "more line") + " · ctrl+o")
+}
+
+func (m *model) headLines(lines []string, keep int) []string {
+	extra := len(lines) - keep
+	if extra < 2 {
+		return lines
+	}
+	return append(slices.Clone(lines[:keep]), m.moreLines(extra))
 }
 
 func (m *model) levelBody(item rpc.Item, lines []string, level string) []string {
-	if item.Status == "failed" || (level != verbosityHigh && item.Type == "commandExecution") {
+	switch {
+	case level == verbosityFull:
+		return lines
+	case item.Status == "failed":
+		return m.tailLines(lines, outputTailLines)
+	case level == verbosityHigh, item.Type == "fileChange":
+		return lines
+	case item.Type == "commandExecution":
 		return m.tailLines(lines, outputTailLines)
 	}
-	return lines
+	return m.headLines(lines, toolHeadLines)
+}
+
+func (m *model) toolRow(item rpc.Item, level string) row {
+	body := itemBody(item)
+	r := row{label: toolLabel(item.Tool), subject: toolSubject(item), state: statusWord(item.Status), duration: durationText(item.DurationMs), body: m.levelBody(item, body, level), dimBody: true}
+	if level == verbosityFull {
+		r.detail = argumentLines(item.Arguments)
+		if m.screen.cells(r.label) > rowLabelCells {
+			r.detail = append([]string{"tool " + item.Tool}, r.detail...)
+		}
+	}
+	if item.Tool == readTool && item.Status == "completed" && !expanded(level) {
+		r.meta, r.body = m.countText(len(body), "line"), nil
+	}
+	return r
+}
+
+func argumentLines(raw jsontext.Value) []string {
+	args := decodedArguments(raw)
+	if len(args) == 1 {
+		for _, value := range args {
+			return textLines(argumentText(value))
+		}
+	}
+	return keyedLines(args)
+}
+
+func decodedArguments(raw jsontext.Value) map[string]jsontext.Value {
+	d := jsontext.NewDecoder(bytes.NewReader(raw))
+	start, err := d.ReadToken()
+	if err != nil || start.Kind() != jsontext.KindBeginObject {
+		return nil
+	}
+	args := make(map[string]jsontext.Value)
+	for d.PeekKind() != jsontext.KindEndObject {
+		key, keyErr := d.ReadToken()
+		if keyErr != nil {
+			return nil
+		}
+		name := key.String()
+		value, valueErr := d.ReadValue()
+		if valueErr != nil {
+			return nil
+		}
+		end := d.InputOffset()
+		args[name] = raw[end-int64(len(value)) : end]
+	}
+	if _, err = d.ReadToken(); err != nil {
+		return nil
+	}
+	if _, err = d.ReadToken(); !errors.Is(err, io.EOF) {
+		return nil
+	}
+	return args
+}
+
+func keyedLines(args map[string]jsontext.Value) []string {
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(args)) {
+		out = append(out, textLines(sanitizeText(key)+": "+argumentText(args[key]))...)
+	}
+	return out
+}
+
+func argumentText(value jsontext.Value) string {
+	return sanitizeText(subagentData(value))
 }
 
 func (m *model) renderDynamic(item rpc.Item, level string) []string {
@@ -975,7 +1205,7 @@ func (m *model) renderDynamic(item rpc.Item, level string) []string {
 	if item.Tool == subagentTool {
 		return m.renderSubagent(item, nil, level)
 	}
-	return m.renderRow(row{label: toolLabel(item.Tool), subject: toolSubject(item), state: statusWord(item.Status), duration: durationText(item.DurationMs), body: m.levelBody(item, itemBody(item), level), dimBody: true})
+	return m.renderRow(m.toolRow(item, level))
 }
 
 func (m *model) renderItem(item rpc.Item, level string) []string {
@@ -1023,12 +1253,19 @@ func (m *model) renderSettled(item rpc.Item, children []string, level string) []
 }
 
 func (m *model) renderSubagent(item rpc.Item, children []string, level string) []string {
-	body := make([]string, 0, len(children)+1)
-	for _, id := range children {
-		body = append(body, "child "+id+" · /resume "+id)
+	body := m.levelBody(item, subagentResult(item), level)
+	if len(children) > 0 {
+		links := make([]string, 0, len(children)+len(body))
+		for _, id := range children {
+			links = append(links, "child "+id+" · /resume "+id)
+		}
+		body = append(links, body...)
 	}
-	body = append(body, subagentResult(item)...)
-	return m.renderRow(row{label: "Subagent", subject: toolSubject(item), state: statusWord(item.Status), duration: durationText(item.DurationMs), body: m.levelBody(item, body, level), dimBody: true})
+	r := row{label: "Subagent", subject: toolSubject(item), state: statusWord(item.Status), duration: durationText(item.DurationMs), body: body, dimBody: true}
+	if level == verbosityFull {
+		r.detail = argumentLines(item.Arguments)
+	}
+	return m.renderRow(r)
 }
 
 func subagentResult(item rpc.Item) []string {
@@ -1041,12 +1278,12 @@ func subagentResult(item rpc.Item) []string {
 		return itemBody(item)
 	}
 	if result.Error != "" {
-		return []string{"error: " + firstLine(sanitizeText(result.Error))}
+		return tailoredLines(textLines("error: " + sanitizeText(result.Error)))
 	}
 	if len(result.Data) == 0 {
 		return nil
 	}
-	return []string{firstLine(sanitizeText(subagentData(result.Data)))}
+	return visibleLines(tailoredLines(textLines(argumentText(result.Data))))
 }
 
 func subagentData(data jsontext.Value) string {
@@ -1060,16 +1297,24 @@ func subagentData(data jsontext.Value) string {
 func (m *model) renderOtherItem(item rpc.Item, level string) []string {
 	switch item.Type {
 	case "reasoning":
-		if level == verbosityHigh {
+		if expanded(level) {
 			return m.renderRow(row{label: "Thinking", body: textLines(item.Text), dimBody: true})
 		}
 		return m.thinkingLine(item.Text)
 	case "mcpToolCall":
-		return m.renderRow(row{label: "Called", subject: item.Server + "/" + item.Tool, state: statusWord(item.Status), duration: durationText(item.DurationMs), body: m.levelBody(item, itemBody(item), level), dimBody: true})
+		return m.renderRow(m.mcpRow(item, level))
 	case "contextCompaction":
 		return m.renderRow(row{label: "Compacted context", body: textLines(item.Text), dimBody: true})
 	}
 	return m.renderRow(row{label: item.Type, state: statusWord(item.Status), body: m.levelBody(item, itemBody(item), level), dimBody: true})
+}
+
+func (m *model) mcpRow(item rpc.Item, level string) row {
+	r := row{label: "Called", subject: item.Server + "/" + item.Tool, state: statusWord(item.Status), duration: durationText(item.DurationMs), body: m.levelBody(item, itemBody(item), level), dimBody: true}
+	if level == verbosityFull {
+		r.detail = append([]string{r.subject}, keyedLines(decodedArguments(item.Arguments))...)
+	}
+	return r
 }
 
 func (m *model) thinkingLine(text string) []string {

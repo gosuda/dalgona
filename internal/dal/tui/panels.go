@@ -67,7 +67,7 @@ func dockHairline(s *screenState, width int) string {
 		return ""
 	}
 	unit := max(1, s.cells(dockHairlineChar))
-	return s.dockTheme().paintSubtle(strings.Repeat(dockHairlineChar, width/unit))
+	return s.dockTheme().paintHairline(strings.Repeat(dockHairlineChar, width/unit))
 }
 
 func panelRowPrefix(t theme, selected bool) string {

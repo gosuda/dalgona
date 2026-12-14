@@ -2,7 +2,6 @@ import { countLabel } from "#lib/labels.ts";
 import type { FileChange, TranscriptItem } from "#lib/types.ts";
 import {
 	groupTools,
-	isLiveItem,
 	isToolGroup,
 	type TranscriptEntry,
 	type Verbosity,
@@ -18,50 +17,65 @@ export interface ChangedFileEntry {
 	readonly editCount: number;
 }
 
-const editTools = new Set([
-	"edit",
-	"edit_file",
-	"apply_patch",
-	"patch",
-	"rewrite",
-	"write",
-	"write_file",
-	"create_file",
-	"delete_file",
-	"replace",
-]);
-
-const runTools = new Set([
-	"exec",
-	"run",
-	"shell",
-	"bash",
-	"sh",
-	"command",
-	"command_exec",
-]);
-
-const exploreTools = new Set([
-	"read",
-	"read_file",
-	"view",
-	"cat",
-	"grep",
-	"ripgrep",
-	"rg",
-	"search",
-	"find",
-	"glob",
-	"ls",
-	"list",
-	"list_files",
-	"list_dir",
-	"stat",
-	"tree",
-	"web_search",
-	"web_fetch",
-	"fetch",
-]);
+const consequenceByTool: Readonly<Record<string, ToolConsequence>> = {
+	edit: "edit",
+	edit_file: "edit",
+	write: "edit",
+	write_file: "edit",
+	write_to_file: "edit",
+	apply_patch: "edit",
+	patch: "edit",
+	str_replace: "edit",
+	replace_file_content: "edit",
+	multi_replace_file_content: "edit",
+	multi_edit: "edit",
+	delete_file: "edit",
+	create_file: "edit",
+	rename_file: "edit",
+	move_file: "edit",
+	notebook_edit: "edit",
+	rewrite: "edit",
+	replace: "edit",
+	exec: "run",
+	shell: "run",
+	bash: "run",
+	sh: "run",
+	zsh: "run",
+	run: "run",
+	run_command: "run",
+	terminal: "run",
+	command: "run",
+	command_exec: "run",
+	read: "explore",
+	read_file: "explore",
+	list: "explore",
+	list_dir: "explore",
+	list_files: "explore",
+	ls: "explore",
+	find: "explore",
+	find_files: "explore",
+	find_by_name: "explore",
+	glob: "explore",
+	grep: "explore",
+	grep_search: "explore",
+	search: "explore",
+	ripgrep: "explore",
+	rg: "explore",
+	view: "explore",
+	view_file: "explore",
+	view_file_outline: "explore",
+	view_code_item: "explore",
+	inspect: "explore",
+	cat: "explore",
+	head: "explore",
+	tail: "explore",
+	stat: "explore",
+	tree: "explore",
+	web_search: "explore",
+	fetch: "explore",
+	web_fetch: "explore",
+	read_url: "explore",
+};
 
 const consequenceRank: Readonly<Record<ToolConsequence, number>> = {
 	edit: 0,
@@ -87,11 +101,14 @@ export function toolConsequence(item: TranscriptItem): ToolConsequence | null {
 	if (item.kind === "fileChange") return "edit";
 	if (item.kind === "commandExecution") return "run";
 	if (item.kind !== "toolCall") return null;
-	const name = item.name.toLowerCase();
-	if (editTools.has(name)) return "edit";
-	if (runTools.has(name)) return "run";
-	if (exploreTools.has(name)) return "explore";
-	return "tool";
+	let name = item.name.trim().toLowerCase();
+	for (const separator of ["__", "/", ":", "."]) {
+		const index = name.lastIndexOf(separator);
+		if (index >= 0) name = name.slice(index + separator.length);
+	}
+	return Object.hasOwn(consequenceByTool, name)
+		? (consequenceByTool[name] ?? "tool")
+		: "tool";
 }
 
 export function groupConsequence(group: {
@@ -147,8 +164,7 @@ export function consequenceGroupSummary(group: {
 function isCollapsibleExplore(item: TranscriptItem): boolean {
 	return (
 		item.kind === "toolCall" &&
-		item.status !== "failed" &&
-		!isLiveItem(item) &&
+		item.status === "completed" &&
 		toolConsequence(item) === "explore"
 	);
 }
@@ -285,7 +301,7 @@ function patchedEntries(
 			const replacement = rebuiltEntry(entry, items, start, end);
 			entries[slot] = replacement;
 			if (isToolGroup(replacement)) {
-				memo.groups.set(transcriptEntryKey(replacement), replacement);
+				memo.groups.set(transcriptEntryKey(replacement, slot), replacement);
 			}
 			cursor = touched;
 		}
@@ -321,7 +337,7 @@ function stabilizedEntries(
 			entries.push(entry);
 			continue;
 		}
-		const key = transcriptEntryKey(entry);
+		const key = transcriptEntryKey(entry, entries.length);
 		const existing = previous.get(key);
 		const picked =
 			existing !== undefined && sameGroupItems(existing.items, entry.items)
@@ -373,16 +389,22 @@ export function createTranscriptGrouper(): (
 	};
 }
 
-const entryKeys = new WeakMap<TranscriptEntry, string>();
+const entryKeys = new WeakMap<
+	TranscriptEntry,
+	{ index: number; key: string }
+>();
 
-export function transcriptEntryKey(entry: TranscriptEntry): string {
+export function transcriptEntryKey(
+	entry: TranscriptEntry,
+	index: number,
+): string {
 	const cached = entryKeys.get(entry);
-	if (cached !== undefined) return cached;
+	if (cached?.index === index) return cached.key;
 	const group = isToolGroup(entry);
 	const first = group ? entry.items[0] : entry;
 	const turn = first?.turnId;
-	const key = `${group ? "group" : entry.kind}:${turn?.length ?? -1}:${turn ?? ""}${first?.id ?? ""}`;
-	entryKeys.set(entry, key);
+	const key = `${index}:${group ? "group" : entry.kind}:${turn?.length ?? -1}:${turn ?? ""}${first?.id ?? ""}`;
+	entryKeys.set(entry, { index, key });
 	return key;
 }
 
@@ -439,13 +461,14 @@ function lowerEntryText(entry: TranscriptEntry): string {
 export function findTranscriptMatches(
 	entries: readonly TranscriptEntry[],
 	query: string,
+	offset = 0,
 ): readonly string[] {
 	const needle = query.trim().toLowerCase();
 	if (needle === "") return [];
 	const matched: string[] = [];
-	for (const entry of entries) {
+	for (const [index, entry] of entries.entries()) {
 		if (lowerEntryText(entry).includes(needle)) {
-			matched.push(transcriptEntryKey(entry));
+			matched.push(transcriptEntryKey(entry, offset + index));
 		}
 	}
 	return matched;

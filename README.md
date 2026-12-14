@@ -14,7 +14,7 @@ Built on the systems engineering discipline behind [`gosuda`](https://github.com
 - **Two binaries:** `dal` runs standalone in your process under `~/.dal`; `dalgona` runs the daemon, Web UI, Gio desktop client, remote boxes, and `daltoki` under `~/.dalgona` while isolating core `dal` packages from UI dependencies.
 - **Pre-delta fallback:** Supports 19 built-in model providers (`anthropic`, `antigravity`, `chatgpt`, `commandcode`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `kimi`, `minimax`, `moonshot`, `muse-code`, `openai`, `opencode-go`, `openrouter`, `qwen`, `xai`, `zai`), custom `[[providers]]`, and 5 runner services (`docker`, `sprites`, `modal`, `sandbox0`, `cloudflare`), rotating accounts or models only before the first stream delta emits.
 - **Zero idle frames:** Locks committed terminal rows, holds fixed bottom dock height per panel, enforces `44x44px` coarse touch targets, and pairs 24px static 3-state candy marks with plain status words across TUI, Web, and Gio.
-- **Append-only journal:** Records crash-safe JSONL journals with Pebble mirrors, preserves full unified diffs on edits up to 24 lines or intra-function changes, runs zero LLM compaction below 80% occupancy before one `smol` pass at 80%, and restores SHA-256 snapshots via `recall_block`.
+- **Append-only journal:** Records crash-safe JSONL journals with Pebble mirrors, keeps full diffs available in Ctrl+O review even when the terminal shortens the preview, runs zero LLM compaction below 80% occupancy before one `smol` pass at 80%, and restores SHA-256 snapshots via `recall_block`.
 - **Unified orchestration:** Compiles built-in `boost`, `teamwork`, and `swarm` Starlark workflows in one shared engine with compile-time disjoint `writes` checks, isolated git worktrees, and atomic `git apply --3way` merges.
 
 ```sh
@@ -95,7 +95,7 @@ To use a live provider, sign in with `bin/dal login <provider>` or `bin/dalgona 
 
 - Sign in with 11 OAuth providers (`antigravity`, `anthropic`, `chatgpt`, `copilot`, `cursor`, `devin`, `kimi`, `muse-code`, `openrouter`, `xai`, `zai`) or 15 API-key providers, add multi-slot credentials with `--add`, and rotate slots or cross-model fallback chains before the first stream delta emits.
 - Switch between built-in `Balanced`, `Deep`, and `Light` 4-role presets (`default`, `slow`, `smol`, `advisor`) or custom `[presets.<name>]` ensembles with `/preset`, and inspect live quota bars, balance, or local-only status with `/usage`.
-- Review compact AST summaries on multi-symbol refactors while keeping full unified diffs inline for edits up to 24 lines and intra-function logic changes, or inspect cross-file callers with `/flow`.
+- Review compact AST summaries on multi-symbol refactors or inspect cross-file callers with `/flow`. At medium verbosity, the terminal shows up to 24 diff lines per file, plus one more if that would be the only line hidden. Press Ctrl+O for the full diff.
 - Keep thread history in append-only JSONL journals with repairable Pebble mirrors, avoid background LLM compaction below 80% context occupancy, and restore original file snapshots with `recall_block`.
 - Run `boost`, `teamwork`, and `swarm` Starlark workflows in isolated git worktrees with compile-time disjoint `writes` checks, live `/agents` topology views, and atomic `git apply --3way` merges.
 - Work across TUI, desktop and mobile Web UI, and native Gio (`cmd/dalgona-gui`) with immutable committed rows, fixed dock height, zero idle redraws, and 24px static three-state candy marks paired with plain status words.
@@ -119,6 +119,8 @@ bin/dal export --format markdown <thread-id>
 ```
 
 Press Esc twice to interrupt an active turn. Use `/resume` to open an earlier thread and `/new` to start a new thread. Read [docs/dal/spec/tui.md](docs/dal/spec/tui.md) for all terminal keybindings.
+
+At the default verbosity, the terminal shows a short preview of tool output and a line count for reasoning. Press Ctrl+O for full output and diffs. Press Esc, q, or Ctrl+O to return.
 
 ### Run the daemon, Web UI, ACP, and Starlark workflows with `dalgona`
 

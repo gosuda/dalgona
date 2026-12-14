@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
@@ -12,7 +13,7 @@ import (
 )
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(m.input.composer.Focus(), tea.RequestBackgroundColor)
+	return tea.Batch(m.input.composer.Focus(), tea.RequestBackgroundColor, tea.RequestTerminalVersion)
 }
 
 func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
@@ -145,6 +146,7 @@ func (m *model) updateTerminal(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
+	m.accountForDockReflow(msg)
 	m.screen.width = max(msg.Width, 0)
 	m.screen.height = max(msg.Height, 0)
 	m.input.composer.SetWidth(m.screen.width)
@@ -171,10 +173,7 @@ func (m *model) updateDockEvent(msg tea.Msg) {
 	case dockHoldMsg:
 		m.holdExpired(msg)
 	case dockWrittenMsg:
-		anchor := m.anchorState()
-		if anchor.moveRevision == msg.revision {
-			anchor.moving = false
-		}
+		m.anchorState().written(msg)
 	}
 }
 
@@ -193,7 +192,10 @@ func (m *model) updateTerminalTail(msg tea.Msg) (tea.Cmd, bool) {
 
 func (m *model) updateFrame(msg tea.Msg) bool {
 	switch msg := msg.(type) {
+	case tea.TerminalVersionMsg:
+		m.anchorState().tmux = strings.HasPrefix(msg.Name, "tmux ")
 	case printedMsg:
+		m.anchorState().restoreRow = 0
 		m.out.printing = false
 		m.out.started = true
 		m.watchdog.clearPrint()
@@ -666,10 +668,7 @@ func (m *model) refuseInsert(name string, err error) {
 }
 
 func (m model) View() tea.View {
-	view := m.frame()
-	view.ReportFocus = true
-	view.WindowTitle = m.windowTitle()
-	return view
+	return m.inlineView(m.frame())
 }
 
 func (m model) rawFrame() tea.View {

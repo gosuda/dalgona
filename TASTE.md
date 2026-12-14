@@ -48,7 +48,7 @@ Raw provider model tables push implementation detail onto the user.
 ## Fenced magic words and adaptive structural flow
 
 - **Restrained keyword marks:** Keep bold underline `accent-text` marks in `internal/dal/keywords` and reject 4-hue rainbow text. Exclude fenced code blocks, inline backticks, HTML tags, `[Paste #N]` attachment chips, and `!/!!` shell lines from keyword matching. Reserve constant composer dock height so activating a keyword never jumps layout.
-- **Adaptive inline diffs:** Show full verbatim unified diffs inline whenever `changedLines <= 24`, when an intra-function edit changes zero AST symbol, call, or import nodes (protecting subtle predicate or lock fixes), or when `HasGraph() == false`. Use single-file `PreBlob`/`PostBlob` AST structural headers (`<= 2` tree-sitter parses, `0` LLM calls) only on larger multi-symbol refactors, keeping full diffs one press away in `Ctrl+O` or `/flow`.
+- **Adaptive inline diffs:** Skip AST collapse for `changedLines <= 24`, intra-function edits that change no symbol, call, or import nodes, and `HasGraph() == false`. Use single-file `PreBlob`/`PostBlob` AST structural headers (`<= 2` tree-sitter parses, `0` LLM calls) only on larger multi-symbol refactors. Apply the terminal verbosity limit to the diff body even when there is no AST header. Ctrl+O shows the complete diff.
 - **Zero-token algebraic memory:** Record touched paths, edited symbols, command exit codes, and `blobs/<sha256>` pointers in Go at `0` token cost on every turn. Replace aged heavy tool outputs with 3-line pointer stubs recoverable losslessly via `recall_block`, and invoke `smol` prose summarization only once live context crosses `80%`.
 
 ## Unified Starlark orchestration

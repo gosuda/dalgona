@@ -118,9 +118,60 @@ func TestPlanRowAlignsStepsAndEndsWithBlankRow(t *testing.T) {
 	t.Parallel()
 	m := holdPrints(rowModel(t, 80))
 	m = rawUpdate(t, m, newNotification("turn/plan/updated", []byte(`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"Read the code","status":"completed"},{"step":"Write the fix","status":"inProgress"},{"step":"Run the tests","status":"pending"}]}`)))
-	want := []string{"  Plan", "  Done    Read the code", "  Working Write the fix", "  Pending Run the tests", ""}
+	want := []string{"  Plan", "  Done     Read the code", "  Working  Write the fix", "  Pending  Run the tests", ""}
 	if got := pendingRows(m); !slices.Equal(got, want) {
 		t.Fatalf("plan row = %q, want %q", got, want)
+	}
+}
+
+func planParams(steps []string) []byte {
+	quoted := make([]string, len(steps))
+	for i, step := range steps {
+		quoted[i] = `{"step":` + strconv.Quote(step) + `,"status":"inProgress"}`
+	}
+	return []byte(`{"threadId":"t1","turnId":"turn-1","plan":[` + strings.Join(quoted, ",") + `]}`)
+}
+
+func TestPlanReviewEntryHoldsEveryStepInFull(t *testing.T) {
+	t.Parallel()
+	steps := []string{"Read the code\nthen the tests"}
+	for i := 2; i <= 7; i++ {
+		steps = append(steps, "Step "+strconv.Itoa(i))
+	}
+	m := holdPrints(rowModel(t, 80))
+	m = rawUpdate(t, m, newNotification("turn/plan/updated", planParams(steps)))
+	printed := strings.Join(pendingRows(m), "\n")
+	assertContains(t, printed, "+2 more")
+	if strings.Contains(printed, "then the tests") || strings.Contains(printed, "Step 7") {
+		t.Fatalf("the printed plan is not capped:\n%s", printed)
+	}
+	entry := entryText(t, m, "plan:turn-1:0")
+	assertContains(t, entry, "then the tests", "Step 6", "Step 7")
+	if strings.Contains(entry, "more") {
+		t.Fatalf("the plan review entry is capped:\n%s", entry)
+	}
+}
+
+func TestPlanStepWrapsAtTheBodyColumnWithCJK(t *testing.T) {
+	t.Parallel()
+	m := holdPrints(rowModel(t, 60))
+	m = rawUpdate(t, m, newNotification("turn/plan/updated", planParams([]string{strings.Repeat("게임을 하나 만들어봐 ", 8)})))
+	rows := pendingRows(m)
+	if len(rows) < 4 {
+		t.Fatalf("the long step did not wrap: %q", rows)
+	}
+	if !strings.HasPrefix(rows[1], "  Working  게임을") {
+		t.Fatalf("step row = %q, want the text at cell 11", rows[1])
+	}
+	for _, row := range rows[2 : len(rows)-1] {
+		if !strings.HasPrefix(row, strings.Repeat(" ", 11)) || strings.HasPrefix(row, strings.Repeat(" ", 12)) {
+			t.Fatalf("wrapped step row %q does not start at cell 11", row)
+		}
+	}
+	for _, row := range rows {
+		if cells := m.screen.cells(row); cells > 59 {
+			t.Fatalf("plan row holds %d cells at 60 columns: %q", cells, row)
+		}
 	}
 }
 

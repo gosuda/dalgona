@@ -204,10 +204,14 @@ The transcript MUST apply these verbosity rules.
 | `low` | Combine consecutive tool rows into one consequence-named summary group. |
 | Every level | A failed tool shows its last ten lines and ends its group. |
 
+Only completed tools MAY join a summary group. Declined tools MUST remain separate and end the preceding group.
 Medium eval summaries MUST include the code-line count and state.
 Medium command tails MUST show ten lines and the total line count.
-Medium diffs MUST show at most 60 lines per file and the omitted count.
+Medium diffs MUST show at most 24 lines per file and the omitted count.
 Consequence summaries MUST order edit, run, tool, and explore counts and expand inline on activation.
+Consequence summaries MUST omit the total prefix and count exploration calls as steps.
+The desktop and web clients MUST classify the same tool aliases as edits, runs, or exploration.
+Clients MUST trim and lowercase tool names and strip namespaces ending in `__`, `/`, `:`, or `.` before classification.
 Open full text MUST recover the complete row or group through C19, and `Cmd/Ctrl+O` MUST open the latest finished row.
 Multi-turn transcripts MUST offer a subtle left-edge turn rail with hover previews and click-to-jump navigation, staying hidden for single-turn threads.
 Scrollable transcripts MUST render an overlay scrollbar with a draggable thumb at zero idle frames.
@@ -226,6 +230,7 @@ State words and their exact treatments MUST follow [native design](native-design
 The header MUST distinguish Working, Waiting, Done, Stopped, Failed, Ready, and Offline.
 Waiting MUST include a reason when one is known.
 Item state MUST also distinguish Declined and Timed out.
+Items awaiting approval or another request MUST display Waiting.
 Unknown item states MUST retain the server's text.
 
 Thread status `notLoaded` MUST map to idle.

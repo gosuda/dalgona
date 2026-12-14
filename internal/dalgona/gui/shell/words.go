@@ -68,12 +68,19 @@ func (t Tag) Label() string {
 }
 
 var itemWords = map[string]Word{
-	"inProgress":  Working,
-	"completed":   Done,
-	"failed":      Failed,
-	"declined":    Declined,
-	"timedOut":    TimedOut,
-	"interrupted": Stopped,
+	"inProgress":       Working,
+	"completed":        Done,
+	"failed":           Failed,
+	"declined":         Declined,
+	"timedOut":         TimedOut,
+	"interrupted":      Stopped,
+	"active":           Working,
+	"awaitingApproval": Waiting,
+	"waitingOnRequest": Waiting,
+	"idle":             Ready,
+	"notLoaded":        Ready,
+	"systemError":      Failed,
+	"disconnected":     Offline,
 }
 
 func ItemTag(status string) Tag {

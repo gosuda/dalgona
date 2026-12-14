@@ -65,6 +65,25 @@ const otherTool: TranscriptItem = {
 };
 
 describe("consequence-named smart tool grouping", () => {
+	test.each([
+		[" svc__HEAD ", "explore"],
+		["fs/TAIL", "explore"],
+		["net:read_url", "explore"],
+		["tool.rename_file", "edit"],
+		["ZSH", "run"],
+		["rewrite", "edit"],
+	])("classifies %s by its base name", (name, consequence) => {
+		expect(toolConsequence(readCall("x", name))).toBe(consequence);
+	});
+	test.each(["low", "medium"] as const)(
+		"keeps declined reads separate at %s",
+		(level) => {
+			const declined = { ...readCall("b"), status: "declined" };
+			expect(
+				smartGroupTranscript([readCall("a"), declined, readCall("c")], level),
+			).toContain(declined);
+		},
+	);
 	test("ranks consequences strictly edit > run > tool > explore", () => {
 		expect(toolConsequence(editCall)).toBe("edit");
 		expect(toolConsequence(cmdCall)).toBe("run");
@@ -158,11 +177,11 @@ describe("transcript search and changed files", () => {
 		);
 		const cssMatches = findTranscriptMatches(entries, "APP.CSS");
 		expect(cssMatches).toEqual([
-			transcriptEntryKey(entries[0] as (typeof entries)[number]),
-			transcriptEntryKey(entries[3] as (typeof entries)[number]),
+			transcriptEntryKey(entries[0] as (typeof entries)[number], 0),
+			transcriptEntryKey(entries[3] as (typeof entries)[number], 3),
 		]);
 		expect(findTranscriptMatches(entries, "contents of r2")).toEqual([
-			transcriptEntryKey(entries[1] as (typeof entries)[number]),
+			transcriptEntryKey(entries[1] as (typeof entries)[number], 1),
 		]);
 		expect(findTranscriptMatches(entries, "   ")).toEqual([]);
 	});
@@ -350,11 +369,13 @@ function countingItem(item: TranscriptItem): {
 
 test("reusing an entry key never rereads settled identity fields or conflates boundaries", () => {
 	const settled = countingItem({ ...readCall("c"), turnId: "a:b" });
-	const key = transcriptEntryKey(settled.item);
+	const key = transcriptEntryKey(settled.item, 0);
 	const before = settled.reads();
-	expect(transcriptEntryKey(settled.item)).toBe(key);
+	expect(transcriptEntryKey(settled.item, 0)).toBe(key);
 	expect(settled.reads()).toBe(before);
-	expect(transcriptEntryKey({ ...readCall("b:c"), turnId: "a" })).not.toBe(key);
+	expect(transcriptEntryKey({ ...readCall("b:c"), turnId: "a" }, 0)).not.toBe(
+		key,
+	);
 });
 
 describe("incremental transcript grouping", () => {
@@ -411,6 +432,21 @@ describe("incremental transcript grouping", () => {
 		);
 		const third = grouper([read1, read2, msg, read3, grownRead4], "medium");
 		expect(third).toBe(second);
+	});
+
+	test("running and failed commands separate completed groups at low verbosity", () => {
+		const grouper = createTranscriptGrouper();
+		const running = liveCommand("building");
+		const first = readCall("r1");
+		const last = readCall("r2");
+		expect(grouper([first, running, last], "low")).toContain(running);
+		const failed: TranscriptItem = {
+			...running,
+			status: "failed",
+			exitCode: 2,
+		};
+		const items = [first, failed, last];
+		expect(grouper(items, "low")).toContain(failed);
 	});
 
 	test("a status change inside a group never leaves the old grouping in place", () => {
@@ -478,7 +514,7 @@ describe("transcript search over a streaming transcript", () => {
 			"medium",
 		);
 		expect(findTranscriptMatches(second, "STAGING")).toEqual([
-			transcriptEntryKey(second[1] as TranscriptItem),
+			transcriptEntryKey(second[1] as TranscriptItem, 1),
 		]);
 		expect(findTranscriptMatches(second, "deploy")).toHaveLength(1);
 	});

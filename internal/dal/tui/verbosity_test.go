@@ -178,7 +178,7 @@ func TestReasoningTailThenOneRow(t *testing.T) {
 	assertContains(t, stripANSI(strings.Join(m.out.pending, "\n")), "Thinking · 3 lines · ctrl+o")
 }
 
-func TestDiffKeepsSixtyLinesAtMedium(t *testing.T) {
+func TestSettledDiffKeepsTwentyFourLinesAtMedium(t *testing.T) {
 	t.Parallel()
 	var diff strings.Builder
 	for i := 1; i <= 70; i++ {
@@ -186,9 +186,13 @@ func TestDiffKeepsSixtyLinesAtMedium(t *testing.T) {
 	}
 	item := fmt.Sprintf(`{"type":"fileChange","id":"f1","status":"completed","changes":[{"path":"a.go","kind":{"type":"update"},"diff":%s,"additions":70,"deletions":0}]}`, strconv.Quote(diff.String()))
 	medium := notifyItem(t, holdPrints(rowModel(t, 80)), "item/completed", item)
-	assertContains(t, stripANSI(strings.Join(medium.out.pending, "\n")), "… 10 more lines · ctrl+o")
-	if got := strings.Count(stripANSI(strings.Join(medium.out.pending, "\n")), "+line "); got != 60 {
-		t.Fatalf("medium prints %d diff lines, want 60", got)
+	printed := stripANSI(strings.Join(medium.out.pending, "\n"))
+	assertContains(t, printed, "… 46 more lines · ctrl+o")
+	if got := strings.Count(printed, "+line "); got != 24 {
+		t.Fatalf("medium prints %d diff lines, want 24", got)
+	}
+	if entry := entryText(t, medium, fixtureItemKey("f1")); strings.Contains(entry, "more lines") || !strings.Contains(entry, "+line 70") {
+		t.Fatalf("the medium review entry cut the diff:\n%s", entry)
 	}
 	high := rowModel(t, 80)
 	high.screen.verbosity = "high"
@@ -205,7 +209,7 @@ func TestEvalRowAtHighShowsCodeLine(t *testing.T) {
 	high.screen.verbosity = "high"
 	assertContains(t, entryText(t, notifyItem(t, high, "item/completed", item), fixtureItemKey("e1")), "Eval", "tools.read(path = 'a')", "ok")
 	medium := notifyItem(t, holdPrints(rowModel(t, 100)), "item/completed", item)
-	assertContains(t, stripANSI(strings.Join(medium.out.pending, "\n")), "Done    Eval 2 lines of code")
+	assertContains(t, stripANSI(strings.Join(medium.out.pending, "\n")), "Eval 2 lines of code")
 }
 
 func TestVerbositySettingIsApplied(t *testing.T) {
@@ -227,8 +231,8 @@ func TestFailedFileChangeKeepsLastTenLines(t *testing.T) {
 	m := notifyItem(t, holdPrints(rowModel(t, 80)), "item/completed", item)
 	text := stripANSI(strings.Join(m.out.pending, "\n"))
 	assertContains(t, text, "+line 100", "… 90 earlier lines")
-	if strings.Contains(text, "+line 52") {
-		t.Fatalf("failed diff printed the 60-line preview, not its last 10 lines:\n%s", text)
+	if strings.Contains(text, "+line 20") {
+		t.Fatalf("failed diff printed the 24-line preview, not its last 10 lines:\n%s", text)
 	}
 }
 

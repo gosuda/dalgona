@@ -25,7 +25,7 @@ export const fullPresentation: RowPresentation = { mode: "full", tailLines: 0 };
 const linePresentation: RowPresentation = { mode: "line", tailLines: 0 };
 const hiddenPresentation: RowPresentation = { mode: "hidden", tailLines: 0 };
 const commandTailLines = 10;
-const diffLines = 60;
+export const diffLines = 24;
 
 export function parseVerbosity(value: unknown): Verbosity {
 	return verbosityLevels.find((level) => level === value) ?? "medium";
@@ -69,7 +69,7 @@ export function presentRow(
 		return live ? tailOf(1) : linePresentation;
 	}
 	if (!isToolItem(item)) return fullPresentation;
-	if (level === "low") return hiddenPresentation;
+	if (level === "low" && item.status === "completed") return hiddenPresentation;
 	return mediumToolRow(item);
 }
 
@@ -108,7 +108,7 @@ export function groupTools(
 		group = [];
 	};
 	for (const item of items) {
-		if (isToolItem(item) && !failed(item)) {
+		if (isToolItem(item) && item.status === "completed") {
 			group.push(item);
 			continue;
 		}

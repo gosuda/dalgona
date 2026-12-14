@@ -24,7 +24,7 @@ import (
 func diffNavigationTurn(t *testing.T, before, after, suffix string) (func(*daemon) []rpc.HistoryTurn, string) {
 	t.Helper()
 	patch := "diff --git a/a.go b/a.go\r\n--- a/a.go\r\n+++ b/a.go\r\n@@ -7,26 +9,26 @@ first\r\n-" + before + "\r\n+" + after + "\r\n" +
-		strings.Repeat(" context\r\n", 25) + suffix
+		strings.Repeat(" context\r\n", 16) + suffix
 	changes := []map[string]any{
 		{"path": "src/a.go", "kind": map[string]string{"type": "update"}, "diff": patch},
 		{"path": "src/b.go", "kind": map[string]string{"type": "add"}, "diff": "--- /dev/null\n+++ b/src/b.go\n@@ -0,0 +1 @@\n+new file\n"},
@@ -47,6 +47,7 @@ func TestTranscriptDiffActionsNavigateAndCopyOriginalPatch(t *testing.T) {
 		h.size = image.Pt(800, 300)
 		h.frame()
 		startDiff(t, h)
+		clickDiff(t, h, "Show all hunks")
 		clickDiff(t, h, "Copy patch")
 		assertActionClipboard(t, h, patch)
 		clickDiff(t, h, "Next hunk")
@@ -101,7 +102,7 @@ func TestTranscriptSplitDiffPairsSidesScrollsEachAndKeepsFollowingFiles(t *testi
 
 func pendingEditTurn(t *testing.T) func(*daemon) []rpc.HistoryTurn {
 	t.Helper()
-	patch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -7,26 +9,26 @@ first\n-old\n+new\n" + strings.Repeat(" context\n", 25)
+	patch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -7,26 +9,26 @@ first\n-old\n+new\n" + strings.Repeat(" context\n", 16)
 	raw, err := json.Marshal([]map[string]any{{"path": "src/a.go", "kind": map[string]string{"type": "update"}, "diff": patch}})
 	if err != nil {
 		t.Fatal(err)

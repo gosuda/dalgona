@@ -79,7 +79,7 @@ An idle status that follows an interrupted or failed turn MUST keep that state u
 
 The TUI follows one thread. The first thread it sees, from a response or a notification, becomes the TUI's thread. `/new`, `/resume`, and `/fork` replace it. Notifications whose `threadId` names another thread, such as a spawned child, MUST NOT change the title, state, live items, or thread. When a `/new`, `/resume`, or `/fork` load applies, the TUI MUST keep the follow-up queue. It MUST show `<n> follow-ups moved to <title>; press Enter on an empty prompt to send the next` when that load applies and the queue holds at least one follow-up.
 
-A `/resume` or `/fork` load of another thread MUST print a separator row, `── <title> ──`, under the key `thread:<threadId>:<n>`. A `/new` load MUST print the row `started <title>` under the same key form. Earlier items of a long thread MUST print their cut note under the key `earlier:<threadId>:<n>`.
+A `/resume` or `/fork` load of another thread MUST print a separator row, `── <title> ──`, under the key `thread:<threadId>:<n>`. A `/new` load MUST print the row `started <title>` under the same key form. Earlier items of a long thread MUST print their cut note under the key `earlier:<threadId>:<n>`. A resumed thread MUST replay at most its newest 200 items. Its cut note MUST read `<N> earlier items not shown; the replay keeps the newest 200`.
 
 When the connection of `dal` ends, the TUI MUST enter `disconnected` and show `connection lost: <cause>; restart the TUI, then /resume <thread>`. When a read from the connection failed, `<cause>` MUST be that read error. In Dalgona, a machine that goes offline MUST enter `disconnected` and show `Machine <name>: offline: <cause>; use /machines to connect`. A later notification MUST NOT leave `disconnected`.
 
@@ -200,6 +200,8 @@ That placement MUST erase each dock row before it repaints that row.
 Dock relocation MUST wrap output in DEC synchronized updates (`?2026`) and disable autowrap (`?7l`) until restoration (`?7h`).
 When `TMUX` is set, terminal writes MUST chunk segments at 16 KiB.
 The client MUST NOT print blank history rows to place the dock.
+The client MUST use the space above the dock for new transcript rows before scrolling earlier rows into history.
+If a resize makes that space uncertain, the client MUST preserve printed rows even if it leaves space unused.
 A stale reply or a changed frame MUST NOT move the dock.
 While a turn is live, a dock that shrinks MUST stay where it stands.
 This rule is the one exception to the rule that the dock is the last rows of the screen.
@@ -396,7 +398,8 @@ Pressing `m` on a diagram entry MUST cycle instantly through available modes in 
 Kitty review diagram uploads MUST emit once per `(kittyID, gen)` through out-of-band `tea.Raw` instead of `View.Content`. Review state and bounded FIFO wrap caches MUST key by stable entry identifier.
 The review MUST have at most the larger of one row and the window height minus one rows. The review MUST keep one body row.
 A window of fewer than four rows MUST drop the review footer. A window of fewer than three rows MUST drop the review header.
-The client MUST keep the last 1000 committed rows for the review and MUST drop the oldest first.
+The review MUST keep the newest 1000 entries and MUST drop the oldest first.
+When it drops entries, its first entry MUST be the line `<N> older items dropped from the review; it keeps the newest 999`.
 A resize MUST keep the source line at the top of the review.
 While a Markdown block renders outside the update loop, the review MUST show the source of the block.
 The review of a live answer of more than 2 KiB MUST show the source text of the answer.
@@ -726,7 +729,19 @@ Decoding works as follows:
 - Other notifications and responses decode through the `internal/dal/rpc` types with `encoding/json/v2`.
 - Unknown fields MUST be ignored.
 
-Settled status labels show `completed`, `failed`, `declined`, and `inProgress` as the state words in [Transcript rows](#transcript-rows). Any other status shows as sent.
+Settled status labels MUST use the state words in this table. Any other status MUST show whole, as sent.
+
+| Status | State word |
+|---|---|
+| `completed` | `Done` |
+| `failed`, `systemError` | `Failed` |
+| `declined` | `Declined` |
+| `inProgress`, `active` | `Working` |
+| `awaitingApproval` | `Waiting` |
+| `interrupted` | `Stopped` |
+| `timedOut` | `Timed out` |
+| `idle`, `notLoaded` | `Ready` |
+| `disconnected` | `Offline` |
 
 The TUI also applies `dalgona/tool/judged` and `dalgona/turn/judged`. A judged notification MUST print at most one row. Its key MUST be `review:<threadId>:<turnId>:<itemId>` for a tool verdict, and `review:<threadId>:<turnId>` for a turn verdict. The row MUST read `review`, two spaces, the summary, two spaces, and the paths joined with `, `. The row MUST show at most three paths. More paths MUST end the row with `+<n> more`. A `flagged` row MUST use the warning text role. An `error` row MUST use bold failed text. An `uncertain` row MUST use dim text, and it MUST print only at verbosity `high`. A `clean` verdict MUST print no row. These notifications are live only, so `thread/read` history MUST NOT show a review row.
 
@@ -873,7 +888,7 @@ The rendered text of a Markdown block MUST NOT begin or end with a blank row.
 A rendered Markdown row MUST NOT end with a space.
 One blank row MUST follow the rendered text of each Markdown block.
 With colour on, Markdown MUST use only the text, dim, faint, and accent-text roles. It MUST NOT paint a background.
-An open fenced code block MUST stay in one mutable streaming block until its closing fence or answer end. Finished code blocks MUST remain immutable and print each row after the gutter as typed. Each code row MUST wrap inside the rest of the row. Opening fence delimiters MUST be faint (dim without colour), info languages MUST be dim, and closing fences MUST be faint.
+An open fenced code block MUST stay in one mutable streaming block until its closing fence or answer end. Finished code blocks MUST remain immutable and print each row after the gutter as typed. Each code row MUST wrap inside the rest of the row. Opening and closing fence delimiters and info languages MUST be dim.
 One blank row MUST follow the closing fence row.
 Every other transcript row MUST also start after the gutter of two cells.
 This applies to item rows, plan rows, group lines, advisor cards, review rows, question entries, notice rows, and diagram cards.
@@ -882,11 +897,22 @@ Once the theme is known, a command mark MUST be bold, a failed non-zero exit MUS
 File change counts MUST paint additions in bold added-text and deletions in normal-weight failed-text when they fit the meta field.
 The prompt row starts with the prompt mark instead.
 The state column MUST start with a mark or two blank cells.
-The state-word field MUST be at least 8 cells wide and end with a space.
-The label MUST be at most 9 cells, and one space MUST follow it.
-The meta field MUST be 9 cells, and the duration MUST be 8 cells, right aligned.
+The state-word field MUST be 9 cells wide and end with a space.
+The label MUST print in full up to 20 cells, and one space MUST follow it.
+A file change that lists no file MUST use the label `Change`.
+A nonempty meta field MUST occupy 9 cells, and a nonempty duration MUST occupy 8 cells, right aligned.
+An empty meta or duration field MUST take no cells at any window width.
 The subject MUST follow the label and its space, or the state column when no label shows.
-Body lines MUST start under the subject and wrap inside the rest of the row.
+Body lines MUST start under the label and wrap inside the rest of the row.
+In a row with no label, body lines MUST start under the subject.
+Every row body MUST therefore start 11 cells from the left edge.
+A state word wider than 8 cells MUST widen its field for that row.
+The client MUST NOT cut a state word, and body lines MUST still start at cell 11.
+A number that does not fit the meta field MUST print in whole thousands with `k`, as in `12k lines` or `+12k −3k`.
+The client MUST NOT cut a digit.
+A meta text that still does not fit MUST widen the meta field and narrow the subject.
+The client MUST count output lines after it removes anchor lines.
+Output with no visible character MUST print no body.
 A tool output line shaped `[<path>#<tag>]` or `[<path>@<ref>]`, where `<tag>` is a hashline tag and `<ref>` is a snapshot reference, MUST NOT print.
 A row MUST end with one blank line.
 The state word MUST be `Done` for `completed`, `Failed` for `failed`, `Declined` for `declined`, and `Working` for `inProgress`.
@@ -896,6 +922,7 @@ At `medium` and `high`, a nested tool call MUST print its own row under its `<ru
 At `medium`, an `eval` item MUST print one line with its code line count and its state word.
 At `high`, an `eval` item MUST print its first code line as its subject and its output as body lines.
 A file change MUST print one row for each file, with its added and removed counts.
+A declined file change MUST show each known proposed path as the row subject.
 When an AST diff summary is available for a file change, the TUI MUST render an `AST · <summary>` structural header above the diff.
 When `collapseBody` is false, the TUI MUST preserve the verbatim unified diff below the AST header.
 When `collapseBody` is true outside high verbosity, the TUI MAY collapse hunk lines to symbol deltas with a `ctrl+o` hint.
@@ -907,7 +934,7 @@ A hunk ends when its lines use the counts of its header.
 An added line MUST show no old number, and a removed line MUST show no new number.
 A `\ No newline at end of file` line MUST show no numbers.
 Each number column MUST be as wide as the largest line number of the file, and one space MUST follow it.
-Once the theme is known, hunk headers MUST be bold dim, line-number gutters and no-newline notes MUST be faint, and context lines MUST be dim.
+Once the theme is known, hunk headers MUST be bold dim. Line-number gutters, no-newline notes, and context lines MUST be dim.
 Lines before the first hunk and after the end of a hunk MUST show dim, with no number columns.
 A hunk header that the client cannot read MUST NOT stop the diff. The lines of that hunk MUST show their signs and no numbers.
 A diff with no readable hunk header MUST show no number columns.
@@ -945,8 +972,15 @@ The `verbosity` setting MUST be `low`, `medium`, or `high`, and its default MUST
 At `high`, the client MUST write every block of an item in full, except for a failed item.
 At `medium`, the client MUST print each item as its own row.
 At `medium`, the client MUST write reasoning as one line, `Thinking · N lines · ctrl+o`.
-At `medium`, the client MUST keep the last 10 lines of command output, after a line `… N earlier lines`.
-At `medium`, the client MUST keep 60 lines of each file diff, then a line `… N more lines · ctrl+o`.
+At `medium`, the client MUST keep the last 10 lines of command output, after a line `… N earlier lines · ctrl+o`.
+At `medium`, the client MUST keep 24 lines of each file diff, then a line `… N more lines · ctrl+o`.
+At `medium`, a successful `read` call MUST print no output, and its meta field MUST show `N lines`.
+At `medium`, a successful `read` of empty or blank output MUST show `0 lines`.
+At `medium`, every other successful tool call MUST keep its first 3 output lines, then a line `… N more lines · ctrl+o`.
+A marker line MUST hide at least 2 lines.
+When a marker line would hide 1 line, the client MUST print that line instead.
+A count of 1 MUST use the singular noun `line`.
+The `AST ·` header and its symbol lines MUST NOT count toward the 24 diff lines.
 At `low`, a successful file change MUST print no diff. It counts only in the open group line.
 At `low`, the client MUST write reasoning as one line, as at `medium`.
 At `low`, the client MUST hold each successful tool item of a turn in an open group, except failed items.
@@ -956,6 +990,14 @@ The open group MUST print when an agent message starts or the turn completes.
 A failed item MUST keep its last 10 lines at every level.
 A failed item MUST write the open group before its own row.
 `ctrl+o` MUST open the full text of an item at every level.
+The review entry of an item MUST hold its full render at every level.
+The full render MUST include every output line, also for a failed item, the full diff, and every plan step in full.
+When the row subject was cut, the full render MUST include the whole command, path, eval code, task prompt, or tool arguments.
+A `!` shell row MUST store the same full render as its review entry.
+Anchor lines MUST NOT appear in the review entry.
+When an item names a spilled output, its review entry MUST end with `full output spilled to <path> · <n> bytes · sha256 <hash>`.
+Each image attachment MUST add the line `image <name> · <mime> · <n> bytes · <path>`.
+A `data:` URL MUST NOT print.
 
 ## Motion
 
@@ -977,8 +1019,8 @@ The elapsed time MUST show `<n> ms` under one second, `<s>s` under one minute, `
 ## Frame budget
 
 A frame is one update and the view after it.
-At 100 columns and 36 rows, on a session of 1000 turns, a frame MUST take 16.7 ms or less.
-The work of a frame MUST NOT grow with the length of the session or with the length of a review entry.
+At 100 columns and 36 rows, on a thread of 1000 turns, a frame MUST take 16.7 ms or less.
+The work of a frame MUST NOT grow with the length of the thread or with the length of a review entry.
 The review MUST wrap only the source lines of the rows that it shows.
 A Markdown block of more than 2 KiB MUST render outside the update loop.
 Rows committed after that block MUST wait for it, and they MUST print once, in the order of their commit.
@@ -989,7 +1031,7 @@ While an inline print or frame settle wait stays stalled beyond 1 s, a generatio
 
 Status: `BenchmarkFrame` benchmarks in `internal/dal/tui/frame_budget_test.go` measure frames at 100 columns and 36 rows.
 The measurement used an Intel Xeon Gold 6138 at 2.0 GHz under shared load.
-A key on a session of 1000 turns took about 0.1 ms.
+A key on a thread of 1000 turns took about 0.1 ms.
 A delta of a 4 MiB answer took about 0.2 ms, for Markdown blocks and for one long line of wide characters.
 A delta that closes a 64 KiB table took about 0.7 ms.
 With the render in the update loop, it took about 430 ms.
