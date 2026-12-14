@@ -61,6 +61,25 @@ select {
 	min-height: var(--control-height);
 }
 
+::placeholder {
+	color: var(--dim);
+	opacity: 1;
+}
+
+:root[data-theme$="night"]
+	:is(.filter-field, .role-controls, .panel-body)
+	> input::placeholder {
+	color: var(--text);
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:is([data-theme="auto"], [data-theme="auto-soft"])
+		:is(.filter-field, .role-controls, .panel-body)
+		> input::placeholder {
+		color: var(--text);
+	}
+}
+
 summary {
 	min-height: var(--target-min);
 }
