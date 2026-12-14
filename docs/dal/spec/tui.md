@@ -417,6 +417,7 @@ Inline frame output MUST strip screen-clear, cursor-home, and alternate-screen c
 Committed transcript rows MUST remain immutable after they enter scrollback.
 Printed transcript rows MUST enclose each http or https URL in an OSC 8 hyperlink.
 A printed path MUST link only to a regular file inside the workspace of the thread that produced the row.
+A printed path MAY use forward or back slashes and a drive letter, and UNC or network paths MUST stay plain.
 Paths MUST stay plain on a remote machine and when `SSH_CONNECTION` or `SSH_TTY` is set.
 Each wrapped row MUST open and close its own link, and link bytes MUST NOT change row text or width.
 A target over 1024 bytes MUST stay plain, and link bytes per logical line MUST NOT exceed 4096.

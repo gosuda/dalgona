@@ -32,7 +32,7 @@ func (m *model) linkRoot() string {
 }
 
 func fileTarget(root, path string) string {
-	if root == "" || strings.HasPrefix(path, "//") {
+	if root == "" {
 		return ""
 	}
 	if !filepath.IsAbs(path) {
@@ -69,30 +69,56 @@ type linkSpan struct {
 
 var (
 	pathLocation = regexp.MustCompile(`:[0-9]+$`)
-	linkToken    = regexp.MustCompile(`(?:^|[\s\p{Z}"'\x60<]|\x1b\[[0-9;:]*m)((?:https?://|\.{0,2}/)[^\s\p{Z}\p{C}"'\x60<>]*)`)
+	linkToken    = regexp.MustCompile(`(?:^|[\s\p{Z}"'\x60<]|\x1b\[[0-9;:]*m)((?:https?://|\.{0,2}[/\\]|[A-Za-z]:[/\\]|\\\\)[^\s\p{Z}\p{C}"'\x60<>]*)`)
 )
 
-func findLinks(line, root string) []linkSpan {
-	if !strings.Contains(line, "/") {
+type linkCandidate struct {
+	start, end int
+	web        bool
+}
+
+func linkCandidates(line string) []linkCandidate {
+	if !strings.ContainsAny(line, `/\`) {
 		return nil
 	}
-	var spans []linkSpan
+	var found []linkCandidate
 	for _, match := range linkToken.FindAllStringSubmatchIndex(line, -1) {
-		start := match[2]
-		token := line[start:match[3]]
-		var uri string
-		if strings.HasPrefix(token, "http") {
-			token = strings.TrimRight(token, ".,;:!?")
-			u, err := url.Parse(token)
-			if err != nil || u.Hostname() == "" {
-				continue
-			}
-			uri = token
-		} else if !pathLocation.MatchString(token) {
-			uri = fileTarget(root, token)
+		if c, ok := classifyToken(line[match[2]:match[3]]); ok {
+			c.start, c.end = c.start+match[2], c.end+match[2]
+			found = append(found, c)
+		}
+	}
+	return found
+}
+
+func classifyToken(token string) (linkCandidate, bool) {
+	if strings.HasPrefix(token, "http") {
+		token = strings.TrimRight(token, ".,;:!?")
+		u, err := url.Parse(token)
+		return linkCandidate{end: len(token), web: true}, err == nil && u.Hostname() != ""
+	}
+	if pathLocation.MatchString(token) || networkPath(token) {
+		return linkCandidate{}, false
+	}
+	return linkCandidate{end: len(token)}, true
+}
+
+func networkPath(token string) bool {
+	if len(token) >= 2 && token[1] == ':' {
+		token = token[2:]
+	}
+	return len(token) >= 2 && strings.ContainsRune(`/\`, rune(token[0])) && strings.ContainsRune(`/\`, rune(token[1]))
+}
+
+func findLinks(line, root string) []linkSpan {
+	var spans []linkSpan
+	for _, c := range linkCandidates(line) {
+		uri := line[c.start:c.end]
+		if !c.web {
+			uri = fileTarget(root, uri)
 		}
 		if uri != "" && len(uri) <= 1024 {
-			spans = append(spans, linkSpan{start, start + len(token), ansi.SetHyperlink(uri)})
+			spans = append(spans, linkSpan{c.start, c.end, ansi.SetHyperlink(uri)})
 		}
 	}
 	return spans
