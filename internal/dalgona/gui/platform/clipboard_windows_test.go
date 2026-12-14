@@ -72,12 +72,20 @@ func writeTestClipboard(t *testing.T, entries ...testClipboardEntry) {
 	}
 }
 
+func createTestClipboardWindow() (uintptr, error) {
+	window, _, err := procTestCreateWindowExW.Call(0, uintptr(unsafe.Pointer(&testStaticWindowClass[0])), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) //nolint:gosec // CreateWindowExW reads the class name through a raw pointer
+	if window == 0 {
+		return 0, fmt.Errorf("create the clipboard owner window: %w", err)
+	}
+	return window, nil
+}
+
 func writeTestClipboardOnThread(entries []testClipboardEntry) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	window, _, err := procTestCreateWindowExW.Call(0, uintptr(unsafe.Pointer(&testStaticWindowClass[0])), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) //nolint:gosec // CreateWindowExW reads the class name through a raw pointer
-	if window == 0 {
-		return fmt.Errorf("create the clipboard owner window: %w", err)
+	window, err := createTestClipboardWindow()
+	if err != nil {
+		return err
 	}
 	defer func() { _, _, _ = procTestDestroyWindow.Call(window) }()
 	if opened, _, err := procOpenClipboard.Call(window); opened&clipboardUintBits == 0 {
@@ -243,8 +251,8 @@ func publishTestWindowsImage(t *testing.T, data []byte) {
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	owner, _, ownerErr := procTestCreateWindowExW.Call(0, uintptr(unsafe.Pointer(&testStaticWindowClass[0])), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) //nolint:gosec // CreateWindowExW reads the live test class name.
-	if owner == 0 {
+	owner, ownerErr := createTestClipboardWindow()
+	if ownerErr != nil {
 		t.Fatal(ownerErr)
 	}
 	defer func() { _, _, _ = procTestDestroyWindow.Call(owner) }()
@@ -316,19 +324,29 @@ func checkClipboardDIB(t *testing.T, placed []byte) {
 	}
 }
 
+type releaseOnClipboardWait struct {
+	context.Context
+	release func()
+}
+
+func (ctx releaseOnClipboardWait) Done() <-chan struct{} {
+	ctx.release()
+	return ctx.Context.Done()
+}
+
 func TestWindowsClipboardWaitsForAnotherHolder(t *testing.T) {
 	recordGate(t, GateClipboard, "a paste waits while another thread holds the clipboard and stops when its context ends")
 	writeTestClipboard(t, unicodeTextEntry('h', 'e', 'l', 'd', 0))
 	release := holdTestClipboard(t)
-	go func() {
-		time.Sleep(200 * time.Millisecond)
-		release()
-	}()
-	if content, err := readTestClipboard(t, PasteOrdinary); err != nil || content.Text != "held" {
+	defer release()
+	readCtx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	waiting := releaseOnClipboardWait{Context: readCtx, release: release}
+	if content, err := NewWindowsClipboard().ReadClipboard(waiting, PasteOrdinary); err != nil || content.Text != "held" {
 		t.Fatalf("read %q, %v after the holder closed the clipboard", content.Text, err)
 	}
-	release = holdTestClipboard(t)
-	defer release()
+	release()
+	defer holdTestClipboard(t)()
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	if _, err := NewWindowsClipboard().ReadClipboard(ctx, PasteOrdinary); !errors.Is(err, context.DeadlineExceeded) {
@@ -345,7 +363,13 @@ func holdTestClipboard(t *testing.T) func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		defer close(closed)
-		if ok, _, err := procOpenClipboard.Call(0); ok&clipboardUintBits == 0 {
+		window, err := createTestClipboardWindow()
+		if err != nil {
+			opened <- err
+			return
+		}
+		defer func() { _, _, _ = procTestDestroyWindow.Call(window) }()
+		if ok, _, err := procOpenClipboard.Call(window); ok&clipboardUintBits == 0 {
 			opened <- fmt.Errorf("hold the clipboard: %w", err)
 			return
 		}
