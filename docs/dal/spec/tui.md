@@ -866,6 +866,7 @@ Every error notice MUST name a recovery action.
 - An interrupt result for an earlier turn MUST NOT change the current state, and it MUST show no notice.
 - A failed `turn/interrupt` shows `Interrupt failed: <cause>. Press Esc twice to try again.`. The state stays as it was.
 - Unless another message is specified, operation errors MUST name the action, cause and recovery without an RPC code or internal operation identifier. A failed resume MUST show `Resume failed: <cause>. Run /resume to pick a thread, or /new.`
+- When a global preset fails for missing credentials, show only the provider’s sign-in command as recovery: `/login <provider>`.
 - An unknown preset MUST show `Preset failed: unknown preset <name>. Run /preset to list presets.`
 - If the turn ID is unknown, the TUI MUST defer the interrupt until `turn/start` returns the ID, then send it once. If the start fails, the TUI MUST discard the deferred interrupt.
 - A lost connection MUST end a rate-limit wait and MUST clear a pending key hint. It MUST keep the follow-up queue and the composer draft.

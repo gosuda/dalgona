@@ -160,7 +160,24 @@ func (s *server) applyPresetSet(ctx context.Context, scope string, p rpc.PresetS
 	if p.Reset {
 		return s.writeEdits(config.SettingEdit{Key: "preset", Value: ""})
 	}
-	return s.writeEdits(presetSettingEdits(spec)...)
+	err := s.writeEdits(presetSettingEdits(spec)...)
+	if data, ok := rpc.ErrorDataOf(err); ok && data.Kind == rpc.ErrorUnavailable {
+		return s.presetUnavailable(spec.Default, err)
+	}
+	return err
+}
+
+func (s *server) presetUnavailable(modelID string, cause error) error {
+	provider, _, ok := strings.Cut(modelID, "/")
+	if !ok || !slices.Contains(providerTargetIDs(), provider) || s.host.Auth() == nil {
+		return cause
+	}
+	if s.providerSignedIn(rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: provider}) {
+		return cause
+	}
+	err := rpc.NativeError(rpc.ErrorData{Kind: rpc.ErrorUnavailable, Stage: "signin"})
+	err.Message = "Sign in with /login " + provider
+	return err
 }
 
 func (s *server) roleSet(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {

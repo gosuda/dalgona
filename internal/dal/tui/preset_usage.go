@@ -240,7 +240,10 @@ func (m *model) submitRoleOverride() tea.Cmd {
 
 func (m *model) applyPresetSet(msg resultMsg) tea.Cmd {
 	if msg.err != nil {
-		text := fmt.Sprintf("Preset failed: %s. Run /preset to list presets.", failureCause(msg.err))
+		text := "Preset failed: " + failureCause(msg.err) + "."
+		if data, _ := rpc.ErrorDataOf(msg.err); data.Stage != "signin" {
+			text += " Run /preset to list presets."
+		}
 		if m.list != nil && m.list.kind == presetKind {
 			m.list.err = sanitizeText(text)
 			return nil
