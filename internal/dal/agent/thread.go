@@ -811,8 +811,12 @@ func (t *Thread) Done() <-chan struct{} { return t.stopped }
 
 func (t *Thread) Status() (Status, error) {
 	return ask(context.Background(), t, func(a *actor) Status {
+		state := a.state.Status
+		if a.damage != nil {
+			state = event.StatusDamaged
+		}
 		return Status{
-			State: a.state.Status, Busy: a.busy, Closing: a.closing, AutoContinue: a.autoContinue, Head: a.head(),
+			State: state, Busy: a.busy, Closing: a.closing, AutoContinue: a.autoContinue, Head: a.head(),
 			Turn: a.state.TurnID, Subscribers: len(a.subs), Questions: len(a.questions), OutputDropped: a.t.output.dropped.Load(),
 		}
 	})
