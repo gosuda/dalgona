@@ -19,6 +19,7 @@ const (
 )
 
 func NewOpenCodeGo(cfg ProviderConfig) *Router {
+	const id = "opencode-go"
 	basePath := TrimV1Suffix(resolveBaseURL(cfg.BaseURL, openCodeBaseURLEnv, DefaultOpenCodeGoBaseURL))
 	v1Base := EnsureV1Suffix(basePath)
 	keyFn := resolveKeyFunc(cfg.APIKey, openCodeAPIKeyEnv)
@@ -40,7 +41,7 @@ func NewOpenCodeGo(cfg ProviderConfig) *Router {
 	})
 
 	return NewRouter(RouterConfig{
-		ProviderID:     "opencode-go",
+		ProviderID:     id,
 		DefaultWire:    WireChatCompat,
 		Route:          routeOpenCodeGo,
 		ListWire:       WireChatCompat,
@@ -48,6 +49,7 @@ func NewOpenCodeGo(cfg ProviderConfig) *Router {
 		SessionID:      cfg.SessionID,
 		SendsImages:    true,
 		ChatCompat: chatcompat.New(chatcompat.Config{
+			ProviderID:     id,
 			BaseURL:        v1Base,
 			APIKey:         keyFn,
 			APIKeyEnv:      openCodeAPIKeyEnv,
@@ -56,6 +58,7 @@ func NewOpenCodeGo(cfg ProviderConfig) *Router {
 			ContextWindows: cfg.ContextWindows,
 		}),
 		OpenAI: openai.New(openai.Config{
+			ProviderID:     id,
 			BaseURL:        v1Base,
 			APIKey:         keyFn,
 			Client:         responsesClient,
@@ -64,6 +67,7 @@ func NewOpenCodeGo(cfg ProviderConfig) *Router {
 			OmitToolChoice: true,
 		}),
 		Anthropic: anthropic.New(anthropic.Config{
+			ProviderID:     id,
 			BaseURL:        v1Base,
 			APIKey:         keyFn,
 			Client:         anthropicClient,
@@ -71,6 +75,7 @@ func NewOpenCodeGo(cfg ProviderConfig) *Router {
 			ContextWindows: cfg.ContextWindows,
 		}),
 		Google: google.New(google.Config{
+			ProviderID:     id,
 			BaseURL:        basePath,
 			APIKey:         keyFn,
 			Client:         googleClient,

@@ -36,6 +36,7 @@ var (
 )
 
 func NewDeepSeek(cfg ProviderConfig) *Router {
+	const id = "deepseek"
 	baseURL := resolveBaseURL(cfg.BaseURL, deepSeekBaseURLEnv, DefaultDeepSeekBaseURL)
 	rawKey := resolveKeyFunc(cfg.APIKey, deepSeekAPIKeyEnv)
 	keyFn := func(ctx context.Context) (string, error) {
@@ -50,6 +51,7 @@ func NewDeepSeek(cfg ProviderConfig) *Router {
 		TransformBody: transformDeepSeekBody,
 	})
 	backend := chatcompat.New(chatcompat.Config{
+		ProviderID:     id,
 		BaseURL:        baseURL,
 		APIKey:         keyFn,
 		APIKeyEnv:      deepSeekAPIKeyEnv,
@@ -58,7 +60,7 @@ func NewDeepSeek(cfg ProviderConfig) *Router {
 		ContextWindows: cfg.ContextWindows,
 	})
 	return NewRouter(RouterConfig{
-		ProviderID:     "deepseek",
+		ProviderID:     id,
 		DefaultWire:    WireChatCompat,
 		ChatCompat:     backend,
 		ListWire:       WireChatCompat,

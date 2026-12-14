@@ -43,6 +43,7 @@ func ResolveQwenBaseURL(explicit string, getenv func(string) string) string {
 }
 
 func NewQwen(cfg ProviderConfig) *Router {
+	const id = "qwen"
 	baseURL := ResolveQwenBaseURL(cfg.BaseURL, os.Getenv)
 	keyFn := resolveKeyFunc(cfg.APIKey, qwenAlibabaTokenPlanKeyEnv, qwenBailianTokenPlanKeyEnv, qwenDashScopeKeyEnv)
 	retry := normalizeRetry(cfg.Retry, 0)
@@ -50,6 +51,7 @@ func NewQwen(cfg ProviderConfig) *Router {
 		TransformBody: transformQwenBody,
 	})
 	backend := chatcompat.New(chatcompat.Config{
+		ProviderID:     id,
 		BaseURL:        baseURL,
 		APIKey:         keyFn,
 		APIKeyEnv:      qwenAlibabaTokenPlanKeyEnv,
@@ -58,7 +60,7 @@ func NewQwen(cfg ProviderConfig) *Router {
 		ContextWindows: cfg.ContextWindows,
 	})
 	return NewRouter(RouterConfig{
-		ProviderID:     "qwen",
+		ProviderID:     id,
 		DefaultWire:    WireChatCompat,
 		ChatCompat:     backend,
 		ListWire:       WireChatCompat,

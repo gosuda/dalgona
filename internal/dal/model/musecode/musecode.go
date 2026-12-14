@@ -51,6 +51,7 @@ func New(cfg Config) *Provider {
 	}
 	return &Provider{
 		openai: openai.New(openai.Config{
+			ProviderID:         "muse-code",
 			BaseURL:            baseURL,
 			APIKey:             keyFn,
 			Client:             cfg.Client,

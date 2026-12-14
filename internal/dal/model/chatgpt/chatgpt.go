@@ -104,6 +104,7 @@ func New(cfg Config) *Provider {
 		version:   provider.currentVersion,
 	}
 	provider.responses = openai.New(openai.Config{
+		ProviderID:     "chatgpt",
 		BaseURL:        baseURL,
 		APIKey:         accessToken(cfg.Token),
 		Client:         &client,

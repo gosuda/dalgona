@@ -52,6 +52,7 @@ func New(cfg Config) *Provider {
 	baseURL := cmp.Or(cfg.BaseURL, DefaultBaseURL)
 	return &Provider{
 		chat: chatcompat.New(chatcompat.Config{
+			ProviderID:     "copilot",
 			BaseURL:        baseURL,
 			APIKey:         tokens.bearer,
 			Client:         &api,

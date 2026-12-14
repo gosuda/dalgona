@@ -4,6 +4,8 @@ The model package MUST expose one normalized stream for every provider. A provid
 
 ## Requests
 
+Request, stream, and model listing errors MUST name the configured provider id rather than the vendor of its wire adapter.
+
 A request MUST contain a model id, messages, and optional tools. A model id MUST use `<provider>/<model>`. Tool schemas MUST disable strict-mode validation. Missing context windows MUST default to 128000 tokens. Adapters MUST NOT select behavior with model-name conditionals.
 
 The OpenAI provider MUST use `POST /responses`. `OPENAI_BASE_URL` MAY override its base URL. OpenAI function tools MUST use `type:function` with `strict:false`. An OpenAI freeform tool MUST use `type:custom`. Function history MUST use `function_call` and `function_call_output` items. Custom history MUST use `custom_tool_call` with text input and `custom_tool_call_output` for its result. Reasoning effort MUST use `reasoning.effort`, with summary `auto` and `reasoning.encrypted_content` included. The OpenAI adapter MUST send each image as an `input_image` item with a data URL. The OpenAI adapter MUST send `detail` as `auto`.

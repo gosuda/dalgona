@@ -140,6 +140,7 @@ var (
 )
 
 func NewCommandCode(cfg ProviderConfig) *Router {
+	const id = "commandcode"
 	basePath := TrimV1Suffix(resolveBaseURL(cfg.BaseURL, commandCodeBaseURLEnv, DefaultCommandCodeBaseURL))
 	v1Base := EnsureV1Suffix(basePath)
 	keyFn := resolveKeyFunc(cfg.APIKey, commandCodePrimaryKeyEnv, commandCodeAliasKeyEnv)
@@ -153,7 +154,7 @@ func NewCommandCode(cfg ProviderConfig) *Router {
 	})
 
 	return NewRouter(RouterConfig{
-		ProviderID:     "commandcode",
+		ProviderID:     id,
 		DefaultWire:    WireChatCompat,
 		Route:          routeCommandCode,
 		ListWire:       WireChatCompat,
@@ -162,6 +163,7 @@ func NewCommandCode(cfg ProviderConfig) *Router {
 		SendsImages:    true,
 		PrepareRequest: prepareCommandCodeRequest,
 		ChatCompat: chatcompat.New(chatcompat.Config{
+			ProviderID:     id,
 			BaseURL:        v1Base,
 			APIKey:         keyFn,
 			APIKeyEnv:      commandCodePrimaryKeyEnv,
@@ -170,6 +172,7 @@ func NewCommandCode(cfg ProviderConfig) *Router {
 			ContextWindows: cfg.ContextWindows,
 		}),
 		OpenAI: openai.New(openai.Config{
+			ProviderID:     id,
 			BaseURL:        v1Base,
 			APIKey:         keyFn,
 			Client:         responsesClient,
@@ -177,6 +180,7 @@ func NewCommandCode(cfg ProviderConfig) *Router {
 			ContextWindows: cfg.ContextWindows,
 		}),
 		Anthropic: anthropic.New(anthropic.Config{
+			ProviderID:     id,
 			BaseURL:        v1Base,
 			APIKey:         keyFn,
 			Client:         cfg.Client,

@@ -18,6 +18,7 @@ const (
 )
 
 func NewKimi(cfg ProviderConfig) *Router {
+	const id = "kimi"
 	baseURL := resolveBaseURL(cfg.BaseURL, kimiBaseURLEnv, DefaultKimiBaseURL)
 	keyFn := resolveKeyFunc(cfg.APIKey, kimiAPIKeyEnv)
 	retry := normalizeRetry(cfg.Retry, 0)
@@ -32,9 +33,10 @@ func NewKimi(cfg ProviderConfig) *Router {
 		Client:         client,
 		Retry:          retry,
 		ContextWindows: cfg.ContextWindows,
+		ProviderID:     id,
 	})
 	return NewRouter(RouterConfig{
-		ProviderID:     "kimi",
+		ProviderID:     id,
 		DefaultWire:    WireChatCompat,
 		ChatCompat:     backend,
 		ListWire:       WireChatCompat,

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -45,14 +46,14 @@ func (in *inspector) listModels(ctx context.Context, item configured, client *ht
 	defer cancel()
 	models, err := provider.Models(callCtx)
 	if err != nil {
-		return failRow("provider-models", item.id+": "+err.Error())
+		return failRow("provider-models", item.id+": "+strings.TrimPrefix(err.Error(), item.id+": "))
 	}
 	return okRow("provider-models", fmt.Sprintf("%s: %d models", item.id, len(models)))
 }
 
 func (in *inspector) newProvider(item configured, client *http.Client) (model.Provider, bool) {
 	if spec, custom := in.cfg.Providers[item.id]; custom {
-		return declarativeProvider(spec, apiKeyOf(item), client), true
+		return declarativeProvider(item.id, spec, apiKeyOf(item), client), true
 	}
 	build, found := builtin(item, client)[item.id]
 	if !found {
@@ -61,14 +62,14 @@ func (in *inspector) newProvider(item configured, client *http.Client) (model.Pr
 	return build(), true
 }
 
-func declarativeProvider(spec config.ProviderSpec, key func(context.Context) (string, error), client *http.Client) model.Provider {
+func declarativeProvider(id string, spec config.ProviderSpec, key func(context.Context) (string, error), client *http.Client) model.Provider {
 	switch spec.Wire {
 	case config.WireOpenAIResponses:
-		return openai.New(openai.Config{BaseURL: spec.BaseURL, APIKey: key, Client: client})
+		return openai.New(openai.Config{ProviderID: id, BaseURL: spec.BaseURL, APIKey: key, Client: client})
 	case config.WireAnthropicMessages:
-		return anthropic.New(anthropic.Config{BaseURL: spec.BaseURL, APIKey: key, Client: client})
+		return anthropic.New(anthropic.Config{ProviderID: id, BaseURL: spec.BaseURL, APIKey: key, Client: client})
 	default:
-		return chatcompat.New(chatcompat.Config{BaseURL: spec.BaseURL, APIKey: key, APIKeyEnv: spec.APIKeyEnv, Client: client})
+		return chatcompat.New(chatcompat.Config{ProviderID: id, BaseURL: spec.BaseURL, APIKey: key, APIKeyEnv: spec.APIKeyEnv, Client: client})
 	}
 }
 
@@ -91,10 +92,10 @@ func builtin(item configured, client *http.Client) map[string]func() model.Provi
 		"cursor":      func() model.Provider { return cursor.New(cursor.Config{Token: access, Client: client}) },
 		"devin":       func() model.Provider { return devin.New(devin.Config{APIKey: key, Client: client}) },
 		"muse-code": func() model.Provider {
-			return openai.New(openai.Config{BaseURL: "https://api.meta.ai/v1", APIKey: key, DisableCustomTools: true, OmitToolChoice: true, Client: client})
+			return openai.New(openai.Config{ProviderID: item.id, BaseURL: "https://api.meta.ai/v1", APIKey: key, DisableCustomTools: true, OmitToolChoice: true, Client: client})
 		},
 		"xai": func() model.Provider {
-			return openai.New(openai.Config{BaseURL: "https://api.x.ai/v1", APIKey: key, OmitReasoningSummary: true, Client: client})
+			return openai.New(openai.Config{ProviderID: item.id, BaseURL: "https://api.x.ai/v1", APIKey: key, OmitReasoningSummary: true, Client: client})
 		},
 		"zai": func() model.Provider { return zai.New(zai.Config{APIKey: key, Client: client}) },
 	}

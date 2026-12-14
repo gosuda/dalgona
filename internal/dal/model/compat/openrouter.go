@@ -19,6 +19,7 @@ const (
 )
 
 func NewOpenRouter(cfg ProviderConfig) *Router {
+	const id = "openrouter"
 	baseURL := resolveBaseURL(cfg.BaseURL, openRouterBaseURLEnv, DefaultOpenRouterBaseURL)
 	keyFn := resolveKeyFunc(cfg.APIKey, openRouterAPIKeyEnv)
 	retry := normalizeRetry(cfg.Retry, 0)
@@ -26,6 +27,7 @@ func NewOpenRouter(cfg ProviderConfig) *Router {
 		TransformBody: transformOpenRouterBody,
 	})
 	backend := chatcompat.New(chatcompat.Config{
+		ProviderID:     id,
 		BaseURL:        baseURL,
 		APIKey:         keyFn,
 		APIKeyEnv:      openRouterAPIKeyEnv,
@@ -34,7 +36,7 @@ func NewOpenRouter(cfg ProviderConfig) *Router {
 		ContextWindows: cfg.ContextWindows,
 	})
 	return NewRouter(RouterConfig{
-		ProviderID:     "openrouter",
+		ProviderID:     id,
 		DefaultWire:    WireChatCompat,
 		ChatCompat:     backend,
 		ListWire:       WireChatCompat,

@@ -50,6 +50,7 @@ func New(cfg Config) *Provider {
 	codingClient := cloneClientWithTransform(cfg.Client, "/chat/completions", transformCodingBody)
 	return &Provider{
 		anthropic: anthropic.New(anthropic.Config{
+			ProviderID:     "zai",
 			BaseURL:        anthropicBase,
 			APIKey:         cfg.APIKey,
 			Client:         anthropicClient,
@@ -57,6 +58,7 @@ func New(cfg Config) *Provider {
 			ContextWindows: cfg.ContextWindows,
 		}),
 		coding: chatcompat.New(chatcompat.Config{
+			ProviderID:     "zai",
 			BaseURL:        codingBase,
 			APIKey:         cfg.APIKey,
 			APIKeyEnv:      zaiAPIKeyEnv,

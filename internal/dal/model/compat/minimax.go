@@ -21,6 +21,8 @@ const (
 )
 
 func NewMiniMax(cfg ProviderConfig) *Router {
+	const id = "minimax"
+
 	rawBase := resolveBaseURL(cfg.BaseURL, miniMaxBaseURLEnv, DefaultMiniMaxBaseURL)
 	anthropicBase := EnsureV1Suffix(rawBase)
 	chatBase := deriveMiniMaxChatBaseURL(rawBase)
@@ -35,7 +37,7 @@ func NewMiniMax(cfg ProviderConfig) *Router {
 	})
 
 	return NewRouter(RouterConfig{
-		ProviderID:     "minimax",
+		ProviderID:     id,
 		DefaultWire:    WireAnthropic,
 		Route:          routeMiniMax,
 		ListWire:       WireAnthropic,
@@ -50,6 +52,7 @@ func NewMiniMax(cfg ProviderConfig) *Router {
 			return stream
 		},
 		Anthropic: anthropic.New(anthropic.Config{
+			ProviderID:     id,
 			BaseURL:        anthropicBase,
 			APIKey:         keyFn,
 			Client:         anthropicClient,
@@ -57,6 +60,7 @@ func NewMiniMax(cfg ProviderConfig) *Router {
 			ContextWindows: cfg.ContextWindows,
 		}),
 		ChatCompat: chatcompat.New(chatcompat.Config{
+			ProviderID:     id,
 			BaseURL:        chatBase,
 			APIKey:         keyFn,
 			APIKeyEnv:      miniMaxAPIKeyEnv,
