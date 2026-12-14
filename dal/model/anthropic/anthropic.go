@@ -24,6 +24,7 @@ type Config struct {
 	Client         *http.Client
 	Retry          model.RetryOptions
 	ContextWindows map[string]int
+	LoginCommand   string
 }
 
 type Provider struct {
@@ -114,7 +115,11 @@ func (p *Provider) authorize(ctx context.Context, header http.Header) error {
 		return err
 	}
 	if key == "" {
-		return errors.New("anthropic: credential has no key or token; run dal login anthropic")
+		const problem = "anthropic: credential has no key or token"
+		if p.cfg.LoginCommand != "" {
+			return errors.New(problem + "; run " + p.cfg.LoginCommand)
+		}
+		return errors.New(problem)
 	}
 	if strings.HasPrefix(key, setupTokenPrefix) {
 		setBearerOAuth(header, key)

@@ -305,7 +305,7 @@ Enter MUST write `model` with `config/value/write`, and MUST write `model_reason
 A failed write MUST keep the model picker open and MUST show `Could not save` in its hint row.
 
 The dalgona settings panel MUST list 17 settings in the order of [the interactive settings](config.md).
-The dal settings panel MUST omit Edit review and Memory from display, navigation, and saves. It MUST keep the remaining 15 settings in order.
+The dal settings panel MUST omit Edit review, Memory, and LSP from display, navigation, and saves. It MUST keep the remaining 14 settings in order.
 While the Edit review row has focus, the detail area MUST show `Sends each edit's masked diff to the decider model.`.
 While the Icons row has focus, the detail area MUST show a glyph table. Its first row MUST name the columns `Unicode` and `Nerd`. The next rows MUST name Effort, Approval, Sandbox, Folder, Queue, and Context. Each of these rows MUST show the glyphs of its item in the two icon sets. The Context row MUST show the glyphs for 25 percent.
 The detail area MUST show no text on the Approval, Verbosity, Theme, and Notifications rows.
@@ -741,6 +741,7 @@ Every error notice MUST name a recovery action.
 - A failed `dalgona/auth/cancel` shows `cancel sign-in failed: <cause>; run /login again`. A start call that fails after Esc shows `Login failed: <cause>; run /login again`.
 - A failed `turn/start` or `turn/steer` returns its text to the composer ahead of any newer draft. A returned text that starts with `/` is sent unchanged until the user edits it. A failed follow-up returns to the head of the queue. A failed `turn/start` sets `failed`. A failed steer keeps the turn state. The next item gives the one exception.
 - On a remote machine, a `turn/start`, `turn/steer` or follow-up call that fails with no JSON-RPC error reply has an unknown outcome. The TUI MUST NOT return its text to the composer or to the queue, because the server can have applied it. The TUI MUST set `failed` for all three. The notice MUST read `<op> outcome unknown; inspect the thread before sending again. The text is in history.`, where `<op>` is `send`, `steer` or `followup`.
+- A tool declined because of a new instruction MUST report `Declined: replaced by your new instruction`.
 - A prompt sent before a thread exists stays in the composer with `thread is not ready; wait for startup or use /new to retry`.
 - A failed keyword list MUST NOT block prompting.
 - An interrupt result for an earlier turn MUST NOT change the current state, and it MUST show no notice.

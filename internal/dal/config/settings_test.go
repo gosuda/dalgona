@@ -189,8 +189,8 @@ func requireInteractiveProductAvailability(t *testing.T) {
 			t.Fatalf("setting %s unavailable for dalgona", spec.Key)
 		}
 	}
-	if !slices.Equal(dalgonaOnly, []string{"edit_review.enabled", "memory.enabled"}) || dalCount != 15 {
-		t.Fatalf("dalgonaOnly = %v, dalCount = %d, want [edit_review.enabled memory.enabled] and 15", dalgonaOnly, dalCount)
+	if !slices.Equal(dalgonaOnly, []string{"edit_review.enabled", "memory.enabled", "lsp.enabled"}) || dalCount != 14 {
+		t.Fatalf("dalgonaOnly = %v, dalCount = %d, want [edit_review.enabled memory.enabled lsp.enabled] and 14", dalgonaOnly, dalCount)
 	}
 }
 
@@ -288,11 +288,16 @@ func TestDalRejectsMemoryInteractiveEditWhileLoadingMemoryFile(t *testing.T) {
 		t.Fatalf("dal rejected [memory] during file load: %v", err)
 	}
 	requireConfigValue(t, loaded.Memory.Enabled, false)
-	edited, err := loaded.With(config.SettingEdit{Key: "lsp.enabled", Value: true})
-	if err != nil {
-		t.Fatalf("dal rejected lsp.enabled: %v", err)
+}
+
+func TestDalOmitsAndRejectsLSPSetting(t *testing.T) {
+	if spec, ok := config.LookupInteractiveSetting("lsp.enabled"); ok && spec.Available(config.ProductDal) {
+		t.Error("dal offers lsp.enabled")
 	}
-	requireConfigValue(t, edited.LSP.Enabled, true)
+	cfg := config.Config{Product: config.ProductDal}
+	if _, err := cfg.With(config.SettingEdit{Key: "lsp.enabled", Value: true}); err == nil || err.Error() != "lsp is a dalgona setting" {
+		t.Errorf("dal lsp.enabled write error = %v, want lsp is a dalgona setting", err)
+	}
 }
 
 func TestWriteSettingsPreservesEditStyleTableRows(t *testing.T) {

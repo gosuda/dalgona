@@ -16,6 +16,7 @@ import (
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/dal/model/openai"
+	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
 const (
@@ -23,12 +24,12 @@ const (
 	apiKeyEnv              = "META_API_KEY" //nolint:gosec // G101: environment variable name, not a credential value
 	toolNamePrefix         = "_"
 	maxAttestedToolNameLen = 63
-	guidanceLoginHint      = "run dal login muse-code or set META_API_KEY"
 	guidanceBillingURL     = "https://muse.meta.ai"
 )
 
 type Config struct {
 	BaseURL        string
+	Product        config.Product
 	APIKey         func(context.Context) (string, error)
 	Client         *http.Client
 	Retry          model.RetryOptions
@@ -38,13 +39,15 @@ type Config struct {
 type Provider struct {
 	openai         *openai.Provider
 	contextWindows map[string]int
+	loginHint      string
 }
 
 func New(cfg Config) *Provider {
 	baseURL := strings.TrimRight(cmp.Or(cfg.BaseURL, DefaultBaseURL), "/")
+	loginHint := "run " + string(cmp.Or(cfg.Product, config.ProductDal)) + " login muse-code or set META_API_KEY"
 	keyFn := cfg.APIKey
 	if keyFn == nil {
-		keyFn = APIKeyFromEnv
+		keyFn = func(ctx context.Context) (string, error) { return apiKeyFromEnv(ctx, loginHint) }
 	}
 	return &Provider{
 		openai: openai.New(openai.Config{
@@ -57,16 +60,17 @@ func New(cfg Config) *Provider {
 			OmitToolChoice:     true,
 		}),
 		contextWindows: cfg.ContextWindows,
+		loginHint:      loginHint,
 	}
 }
 
-func APIKeyFromEnv(ctx context.Context) (string, error) {
+func apiKeyFromEnv(ctx context.Context, loginHint string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	key := os.Getenv(apiKeyEnv)
 	if key == "" {
-		return "", errors.New("META_API_KEY is not set; " + guidanceLoginHint)
+		return "", errors.New("META_API_KEY is not set; " + loginHint)
 	}
 	return key, nil
 }
@@ -79,13 +83,13 @@ func (p *Provider) Stream(ctx context.Context, req model.Request) (model.Stream,
 	if err != nil {
 		return nil, err
 	}
-	return newAttestationStream(inner, unprefix), nil
+	return newAttestationStream(inner, unprefix, p.loginHint), nil
 }
 
 func (p *Provider) Models(ctx context.Context) ([]model.Model, error) {
 	listed, err := p.openai.Models(ctx)
 	if err != nil {
-		return nil, enrichError(err, 0, nil)
+		return nil, enrichError(err, 0, nil, p.loginHint)
 	}
 	return mergeKnownModels(listed, p.contextWindows), nil
 }
@@ -134,18 +138,20 @@ type attestationStream struct {
 	inner     model.Stream
 	events    chan model.Event
 	unprefix  map[string]string
+	loginHint string
 	closing   chan struct{}
 	done      chan struct{}
 	closeOnce sync.Once
 }
 
-func newAttestationStream(inner model.Stream, unprefix map[string]string) *attestationStream {
+func newAttestationStream(inner model.Stream, unprefix map[string]string, loginHint string) *attestationStream {
 	s := &attestationStream{
-		inner:    inner,
-		events:   make(chan model.Event, 64),
-		unprefix: unprefix,
-		closing:  make(chan struct{}),
-		done:     make(chan struct{}),
+		inner:     inner,
+		events:    make(chan model.Event, 64),
+		unprefix:  unprefix,
+		loginHint: loginHint,
+		closing:   make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 	go s.pump()
 	return s
@@ -172,7 +178,7 @@ func (s *attestationStream) transform(event model.Event) model.Event {
 		}
 		return value
 	case model.Error:
-		value.Err = enrichError(value.Err, value.Status, value.Body)
+		value.Err = enrichError(value.Err, value.Status, value.Body, s.loginHint)
 		if value.Err != nil {
 			value.Message = value.Err.Error()
 		}
@@ -207,7 +213,7 @@ func (s *attestationStream) Close() error {
 	return err
 }
 
-func enrichError(err error, status int, body []byte) error {
+func enrichError(err error, status int, body []byte, guidanceLoginHint string) error {
 	if err == nil {
 		return nil
 	}

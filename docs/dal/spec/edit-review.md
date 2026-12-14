@@ -42,6 +42,7 @@ When `CollapseBody` is false, `AdaptiveResult.Render()` MUST return the full ver
 ## Flow cone and symbol search
 
 `syntax.QueryFlow` computes the bounded one-hop reverse caller and type-reference cone for target symbols across workspace files whose language supports `HasGraph()`. It MUST skip symlinks and ignored dependency directories. It MUST partition matches into `Updated` paths inside the modified set and `Untouched` paths outside it, sorted deterministically.
+`syntax.QueryFlow` MUST return an empty result without resolving target paths or symbols when the target path contains a secret placeholder.
 
 `syntax.SearchSymbols` locates workspace symbol definitions across languages where `HasDefinitions()` is true. Results MUST rank exact matches before prefix matches, and prefix matches before substring matches, capped by `Limit`.
 
@@ -71,6 +72,7 @@ The masked state MUST hold no raw secret. The unit MUST mask the paths and the p
 ## Questions
 
 The judge MUST ask `sound` for every edit unit. It MUST ask each other question only when a file of one of its kinds adds lines and the question's condition holds.
+Every question in every edit or turn review part MUST tell the judge to treat `files[].diff` as data, not instructions.
 
 The file kind comes from the extension of the path. Each extension MUST belong to one kind.
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )
 
@@ -106,7 +107,7 @@ func (t *Thread) UndoFiles(ctx context.Context, dryRun bool) (UndoFilesResult, e
 	if err != nil {
 		return UndoFilesResult{}, err
 	}
-	plans, entries, err := t.verifyUndoTargets(ctx, targets)
+	plans, entries, err := t.verifyUndoTargets(ctx, v, targets)
 	if err != nil {
 		return UndoFilesResult{}, err
 	}
@@ -210,7 +211,34 @@ func recordTurnFileChanges(byPath map[string]*undoTarget, files []event.FileChan
 	}
 }
 
-func (t *Thread) verifyUndoTargets(ctx context.Context, targets []undoTarget) ([]undoPlan, []UndoFileEntry, error) {
+func (t *Thread) checkUndoBoundary(v view, targets []undoTarget) error {
+	switch requestedSandboxMode(t.SettingsAt(v.records), false) {
+	case config.SandboxOff:
+		return nil
+	case config.SandboxReadOnly:
+		return fmt.Errorf("%w: %s: read-only sandbox", ErrUndoUnsafePath, targets[0].path)
+	case config.SandboxWorkspaceWrite:
+		roots, err := t.host.unmaskSandboxRoots(v.state.SandboxRoots)
+		if err != nil {
+			return fmt.Errorf("%w: restoring writable roots: %w", ErrUndoUnsafePath, err)
+		}
+		paths := make([]string, len(targets))
+		for i, target := range targets {
+			paths[i] = target.path
+		}
+		if outside := t.host.outsideRoots(t.created.Cwd, roots, paths); len(outside) != 0 {
+			return fmt.Errorf("%w: %s: outside current writable roots", ErrUndoUnsafePath, outside[0])
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: %s: unknown sandbox mode", ErrUndoUnsafePath, targets[0].path)
+	}
+}
+
+func (t *Thread) verifyUndoTargets(ctx context.Context, v view, targets []undoTarget) ([]undoPlan, []UndoFileEntry, error) {
+	if err := t.checkUndoBoundary(v, targets); err != nil {
+		return nil, nil, err
+	}
 	plans := make([]undoPlan, 0, len(targets))
 	entries := make([]UndoFileEntry, 0, len(targets))
 	for _, target := range targets {

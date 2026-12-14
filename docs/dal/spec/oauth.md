@@ -25,6 +25,9 @@ Each entry MUST take its client identifiers, scopes, endpoints, and parameter na
 
 Senpi provides browser login methods plus paste normalization. It MUST NOT imply a Senpi subscription OAuth flow. `dal/model/anthropic` and `internal/dal/auth/oauth` MUST remain pure-Go HTTP without subprocesses for API keys and `sk-ant-oat01-` setup-tokens. Anthropic subscription sign-in MUST route through the isolated `internal/dal/model/claudesub` bridge. That bridge uses `claude auth login --claudeai` in a `0700` `CLAUDE_CONFIG_DIR`, `claude --print --output-format stream-json`, and an ephemeral `127.0.0.1:0` per-turn-nonce HTTP JSON-RPC MCP tool bridge. `/login` MUST expose at most one `Sign in` action and one `API key` action per provider.
 
+In noninteractive mode, the Claude CLI MUST allow only the Dalgona MCP tools advertised for the current request.
+Built-in tools MUST remain disabled. Dalgona MUST apply its normal approval rules to each call.
+
 `THIRD_PARTY_NOTICES.md` MUST carry MIT sections for `pi`, `senpi`, and `oh-my-pi`. Each section MUST copy the full donor license text and all copyright lines.
 
 ## Authorization code with PKCE

@@ -13,11 +13,12 @@ import (
 )
 
 const (
-	mcpNotice       = "dalgona ignores the MCP servers the editor sent; configure them in config.toml"
-	modelRefusal    = "session model is not supported; set model in config.toml"
-	replayPageLimit = 100
-	stopEndTurn     = "end_turn"
-	stopCancelled   = "cancelled"
+	mcpNotice           = "dalgona ignores the MCP servers the editor sent; configure them in config.toml"
+	modelRefusal        = "session model is not supported; set model in config.toml"
+	replayPageLimit     = 100
+	sessionListPageSize = 50
+	stopEndTurn         = "end_turn"
+	stopCancelled       = "cancelled"
 )
 
 var errDaemonLost = errors.New("the daemon connection closed")
@@ -262,22 +263,67 @@ func (a *adapter) listSessions(ctx context.Context, params jsontext.Value) (repl
 	if err != nil {
 		return reply{}, err
 	}
-	var list rpc.ThreadListResponse
-	if err = d.client.Call(ctx, "thread/list", rpc.ThreadListParams{Cursor: p.Cursor}, &list); err != nil {
+	out, err := a.collectSessions(ctx, d, p.Cursor, p.Cwd)
+	if err != nil {
 		return reply{}, coded(err)
 	}
-	return reply{result: sessionList(list, p.Cwd)}, nil
+	return reply{result: out}, nil
 }
 
-func sessionList(list rpc.ThreadListResponse, cwd string) listResult {
-	out := listResult{Sessions: make([]sessionInfo, 0, len(list.Data)), NextCursor: list.NextCursor}
-	for _, t := range list.Data {
-		if cwd != "" && t.Cwd != cwd {
-			continue
+func (a *adapter) collectSessions(ctx context.Context, d *daemonConn, cursor, cwd string) (listResult, error) {
+	out := listResult{Sessions: []sessionInfo{}}
+	matched := make(map[string]struct{})
+	var seen map[string]struct{}
+	for {
+		var list rpc.ThreadListResponse
+		if err := d.client.Call(ctx, "thread/list", rpc.ThreadListParams{Cursor: cursor}, &list); err != nil {
+			return listResult{}, err
 		}
-		out.Sessions = append(out.Sessions, sessionInfo{SessionID: t.ID, Cwd: t.Cwd, Title: cmp.Or(t.Name, t.Preview), UpdatedAt: isoTime(t.UpdatedAt)})
+		out.Sessions = appendMatchingSessions(out.Sessions, list.Data, cwd, matched)
+		next := list.NextCursor
+		if next == "" || next == cursor {
+			return out, nil
+		}
+		if cwd == "" || len(out.Sessions) >= sessionListPageSize {
+			out.NextCursor = next
+			return out, nil
+		}
+		var fresh bool
+		seen, fresh = recordCursor(seen, cursor, next)
+		if !fresh {
+			return out, nil
+		}
+		cursor = next
 	}
-	return out
+}
+
+func appendMatchingSessions(dst []sessionInfo, threads []rpc.Thread, cwd string, matched map[string]struct{}) []sessionInfo {
+	for _, t := range threads {
+		if cwd != "" {
+			if _, duplicate := matched[t.ID]; t.Cwd != cwd || duplicate {
+				continue
+			}
+			matched[t.ID] = struct{}{}
+		}
+		dst = append(dst, sessionInfo{
+			SessionID: t.ID,
+			Cwd:       t.Cwd,
+			Title:     cmp.Or(t.Name, t.Preview),
+			UpdatedAt: isoTime(t.UpdatedAt),
+		})
+	}
+	return dst
+}
+
+func recordCursor(seen map[string]struct{}, cursor, next string) (map[string]struct{}, bool) {
+	if seen == nil {
+		seen = map[string]struct{}{cursor: {}}
+	}
+	if _, dup := seen[next]; dup {
+		return seen, false
+	}
+	seen[next] = struct{}{}
+	return seen, true
 }
 
 func isoTime(seconds int64) string {

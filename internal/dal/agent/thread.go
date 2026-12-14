@@ -263,7 +263,11 @@ func (t *Thread) Settings() (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	return t.host.effectiveSettings(t.created, v.records, t.host.Config()), nil
+	return t.SettingsAt(v.records), nil
+}
+
+func (t *Thread) SettingsAt(records []event.Seqd) Settings {
+	return t.host.effectiveSettings(t.created, records, t.host.Config())
 }
 
 func (t *Thread) currentTools() *toolset {
@@ -655,27 +659,50 @@ func (a *actor) append(ctx context.Context, events ...event.Event) (uint64, erro
 		return a.head(), err
 	}
 	last, err := a.t.host.journal.Append(ctx, a.t.id, raws...)
-	if last == a.head()+uint64(len(events)) {
-		a.state = state
-		for i, item := range events {
-			seq := a.head() + 1
-			a.records = append(a.records, event.Seqd{Seq: seq, Event: item})
-			a.sizes = append(a.sizes, len(raws[i]))
-			a.publish(Update{Kind: UpdateEvent, Thread: a.t.id, Seq: seq, Event: item})
+	result := a.finishAppend(ctx, events, state, raws, appendResult{last, err})
+	return result.head, result.err
+}
+
+func (a *actor) finishAppend(ctx context.Context, events []event.Event, state event.State, raws [][]byte, result appendResult) appendResult {
+	last, err := result.head, result.err
+	_, failed := errors.AsType[*journal.AppendError](err)
+	end := a.head() + uint64(len(events))
+	if failed && last > a.head() && last < end {
+		prefix := events[:last-a.head()]
+		partial, _, foldErr := a.prepareAppend(prefix)
+		if foldErr != nil {
+			a.damage = foldErr
+			return appendResult{a.head(), errors.Join(err, foldErr)}
 		}
-		a.t.host.noteAppend(a.t.id, a.head(), state)
-		if err != nil {
-			a.t.host.log.Warn("agent: journal mirror or volume sync failed after the fsynced append", "thread", a.t.id, "seq", last, "error", err)
+		a.recordAppend(prefix, partial, raws)
+	}
+	if last == end {
+		a.recordAppend(events, state, raws)
+		if !failed {
+			if err != nil {
+				a.t.host.log.Warn("agent: journal mirror or volume sync failed after the fsynced append", "thread", a.t.id, "seq", last, "error", err)
+			}
+			return appendResult{a.head(), nil}
 		}
-		return a.head(), nil
 	}
 	if err != nil {
 		a.captureJournalFailure(ctx, err)
-		return a.head(), cancellationCause(ctx, err)
+		return appendResult{a.head(), cancellationCause(ctx, err)}
 	}
 	a.damage = fmt.Errorf("agent: append to %s: journal head %d after appending %d events at %d", a.t.id, last, len(events), a.head())
 	a.captureJournalFailure(ctx, a.damage)
-	return a.head(), a.damage
+	return appendResult{a.head(), a.damage}
+}
+
+func (a *actor) recordAppend(events []event.Event, state event.State, raws [][]byte) {
+	a.state = state
+	for i, item := range events {
+		seq := a.head() + 1
+		a.records = append(a.records, event.Seqd{Seq: seq, Event: item})
+		a.sizes = append(a.sizes, len(raws[i]))
+		a.publish(Update{Kind: UpdateEvent, Thread: a.t.id, Seq: seq, Event: item})
+	}
+	a.t.host.noteAppend(a.t.id, a.head(), state)
 }
 
 func (a *actor) prepareAppend(events []event.Event) (event.State, [][]byte, error) {

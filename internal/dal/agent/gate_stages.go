@@ -134,7 +134,11 @@ func (w *worker) gateAutomated(ctx context.Context, gc gateCall) verdict {
 	if decider == nil {
 		return decline("decider", "declined by decider: no decider is configured")
 	}
-	decision, err := decider.Decide(ctx, w.action(gc))
+	action := w.action(gc)
+	if action.maskFailed {
+		return decline("decider", "declined by decider: secret masking failed")
+	}
+	decision, err := decider.Decide(ctx, action)
 	if err != nil {
 		return decline("decider", "declined by decider: "+err.Error())
 	}

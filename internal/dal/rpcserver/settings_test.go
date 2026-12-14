@@ -409,32 +409,40 @@ func TestSettingsWriteValidatesUsageReservePctAndStatusHide(t *testing.T) {
 	}
 }
 
-func TestDalSettingWritesRejectMemoryEnabledBeforePersistence(t *testing.T) {
+func TestDalSettingWritesRejectMemoryAndLSPBeforePersistence(t *testing.T) {
 	r := newRig(t, config.ApprovalAuto)
 	r.cfg.Config.Product = config.ProductDal
 	setDefaultSettings(t, r)
 	c := r.connect()
 	path := filepath.Join(r.home, "settings.toml")
-	c.ok("config/value/write", batchEdit("lsp.enabled", true), nil)
+	c.ok("config/value/write", batchEdit("notifications", false), nil)
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, enabled := range []bool{true, false} {
-		c.fails("config/value/write", batchEdit("memory.enabled", enabled), rpc.CodeInvalidParams, "memory is a dalgona setting")
-		c.fails("config/batchWrite", map[string]any{"edits": []any{
-			batchEdit("theme", "day"),
-			batchEdit("memory.enabled", enabled),
-		}}, rpc.CodeInvalidParams, "memory is a dalgona setting")
-		after, readErr := os.ReadFile(path)
-		if readErr != nil {
-			t.Fatal(readErr)
+	settings := readSettings(t, c)
+	for _, root := range []string{"memory", "lsp"} {
+		key := root + ".enabled"
+		if _, offered := settings[key]; offered {
+			t.Fatalf("dal offers %s", key)
 		}
-		if !bytes.Equal(before, after) {
-			t.Fatalf("rejected memory edit changed settings.toml: %q", after)
+		for _, enabled := range []bool{true, false} {
+			edit := batchEdit(key, enabled)
+			message := root + " is a dalgona setting"
+			c.fails("config/value/write", edit, rpc.CodeInvalidParams, message)
+			c.fails("config/batchWrite", map[string]any{"edits": []any{
+				batchEdit("notifications", true), edit,
+			}}, rpc.CodeInvalidParams, message)
+			after, readErr := os.ReadFile(path)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatalf("rejected %s=%t changed settings.toml: %q", key, enabled, after)
+			}
 		}
 	}
-	if got := readSettings(t, c)["lsp.enabled"]; got != true {
-		t.Fatalf("dal lsp.enabled = %v, want true", got)
+	if got := readSettings(t, c)["notifications"]; got != false {
+		t.Fatalf("dal notifications = %v, want false", got)
 	}
 }

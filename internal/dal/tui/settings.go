@@ -237,7 +237,7 @@ func (m *model) openSettings() {
 	rows := settingRows
 	if m.conn.product == "dal" {
 		rows = slices.DeleteFunc(slices.Clone(rows), func(row settingRow) bool {
-			return row.key == "editReview" || row.key == "memory.enabled"
+			return row.key == "editReview" || row.key == "memory.enabled" || row.key == "lsp.enabled"
 		})
 	}
 	roots := []rune(values[sandboxRootsKey])

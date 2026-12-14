@@ -10,7 +10,7 @@ Build the eval:
 7. Pilot 3 to 5 cases and read one full row. Then call `approve` with stage `grader` and show five graded pilot cases.
 
 Plan and baseline:
-8. Call `split`, then `plan` with the target, guardrails, reps, stop rule and runner command.
+8. Call `split`, then `plan`.
 9. Call `approve` with stage `plan`. This is the last question for the user.
 10. Call `check` for `baseline`, run its command with `exec`, then call `gate` for `baseline`. Read every warning.
 

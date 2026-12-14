@@ -31,6 +31,10 @@ var (
 	effortAllowset = []string{string(ReasoningLow), string(ReasoningMedium), string(ReasoningHigh), string(ReasoningXHigh), string(ReasoningMax)}
 )
 
+func canonicalProviderID(id string) string {
+	return strings.ToLower(strings.TrimSpace(id))
+}
+
 func decodeTOMLDocument(path string, raw []byte) (*fileDoc, error) {
 	if err := rejectLegacySandboxKeys(path, raw); err != nil {
 		return nil, err
@@ -75,14 +79,21 @@ func firstKeyPart(node *unstable.Node) string {
 }
 
 func (c *Config) mergeProviders(current layer) error {
+	seen := make(map[string]string, len(current.doc.Providers))
 	for _, name := range slices.Sorted(maps.Keys(current.doc.Providers)) {
+		canonical := canonicalProviderID(name)
+		if prior, ok := seen[canonical]; ok {
+			loc := lineMap(current.path, current.raw)["providers."+name]
+			return fmt.Errorf("%s:%d: providers.%s duplicates providers.%s", loc.file, loc.line, name, prior)
+		}
+		seen[canonical] = name
 		value := current.doc.Providers[name]
-		c.Providers[name] = ProviderSpec{
+		c.Providers[canonical] = ProviderSpec{
 			Wire:      strings.TrimSpace(value.Wire),
 			BaseURL:   strings.TrimSpace(value.BaseURL),
 			APIKeyEnv: strings.TrimSpace(value.APIKeyEnv),
 		}
-		c.mergeProviderModels(name, value.Models)
+		c.mergeProviderModels(canonical, value.Models)
 	}
 	return c.mergeDeclarativeProviders(current)
 }
@@ -112,7 +123,7 @@ func (c *Config) mergeDeclarativeProviders(current layer) error {
 }
 
 func checkDeclarativeProvider(file string, line int, entry declarativeProviderDoc, seen map[string]bool) (string, error) {
-	id := strings.TrimSpace(entry.ID)
+	id := canonicalProviderID(entry.ID)
 	if id == "" {
 		return "", fmt.Errorf("%s:%d: [[providers]] entry requires a non-empty id", file, line)
 	}
@@ -170,29 +181,64 @@ type arrayProviderLineScanner struct {
 }
 
 func providerLineOrigins(path string, raw []byte) map[string]origin {
-	out := map[string]origin{}
 	if hasArrayProviders(raw) {
+		out := map[string]origin{}
 		scanner := arrayProviderLineScanner{file: filepath.Base(path), raw: raw, out: out}
 		scanner.scan()
 		return out
 	}
-	return tableProviderModelOrigins(lineMap(path, raw))
+	return tableProviderOrigins(filepath.Base(path), raw)
 }
 
-func tableProviderModelOrigins(lines map[string]origin) map[string]origin {
+func tableProviderOrigins(file string, raw []byte) map[string]origin {
 	out := map[string]origin{}
-	for key, loc := range lines {
-		rest, ok := strings.CutPrefix(key, "providers.")
-		if !ok {
-			continue
+	var visit func([]string, *unstable.Node) []string
+	visit = func(parts []string, expr *unstable.Node) []string {
+		keys := expr.Key()
+		for keys.Next() {
+			parts = append(parts, string(keys.Node().Data))
 		}
-		providerID, modelPart, ok := strings.Cut(rest, ".models.")
-		if !ok || providerID == "" || modelPart == "" {
-			continue
+		if key := providerOriginKey(parts, expr.Kind); key != "" {
+			out[key] = origin{file: file, line: tomlKeyLine(raw, expr)}
 		}
-		out["models."+providerID+"/"+modelPart] = loc
+		if expr.Kind == unstable.KeyValue && parts[0] == "providers" && expr.Value().Kind == unstable.InlineTable {
+			children := expr.Value().Children()
+			for children.Next() {
+				visit(parts, children.Node())
+			}
+		}
+		return parts
+	}
+	var parser unstable.Parser
+	var section []string
+	parser.Reset(raw)
+	for parser.NextExpression() {
+		expr := parser.Expression()
+		if expr.Kind == unstable.KeyValue {
+			visit(section, expr)
+		} else {
+			section = visit(section[:0], expr)
+		}
 	}
 	return out
+}
+
+func providerOriginKey(parts []string, kind unstable.Kind) string {
+	if len(parts) < 3 || parts[0] != "providers" {
+		return ""
+	}
+	id := canonicalProviderID(parts[1])
+	if len(parts) > 3 && parts[2] == "models" {
+		return "models." + id + "/" + strings.Join(parts[3:], ".")
+	}
+	if len(parts) == 3 && kind == unstable.KeyValue {
+		return providerFieldPrefix(id) + parts[2]
+	}
+	return ""
+}
+
+func providerFieldPrefix(id string) string {
+	return "providers[" + id + "]."
 }
 
 func (s *arrayProviderLineScanner) scan() {
@@ -247,7 +293,7 @@ func (s *arrayProviderLineScanner) handleKeyValue(expression *unstable.Node) {
 	}
 	key := tomlKey(expression)
 	if s.subPath == "" && key == "id" && expression.Value().Kind == unstable.String {
-		s.blockID = strings.TrimSpace(string(expression.Value().Data))
+		s.blockID = canonicalProviderID(string(expression.Value().Data))
 	}
 	suffix := key
 	if s.subPath != "" {
@@ -268,7 +314,7 @@ func (s *arrayProviderLineScanner) flush() {
 			s.out["providers."+s.blockID] = loc
 			continue
 		}
-		s.out["providers."+s.blockID+"."+rec.suffix] = loc
+		s.out[providerFieldPrefix(s.blockID)+rec.suffix] = loc
 		if modelSuffix, ok := strings.CutPrefix(rec.suffix, "models."); ok && modelSuffix != "" {
 			s.out["models."+s.blockID+"/"+modelSuffix] = loc
 		}
@@ -288,14 +334,15 @@ func (c *Config) validateProviders() []error {
 func (c *Config) validateProvider(id string, spec ProviderSpec) []error {
 	var errs []error
 	prefix := "providers." + id
+	field := providerFieldPrefix(id)
 	if spec.Wire != "" && !one(spec.Wire, providerWires...) {
-		errs = append(errs, c.valueError(prefix+".wire", prefix+".wire must be one of "+strings.Join(providerWires, ", ")))
+		errs = append(errs, c.valueError(field+"wire", prefix+".wire must be one of "+strings.Join(providerWires, ", ")))
 	}
 	if spec.BaseURL != "" && !validProviderURL(spec.BaseURL) {
-		errs = append(errs, c.valueError(prefix+".base_url", prefix+".base_url must be an http or https URL with a host"))
+		errs = append(errs, c.valueError(field+"base_url", prefix+".base_url must be an http or https URL with a host"))
 	}
 	if spec.APIKeyEnv != "" && !envVarNameRe.MatchString(spec.APIKeyEnv) {
-		errs = append(errs, c.valueError(prefix+".api_key_env", prefix+".api_key_env must be a valid environment variable name"))
+		errs = append(errs, c.valueError(field+"api_key_env", prefix+".api_key_env must be a valid environment variable name"))
 	}
 	return errs
 }

@@ -44,6 +44,18 @@ func TestPresetAndWorktreeFlagsPassThrough(t *testing.T) {
 		wantRest   []string
 	}{
 		{
+			name:       "model before local",
+			args:       []string{"-m", "openai/gpt", "--local"},
+			wantRemote: "",
+			wantRest:   []string{"-m", "openai/gpt"},
+		},
+		{
+			name:       "prompt consumes selector text",
+			args:       []string{"-p", "--remote", "box"},
+			wantRemote: "default-remote",
+			wantRest:   []string{"-p", "--remote", "box"},
+		},
+		{
 			name:       "preset and worktree with local",
 			args:       []string{"--preset", "Deep", "--worktree", "--local", "-p", "hi"},
 			wantRemote: "",

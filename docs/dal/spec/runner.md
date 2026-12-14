@@ -86,6 +86,9 @@ The shim MUST read `cancel` after it writes `pid` and before it starts the comma
 
 When `ProcessSpec.Lease` is positive, the runner MUST write an atomic `lease` deadline file in the run directory before launching the shim. `RenewLease` (and remote RPC `process/renewLease`) MUST replace `lease` with a fresh deadline while the run has no `exit` record. The shim MUST check `lease` before start, after start, and while waiting for the command. When the recorded deadline passes without renewal, the shim MUST send `TERM` to the command run. It MUST escalate to `KILL` after five seconds. Background leases therefore stay enforced even after host exit.
 
+Closing the exec tool MUST wait for pending background lease terminations and report any failure to observe exit within the termination deadline.
+`exec` MUST report background lease expiry cleanup errors once on the next `Close`, even if cleanup finished before `Close` began.
+
 A tool that signals a run MUST poll `Read` until `Exit` exists before the tool returns. The poll MUST stop at a bounded deadline. `AwaitExit` MUST advance through output using bounded `ReadProcessPage` requests rather than rereading from offset zero. The tool MUST report a deadline timeout as an error. A `Read` error that the tool deadline causes MUST surface as the deadline timeout. A `Read` error from caller cancellation or I/O failure MUST surface unchanged.
 
 The poll MUST end when the caller's context ends, and it MUST return that context's cause. A tool's own timeout MUST NOT end the poll. On caller cancellation `exec` MUST bound its `TERM` grace and `KILL` exit wait before returning the caller context cause.

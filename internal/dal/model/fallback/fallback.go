@@ -16,6 +16,7 @@ import (
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
+	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
 type State uint8
@@ -128,9 +129,8 @@ func (e *ExhaustedError) recoveryHint() string {
 	} else if e.EarliestETA > 0 {
 		items = append(items, "next retry in "+formatCooldownETA(e.EarliestETA))
 	}
-	recovery := cmp.Or(e.RecoveryCommand, recoveryCommandFor(e.Failures, e.EarliestProvider))
-	if recovery != "" {
-		items = append(items, "recover: "+recovery)
+	if e.RecoveryCommand != "" {
+		items = append(items, "recover: "+e.RecoveryCommand)
 	}
 	return strings.Join(items, "; ")
 }
@@ -184,6 +184,7 @@ type pinKey struct {
 type Router struct {
 	pool             *pool.Pool
 	breaker          *FallbackCircuitBreaker
+	product          config.Product
 	now              func() time.Time
 	allowedProviders map[string]bool
 
@@ -192,6 +193,12 @@ type Router struct {
 }
 
 type RouterOption func(*Router)
+
+func WithProduct(product config.Product) RouterOption {
+	return func(r *Router) {
+		r.product = product
+	}
+}
 
 func WithCircuitBreaker(breaker *FallbackCircuitBreaker) RouterOption {
 	return func(r *Router) {
@@ -223,9 +230,10 @@ func WithAllowedProviders(providers ...string) RouterOption {
 
 func NewRouter(credentialPool *pool.Pool, opts ...RouterOption) *Router {
 	r := &Router{
-		pool:   credentialPool,
-		now:    time.Now,
-		pinned: make(map[pinKey]Candidate),
+		pool:    credentialPool,
+		product: config.ProductDal,
+		now:     time.Now,
+		pinned:  make(map[pinKey]Candidate),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -285,7 +293,7 @@ func (r *Router) Execute(ctx context.Context, plan Plan, req model.Request, cb C
 		}
 		failures = append(failures, res.failure)
 	}
-	exhausted := buildExhaustedError(failures, r.now())
+	exhausted := buildExhaustedError(failures, r.now(), string(r.product))
 	notify(cb.OnNotice, "warning: "+exhausted.Error())
 	return Outcome{State: StateTerminalExhausted}, exhausted
 }

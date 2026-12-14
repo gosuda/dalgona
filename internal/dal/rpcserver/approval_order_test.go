@@ -2,13 +2,36 @@ package rpcserver
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
 const methodCommandApproval = "item/commandExecution/requestApproval"
+
+func connectWithQuiesce(t *testing.T, r *rig) *wireClient {
+	t.Helper()
+	return r.connectWith(ServeOptions{Extensions: map[string]Extension{
+		"test/quiesce": func(ctx context.Context, _ jsontext.Value) (jsontext.Value, error) {
+			s, ok := ctx.Value(serverKey{}).(*server)
+			if !ok || s == nil {
+				return nil, errors.New("missing server")
+			}
+			s.tasks.Wait()
+			return nil, invalidRequest("quiesced")
+		},
+	}})
+}
+
+func quiesceRequests(t *testing.T, c *wireClient) {
+	t.Helper()
+	c.fails("test/quiesce", map[string]any{}, rpc.CodeInvalidRequest, "quiesced")
+	drainRequests(c)
+}
 
 func awaitApprovalOffer(t *testing.T, updates <-chan agent.Update) string {
 	t.Helper()
@@ -55,7 +78,7 @@ func approvalAfterResolution(t *testing.T, c *wireClient) (string, bool) {
 
 func TestServeOwnApprovalInterruptedAtOfferGetsNoRequestAfterItsResolution(t *testing.T) {
 	r := newDalgonaRig(t)
-	c := r.connect()
+	c := connectWithQuiesce(t, r)
 	thread := startQuestionThread(t, r, c)
 	observer := thread.Subscribe()
 	defer thread.Unsubscribe(observer)
@@ -72,7 +95,7 @@ func TestServeOwnApprovalInterruptedAtOfferGetsNoRequestAfterItsResolution(t *te
 		})
 		drainRequests(c)
 	}
-	time.Sleep(100 * time.Millisecond)
+	quiesceRequests(t, c)
 	if id, late := approvalAfterResolution(t, c); late {
 		t.Fatalf("%s for %s arrived after its serverRequest/resolved", methodCommandApproval, id)
 	}
@@ -80,7 +103,7 @@ func TestServeOwnApprovalInterruptedAtOfferGetsNoRequestAfterItsResolution(t *te
 
 func TestServeChildApprovalWithdrawnAtOfferGetsNoRequestAfterItsResolution(t *testing.T) {
 	r := newDalgonaRig(t)
-	c := r.connect()
+	c := connectWithQuiesce(t, r)
 	parent := startQuestionThread(t, r, c)
 	child, err := r.host.Start(t.Context(), agent.ThreadSpec{Cwd: r.cwd, Parent: parent.ID()})
 	if err != nil {
@@ -106,7 +129,7 @@ func TestServeChildApprovalWithdrawnAtOfferGetsNoRequestAfterItsResolution(t *te
 		})
 		drainRequests(c)
 	}
-	time.Sleep(100 * time.Millisecond)
+	quiesceRequests(t, c)
 	if id, late := approvalAfterResolution(t, c); late {
 		t.Fatalf("%s for %s arrived after its serverRequest/resolved", methodCommandApproval, id)
 	}

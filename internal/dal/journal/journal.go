@@ -10,12 +10,15 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cockroachdb/pebble/v2"
 )
 
 const backupInterval = 30 * time.Minute
@@ -51,6 +54,7 @@ type sessionState struct {
 	damaged    bool
 	damagedSeq uint64
 	dirSynced  bool
+	unmirrored uint64
 }
 
 type emitRec struct {
@@ -140,6 +144,9 @@ func open(dir string, shared bool) (_ *Store, retErr error) {
 	}
 	s.syncfsRoot = os.Getenv("DALGONA_SYNCFS")
 	if err := s.attach(); err != nil {
+		if errors.Is(err, errMirrorBusy) || isLockBusy(err) {
+			return nil, &homeOwnedError{home: dir, cause: err}
+		}
 		return nil, err
 	}
 	s.startBackup()
@@ -161,6 +168,19 @@ func (s *Store) attach() error {
 	return s.reconcileStore()
 }
 
+type homeOwnedError struct {
+	home  string
+	cause error
+}
+
+func (e *homeOwnedError) Error() string {
+	return "another dalgona process owns " + e.home
+}
+
+func (e *homeOwnedError) Unwrap() error {
+	return e.cause
+}
+
 func acquireHomeLock(dir string) (*os.File, error) {
 	lock, err := openLockFile(filepath.Join(dir, "daemon.lock"))
 	if err != nil {
@@ -171,7 +191,7 @@ func acquireHomeLock(dir string) (*os.File, error) {
 		return lock, nil
 	}
 	if err == nil {
-		err = fmt.Errorf("another dalgona process owns %s", dir)
+		err = &homeOwnedError{home: dir}
 	}
 	return nil, errors.Join(err, lock.Close())
 }
@@ -188,34 +208,66 @@ func (s *Store) setMirrorSnapshot(snap mirrorSnapshot) {
 	s.setMirror(snap.mirror)
 }
 
+func (s *Store) quarantineDamagedMirror(path string, err error) error {
+	if errors.Is(err, errMirrorBusy) || isLockBusy(err) || errors.Is(err, os.ErrPermission) {
+		return err
+	}
+	info, statErr := os.Lstat(path)
+	wrongFormat := statErr == nil && info.Mode().IsRegular()
+	if !wrongFormat && !pebble.IsCorruptionError(err) && !strings.HasPrefix(err.Error(), "journal: state.db version ") {
+		return err
+	}
+	if moveErr := quarantineDB(s.dir, s.quarantineDir()); moveErr != nil {
+		return errors.Join(err, moveErr)
+	}
+	return nil
+}
+
 func (s *Store) openMirrorSnapshot() (map[string]*sessIndex, error) {
 	path := filepath.Join(s.dir, "state.db")
-	snap, openErr := openUsableDBSnapshot(path, s.shared)
-	if openErr == nil {
-		s.setMirrorSnapshot(snap)
-		return snap.events, nil
-	}
-	if err := quarantineDB(s.dir, s.quarantineDir()); err != nil {
-		return nil, errors.Join(openErr, err)
-	}
-	snap, backupErr := recoverBackupSnapshot(s.dir, s.shared)
-	if backupErr == nil && snap.mirror != nil {
-		s.setMirrorSnapshot(snap)
-		return snap.events, nil
-	}
-	if backupErr != nil {
-		slog.Warn("journal: state.db.bak could not be restored", "error", backupErr)
-	}
-	if err := quarantineDB(s.dir, s.quarantineDir()); err != nil {
-		return nil, errors.Join(openErr, backupErr, err)
-	}
-	db, err := openDB(path)
+	gate, err := lockGateBounded(path+".lock", mirrorOpenWait)
 	if err != nil {
 		return nil, err
 	}
-	s.setMirror(db)
-	s.idx = &dbIndex{events: map[string]*sessIndex{}, sessions: map[string]sessionRow{}}
-	return map[string]*sessIndex{}, nil
+	snap, err := s.recoverMirror(path)
+	if err != nil {
+		return nil, errors.Join(err, releaseGate(gate))
+	}
+	snap.mirror.guard.file = gate
+	s.setMirrorSnapshot(snap)
+	return snap.events, nil
+}
+
+func (s *Store) recoverMirror(path string) (mirrorSnapshot, error) {
+	snap, openErr := snapshotUnderGate(path, s.shared)
+	if openErr == nil {
+		return snap, nil
+	}
+	if err := s.quarantineDamagedMirror(path, openErr); err != nil {
+		return mirrorSnapshot{}, err
+	}
+	sources, sourceErr := backupSources(s.dir)
+	if sourceErr != nil {
+		slog.Warn("journal: list mirror backups", "error", sourceErr)
+	}
+	for _, source := range sources {
+		if err := restoreBackupSource(s.dir, source); err != nil {
+			slog.Warn("journal: restore mirror backup", "source", source, "error", err)
+			continue
+		}
+		if err := syncDir(s.dir); err != nil {
+			return mirrorSnapshot{}, err
+		}
+		snap, openErr = snapshotUnderGate(path, s.shared)
+		if openErr == nil {
+			return snap, nil
+		}
+		if err := s.quarantineDamagedMirror(path, openErr); err != nil {
+			return mirrorSnapshot{}, err
+		}
+		slog.Warn("journal: unusable mirror backup", "source", source, "error", openErr)
+	}
+	return snapshotUnderGate(path, s.shared)
 }
 
 func (s *Store) reconcileStore() error {
@@ -236,16 +288,16 @@ func (s *Store) reconcileStore() error {
 }
 
 func (s *Store) rebuildMirror() error {
-	if s.mirror != nil {
-		if err := s.mirror.Close(); err != nil {
-			return err
-		}
-		s.mirror = nil
+	gate := s.mirror.guard.file
+	s.mirror.guard.file = nil
+	if err := s.mirror.Close(); err != nil {
+		return errors.Join(err, releaseGate(gate))
 	}
+	s.mirror = nil
 	if err := quarantineDB(s.dir, s.quarantineDir()); err != nil {
-		return fmt.Errorf("journal: quarantine state.db: %w", err)
+		return errors.Join(fmt.Errorf("journal: quarantine state.db: %w", err), releaseGate(gate))
 	}
-	db, err := openDB(filepath.Join(s.dir, "state.db"))
+	db, err := openDBUnderGate(filepath.Join(s.dir, "state.db"), gate)
 	if err != nil {
 		return err
 	}
@@ -334,7 +386,7 @@ func (s *Store) Append(ctx context.Context, session string, events ...[]byte) (u
 	}
 	s.mu.Unlock()
 	if st.damaged {
-		return st.seq, fmt.Errorf("journal: session %s is damaged at seq %d", session, st.damagedSeq)
+		return st.seq, fmt.Errorf("journal: thread %s is damaged at seq %d", session, st.damagedSeq)
 	}
 	if len(events) == 0 {
 		return st.seq, nil
@@ -351,21 +403,93 @@ func (s *Store) writeBatch(session string, st *sessionState, events [][]byte) (u
 	if err != nil {
 		return st.seq, err
 	}
+	return s.persistBatch(session, st, batch, file)
+}
+
+type AppendError struct{ Err error }
+
+func (e *AppendError) Error() string { return e.Err.Error() }
+
+func (e *AppendError) Unwrap() error { return e.Err }
+
+type appendWriter interface {
+	io.Writer
+	Sync() error
+}
+
+func (s *Store) persistBatch(session string, st *sessionState, batch appendBatch, file appendWriter) (uint64, error) {
 	if err := writeAppend(file, batch.buf, session); err != nil {
-		st.damaged = true
-		st.damagedSeq = st.seq + 1
-		return st.seq, err
+		previous := st.seq
+		readErr := s.readFailedAppend(session, st)
+		if st.seq > previous && st.unmirrored == 0 {
+			st.unmirrored = previous + 1
+		}
+		return st.seq, &AppendError{Err: errors.Join(err, readErr)}
 	}
 	st.seq, st.hash = batch.seq, batch.hash
 	if s.shared {
-		st.observe(file)
+		st.observe(st.file)
 	}
 	syncErr := s.syncfs()
-	mirrorErr := mirrorAppend(s.mirror, session, batch.recs, batch.seq)
+	mirrorErr := s.publishBatch(session, st, batch)
 	return batch.seq, errors.Join(syncErr, mirrorErr)
 }
 
-func writeAppend(file *os.File, data []byte, session string) error {
+func (s *Store) publishBatch(session string, st *sessionState, batch appendBatch) error {
+	recs := batch.recs
+	if st.unmirrored != 0 {
+		file, err := os.Open(s.journalPath(session))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = file.Close() }()
+		cursor := replayCursor{session: session, seq: 1, prevHash: genesisPrev, collectFrom: st.unmirrored}
+		if err := replayFile(file, math.MaxInt64, &cursor); err != nil {
+			return err
+		}
+		if cursor.seq-1 != batch.seq || cursor.prevHash != batch.hash {
+			return errors.New("journal: journal changed during mirror retry")
+		}
+		recs = cursor.records
+	}
+	if err := mirrorAppend(s.mirror, session, recs, batch.seq); err != nil {
+		st.unmirrored = recs[0].seq
+		return err
+	}
+	st.unmirrored = 0
+	return nil
+}
+
+func (s *Store) readFailedAppend(session string, st *sessionState) error {
+	st.damaged, st.damagedSeq = true, st.seq+1
+	info, err := st.file.Stat()
+	if err != nil {
+		return err
+	}
+	file, err := os.Open(s.journalPath(session))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	current, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, current) || info.Size() != current.Size() {
+		return errors.New("journal: file changed during failed append")
+	}
+	cursor := replayCursor{session: session, seq: 1, prevHash: genesisPrev}
+	replayErr := replayFile(file, info.Size(), &cursor)
+	st.seq, st.hash = cursor.seq-1, cursor.prevHash
+	st.damaged, st.damagedSeq = replayErr != nil, 0
+	if st.damaged {
+		st.damagedSeq = cursor.seq
+		st.info = info
+	}
+	return replayErr
+}
+
+func writeAppend(file appendWriter, data []byte, session string) error {
 	n, err := file.Write(data)
 	if err != nil {
 		return fmt.Errorf("journal: append %s: %w", session, err)
@@ -476,11 +600,13 @@ func (s *Store) beginReplay(session string) (replaySnapshot, error) {
 }
 
 type replayCursor struct {
-	session  string
-	seq      uint64
-	prevHash string
-	fn       func(uint64, []byte) error
-	openTail bool
+	session     string
+	seq         uint64
+	prevHash    string
+	fn          func(uint64, []byte) error
+	openTail    bool
+	collectFrom uint64
+	records     []emitRec
 }
 
 type replayScanner struct {
@@ -549,8 +675,13 @@ func (c *replayCursor) replayLine(line []byte, hadNL bool) error {
 	if verified.kind != lineOK || !hadNL {
 		return &DamageError{Session: c.session, Seq: c.seq}
 	}
-	if err := c.fn(verified.seq, verified.ev); err != nil {
-		return err
+	if c.fn != nil {
+		if err := c.fn(verified.seq, verified.ev); err != nil {
+			return err
+		}
+	}
+	if c.collectFrom != 0 && verified.seq >= c.collectFrom {
+		c.records = append(c.records, emitRec{seq: verified.seq, hash: verified.hash, ev: slices.Clone(verified.ev)})
 	}
 	c.prevHash = verified.hash
 	c.seq++

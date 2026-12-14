@@ -642,9 +642,7 @@ func TestJournalSecondOpen(t *testing.T) {
 	if second != nil {
 		closeStore(t, second)
 	}
-	if err == nil || err.Error() != "another dalgona process owns "+dir {
-		t.Fatalf("second Open error = %v", err)
-	}
+	requireHomeOwned(t, dir, err)
 	closeStore(t, store)
 	if _, err := os.Stat(filepath.Join(dir, "state.db.bak")); err != nil {
 		t.Fatalf("clean close did not create a backup: %v", err)

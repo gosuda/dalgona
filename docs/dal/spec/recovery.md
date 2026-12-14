@@ -8,6 +8,7 @@ The agent core recovers a thread after a halt, Ctrl-C, SIGKILL, or host reboot. 
 - dal MUST recover a thread when `Host.Resume` opens it.
 - `Host.Recover` MUST NOT resume advisor child threads. The advisor runtime MUST resume them with `Host.ResumeWith` and the advisor tools and prompt.
 - A damaged thread MUST open read-only up to its last good sequence. Recovery MUST NOT write to it.
+- Recovery MUST NOT quarantine a mirror because another process holds its lock or access fails with a permission error.
 - Once `Host.Close` starts closing, `Host.Start`, `Host.Resume`, and `Host.ResumeWith` MUST fail fast with `ErrClosed`.
 - `Thread.Close` MUST cancel and drain active workers before stopping the thread actor loop so terminal events commit without deadlock.
 
@@ -114,4 +115,6 @@ Recovery MUST start at most one worker per thread. A second resume of a thread t
 - `Thread.UndoFiles` MUST refuse when any `exec` class tool started in that turn.
 - Before writing any file, `Thread.UndoFiles` MUST verify every target file's live on-disk SHA-256 equals `post_sha` and every `pre_blob` matches `pre_sha`.
 - On any drift, missing pre-image, or masked pre-image, `Thread.UndoFiles` MUST refuse atomically with zero partial writes.
+- `Thread.UndoFiles` MUST check every target against the thread's current write boundary before reading target files.
+- If any target is forbidden, undo MUST refuse the whole operation without writes and report the path and reason.
 - A dry run MUST run all checks and write no files.

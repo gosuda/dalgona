@@ -95,6 +95,26 @@ api_key_env = "NEW_KEY"
 	}
 }
 
+func TestQuotedProviderTableDoesNotReplaceWireOrigin(t *testing.T) {
+	base := "[providers.acme]\nbase_url = \"https://old.test\"\nwire = \"grpc\"\n"
+	override := "[providers.\"Acme.wire\"]\nbase_url = \"https://new.test\"\n"
+	for _, body := range []string{override, strings.ToLower(override)} {
+		_, err := loadConfig(t, config.ProductDalgona, base, body, config.Flags{})
+		requireConfigError(t, err, "config.toml:3: providers.acme.wire must be one of chat-completions, openai-responses, anthropic-messages")
+	}
+}
+
+func TestMixedCaseProviderErrorsUseOverridingFieldLines(t *testing.T) {
+	base := "[providers.acme]\nbase_url = \"https://old.test\"\n"
+	override := "\n[providers.Acme]\nbase_url = \"not-a-url\"\nwire = \"grpc\"\napi_key_env = \"123-BAD\"\n"
+	_, err := loadConfig(t, config.ProductDalgona, base, override, config.Flags{})
+	for _, want := range []string{"settings.toml:3: providers.acme.base_url", "settings.toml:4: providers.acme.wire", "settings.toml:5: providers.acme.api_key_env"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want substring %q", err, want)
+		}
+	}
+}
+
 func TestDeclarativeProvidersValidationErrorsIncludeFileAndLine(t *testing.T) {
 	cases := []struct {
 		name string
@@ -168,5 +188,35 @@ func TestWriteSettingsPreservesDeclarativeProviders(t *testing.T) {
 	}
 	if cfg.Model != "acme/m1" || cfg.Providers["acme"].Wire != config.WireOpenAIResponses {
 		t.Fatalf("cfg = model:%q provider:%+v", cfg.Model, cfg.Providers["acme"])
+	}
+}
+
+func TestDeclarativeProvidersIDsAreCaseInsensitive(t *testing.T) {
+	const envName = "ACME_API_KEY"
+	body := "[[providers]]\nid = \"Acme\"\nwire = \"openai-responses\"\nbase_url = \"https://llm.acme.test/v1\"\napi_key_env = \"" + envName + "\"\n\n[providers.models.Coder]\ncontext_window = 1000\n"
+	cfg, err := loadConfig(t, config.ProductDalgona, body, "", config.Flags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := config.ProviderSpec{Wire: config.WireOpenAIResponses, BaseURL: "https://llm.acme.test/v1", APIKeyEnv: envName}
+	if cfg.Providers["acme"] != want {
+		t.Fatalf("acme provider = %+v, want %+v", cfg.Providers["acme"], want)
+	}
+	if _, ok := cfg.Providers["Acme"]; ok {
+		t.Fatalf("Providers[\"Acme\"] present, providers = %+v", cfg.Providers)
+	}
+	if got := cfg.Models["acme/Coder"].ContextWindow; got != 1000 {
+		t.Fatalf("acme/Coder context_window = %d, want 1000 (models = %+v)", got, cfg.Models)
+	}
+}
+
+func TestDeclarativeProvidersDuplicateIDsDifferingInCaseRejected(t *testing.T) {
+	cases := []string{
+		"[[providers]]\nid = \"Acme\"\nbase_url = \"https://a.test/v1\"\n\n[[providers]]\nid = \"acme\"\nbase_url = \"https://b.test/v1\"\n",
+		"[[providers]]\nid = \"acme\"\nbase_url = \"https://a.test/v1\"\n\n[[providers]]\nid = \"Acme\"\nbase_url = \"https://b.test/v1\"\n",
+	}
+	for _, tc := range cases {
+		_, err := loadConfig(t, config.ProductDalgona, tc, "", config.Flags{})
+		requireConfigError(t, err, "config.toml:5: duplicate provider id \"acme\"")
 	}
 }

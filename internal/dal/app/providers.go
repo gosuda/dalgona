@@ -170,7 +170,7 @@ func (c *credentials) ensureRouter(cfg config.Config) *fallback.Router {
 	if c.router != nil {
 		return c.router
 	}
-	c.router = fallback.NewRouter(c.pool, fallback.WithAllowedProviders(providerIDs(cfg)...))
+	c.router = fallback.NewRouter(c.pool, fallback.WithProduct(c.product), fallback.WithAllowedProviders(providerIDs(cfg)...))
 	return c.router
 }
 
@@ -458,7 +458,7 @@ var specialProviderBuilders = map[string]func(providerBuildSpec) model.Provider{
 	},
 	"devin": buildDevinProvider,
 	"muse-code": func(spec providerBuildSpec) model.Provider {
-		return musecode.New(musecode.Config{BaseURL: spec.baseURL(), APIKey: spec.keyFunc(""), Retry: spec.retry, ContextWindows: spec.windows})
+		return musecode.New(musecode.Config{BaseURL: spec.baseURL(), APIKey: spec.keyFunc(""), Retry: spec.retry, ContextWindows: spec.windows, Product: spec.creds.product})
 	},
 	"zai": func(spec providerBuildSpec) model.Provider {
 		return zai.New(zai.Config{CodingBaseURL: spec.baseURL(), APIKey: spec.keyFunc(""), Retry: spec.retry, ContextWindows: spec.windows})
@@ -488,33 +488,25 @@ func buildDevinProvider(spec providerBuildSpec) model.Provider {
 
 func buildAnthropicProvider(spec providerBuildSpec) model.Provider {
 	configDir := claudesubConfigDir(spec.cfg, spec.creds.store)
+	api := anthropic.Config{BaseURL: spec.baseURL(), Retry: spec.retry, ContextWindows: spec.windows, LoginCommand: string(spec.creds.product) + " login anthropic"}
 	if spec.lease != nil {
-		return buildLeasedAnthropicProvider(spec, configDir)
+		return buildLeasedAnthropicProvider(spec, configDir, api)
 	}
 	if spec.override.key != "" && spec.override.provider == "anthropic" {
-		return anthropic.New(anthropic.Config{
-			BaseURL:        spec.baseURL(),
-			APIKey:         spec.override.apiKey(spec.creds, "anthropic", ""),
-			Retry:          spec.retry,
-			ContextWindows: spec.windows,
-		})
+		api.APIKey = spec.override.apiKey(spec.creds, "anthropic", "")
+		return anthropic.New(api)
 	}
-	api := anthropic.New(anthropic.Config{
-		BaseURL:        spec.baseURL(),
-		Token:          spec.creds.anthropicToken,
-		APIKey:         spec.override.anthropicKey(spec.creds),
-		Retry:          spec.retry,
-		ContextWindows: spec.windows,
-	})
+	api.Token = spec.creds.anthropicToken
+	api.APIKey = spec.override.anthropicKey(spec.creds)
 	sub := claudesub.New(claudesub.Config{
 		ConfigDir:      configDir,
 		Retry:          spec.retry,
 		ContextWindows: spec.windows,
 	})
-	return anthropicDispatchProvider{creds: spec.creds, api: api, sub: sub, baseDir: configDir}
+	return anthropicDispatchProvider{creds: spec.creds, api: anthropic.New(api), sub: sub, baseDir: configDir}
 }
 
-func buildLeasedAnthropicProvider(spec providerBuildSpec, configDir string) model.Provider {
+func buildLeasedAnthropicProvider(spec providerBuildSpec, configDir string, api anthropic.Config) model.Provider {
 	if isClaudeSubCredential(spec.lease.Credential) {
 		return claudesub.New(claudesub.Config{
 			ConfigDir:      claudesub.ResolveSlotConfigDir(configDir, spec.lease.Credential.IdentityKey()),
@@ -522,11 +514,12 @@ func buildLeasedAnthropicProvider(spec providerBuildSpec, configDir string) mode
 			ContextWindows: spec.windows,
 		})
 	}
-	tokenFn := spec.keyFunc("")
 	if spec.lease.Credential.Type == "oauth" && spec.lease.Credential.Access != "" {
-		return anthropic.New(anthropic.Config{BaseURL: spec.baseURL(), Token: tokenFn, Retry: spec.retry, ContextWindows: spec.windows})
+		api.Token = spec.keyFunc("")
+	} else {
+		api.APIKey = spec.keyFunc("")
 	}
-	return anthropic.New(anthropic.Config{BaseURL: spec.baseURL(), APIKey: tokenFn, Retry: spec.retry, ContextWindows: spec.windows})
+	return anthropic.New(api)
 }
 
 func isClaudeSubCredential(cred auth.Credential) bool {

@@ -404,6 +404,9 @@ A `userMessage` item MUST carry `keywords` when its prompt fired notices. Each e
   It is `interrupted` for an interrupted turn.
   The exit code is 0 only for a completed turn.
   An output failure stops further output and submission.
+- On SIGINT or SIGTERM, `dal` MUST interrupt the running turn and close the thread journal before exiting.
+  Interactive `dal` MUST restore the terminal and exit with status 0 on successful shutdown.
+  `dal -p` MUST exit with status 1 for an interrupted turn.
 - Headless runs read non-terminal stdin to EOF before submission.
   Stdin has no read deadline and accepts at most 1048576 bytes.
   Use `</dev/null` or `ssh -n` to avoid unintended stdin input.
