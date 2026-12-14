@@ -577,7 +577,7 @@ function jumpToLatest(): void {
 				<p class="kicker">No thread open</p>
 				<h2 id="empty-title">Pick a thread or start a new one</h2>
 				<p>{connected ? "Earlier threads appear in the list." : "Connect to dalgona to see your threads."}</p>
-				<button class={panelOpen ? "quiet" : "point"} type="button" aria-disabled={!connected || starting ? "true" : undefined} onclick={() => { if (connected && !starting) onStart(); }}>Start thread</button>
+				<button class={panelOpen ? "quiet" : "point"} type="button" aria-disabled={!connected || starting ? "true" : undefined} onclick={() => { if (connected && !starting) onStart(); }} {@attach handoffFocus(messageOrTranscript)}>Start thread</button>
 				{#if userAgent}
 					<p class="version">{userAgent}</p>
 				{/if}

@@ -472,6 +472,7 @@ A browser without the Notification API MUST show no Settings panel row.
 A control that disappears while focused hands focus to the message field. The submit control keeps its element and changes only its label.
 
 Start thread stays focusable and reports `aria-disabled` while a start is in flight.
+Starting a thread from the empty transcript MUST move focus from Start thread to Message.
 Load more threads stays focusable and reports `aria-disabled` while a page loads.
 Each panel action and the API key field MUST stay focusable while the request they started is in flight. The action MUST report `aria-disabled` while that request runs and MUST take the disabled styling while it does. Activating it again MUST NOT send a second request.
 When the focused button disappears, the sidebar MUST move focus to the message field, or to the transcript if the field is disabled.
@@ -676,6 +677,8 @@ The client MUST recognize the typed characters from any focus, including a slash
 Text fields MUST keep slashes as text and exit only on Enter with exactly `/exit`.
 The client MUST release its connection without interrupting the turn, stop automatic reconnects and request tab closure.
 If the tab stays open, only a closed notice and a Reconnect action MUST remain.
+Reconnect MUST receive focus when the client closes.
+Activating Reconnect MUST move focus to the composer.
 The `/clear` confirmation MUST ask `Clear the model context?`
 After confirmation, `/clear` MUST send `thread/clear` for the idle thread and keep the transcript visible.
 Success MUST acknowledge that context was cleared and thread history kept.
@@ -752,6 +755,8 @@ An empty search shows `No conversation mentions this text.`
 A failed search shows `Search failed: <cause>.` and a Try again button.
 
 The Settings panel MUST save only the settings whose values changed, in one `config/batchWrite` call.
+After a model change, the client MUST refresh settings and their version before closing the model panel.
+When Save returns focus to Message, typing MUST work immediately without another focus change.
 Each Approval option MUST explain who decides, and Yolo MUST say it skips approval prompts.
 Save MUST stay visible while the settings list scrolls. Hidden status items MUST start below their heading and each checkbox MUST be within 16 pixels of its accessible label.
 The Settings panel MUST use the wire names that `dalgona/settings/read` lists for the current product.

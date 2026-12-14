@@ -1569,6 +1569,7 @@ export class Session {
 				() => void this.loadConfig(generation),
 			);
 		}
+		await this.loadSettings(generation);
 		this.closePanelIf(opened);
 		return true;
 	}

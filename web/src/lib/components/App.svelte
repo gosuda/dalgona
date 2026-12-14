@@ -231,6 +231,7 @@ function startSidebarThread(): void {
 }
 
 let closed = $state(false);
+let reconnectButton = $state<HTMLButtonElement>();
 let exitPrefix = "";
 
 function exit(): void {
@@ -242,11 +243,15 @@ function exit(): void {
 	session.closePanel();
 	session.exit();
 	window.close();
+	void tick().then(() => reconnectButton?.focus());
 }
 
 function reconnect(): void {
 	closed = false;
 	void session.connect();
+	void tick().then(() =>
+		document.querySelector<HTMLElement>("#prompt, #local-command")?.focus(),
+	);
 }
 
 function exitCommand(event: KeyboardEvent): void {
@@ -387,7 +392,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	<main>
 		<h1>Client closed</h1>
 		<p>You can close this tab or reconnect to resume.</p>
-		<button type="button" onclick={reconnect}>Reconnect</button>
+		<button bind:this={reconnectButton} type="button" onclick={reconnect}>Reconnect</button>
 	</main>
 {:else}
 

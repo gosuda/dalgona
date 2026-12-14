@@ -40,6 +40,10 @@ $effect(() => {
 			) ?? node
 		)?.focus();
 	} else if (!open && node.open) {
+		const selection = document.getSelection();
+		if (selection && node.contains(selection.anchorNode)) {
+			selection.removeAllRanges();
+		}
 		node.close();
 		if (
 			opener !== null &&
