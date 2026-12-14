@@ -189,8 +189,10 @@ func TestRowsBeforeThemeUseOnlyDefaultDimBold(t *testing.T) {
 
 func TestMarkdownNoColourUsesNoTTYStyle(t *testing.T) {
 	t.Parallel()
+	want := styles.NoTTYStyleConfig
+	want.Strong, want.Emph = styles.DarkStyleConfig.Strong, styles.DarkStyleConfig.Strong
 	for _, th := range []theme{newTheme(themeNight, false), newTheme(themeDay, false), {}} {
-		if !reflect.DeepEqual(markdownStyle(th), styles.NoTTYStyleConfig) {
+		if !reflect.DeepEqual(markdownStyle(th), want) {
 			t.Fatalf("markdownStyle(%+v) is not the no-colour style", th)
 		}
 	}

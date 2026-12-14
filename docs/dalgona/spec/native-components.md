@@ -794,6 +794,8 @@ It MUST display recorded user images through the image RPC.
 These requirements MUST NOT depend on a WebView, browser DOM, or Electron renderer.
 
 Markdown headings MUST shift down two levels, capped at level six.
+Asterisks MUST allow punctuation inside emphasis beside Chinese, Japanese, or Korean characters.
+Only runs of exactly two tildes MAY mark strikethrough.
 Raw HTML MUST remain literal text.
 Links MUST retain only HTTP, HTTPS, and mailto targets.
 Opening a link MUST use the platform handler after a user action.

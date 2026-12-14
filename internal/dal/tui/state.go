@@ -9,9 +9,9 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/glamour/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/yuin/goldmark"
 
 	"github.com/gosuda/dalgona/internal/dal/diagram"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -224,7 +224,7 @@ type screenState struct {
 }
 
 type outState struct {
-	markdown      map[mdKey]*glamour.TermRenderer
+	markdown      map[mdKey]goldmark.Markdown
 	printed       map[string]struct{}
 	entries       []entry
 	dropped       int
@@ -323,7 +323,7 @@ func newModel(client caller, opts Options, done <-chan struct{}) model {
 		input:   inputState{composer: newEditor()},
 		prefs:   map[string]string{"approval": "auto"},
 		screen:  screenState{width: 80, focused: true, color: true, profile: colorprofile.ASCII, motion: true, spin: newSpinner(true), notifications: true},
-		out:     outState{markdown: make(map[mdKey]*glamour.TermRenderer), printed: make(map[string]struct{})},
+		out:     outState{markdown: make(map[mdKey]goldmark.Markdown), printed: make(map[string]struct{})},
 		live:    liveState{deltas: new(deltaDecoder)},
 		thread:  threadInfo{state: stateIdle, title: "new thread", modelName: opts.Model, approvalMode: opts.Approval, sandbox: cmp.Or(opts.Sandbox, "workspace-write")},
 		pending: &pendingResume{},

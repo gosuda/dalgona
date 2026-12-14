@@ -978,7 +978,10 @@ Until that reply arrives, `auto` and `auto-soft` MUST show the night theme.
 A terminal that reports the `ANSI256`, `ANSI`, or `ASCII` colour profile MUST also turn colour off.
 With colour off, the client MUST keep bold, dim, and reverse video, and MUST NOT emit colour.
 Without colour, Markdown MUST use the no-TTY style.
-Emphasis MUST keep its `*` markers, strong text its `**` markers, and inline code no marker.
+Without colour, emphasis and strong text MUST use bold without visible markers.
+Asterisks MUST allow punctuation inside emphasis beside Chinese, Japanese, or Korean characters.
+Only runs of exactly two tildes MAY mark strikethrough.
+Inline code MUST use no marker.
 The client MUST paint text in the text, dim, accent-text, and failed-text roles.
 An error notice MUST be bold in the failed-text role.
 The client MUST paint the `Offline` state word in the warning-text role.

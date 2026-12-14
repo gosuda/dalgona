@@ -319,6 +319,8 @@ Each file change MUST show its edit review as one line under its diff cards, for
 ### Markdown
 
 - The client MUST render model text with the renderer in `web/src/lib/markdown.ts`.
+- Asterisks MUST allow punctuation inside emphasis beside Chinese, Japanese, or Korean characters.
+- Only runs of exactly two tildes MAY mark strikethrough.
 - Both streaming and complete renderers MUST limit combined quote and list nesting to 32 levels per line before parsing. Each marker MUST count once, plus one level per two preceding indentation spaces. Each tab MUST count as four spaces.
 - The renderer MUST show over-limit blank-line-delimited blocks as escaped preformatted text and preserve their contents.
 - Parser failures MUST display the affected input as escaped preformatted text without interrupting the transcript.

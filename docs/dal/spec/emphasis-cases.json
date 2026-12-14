@@ -1,0 +1,867 @@
+[
+  {
+    "id": "350",
+    "markdown": "*foo bar*\n",
+    "html": "<p><em>foo bar</em></p>\n"
+  },
+  {
+    "id": "351",
+    "markdown": "a * foo bar*\n",
+    "html": "<p>a * foo bar*</p>\n"
+  },
+  {
+    "id": "352",
+    "markdown": "a*\"foo\"*\n",
+    "html": "<p>a*&quot;foo&quot;*</p>\n"
+  },
+  {
+    "id": "353",
+    "markdown": "* a *\n",
+    "html": "<p>* a *</p>\n"
+  },
+  {
+    "id": "354",
+    "markdown": "*$*alpha.\n\n*£*bravo.\n\n*€*charlie.\n",
+    "html": "<p>*$*alpha.</p>\n<p>*£*bravo.</p>\n<p>*€*charlie.</p>\n"
+  },
+  {
+    "id": "355",
+    "markdown": "foo*bar*\n",
+    "html": "<p>foo<em>bar</em></p>\n"
+  },
+  {
+    "id": "356",
+    "markdown": "5*6*78\n",
+    "html": "<p>5<em>6</em>78</p>\n"
+  },
+  {
+    "id": "357",
+    "markdown": "_foo bar_\n",
+    "html": "<p><em>foo bar</em></p>\n"
+  },
+  {
+    "id": "358",
+    "markdown": "_ foo bar_\n",
+    "html": "<p>_ foo bar_</p>\n"
+  },
+  {
+    "id": "359",
+    "markdown": "a_\"foo\"_\n",
+    "html": "<p>a_&quot;foo&quot;_</p>\n"
+  },
+  {
+    "id": "360",
+    "markdown": "foo_bar_\n",
+    "html": "<p>foo_bar_</p>\n"
+  },
+  {
+    "id": "361",
+    "markdown": "5_6_78\n",
+    "html": "<p>5_6_78</p>\n"
+  },
+  {
+    "id": "362",
+    "markdown": "пристаням_стремятся_\n",
+    "html": "<p>пристаням_стремятся_</p>\n"
+  },
+  {
+    "id": "363",
+    "markdown": "aa_\"bb\"_cc\n",
+    "html": "<p>aa_&quot;bb&quot;_cc</p>\n"
+  },
+  {
+    "id": "364",
+    "markdown": "foo-_(bar)_\n",
+    "html": "<p>foo-<em>(bar)</em></p>\n"
+  },
+  {
+    "id": "365",
+    "markdown": "_foo*\n",
+    "html": "<p>_foo*</p>\n"
+  },
+  {
+    "id": "366",
+    "markdown": "*foo bar *\n",
+    "html": "<p>*foo bar *</p>\n"
+  },
+  {
+    "id": "367",
+    "markdown": "*foo bar\n*\n",
+    "html": "<p>*foo bar\n*</p>\n"
+  },
+  {
+    "id": "368",
+    "markdown": "*(*foo)\n",
+    "html": "<p>*(*foo)</p>\n"
+  },
+  {
+    "id": "369",
+    "markdown": "*(*foo*)*\n",
+    "html": "<p><em>(<em>foo</em>)</em></p>\n"
+  },
+  {
+    "id": "370",
+    "markdown": "*foo*bar\n",
+    "html": "<p><em>foo</em>bar</p>\n"
+  },
+  {
+    "id": "371",
+    "markdown": "_foo bar _\n",
+    "html": "<p>_foo bar _</p>\n"
+  },
+  {
+    "id": "372",
+    "markdown": "_(_foo)\n",
+    "html": "<p>_(_foo)</p>\n"
+  },
+  {
+    "id": "373",
+    "markdown": "_(_foo_)_\n",
+    "html": "<p><em>(<em>foo</em>)</em></p>\n"
+  },
+  {
+    "id": "374",
+    "markdown": "_foo_bar\n",
+    "html": "<p>_foo_bar</p>\n"
+  },
+  {
+    "id": "375",
+    "markdown": "_пристаням_стремятся\n",
+    "html": "<p>_пристаням_стремятся</p>\n"
+  },
+  {
+    "id": "376",
+    "markdown": "_foo_bar_baz_\n",
+    "html": "<p><em>foo_bar_baz</em></p>\n"
+  },
+  {
+    "id": "377",
+    "markdown": "_(bar)_.\n",
+    "html": "<p><em>(bar)</em>.</p>\n"
+  },
+  {
+    "id": "378",
+    "markdown": "**foo bar**\n",
+    "html": "<p><strong>foo bar</strong></p>\n"
+  },
+  {
+    "id": "379",
+    "markdown": "** foo bar**\n",
+    "html": "<p>** foo bar**</p>\n"
+  },
+  {
+    "id": "380",
+    "markdown": "a**\"foo\"**\n",
+    "html": "<p>a**&quot;foo&quot;**</p>\n"
+  },
+  {
+    "id": "381",
+    "markdown": "foo**bar**\n",
+    "html": "<p>foo<strong>bar</strong></p>\n"
+  },
+  {
+    "id": "382",
+    "markdown": "__foo bar__\n",
+    "html": "<p><strong>foo bar</strong></p>\n"
+  },
+  {
+    "id": "383",
+    "markdown": "__ foo bar__\n",
+    "html": "<p>__ foo bar__</p>\n"
+  },
+  {
+    "id": "384",
+    "markdown": "__\nfoo bar__\n",
+    "html": "<p>__\nfoo bar__</p>\n"
+  },
+  {
+    "id": "385",
+    "markdown": "a__\"foo\"__\n",
+    "html": "<p>a__&quot;foo&quot;__</p>\n"
+  },
+  {
+    "id": "386",
+    "markdown": "foo__bar__\n",
+    "html": "<p>foo__bar__</p>\n"
+  },
+  {
+    "id": "387",
+    "markdown": "5__6__78\n",
+    "html": "<p>5__6__78</p>\n"
+  },
+  {
+    "id": "388",
+    "markdown": "пристаням__стремятся__\n",
+    "html": "<p>пристаням__стремятся__</p>\n"
+  },
+  {
+    "id": "389",
+    "markdown": "__foo, __bar__, baz__\n",
+    "html": "<p><strong>foo, <strong>bar</strong>, baz</strong></p>\n"
+  },
+  {
+    "id": "390",
+    "markdown": "foo-__(bar)__\n",
+    "html": "<p>foo-<strong>(bar)</strong></p>\n"
+  },
+  {
+    "id": "391",
+    "markdown": "**foo bar **\n",
+    "html": "<p>**foo bar **</p>\n"
+  },
+  {
+    "id": "392",
+    "markdown": "**(**foo)\n",
+    "html": "<p>**(**foo)</p>\n"
+  },
+  {
+    "id": "393",
+    "markdown": "*(**foo**)*\n",
+    "html": "<p><em>(<strong>foo</strong>)</em></p>\n"
+  },
+  {
+    "id": "394",
+    "markdown": "**Gomphocarpus (*Gomphocarpus physocarpus*, syn.\n*Asclepias physocarpa*)**\n",
+    "html": "<p><strong>Gomphocarpus (<em>Gomphocarpus physocarpus</em>, syn.\n<em>Asclepias physocarpa</em>)</strong></p>\n"
+  },
+  {
+    "id": "395",
+    "markdown": "**foo \"*bar*\" foo**\n",
+    "html": "<p><strong>foo &quot;<em>bar</em>&quot; foo</strong></p>\n"
+  },
+  {
+    "id": "396",
+    "markdown": "**foo**bar\n",
+    "html": "<p><strong>foo</strong>bar</p>\n"
+  },
+  {
+    "id": "397",
+    "markdown": "__foo bar __\n",
+    "html": "<p>__foo bar __</p>\n"
+  },
+  {
+    "id": "398",
+    "markdown": "__(__foo)\n",
+    "html": "<p>__(__foo)</p>\n"
+  },
+  {
+    "id": "399",
+    "markdown": "_(__foo__)_\n",
+    "html": "<p><em>(<strong>foo</strong>)</em></p>\n"
+  },
+  {
+    "id": "400",
+    "markdown": "__foo__bar\n",
+    "html": "<p>__foo__bar</p>\n"
+  },
+  {
+    "id": "401",
+    "markdown": "__пристаням__стремятся\n",
+    "html": "<p>__пристаням__стремятся</p>\n"
+  },
+  {
+    "id": "402",
+    "markdown": "__foo__bar__baz__\n",
+    "html": "<p><strong>foo__bar__baz</strong></p>\n"
+  },
+  {
+    "id": "403",
+    "markdown": "__(bar)__.\n",
+    "html": "<p><strong>(bar)</strong>.</p>\n"
+  },
+  {
+    "id": "404",
+    "markdown": "*foo [bar](/url)*\n",
+    "html": "<p><em>foo <a href=\"/url\">bar</a></em></p>\n"
+  },
+  {
+    "id": "405",
+    "markdown": "*foo\nbar*\n",
+    "html": "<p><em>foo\nbar</em></p>\n"
+  },
+  {
+    "id": "406",
+    "markdown": "_foo __bar__ baz_\n",
+    "html": "<p><em>foo <strong>bar</strong> baz</em></p>\n"
+  },
+  {
+    "id": "407",
+    "markdown": "_foo _bar_ baz_\n",
+    "html": "<p><em>foo <em>bar</em> baz</em></p>\n"
+  },
+  {
+    "id": "408",
+    "markdown": "__foo_ bar_\n",
+    "html": "<p><em><em>foo</em> bar</em></p>\n"
+  },
+  {
+    "id": "409",
+    "markdown": "*foo *bar**\n",
+    "html": "<p><em>foo <em>bar</em></em></p>\n"
+  },
+  {
+    "id": "410",
+    "markdown": "*foo **bar** baz*\n",
+    "html": "<p><em>foo <strong>bar</strong> baz</em></p>\n"
+  },
+  {
+    "id": "411",
+    "markdown": "*foo**bar**baz*\n",
+    "html": "<p><em>foo<strong>bar</strong>baz</em></p>\n"
+  },
+  {
+    "id": "412",
+    "markdown": "*foo**bar*\n",
+    "html": "<p><em>foo**bar</em></p>\n"
+  },
+  {
+    "id": "413",
+    "markdown": "***foo** bar*\n",
+    "html": "<p><em><strong>foo</strong> bar</em></p>\n"
+  },
+  {
+    "id": "414",
+    "markdown": "*foo **bar***\n",
+    "html": "<p><em>foo <strong>bar</strong></em></p>\n"
+  },
+  {
+    "id": "415",
+    "markdown": "*foo**bar***\n",
+    "html": "<p><em>foo<strong>bar</strong></em></p>\n"
+  },
+  {
+    "id": "416",
+    "markdown": "foo***bar***baz\n",
+    "html": "<p>foo<em><strong>bar</strong></em>baz</p>\n"
+  },
+  {
+    "id": "417",
+    "markdown": "foo******bar*********baz\n",
+    "html": "<p>foo<strong><strong><strong>bar</strong></strong></strong>***baz</p>\n"
+  },
+  {
+    "id": "418",
+    "markdown": "*foo **bar *baz* bim** bop*\n",
+    "html": "<p><em>foo <strong>bar <em>baz</em> bim</strong> bop</em></p>\n"
+  },
+  {
+    "id": "419",
+    "markdown": "*foo [*bar*](/url)*\n",
+    "html": "<p><em>foo <a href=\"/url\"><em>bar</em></a></em></p>\n"
+  },
+  {
+    "id": "420",
+    "markdown": "** is not an empty emphasis\n",
+    "html": "<p>** is not an empty emphasis</p>\n"
+  },
+  {
+    "id": "421",
+    "markdown": "**** is not an empty strong emphasis\n",
+    "html": "<p>**** is not an empty strong emphasis</p>\n"
+  },
+  {
+    "id": "422",
+    "markdown": "**foo [bar](/url)**\n",
+    "html": "<p><strong>foo <a href=\"/url\">bar</a></strong></p>\n"
+  },
+  {
+    "id": "423",
+    "markdown": "**foo\nbar**\n",
+    "html": "<p><strong>foo\nbar</strong></p>\n"
+  },
+  {
+    "id": "424",
+    "markdown": "__foo _bar_ baz__\n",
+    "html": "<p><strong>foo <em>bar</em> baz</strong></p>\n"
+  },
+  {
+    "id": "425",
+    "markdown": "__foo __bar__ baz__\n",
+    "html": "<p><strong>foo <strong>bar</strong> baz</strong></p>\n"
+  },
+  {
+    "id": "426",
+    "markdown": "____foo__ bar__\n",
+    "html": "<p><strong><strong>foo</strong> bar</strong></p>\n"
+  },
+  {
+    "id": "427",
+    "markdown": "**foo **bar****\n",
+    "html": "<p><strong>foo <strong>bar</strong></strong></p>\n"
+  },
+  {
+    "id": "428",
+    "markdown": "**foo *bar* baz**\n",
+    "html": "<p><strong>foo <em>bar</em> baz</strong></p>\n"
+  },
+  {
+    "id": "429",
+    "markdown": "**foo*bar*baz**\n",
+    "html": "<p><strong>foo<em>bar</em>baz</strong></p>\n"
+  },
+  {
+    "id": "430",
+    "markdown": "***foo* bar**\n",
+    "html": "<p><strong><em>foo</em> bar</strong></p>\n"
+  },
+  {
+    "id": "431",
+    "markdown": "**foo *bar***\n",
+    "html": "<p><strong>foo <em>bar</em></strong></p>\n"
+  },
+  {
+    "id": "432",
+    "markdown": "**foo *bar **baz**\nbim* bop**\n",
+    "html": "<p><strong>foo <em>bar <strong>baz</strong>\nbim</em> bop</strong></p>\n"
+  },
+  {
+    "id": "433",
+    "markdown": "**foo [*bar*](/url)**\n",
+    "html": "<p><strong>foo <a href=\"/url\"><em>bar</em></a></strong></p>\n"
+  },
+  {
+    "id": "434",
+    "markdown": "__ is not an empty emphasis\n",
+    "html": "<p>__ is not an empty emphasis</p>\n"
+  },
+  {
+    "id": "435",
+    "markdown": "____ is not an empty strong emphasis\n",
+    "html": "<p>____ is not an empty strong emphasis</p>\n"
+  },
+  {
+    "id": "436",
+    "markdown": "foo ***\n",
+    "html": "<p>foo ***</p>\n"
+  },
+  {
+    "id": "437",
+    "markdown": "foo *\\**\n",
+    "html": "<p>foo <em>*</em></p>\n"
+  },
+  {
+    "id": "438",
+    "markdown": "foo *_*\n",
+    "html": "<p>foo <em>_</em></p>\n"
+  },
+  {
+    "id": "439",
+    "markdown": "foo *****\n",
+    "html": "<p>foo *****</p>\n"
+  },
+  {
+    "id": "440",
+    "markdown": "foo **\\***\n",
+    "html": "<p>foo <strong>*</strong></p>\n"
+  },
+  {
+    "id": "441",
+    "markdown": "foo **_**\n",
+    "html": "<p>foo <strong>_</strong></p>\n"
+  },
+  {
+    "id": "442",
+    "markdown": "**foo*\n",
+    "html": "<p>*<em>foo</em></p>\n"
+  },
+  {
+    "id": "443",
+    "markdown": "*foo**\n",
+    "html": "<p><em>foo</em>*</p>\n"
+  },
+  {
+    "id": "444",
+    "markdown": "***foo**\n",
+    "html": "<p>*<strong>foo</strong></p>\n"
+  },
+  {
+    "id": "445",
+    "markdown": "****foo*\n",
+    "html": "<p>***<em>foo</em></p>\n"
+  },
+  {
+    "id": "446",
+    "markdown": "**foo***\n",
+    "html": "<p><strong>foo</strong>*</p>\n"
+  },
+  {
+    "id": "447",
+    "markdown": "*foo****\n",
+    "html": "<p><em>foo</em>***</p>\n"
+  },
+  {
+    "id": "448",
+    "markdown": "foo ___\n",
+    "html": "<p>foo ___</p>\n"
+  },
+  {
+    "id": "449",
+    "markdown": "foo _\\__\n",
+    "html": "<p>foo <em>_</em></p>\n"
+  },
+  {
+    "id": "450",
+    "markdown": "foo _*_\n",
+    "html": "<p>foo <em>*</em></p>\n"
+  },
+  {
+    "id": "451",
+    "markdown": "foo _____\n",
+    "html": "<p>foo _____</p>\n"
+  },
+  {
+    "id": "452",
+    "markdown": "foo __\\___\n",
+    "html": "<p>foo <strong>_</strong></p>\n"
+  },
+  {
+    "id": "453",
+    "markdown": "foo __*__\n",
+    "html": "<p>foo <strong>*</strong></p>\n"
+  },
+  {
+    "id": "454",
+    "markdown": "__foo_\n",
+    "html": "<p>_<em>foo</em></p>\n"
+  },
+  {
+    "id": "455",
+    "markdown": "_foo__\n",
+    "html": "<p><em>foo</em>_</p>\n"
+  },
+  {
+    "id": "456",
+    "markdown": "___foo__\n",
+    "html": "<p>_<strong>foo</strong></p>\n"
+  },
+  {
+    "id": "457",
+    "markdown": "____foo_\n",
+    "html": "<p>___<em>foo</em></p>\n"
+  },
+  {
+    "id": "458",
+    "markdown": "__foo___\n",
+    "html": "<p><strong>foo</strong>_</p>\n"
+  },
+  {
+    "id": "459",
+    "markdown": "_foo____\n",
+    "html": "<p><em>foo</em>___</p>\n"
+  },
+  {
+    "id": "460",
+    "markdown": "**foo**\n",
+    "html": "<p><strong>foo</strong></p>\n"
+  },
+  {
+    "id": "461",
+    "markdown": "*_foo_*\n",
+    "html": "<p><em><em>foo</em></em></p>\n"
+  },
+  {
+    "id": "462",
+    "markdown": "__foo__\n",
+    "html": "<p><strong>foo</strong></p>\n"
+  },
+  {
+    "id": "463",
+    "markdown": "_*foo*_\n",
+    "html": "<p><em><em>foo</em></em></p>\n"
+  },
+  {
+    "id": "464",
+    "markdown": "****foo****\n",
+    "html": "<p><strong><strong>foo</strong></strong></p>\n"
+  },
+  {
+    "id": "465",
+    "markdown": "____foo____\n",
+    "html": "<p><strong><strong>foo</strong></strong></p>\n"
+  },
+  {
+    "id": "466",
+    "markdown": "******foo******\n",
+    "html": "<p><strong><strong><strong>foo</strong></strong></strong></p>\n"
+  },
+  {
+    "id": "467",
+    "markdown": "***foo***\n",
+    "html": "<p><em><strong>foo</strong></em></p>\n"
+  },
+  {
+    "id": "468",
+    "markdown": "_____foo_____\n",
+    "html": "<p><em><strong><strong>foo</strong></strong></em></p>\n"
+  },
+  {
+    "id": "469",
+    "markdown": "*foo _bar* baz_\n",
+    "html": "<p><em>foo _bar</em> baz_</p>\n"
+  },
+  {
+    "id": "470",
+    "markdown": "*foo __bar *baz bim__ bam*\n",
+    "html": "<p><em>foo <strong>bar *baz bim</strong> bam</em></p>\n"
+  },
+  {
+    "id": "471",
+    "markdown": "**foo **bar baz**\n",
+    "html": "<p>**foo <strong>bar baz</strong></p>\n"
+  },
+  {
+    "id": "472",
+    "markdown": "*foo *bar baz*\n",
+    "html": "<p>*foo <em>bar baz</em></p>\n"
+  },
+  {
+    "id": "473",
+    "markdown": "*[bar*](/url)\n",
+    "html": "<p>*<a href=\"/url\">bar*</a></p>\n"
+  },
+  {
+    "id": "474",
+    "markdown": "_foo [bar_](/url)\n",
+    "html": "<p>_foo <a href=\"/url\">bar_</a></p>\n"
+  },
+  {
+    "id": "475",
+    "markdown": "*<img src=\"foo\" title=\"*\"/>\n",
+    "html": "<p>*<img src=\"foo\" title=\"*\"/></p>\n"
+  },
+  {
+    "id": "476",
+    "markdown": "**<a href=\"**\">\n",
+    "html": "<p>**<a href=\"**\"></p>\n"
+  },
+  {
+    "id": "477",
+    "markdown": "__<a href=\"__\">\n",
+    "html": "<p>__<a href=\"__\"></p>\n"
+  },
+  {
+    "id": "478",
+    "markdown": "*a `*`*\n",
+    "html": "<p><em>a <code>*</code></em></p>\n"
+  },
+  {
+    "id": "479",
+    "markdown": "_a `_`_\n",
+    "html": "<p><em>a <code>_</code></em></p>\n"
+  },
+  {
+    "id": "480",
+    "markdown": "**a<https://foo.bar/?q=**>\n",
+    "html": "<p>**a<a href=\"https://foo.bar/?q=**\">https://foo.bar/?q=**</a></p>\n"
+  },
+  {
+    "id": "481",
+    "markdown": "__a<https://foo.bar/?q=__>\n",
+    "html": "<p>__a<a href=\"https://foo.bar/?q=__\">https://foo.bar/?q=__</a></p>\n"
+  },
+  {
+    "id": "case1",
+    "markdown": "**안녕**하세요",
+    "html": "<p><strong>안녕</strong>하세요</p>"
+  },
+  {
+    "id": "case2",
+    "markdown": "**\"안녕\"**하세요",
+    "html": "<p><strong>&quot;안녕&quot;</strong>하세요</p>"
+  },
+  {
+    "id": "case3",
+    "markdown": "**(주)**삼성",
+    "html": "<p><strong>(주)</strong>삼성</p>"
+  },
+  {
+    "id": "case4",
+    "markdown": "한국어**(주)**",
+    "html": "<p>한국어<strong>(주)</strong></p>"
+  },
+  {
+    "id": "case5",
+    "markdown": "日本語**「重要」**です",
+    "html": "<p>日本語<strong>「重要」</strong>です</p>"
+  },
+  {
+    "id": "case6",
+    "markdown": "这是**“重点”**内容",
+    "html": "<p>这是<strong>“重点”</strong>内容</p>"
+  },
+  {
+    "id": "case7",
+    "markdown": "**안녕**, 세계",
+    "html": "<p><strong>안녕</strong>, 세계</p>"
+  },
+  {
+    "id": "case8",
+    "markdown": "a**\"b\"**c",
+    "html": "<p>a**&quot;b&quot;**c</p>"
+  },
+  {
+    "id": "case9",
+    "markdown": "__\"안녕\"__하세요",
+    "html": "<p>__&quot;안녕&quot;__하세요</p>"
+  },
+  {
+    "id": "case10",
+    "markdown": "** 안녕**",
+    "html": "<p>** 안녕**</p>"
+  },
+  {
+    "id": "case11",
+    "markdown": "**안녕 **하세요",
+    "html": "<p>**안녕 **하세요</p>"
+  },
+  {
+    "id": "case12",
+    "markdown": "*한*글*국*",
+    "html": "<p><em>한</em>글<em>국</em></p>"
+  },
+  {
+    "id": "case13",
+    "markdown": "이것은 **굵게**입니다",
+    "html": "<p>이것은 <strong>굵게</strong>입니다</p>"
+  },
+  {
+    "id": "case14",
+    "markdown": "**“안녕”**",
+    "html": "<p><strong>“안녕”</strong></p>"
+  },
+  {
+    "id": "case15",
+    "markdown": "**안녕**😀",
+    "html": "<p><strong>안녕</strong>😀</p>"
+  },
+  {
+    "id": "case16",
+    "markdown": "100~200",
+    "html": "<p>100~200</p>"
+  },
+  {
+    "id": "case17",
+    "markdown": "100~200 그리고 300~400",
+    "html": "<p>100~200 그리고 300~400</p>"
+  },
+  {
+    "id": "case18",
+    "markdown": "1~2시간 걸립니다",
+    "html": "<p>1~2시간 걸립니다</p>"
+  },
+  {
+    "id": "case19",
+    "markdown": "~10% 증가",
+    "html": "<p>~10% 증가</p>"
+  },
+  {
+    "id": "case20",
+    "markdown": "~/path/to/file and ~/other",
+    "html": "<p>~/path/to/file and ~/other</p>"
+  },
+  {
+    "id": "case21",
+    "markdown": "A ~ B",
+    "html": "<p>A ~ B</p>"
+  },
+  {
+    "id": "case22",
+    "markdown": "~~취소선~~",
+    "html": "<p><del>취소선</del></p>"
+  },
+  {
+    "id": "case23",
+    "markdown": "~~취소~~선",
+    "html": "<p><del>취소</del>선</p>"
+  },
+  {
+    "id": "case24",
+    "markdown": "가격은 ~~100~~ 200",
+    "html": "<p>가격은 <del>100</del> 200</p>"
+  },
+  {
+    "id": "case25",
+    "markdown": "~~ a ~~",
+    "html": "<p>~~ a ~~</p>"
+  },
+  {
+    "id": "case26",
+    "markdown": "~~~code~~~",
+    "html": "<pre><code class=\"language-code~~~\"></code></pre>"
+  },
+  {
+    "id": "case27",
+    "markdown": "~~미닫힘 ...",
+    "html": "<p>~~미닫힘 ...</p>"
+  },
+  {
+    "id": "case28",
+    "markdown": "~one~",
+    "html": "<p>~one~</p>"
+  },
+  {
+    "id": "case29",
+    "markdown": "5~~10",
+    "html": "<p>5~~10</p>"
+  },
+  {
+    "id": "case30",
+    "markdown": "～ 100～200",
+    "html": "<p>～ 100～200</p>"
+  },
+  {
+    "id": "case31",
+    "markdown": "*foo (*bar*) baz*",
+    "html": "<p><em>foo (<em>bar</em>) baz</em></p>"
+  },
+  {
+    "id": "case32",
+    "markdown": "*see (*note*) here*",
+    "html": "<p><em>see (<em>note</em>) here</em></p>"
+  },
+  {
+    "id": "case33",
+    "markdown": "X ~~~three~~~",
+    "html": "<p>X ~~~three~~~</p>"
+  },
+  {
+    "id": "case34",
+    "markdown": "~one~~",
+    "html": "<p>~one~~</p>"
+  },
+  {
+    "id": "case35",
+    "markdown": "~~one~",
+    "html": "<p>~~one~</p>"
+  },
+  {
+    "id": "case36",
+    "markdown": "*〈인용〉*가",
+    "html": "<p><em>〈인용〉</em>가</p>"
+  },
+  {
+    "id": "case37",
+    "markdown": "`~~one~~`",
+    "html": "<p><code>~~one~~</code></p>"
+  },
+  {
+    "id": "case38",
+    "markdown": "a**「重要」**b",
+    "html": "<p>a<strong>「重要」</strong>b</p>"
+  },
+  {
+    "id": "case39",
+    "markdown": "a*“text”*b",
+    "html": "<p>a*“text”*b</p>"
+  },
+  {
+    "id": "case40",
+    "markdown": "x ~~~three~~ y",
+    "html": "<p>x ~~~three~~ y</p>"
+  },
+  {
+    "id": "case41",
+    "markdown": "x ~~three~~~ y",
+    "html": "<p>x ~~three~~~ y</p>"
+  }
+]
