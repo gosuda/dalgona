@@ -46,6 +46,7 @@ When `CollapseBody` is false, `AdaptiveResult.Render()` MUST return the full ver
 
 `syntax.SearchSymbols` locates workspace symbol definitions across languages where `HasDefinitions()` is true. Symbol search MUST rank plain names, qualified names and relative paths with the shared completion ranker before applying `Limit`. Empty queries and ties within a field MUST preserve workspace location order.
 Symbol search MUST prioritize case-insensitive literal source or relative path matches, then admit other files within the remaining parse budget.
+Symbol search MUST reuse completed parses in a bounded index and refresh definitions when file contents change.
 The ranker MUST keep relative paths in the third field even when the qualified name duplicates the plain name.
 
 Wire types in `internal/dal/rpc` define `dalgona/flow/query`, `dalgona/symbol/search`, and `ASTDiffSummary` with `encoding/json/jsontext` encoders and zero module-internal imports.
