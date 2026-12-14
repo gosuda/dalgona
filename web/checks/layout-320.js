@@ -79,6 +79,19 @@
 		failures,
 	);
 	checkScope("dock", document.querySelector(".dock"), limit, width, failures);
+	const header = document.querySelector(".thread-head");
+	const dock = document.querySelector(".dock");
+	if (!header) failures.push("thread header: not found");
+	if (header && dock) {
+		const available =
+			window.innerHeight -
+			header.getBoundingClientRect().height -
+			dock.getBoundingClientRect().height;
+		if (available < 96)
+			failures.push(
+				`transcript: header and dock leave ${available}px (want >= 96px)`,
+			);
+	}
 	checkOverlaps(failures);
 	checkModelButton(failures);
 	return { ok: failures.length === 0, failures: failures.slice(0, 50) };

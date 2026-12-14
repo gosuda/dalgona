@@ -88,6 +88,21 @@ describe("approval card", () => {
 		);
 	});
 
+	test.each([
+		["a", "acceptForSession"],
+		["n", "decline"],
+	])(
+		"focused card sends %s as %s on the first press",
+		async (key, decision) => {
+			const input = props(commandRequest);
+			const view = render(ApprovalCard, { props: input });
+			const heading = view.getByRole("heading");
+			heading.focus();
+			await fireEvent.keyDown(heading, { key });
+			expect(input.onDecision.mock.calls).toEqual([[commandRequest, decision]]);
+		},
+	);
+
 	test("y accepts and Escape cancels and interrupts", async () => {
 		const request = commandRequest;
 		const onDecision = vi.fn();

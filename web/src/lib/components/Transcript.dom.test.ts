@@ -84,6 +84,17 @@ function recorder() {
 
 afterEach(cleanup);
 
+test("no open thread offers a choice of existing or new threads", () => {
+	render(Transcript, {
+		props: { ...props([]), threadId: null, turnStatus: null },
+	});
+	expect(
+		screen.getByRole("heading", {
+			name: "Pick a thread or start a new one",
+		}),
+	).toBeDefined();
+});
+
 test("connected empty workspace explains where earlier threads appear", () => {
 	render(Transcript, {
 		props: { ...props([]), threadId: null, turnStatus: null },
