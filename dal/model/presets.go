@@ -16,22 +16,22 @@ var Presets = map[string]Preset{
 	"openai":      {Default: "gpt-6.2-sol", Smol: "gpt-6-luna", Slow: "gpt-6.3-astra"},
 	"chatgpt":     {Default: "gpt-6.2-sol", Smol: "gpt-6-luna", Slow: "gpt-6.3-astra"},
 	"anthropic":   {Default: "claude-opus-5-5", Smol: "claude-haiku-5-5", Slow: "claude-fable-5-2"},
-	"google":      {Default: "gemini-3.8-flash", Smol: "gemini-3.5-flash-lite", Slow: "gemini-4-argon"},
+	"google":      {Default: "gemini-3.8-flash", Smol: "gemini-3.5-flash-lite", Slow: "gemini-4-carbon"},
 	"xai":         {Default: "grok-4.6", Smol: "grok-4.20-0309-non-reasoning", Slow: "grok-4.7"},
 	"muse-code":   {Default: "muse-spark-1.3", Smol: "muse-ember-1.0", Slow: "muse-wonder-1.0"},
 	"devin":       {Default: "swe-1-6", Smol: "swe-1-6", Slow: "swe-1-6"},
 	"cursor":      {Default: "claude-opus-5-5", Smol: "claude-haiku-5-5", Slow: "claude-fable-5-1"},
-	"antigravity": {Default: "gemini-3.8-flash", Smol: "gemini-3.5-flash-lite", Slow: "gemini-4-argon"},
+	"antigravity": {Default: "gemini-3.8-flash", Smol: "gemini-3.5-flash-lite", Slow: "gemini-4-carbon"},
 	"copilot":     {Default: "gpt-6.1-sol", Smol: "gpt-6-luna-1m", Slow: "gpt-6-astra-1m"},
 	"zai":         {Default: "glm-5.3", Smol: "glm-5.3-flash", Slow: "glm-5.4"},
-	"openrouter":  {Default: "anthropic/claude-opus-5-5", Smol: "anthropic/claude-haiku-5-5", Slow: "anthropic/claude-fable-5-1"},
-	"deepseek":    {Default: "deepseek-v4-pro", Smol: "deepseek-v4-flash", Slow: "deepseek-v4-pro"},
-	"opencode-go": {Default: "kimi-k3.1-pro", Smol: "deepseek-v4-flash", Slow: "kimi-k3.1-pro"},
+	"openrouter":  {Default: "anthropic/claude-opus-5.5", Smol: "anthropic/claude-haiku-5.5", Slow: "anthropic/claude-fable-5.2"},
+	"deepseek":    {Default: "deepseek-v4-pro", Smol: "deepseek-flash", Slow: "deepseek-v4-pro"},
+	"opencode-go": {Default: "kimi-k3.1-pro", Smol: "deepseek-v4.1-flash", Slow: "kimi-k3.1-pro"},
 	"commandcode": {Default: "claude-sonnet-5", Smol: "claude-haiku-5-5", Slow: "claude-fable-5-1"},
 	"minimax":     {Default: "MiniMax-M4", Smol: "MiniMax-M3.1-Flash", Slow: "MiniMax-M4"},
 	"qwen":        {Default: "qwen3.7-plus", Smol: "qwen3.8-flash", Slow: "qwen3.8-max"},
-	"kimi":        {Default: "k3.1-pro", Smol: "k3", Slow: "k3.1-pro"},
-	"moonshot":    {Default: "kimi-k3.1-pro", Smol: "kimi-k3", Slow: "kimi-k3.1-pro"},
+	"kimi":        {Default: "k3.1-pro", Smol: "k3.1-pro", Slow: "k3.1-pro"},
+	"moonshot":    {Default: "kimi-k3.1-pro", Smol: "kimi-k3.1-pro", Slow: "kimi-k3.1-pro"},
 }
 
 func PresetFor(provider string) (Preset, bool) {
@@ -58,6 +58,7 @@ var presetCapabilities = map[string]Model{
 	"anthropic/claude-fable-5-2":   {ID: "claude-fable-5-2", Context: 1_000_000, CacheSafeEffort: true},
 	"google/gemini-3.8-flash":      {ID: "gemini-3.8-flash"},
 	"google/gemini-3.5-flash-lite": {ID: "gemini-3.5-flash-lite"},
+	"google/gemini-4-carbon":       {ID: "gemini-4-carbon"},
 	"google/gemini-4-argon":        {ID: "gemini-4-argon", Context: 1_048_576},
 }
 

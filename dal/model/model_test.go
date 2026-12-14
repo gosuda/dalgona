@@ -84,7 +84,7 @@ func TestResolveRole(t *testing.T) {
 		{name: "missing preset", role: "smol", thread: "anthropic/claude-opus-5-5", want: "anthropic/claude-opus-5-5", wantLine: "roles.smol preset anthropic/claude-haiku-5-5 is not offered; using anthropic/claude-opus-5-5"},
 		{name: "slow preset", role: "slow", thread: "openai/gpt-6.1-sol", offered: []string{"gpt-6.3-astra"}, want: "openai/gpt-6.3-astra"},
 		{name: "advisor resolves like slow", role: "advisor", thread: "anthropic/claude-opus-5-5", offered: []string{"claude-haiku-5-5", "claude-fable-5-2"}, want: "anthropic/claude-fable-5-2"},
-		{name: "advisor preset not offered", role: "advisor", thread: "google/gemini-3.8-flash", offered: []string{"gemini-3.8-flash"}, want: "google/gemini-3.8-flash", wantLine: "roles.advisor preset google/gemini-4-argon is not offered; using google/gemini-3.8-flash"},
+		{name: "advisor preset not offered", role: "advisor", thread: "google/gemini-3.8-flash", offered: []string{"gemini-3.8-flash"}, want: "google/gemini-3.8-flash", wantLine: "roles.advisor preset google/gemini-4-carbon is not offered; using google/gemini-3.8-flash"},
 		{name: "advisor dynamic preset", role: "advisor", thread: "chatcompat/first", offered: []string{"cheap", "large"}, want: "chatcompat/cheap"},
 		{name: "unknown role keeps thread model", role: "reviewer", thread: "openai/gpt-6.1-sol", offered: []string{"gpt-6-astra"}, want: "openai/gpt-6.1-sol"},
 		{name: "dynamic preset", role: "smol", thread: "chatcompat/first", offered: []string{"cheap", "large"}, want: "chatcompat/cheap"},

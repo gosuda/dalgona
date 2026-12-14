@@ -26,6 +26,7 @@ func flashRoutes(prefix string) map[string]string {
 }
 
 var staticModels = []staticModel{
+	{id: "gemini-4-carbon", wire: "gemini-4-carbon"},
 	{id: "gemini-4-argon", wire: "gemini-4-argon-low", context: 1048576, maxOutput: 65536, efforts: tierEfforts, routes: map[string]string{"low": "gemini-4-argon-low", "medium": "gemini-4-argon-medium", "high": "gemini-4-argon-high"}},
 	{id: "gemini-3.8-flash", wire: "gemini-3.8-flash-low", context: 1048576, maxOutput: 65536, efforts: levelEfforts, routes: flashRoutes("gemini-3.8-flash")},
 	{id: "gemini-3.7-flash", wire: "gemini-3.7-flash-low", context: 1048576, maxOutput: 65536, efforts: levelEfforts, routes: flashRoutes("gemini-3.7-flash")},
