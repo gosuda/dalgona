@@ -408,3 +408,28 @@ func TestClassifyDenial_MXCRejectsMalformedReports(t *testing.T) {
 		}
 	}
 }
+
+func TestShimSandboxModeMatchesPolicyDefault(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want SandboxMode
+	}{
+		{raw: "", want: SandboxWorkspaceWrite},
+		{raw: string(SandboxReadOnly), want: SandboxReadOnly},
+		{raw: string(SandboxOff), want: SandboxOff},
+	} {
+		t.Setenv(sandboxModeEnvironment, tc.raw)
+		got, err := currentSandbox()
+		if err != nil || got.Mode != tc.want {
+			t.Fatalf("mode %q: got %q, %v, want %q", tc.raw, got.Mode, err, tc.want)
+		}
+		compiled, err := CompilePolicy(PolicyInput{Mode: SandboxMode(tc.raw), Cwd: t.TempDir()})
+		if err != nil || compiled.Mode != got.Mode {
+			t.Fatalf("mode %q: policy %q, %v, shim %q", tc.raw, compiled.Mode, err, got.Mode)
+		}
+	}
+	t.Setenv(sandboxModeEnvironment, "bogus")
+	if _, err := currentSandbox(); err == nil {
+		t.Fatal("currentSandbox accepted an unknown mode")
+	}
+}

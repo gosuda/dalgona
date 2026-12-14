@@ -229,8 +229,12 @@ func currentSandbox() (Sandbox, error) {
 	if err != nil {
 		return Sandbox{}, err
 	}
+	mode, err := normalizeSandboxMode(SandboxMode(os.Getenv(sandboxModeEnvironment)))
+	if err != nil {
+		return Sandbox{}, err
+	}
 	return Sandbox{
-		Mode:          SandboxMode(os.Getenv(sandboxModeEnvironment)),
+		Mode:          mode,
 		Network:       NetworkMode(os.Getenv(sandboxNetworkEnvironment)),
 		Profile:       SandboxProfile(os.Getenv(sandboxProfileEnvironment)),
 		WritableRoots: roots,
