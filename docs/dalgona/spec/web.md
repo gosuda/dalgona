@@ -150,6 +150,8 @@ No real browser or IME evidence is recorded.
 - The parent thread arrow MUST point right in right-to-left text and left in left-to-right text.
 - Above 52rem the page has two columns, the thread list and the workspace. `Cmd/Ctrl+B` and the header sidebar control MUST collapse and restore the desktop sidebar. The workspace holds the thread header with its status band, the transcript, and the composer. The transcript scrolls inside its own column.
 - At 52rem or narrower the sidebar MUST open as a slide-over drawer over a scrim and close on Escape, scrim tap, or thread selection. The document scrolls behind the workspace without horizontal overflow at 320px or 375px.
+- The open sidebar drawer MUST focus Close and make the workspace and skip link inert.
+- Dismissing the drawer MUST restore Threads focus. Choosing or starting a thread MUST transfer focus to the composer or transcript.
 - The sidebar MUST group threads by working directory (`cwd`) and provide an inline filter field and a `Waiting` triage toggle.
 - Threads waiting on an approval or question MUST stay visible regardless of the sidebar filter and show a `Waiting` word tag with an attention cue.
 - Waiting attention from a known subagent thread MUST bubble up to its ancestor thread in the sidebar.
@@ -333,6 +335,7 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - A fenced block with info `mermaid`, `d2`, `nomnoml` or `svg` MUST render to a sanitized SVG figure.
 - Rendered diagrams MUST reuse a bounded content-hash LRU cache in `web/src/lib/diagrams.ts`.
 - Each rendered diagram MUST open an interactive 2D pan-zoom modal viewer anchored to its trigger origin.
+- The reset button’s accessible name MUST start with the displayed zoom percentage.
 - Pan-zoom drag MUST use pointer capture, keep the grab offset, stay interruptible mid-flight, rubber-band at bounds, and project release velocity via `requestAnimationFrame` on `transform` only.
 - A failed diagram render MUST mark the block `diagram-error` and MUST keep the source text.
 - Diagram SVG MUST drop `style` elements and attributes and every element that loads a resource.
@@ -891,6 +894,13 @@ Under forced colours, each state tag and the point button MUST keep a visible bo
 The page MUST have one status region and one alert region. They MUST be the notice regions.
 The question card MUST show each field error and its card error as an alert inside the card. It MUST send its sent status to the notice status region.
 The transcript MUST NOT be a live region.
+Notice regions MUST announce changes without repeating earlier messages.
+A focused approval heading MUST describe any escalation without a second live announcement.
+The composer MUST mount its role lookup status before loading starts.
+Reverse prompt history MUST expose its controls as a named group.
+The sidebar filter and command palette MUST associate each validation error with its input until corrected.
+Invalid login submissions MUST focus the field and expose its invalid state.
+The side question drawer MUST close when it would fully cover keyboard focus, preserving the newly focused control.
 The compact, fork, tree, rewind, advisor, mail, review, resume, and preset panels MUST show their own error as an alert inside their dialog. They MUST NOT add a notice for it.
 The resume panel MUST show its search progress as status text inside its dialog. It MUST NOT add a notice for it.
 A failed save in the model or settings panel MUST show a notice.

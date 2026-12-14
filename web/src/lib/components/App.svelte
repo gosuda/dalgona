@@ -194,19 +194,28 @@ function isTyping(target: EventTarget | null): boolean {
 	);
 }
 
+$effect(() => {
+	if (!narrowViewport.current && drawerOpen) closeDrawer();
+});
+
 function toggleSidebar(): void {
-	if (narrowViewport.current) {
-		drawerOpen = !drawerOpen;
+	if (!narrowViewport.current) {
+		sidebarOpen = !sidebarOpen;
 		return;
 	}
-	sidebarOpen = !sidebarOpen;
+	if (drawerOpen) closeDrawer();
+	else drawerOpen = true;
 }
 
-function closeDrawer(restoreFocus = false): void {
+function closeDrawer(): void {
 	drawerOpen = false;
-	if (restoreFocus) {
-		sidebarTrigger?.focus();
-	}
+	void tick().then(() => sidebarTrigger?.focus());
+}
+
+function leaveDrawer(): void {
+	if (!drawerOpen) return;
+	drawerOpen = false;
+	void tick().then(() => messageOrTranscript()?.focus({ preventScroll: true }));
 }
 
 function toggleFilesDrawer(): void {
@@ -231,12 +240,12 @@ function closeFilesDrawer(restoreFocus = false): void {
 }
 
 function selectSidebarThread(threadId: string): void {
-	if (narrowViewport.current) drawerOpen = false;
+	leaveDrawer();
 	void session.selectThread(threadId);
 }
 
 function startSidebarThread(): void {
-	if (narrowViewport.current) drawerOpen = false;
+	leaveDrawer();
 	void session.createThread();
 }
 
@@ -377,7 +386,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		!paletteOpen
 	) {
 		event.preventDefault();
-		closeDrawer(true);
+		closeDrawer();
 		return;
 	}
 	if (event.key !== "?") return;
@@ -400,7 +409,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	</main>
 {:else}
 
-<a class="skip-link" href="#transcript">Skip to transcript</a>
+<a inert={drawerOpen} class="skip-link" href="#transcript">Skip to transcript</a>
 
 <div
 	class="shell"
@@ -415,7 +424,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		<div
 			class="drawer-scrim"
 			aria-hidden="true"
-			onpointerdown={() => closeDrawer(true)}
+			onpointerdown={closeDrawer}
 		></div>
 	{/if}
 	<ThreadList
@@ -432,10 +441,11 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		onNew={startSidebarThread}
 		onSelect={selectSidebarThread}
 		onLoadMore={() => void session.loadMoreThreads()}
-		onCloseDrawer={() => closeDrawer(true)}
+		onCloseDrawer={closeDrawer}
+		{drawerOpen}
 	/>
 
-	<main id="main-content" class="workspace">
+	<main id="main-content" class="workspace" inert={drawerOpen}>
 		<header class="thread-head frosted-chrome" bind:offsetHeight={headerHeight}>
 			{#snippet heading()}
 				<div class="thread-title">

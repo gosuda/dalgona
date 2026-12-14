@@ -1218,7 +1218,7 @@ function onKeydown(event: KeyboardEvent): void {
 						: "Message"}
 		</label>
 		{#if historySearchOpen}
-			<div class="history-search" aria-label="Reverse prompt history search">
+			<div class="history-search" role="group" aria-label="Reverse prompt history search">
 				<input
 					bind:this={historySearchInput}
 					type="search"
@@ -1264,7 +1264,7 @@ function onKeydown(event: KeyboardEvent): void {
 						/>
 					{/if}
 					{#if rolesPending}
-						<span role="status">Loading roles…</span>
+						<span aria-hidden="true">Loading roles…</span>
 					{:else if fileOpen}
 						<CompletionList
 							id={fileListId}
@@ -1507,6 +1507,7 @@ function onKeydown(event: KeyboardEvent): void {
 				<button type="button" onclick={() => roleAttempt++}>Try again</button>
 			{/if}</p>
 	</form>
+	<span class="sr-only" role="status">{rolesPending ? "Loading roles…" : ""}</span>
 </section>
 
 <style>

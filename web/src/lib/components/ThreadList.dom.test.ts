@@ -56,6 +56,20 @@ describe("thread list selection", () => {
 		cleanup();
 	});
 
+	test("the filter describes a refused multiline paste until correction", async () => {
+		render(ThreadList, { props: props([thread]) });
+		const input = screen.getByRole("searchbox");
+		await fireEvent.paste(input, {
+			clipboardData: { getData: () => "one\ntwo" },
+		});
+		const error = screen.getByText(
+			"This field takes one line. Nothing was pasted.",
+		);
+		expect(input.getAttribute("aria-describedby")).toBe(error.id);
+		await fireEvent.input(input, { target: { value: "one" } });
+		expect(input.hasAttribute("aria-describedby")).toBe(false);
+	});
+
 	test("marks only the open thread with aria-current", () => {
 		const second = { ...thread, id: "thread-2", title: "Review" };
 		const { container } = render(ThreadList, {

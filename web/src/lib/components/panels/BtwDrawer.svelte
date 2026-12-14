@@ -56,6 +56,28 @@ $effect(() => {
 	}
 });
 
+function revealFocus(event: FocusEvent): void {
+	const target = event.target;
+	if (
+		!dialog?.open ||
+		!(target instanceof HTMLElement) ||
+		dialog.contains(target) ||
+		!target.matches(":focus-visible")
+	)
+		return;
+	const box = target.getBoundingClientRect();
+	const drawer = dialog.getBoundingClientRect();
+	if (
+		box.left < drawer.left ||
+		box.right > drawer.right ||
+		box.top < drawer.top ||
+		box.bottom > drawer.bottom
+	)
+		return;
+	opener = target;
+	session.closePanel();
+}
+
 function onKey(event: KeyboardEvent): void {
 	if (event.key !== "Escape") return;
 	event.preventDefault();
@@ -112,6 +134,8 @@ function insertAnswer(text: string): void {
 	session.closePanel();
 }
 </script>
+
+<svelte:window onfocusin={revealFocus} />
 
 <dialog
 	bind:this={dialog}

@@ -24,6 +24,7 @@ interface Props {
 	onSelect: (threadId: string) => void;
 	onLoadMore: () => void;
 	onCloseDrawer?: () => void;
+	drawerOpen?: boolean;
 }
 
 const emptySet: ReadonlySet<string> = new Set();
@@ -43,8 +44,14 @@ let {
 	onSelect,
 	onLoadMore,
 	onCloseDrawer,
+	drawerOpen = false,
 }: Props = $props();
 
+const uid = $props.id();
+let closeButton = $state<HTMLButtonElement>();
+$effect(() => {
+	if (drawerOpen) closeButton?.focus();
+});
 let filter = $state("");
 let pasteError = $state("");
 let waitingOnly = $state(false);
@@ -94,7 +101,7 @@ function clearFilters(): void {
 }
 </script>
 
-<aside id="sidebar-nav" class="sidebar" aria-label="Thread navigation">
+<div id="sidebar-nav" class="sidebar" role={drawerOpen ? "dialog" : "complementary"} aria-modal={drawerOpen ? "true" : undefined} aria-label="Thread navigation">
 	<header class="brand">
 		<div class="brand-copy">
 			<p class="eyebrow">Agent workbench</p>
@@ -113,6 +120,7 @@ function clearFilters(): void {
 				<button
 					type="button"
 					class="quiet drawer-close"
+					bind:this={closeButton}
 					onclick={onCloseDrawer}
 				>Close</button>
 			{/if}
@@ -127,6 +135,7 @@ function clearFilters(): void {
 			placeholder="Filter threads"
 			aria-label="Filter sidebar threads"
 			aria-invalid={filterError === "" ? undefined : "true"}
+			aria-describedby={filterError === "" ? undefined : `${uid}-error`}
 			oninput={() => (pasteError = "")}
 			{@attach oneLine((message) => (pasteError = message))}
 			{@attach clusterDeletion}
@@ -141,7 +150,7 @@ function clearFilters(): void {
 		</button>
 	</div>
 	{#if filterError !== ""}
-		<p class="filter-error">{filterError}</p>
+		<p id="{uid}-error" class="filter-error">{filterError}</p>
 	{/if}
 
 	<div class="thread-heading">
@@ -241,7 +250,7 @@ function clearFilters(): void {
 			{/if}
 		</nav>
 	{/if}
-</aside>
+</div>
 
 <style>
 	.sidebar {

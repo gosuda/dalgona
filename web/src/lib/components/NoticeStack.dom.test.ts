@@ -68,6 +68,24 @@ describe("notice regions", () => {
 		},
 	);
 
+	test("adding a notice does not announce earlier notices again", async () => {
+		const first = [notice(1, "error", "Failed."), notice(2, "info", "Saved.")];
+		const view = render(NoticeStack, {
+			props: { ...stack("Working"), notices: first },
+		});
+		await view.rerender({
+			notices: [
+				...first,
+				notice(3, "error", "Offline."),
+				notice(4, "info", "Ready."),
+			],
+		});
+		for (const role of ["alert", "status"]) {
+			const region = screen.getByRole(role);
+			expect(region.getAttribute("aria-atomic")).toBe("false");
+		}
+	});
+
 	test("routes warnings and info to the status region", () => {
 		render(NoticeStack, {
 			props: {

@@ -958,6 +958,11 @@ describe("file mention", () => {
 		});
 		await fireEvent.keyDown(field(), { key: "r", ctrlKey: true });
 		const search = await screen.findByLabelText("Search prompt history");
+		expect(
+			screen
+				.getByRole("group", { name: "Reverse prompt history search" })
+				.contains(search),
+		).toBe(true);
 		await fireEvent.input(search, { target: { value: "build" } });
 		expect(markedText(document.querySelector(".history-preview"))).toBe(
 			"second [build] fix",
@@ -1013,6 +1018,8 @@ describe("file mention", () => {
 						onMentionRoles: () => socket.call().then(parsePresetListResponse),
 					},
 				});
+				const progress = screen.getByRole("status");
+				expect(progress.textContent).toBe("");
 				const field = screen.getByRole("textbox", { name: "Message" });
 				await fireEvent.input(field, { target: { value: "@m:" } });
 				expect(await fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
@@ -1021,7 +1028,8 @@ describe("file mention", () => {
 				expect(await fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
 				expect(field).toHaveProperty("value", "@m:");
 				expect(screen.queryByRole("listbox")).toBeNull();
-				expect(screen.getByText("Loading roles…")).toBeTruthy();
+				expect(screen.getByRole("status")).toBe(progress);
+				expect(progress.textContent).toBe("Loading roles…");
 				if (outcome === "failed") {
 					reply.reject(new Error("offline"));
 					await vi.advanceTimersByTimeAsync(0);

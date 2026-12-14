@@ -1588,8 +1588,12 @@ describe("page live regions", () => {
 		const composer = liveNodes().filter(
 			(node) => node.closest(composerSelector) !== null,
 		);
-		expect(composer.map((node) => node.id)).toEqual(["composer-error"]);
-		expect(composer[0]?.textContent).toBe("Enter a message before sending.");
+		expect(
+			composer.map((node) => [node.getAttribute("role"), node.textContent]),
+		).toEqual([
+			["alert", "Enter a message before sending."],
+			["status", ""],
+		]);
 		expect(promptField().getAttribute("aria-describedby")).toContain(
 			"composer-error",
 		);
@@ -1931,11 +1935,19 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 		await tick();
 		expect(shell?.classList.contains("drawer-open")).toBe(true);
 		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		expect(document.activeElement).toBe(
+			screen.getByRole("button", { name: "Close" }),
+		);
+		expect(container.querySelector("main")?.hasAttribute("inert")).toBe(true);
+		expect(container.querySelector(".skip-link")?.hasAttribute("inert")).toBe(
+			true,
+		);
 
 		await fireEvent.keyDown(window, { key: "Escape" });
 		await tick();
 		expect(shell?.classList.contains("drawer-open")).toBe(false);
 		expect(document.activeElement).toBe(toggle);
+		expect(container.querySelector("main")?.hasAttribute("inert")).toBe(false);
 
 		await fireEvent.click(toggle);
 		await tick();
@@ -1944,6 +1956,7 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 		);
 		await tick();
 		expect(select).toHaveBeenCalledWith("thread-1");
+		expect(document.activeElement).toBe(promptField());
 		expect(shell?.classList.contains("drawer-open")).toBe(false);
 		session.stop();
 	});

@@ -250,6 +250,8 @@ describe("login panel", () => {
 		await fireEvent.input(field, { target: { value: " \u3000 " } });
 		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 		expect(screen.getByText("Enter the API key.")).toBeTruthy();
+		expect(document.activeElement).toBe(field);
+		expect(field.getAttribute("aria-invalid")).toBe("true");
 		expect(
 			rpc.calls.filter((call) => call.method === "dalgona/auth/start"),
 		).toEqual([]);
@@ -1173,6 +1175,9 @@ describe("login panel", () => {
 		const field = (await screen.findByLabelText(
 			"Redirect URL or authorization code",
 		)) as HTMLInputElement;
+		await fireEvent.click(screen.getByRole("button", { name: "Submit code" }));
+		expect(document.activeElement).toBe(field);
+		expect(field.getAttribute("aria-invalid")).toBe("true");
 		await fireEvent.input(field, { target: { value: "code-123#s1" } });
 		const button = screen.getByRole("button", { name: "Submit code" });
 		await fireEvent.click(button);

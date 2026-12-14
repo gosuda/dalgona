@@ -241,6 +241,10 @@ describe("approval card", () => {
 			props: props({ ...commandRequest, escalated: true }),
 		});
 		const notice = container.querySelector(".escalated");
+		expect(document.activeElement?.getAttribute("aria-describedby")).toBe(
+			notice?.id,
+		);
+		expect(container.querySelector('[role="status"]')).toBeNull();
 		expect(notice?.textContent?.trim()).toBe(
 			"Escalated: this command runs outside the harness sandbox.",
 		);

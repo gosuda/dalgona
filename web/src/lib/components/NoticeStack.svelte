@@ -25,12 +25,12 @@ let waitingText = $derived(
 );
 </script>
 
-<div class="notices" role="alert">
+<div class="notices" role="alert" aria-atomic="false">
 	{#each errors as notice (notice.id)}
 		{@render row(notice)}
 	{/each}
 </div>
-<div class="notices" role="status">
+<div class="notices" role="status" aria-atomic="false">
 	<p class="sr-only">{announcement}</p>
 	{#if waiting.count > 0}
 		<div class="notice notice-info">

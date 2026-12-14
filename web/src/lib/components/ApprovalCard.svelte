@@ -103,7 +103,7 @@ function onKeydown(event: KeyboardEvent): void {
 	<p class="kicker">
 		Approval required{total > 1 ? ` · ${position} of ${total}` : ""}
 	</p>
-	<h2 id="request-title" tabindex="-1" bind:this={heading}>{title}</h2>
+	<h2 id="request-title" tabindex="-1" bind:this={heading} aria-describedby={request.escalated ? "request-escalation" : undefined}>{title}</h2>
 	<div
 		class="request-body"
 		role="region"
@@ -114,7 +114,7 @@ function onKeydown(event: KeyboardEvent): void {
 			<pre class="command">{approvalText(request.detail)}</pre>
 		{/if}
 		{#if request.escalated}
-			<p class="escalated" role="status">
+			<p class="escalated" id="request-escalation">
 				Escalated: this command runs outside the harness sandbox.
 			</p>
 		{/if}

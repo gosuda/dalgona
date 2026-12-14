@@ -200,6 +200,7 @@ function onBackdropPointerdown(event: PointerEvent): void {
 			aria-controls={listId}
 			aria-activedescendant={activeOptionId}
 			aria-invalid={pasteError === "" ? undefined : "true"}
+			aria-describedby={pasteError === "" ? undefined : `${uid}-error`}
 			onkeydown={onInputKeydown}
 			oninput={() => (pasteError = "")}
 			{@attach oneLine((message) => (pasteError = message))}
@@ -209,7 +210,7 @@ function onBackdropPointerdown(event: PointerEvent): void {
 	</div>
 
 	{#if pasteError !== ""}
-		<p class="palette-error">{pasteError}</p>
+		<p id="{uid}-error" class="palette-error">{pasteError}</p>
 	{/if}
 
 	<div

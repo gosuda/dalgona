@@ -439,7 +439,7 @@ $effect(() => () => {
 			<button
 				type="button"
 				class="quiet zoom-readout"
-				aria-label="Reset zoom"
+				aria-label="{zoomPercent}% Reset zoom"
 				onclick={resetView}
 			>{zoomPercent}%</button>
 			<button

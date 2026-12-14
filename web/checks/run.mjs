@@ -440,7 +440,7 @@ async function measure(tab, name) {
 }
 
 function sidebarWidth() {
-	const sidebar = document.querySelector("aside.sidebar");
+	const sidebar = document.querySelector("#sidebar-nav");
 	const box = sidebar?.getBoundingClientRect();
 	const rem = Number.parseFloat(
 		getComputedStyle(document.documentElement).fontSize,
@@ -551,7 +551,7 @@ function snapshot() {
 		word: (tag?.querySelector(".word") ?? tag)?.textContent.trim() ?? "",
 		ready: start instanceof HTMLButtonElement && enabled,
 		initialized: one("#transcript .empty-state .version") !== null,
-		loading: one("aside.sidebar > p.loading")?.textContent !== "",
+		loading: one("#sidebar-nav > p.loading")?.textContent !== "",
 		current: one("nav button.thread[aria-current=true]") !== null,
 		fresh: one("#new-thread-title") !== null,
 		composer: prompt instanceof HTMLTextAreaElement && !prompt.disabled,
@@ -568,7 +568,7 @@ function snapshot() {
 }
 
 function startThread() {
-	for (const button of document.querySelectorAll("aside.sidebar button")) {
+	for (const button of document.querySelectorAll("#sidebar-nav button")) {
 		if (button.textContent.trim() !== "Start thread") continue;
 		button.click();
 		return true;

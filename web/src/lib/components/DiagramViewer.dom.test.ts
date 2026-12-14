@@ -68,15 +68,17 @@ describe("DiagramViewer pan-zoom modal", () => {
 
 		await fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
 		expect(canvas.style.transform).toContain("scale(1.25)");
-		expect(screen.getByRole("button", { name: "Reset zoom" }).textContent).toBe(
-			"125%",
-		);
+		expect(
+			screen.getByRole("button", { name: "125% Reset zoom" }).textContent,
+		).toBe("125%");
 
-		await fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
-		expect(canvas.style.transform).toBe("translate3d(0px, 0px, 0) scale(1)");
-		expect(screen.getByRole("button", { name: "Reset zoom" }).textContent).toBe(
-			"100%",
+		await fireEvent.click(
+			screen.getByRole("button", { name: "125% Reset zoom" }),
 		);
+		expect(canvas.style.transform).toBe("translate3d(0px, 0px, 0) scale(1)");
+		expect(
+			screen.getByRole("button", { name: "100% Reset zoom" }).textContent,
+		).toBe("100%");
 
 		await fireEvent.keyDown(dialog, { key: "Escape" });
 		await tick();
