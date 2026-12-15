@@ -415,6 +415,7 @@ The client MUST start a print only after the dock height, the window size, and t
 The client MUST keep the view frozen while a print is in flight. A window resize MUST rebuild the frozen frame at the new size.
 Inline frame output MUST strip screen-clear, cursor-home, and alternate-screen control sequences while preserving SGR formatting and terminal marks.
 Committed transcript rows MUST remain immutable after they enter scrollback.
+When the window narrows between prints, unprinted text MUST wrap at the new width and keep its original link targets within the byte limit.
 Printed transcript rows MUST enclose each http or https URL in an OSC 8 hyperlink.
 A printed path MUST link only to a regular file inside the workspace of the thread that produced the row.
 A printed path MAY use forward or back slashes and a drive letter, and UNC or network paths MUST stay plain.

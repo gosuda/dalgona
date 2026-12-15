@@ -153,6 +153,78 @@ func TestLinkRowsKeepPlainTextAndWidth(t *testing.T) {
 	}
 }
 
+func TestQueuedLinkNarrowsBetweenChunks(t *testing.T) {
+	name := strings.Repeat("abcdefghijklmnop", 12) + ".go"
+	m := linkFixture(t, name)
+	path := filepath.Join(m.thread.cwd, name)
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := url.URL{Scheme: "file", Host: host, Path: filepath.ToSlash(path)}
+	open := ansi.SetHyperlink(target.String())
+	line := "./" + name
+	m.queueRows([]string{line, "next"})
+	first := m.takeChunk(1)
+	if len(first) != 1 || first[0] != open+line[:80]+ansi.ResetHyperlink() {
+		t.Fatalf("first chunk = %q, want the first 80 linked cells", first)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	m.screen.width = 41
+	for pos := 80; pos < len(line); pos += 40 {
+		chunk := m.takeChunk(1)
+		want := line[pos:min(pos+40, len(line))]
+		if len(chunk) != 1 || chunk[0] != open+want+ansi.ResetHyperlink() {
+			t.Fatalf("chunk at %d = %q, want %q linked to %s", pos, chunk, want, target.String())
+		}
+	}
+	if rest := drainLinks(&m); !slices.Equal(rest, []string{"next"}) {
+		t.Fatalf("remaining rows = %q, want only the next line", rest)
+	}
+}
+
+func TestQueuedBlankLinesSurviveNarrowing(t *testing.T) {
+	var m model
+	m.screen.width = 81
+	m.queueRows([]string{"first\n\n\nlast", "next"})
+	got := m.takeChunk(1)
+	m.screen.width = 41
+	got = append(got, drainLinks(&m)...)
+	if want := []string{"first", "", "", "last", "next"}; !slices.Equal(got, want) {
+		t.Fatalf("resized rows = %q, want %q", got, want)
+	}
+}
+
+func TestQueuedLinkKeepsByteBudgetAfterResize(t *testing.T) {
+	var m model
+	m.screen.width = 81
+	line := "https://example.org/" + strings.Repeat("abcdefghijklmnop", 25)
+	m.queueRows([]string{line})
+	first := m.takeChunk(1)
+	m.screen.width = 41
+	got := strings.Join(first, "") + strings.Join(drainLinks(&m), "")
+	if !strings.HasPrefix(got, linkPrefix+line) || ansi.Strip(got) != line || len(got)-len(line) > 4096 {
+		t.Fatalf("resized link lost text, lost its initial target or exceeded the byte budget: %q", got)
+	}
+}
+
+func TestQueuedLinkBudgetRestartsAtHardBreak(t *testing.T) {
+	var m model
+	m.screen.width = 81
+	long := "https://example.org/" + strings.Repeat("abcdefghijklmnop", 25)
+	const next = "https://example.org/next"
+	m.queueRows([]string{long + "\n\n" + next})
+	rows := m.takeChunk(1)
+	m.screen.width = 41
+	rows = append(rows, drainLinks(&m)...)
+	want := ansi.SetHyperlink(next) + next + ansi.ResetHyperlink()
+	if len(rows) < 3 || rows[len(rows)-2] != "" || rows[len(rows)-1] != want {
+		t.Fatalf("expected a blank line and an independent linked row, got %q", rows)
+	}
+}
+
 func TestMissingPathStaysPlain(t *testing.T) {
 	m := linkFixture(t, "file")
 	if !strings.Contains(printLinks(&m, "./file"), linkPrefix) {
