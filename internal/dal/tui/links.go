@@ -12,7 +12,14 @@ import (
 
 type pendingRow struct {
 	text, root string
-	wrapped    bool
+	tail       *wrappedLine
+}
+
+type wrappedLine struct {
+	width, budget int
+	text          string
+	starts        []int
+	spans         []linkSpan
 }
 
 func (m *model) linkRoot() string {
@@ -124,37 +131,64 @@ func findLinks(line, root string) []linkSpan {
 	return spans
 }
 
-func (s *screenState) printRows(row pendingRow, width int) []string {
-	if row.wrapped {
-		return []string{row.text}
+func (m *model) wrapPending(width, room int) []string {
+	row := m.out.pending[0]
+	var line wrappedLine
+	offset, consumed := 0, 1
+	if row.tail == nil {
+		line.text = m.screen.expand(row.text)
+		line.spans = findLinks(line.text, row.root)
+		line.budget = 4096
+	} else {
+		line = *row.tail
+		offset, consumed = line.starts[0], len(line.starts)
 	}
-	line := s.expand(row.text)
-	rows := s.wrap(line, width)
-	return s.linkRows(line, rows, findLinks(line, row.root))
-}
-
-func (s *screenState) linkRows(line string, rows []string, spans []linkSpan) []string {
-	if len(spans) == 0 {
+	m.out.pending = m.out.pending[consumed:]
+	text := line.text[offset:]
+	rows := m.screen.wrapExpanded(text, width, plainSpace)
+	if len(rows) <= room && len(line.spans) == 0 {
 		return rows
 	}
+	line.starts = m.screen.rowStarts(text, rows, offset)
+	line.spans = budgetLinks(line.starts, line.spans, line.budget)
+	n := min(room, len(rows))
+	for i, part := range rows[:n] {
+		rows[i] = line.next(part)
+	}
+	if n < len(rows) {
+		line.width = width
+		tail := new(line)
+		rest := make([]pendingRow, 0, len(rows)-n+len(m.out.pending))
+		for _, part := range rows[n:] {
+			rest = append(rest, pendingRow{text: part, tail: tail})
+		}
+		m.out.pending = append(rest, m.out.pending...)
+	}
+	return rows[:n]
+}
+
+func (line *wrappedLine) next(text string) string {
+	start := line.starts[0]
+	line.starts = line.starts[1:]
+	row, spans := annotateRow(text, start, line.spans)
+	line.spans = spans
+	line.budget -= len(row) - len(text)
+	return row
+}
+
+func (s *screenState) rowStarts(line string, rows []string, offset int) []int {
 	starts := make([]int, len(rows))
 	pos := 0
 	for i, row := range rows {
-		starts[i] = s.rowStart(line, pos, row)
-		pos = starts[i] + len(row)
+		pos = s.rowStart(line, pos, row)
+		starts[i] = offset + pos
+		pos += len(row)
 	}
-	spans = budgetLinks(starts, spans)
-	for i, row := range rows {
-		if len(spans) == 0 {
-			break
-		}
-		rows[i], spans = annotateRow(row, starts[i], spans)
-	}
-	return rows
+	return starts
 }
 
-func budgetLinks(starts []int, spans []linkSpan) []linkSpan {
-	row, remaining := 0, 4096
+func budgetLinks(starts []int, spans []linkSpan, remaining int) []linkSpan {
+	row := 0
 	for i, span := range spans {
 		for row+1 < len(starts) && starts[row+1] <= span.start {
 			row++

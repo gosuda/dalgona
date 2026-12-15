@@ -213,8 +213,10 @@ func (m *model) queueRows(lines []string) {
 }
 
 func (m *model) appendPending(lines []string, root string) {
-	for _, line := range lines {
-		m.out.pending = append(m.out.pending, pendingRow{text: line, root: root})
+	for _, text := range lines {
+		for line := range strings.SplitSeq(text, "\n") {
+			m.out.pending = append(m.out.pending, pendingRow{text: line, root: root})
+		}
 	}
 }
 
@@ -471,18 +473,12 @@ func (m *model) takeChunk(bound int) []string {
 			m.out.pending = m.out.pending[1:]
 			return []string{row.text}
 		}
-		wrapped := m.screen.printRows(row, width)
-		m.out.pending = m.out.pending[1:]
-		room := bound - len(rows)
-		if len(wrapped) > room {
-			rest := make([]pendingRow, 0, len(wrapped)-room+len(m.out.pending))
-			for _, text := range wrapped[room:] {
-				rest = append(rest, pendingRow{text: text, wrapped: true})
-			}
-			m.out.pending = append(rest, m.out.pending...)
-			wrapped = wrapped[:room]
+		if row.tail != nil && row.tail.width <= width {
+			rows = append(rows, row.tail.next(row.text))
+			m.out.pending = m.out.pending[1:]
+			continue
 		}
-		rows = append(rows, wrapped...)
+		rows = append(rows, m.wrapPending(width, bound-len(rows))...)
 	}
 	return rows
 }
