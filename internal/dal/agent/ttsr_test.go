@@ -448,6 +448,48 @@ func TestTriggerCorrectionMasksRuleInstructions(t *testing.T) {
 	})
 }
 
+func TestUnrecoveredTripMasksTurnFailure(t *testing.T) {
+	const secret = "synthetic-violet"
+	h := newHarness(t, withCatalog(t))
+	if err := h.cfg.Auth.SetAPIKey("stub", secret); err != nil {
+		t.Fatal(err)
+	}
+	w := &worker{t: h.start(), attempt: &attemptGuard{}}
+	w.attempt.sideEffects.Store(true)
+	trip := &ttsrTripError{rule: "rule:no-token", detail: "omit " + secret}
+	_, _, err := w.handleTTSRTrip(t.Context(), view{}, nil, trip)
+	if err == nil || !strings.Contains(failedOutcome(t.Context(), err).failure, "omit {{secret:auth:stub}}") || strings.Contains(err.Error(), secret) {
+		t.Fatal("unrecovered trip did not mask the turn failure")
+	}
+}
+
+func TestTriggerRecoveryMasksJournalReason(t *testing.T) {
+	t.Parallel()
+	const secret = "synthetic-violet"
+	const phrase = "omit " + secret + " here"
+	h := newHarness(t, withCatalog(t))
+	if err := h.cfg.Auth.SetAPIKey("stub", secret); err != nil {
+		t.Fatal(err)
+	}
+	installTrigger(t, h.home, "no-token", phrase)
+	h.model.push(text(phrase), text("clean"))
+	thread := h.start()
+	h.submit(thread, "explain")
+	h.waitIdle(thread)
+
+	events := h.events(thread.ID())
+	requireTriggerAnswer(t, events, "clean", 1)
+	for _, item := range events {
+		action, ok := item.Event.(event.GuardAction)
+		if !ok || action.Kind != event.GuardActionStreamRecovery {
+			continue
+		}
+		if strings.Contains(action.Reason, secret) || !strings.Contains(action.Reason, "omit {{secret:auth:stub}} here") {
+			t.Fatal("journaled recovery reason did not mask the secret and preserve the surrounding phrase")
+		}
+	}
+}
+
 func TestTriggerIgnoredAfterSideEffect(t *testing.T) {
 	t.Parallel()
 	var runs atomic.Int32
