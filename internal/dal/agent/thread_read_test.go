@@ -64,6 +64,75 @@ func summarizedTranscript(t *testing.T, h *harness, th *Thread) uint64 {
 	return 0
 }
 
+func TestThreadReadRejectsMalformedArguments(t *testing.T) {
+	t.Parallel()
+	th := newHarness(t).start()
+	for _, raw := range []string{
+		``, `null`, `[]`, `true`, `{"id":`, `{} {}`, `{} x`,
+		`{"unknown":1}`, `{"ID":"other"}`, `{"limit":256,"lim\u0069t":512}`,
+		`{"id":null}`, `{"id":7}`, `{"from_seq":null}`, `{"to_seq":null}`, `{"limit":null}`,
+		`{"from_seq":"1"}`, `{"to_seq":false}`, `{"limit":"256"}`,
+		`{"from_seq":-1}`, `{"to_seq":1.5}`, `{"limit":256.5}`,
+		`{"from_seq":18446744073709551616}`, `{"to_seq":18446744073709551616}`,
+		`{"limit":18446744073709551872}`,
+	} {
+		got := readBuiltin(t, th, "thread_read", raw)
+		if !strings.HasPrefix(got, "thread_read: invalid arguments:") {
+			t.Errorf("expected argument rejection for %q, got %q", raw, got)
+		}
+	}
+}
+
+func TestThreadReadDefaultsAndRangeBounds(t *testing.T) {
+	t.Parallel()
+	h := transcriptHarness(t)
+	th := h.start()
+	summarizedTranscript(t, h, th)
+	for _, raw := range []string{
+		`{}`, `{"limit":256}`, ` {"to_seq":18446744073709551615,"from_seq":0,"limit":32768} `,
+	} {
+		if got := readBuiltin(t, th, "thread_read", raw); !strings.Contains(got, "dropped-prompt") {
+			t.Errorf("expected earlier prompt for %s, got %q", raw, got)
+		}
+	}
+	for _, raw := range []string{`{"to_seq":0}`, `{"from_seq":18446744073709551615}`} {
+		if got := readBuiltin(t, th, "thread_read", raw); got != "" {
+			t.Errorf("expected empty range for %s, got %q", raw, got)
+		}
+	}
+	for _, raw := range []string{
+		`{"limit":255}`, `{"limit":32769}`, `{"from_seq":18446744073709551615,"to_seq":18446744073709551614}`,
+	} {
+		if got := readBuiltin(t, th, "thread_read", raw); !strings.HasPrefix(got, "thread_read: ") {
+			t.Errorf("expected range rejection for %s, got %q", raw, got)
+		}
+	}
+}
+
+func TestThreadReadDefaultLimitOnSingleEvent(t *testing.T) {
+	t.Parallel()
+	root := newHarness(t).start()
+	child := transcriptChild(t, root)
+	body := strings.Repeat("word ", 7000) + "end"
+	appendTranscript(t, child, event.TurnStarted{TurnID: "long"},
+		event.UserMessage{TurnID: "long", ItemID: "long", Kind: "prompt", Text: body},
+		event.UserMessage{TurnID: "long", ItemID: "next", Kind: "steer", Text: "later"})
+	status, err := child.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := status.Head - 1
+	args := fmt.Sprintf(`{"id":%q,"from_seq":%d,"to_seq":%d`, child.ID(), seq, seq)
+	got := readBuiltin(t, root, "thread_read", args+`}`)
+	if !strings.Contains(got, "[truncated]") || got != readBuiltin(t, root, "thread_read", args+`,"limit":8192}`) {
+		t.Errorf("expected the default 8192-token page, got %d bytes", len(got))
+	}
+	full := readBuiltin(t, root, "thread_read", args+`,"limit":32768}`)
+	if !strings.Contains(full, body) || strings.Contains(full, "private-") || strings.Contains(full, "later") {
+		t.Errorf("expected only the complete event at seq %d, got %d bytes", seq, len(full))
+	}
+}
+
 func TestThreadReadExcludesClearedConversation(t *testing.T) {
 	t.Parallel()
 	h := transcriptHarness(t)

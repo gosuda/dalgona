@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const pointerReserve = 82
@@ -22,10 +22,52 @@ const pointerReserve = 82
 type threadReadTool struct{ thread *Thread }
 
 type threadReadArgs struct {
-	ID    string `json:"id"`
-	From  uint64 `json:"from_seq"`
-	To    uint64 `json:"to_seq"`
-	Limit int    `json:"limit"`
+	ID    string
+	From  uint64
+	To    uint64
+	Limit int
+}
+
+func (args *threadReadArgs) decode(raw jsontext.Value) error {
+	decoder := jsontext.NewDecoder(bytes.NewReader(raw))
+	if decoder.PeekKind() != jsontext.KindBeginObject {
+		return errors.New("expected a JSON object")
+	}
+	err := model.ReadObjectFields(decoder, func(name string) error {
+		return args.readField(decoder, name)
+	})
+	if err != nil {
+		return err
+	}
+	return model.RequireJSONEOF(decoder)
+}
+
+func (args *threadReadArgs) readField(decoder *jsontext.Decoder, name string) error {
+	token, err := decoder.ReadToken()
+	if err != nil {
+		return err
+	}
+	if name == "id" {
+		if token.Kind() != jsontext.KindString {
+			return errors.New("expected a string")
+		}
+		args.ID = token.String()
+		return nil
+	}
+	if token.Kind() != jsontext.KindNumber {
+		return errors.New("expected an integer")
+	}
+	switch name {
+	case "from_seq":
+		args.From, err = strconv.ParseUint(token.String(), 10, 64)
+	case "to_seq":
+		args.To, err = strconv.ParseUint(token.String(), 10, 64)
+	case "limit":
+		args.Limit, err = strconv.Atoi(token.String())
+	default:
+		return errors.New("unknown field")
+	}
+	return err
 }
 
 func (threadReadTool) Spec() tool.Spec {
@@ -41,7 +83,7 @@ func (threadReadTool) Class() tool.Class { return tool.ClassRead }
 
 func (r threadReadTool) Run(ctx context.Context, call tool.Call, _ tool.Env) (tool.Result, error) {
 	args := threadReadArgs{ID: r.thread.id, To: ^uint64(0), Limit: 8192}
-	if err := json.Unmarshal(call.Args, &args, json.RejectUnknownMembers(true)); err != nil {
+	if err := args.decode(call.Args); err != nil {
 		return tool.Result{}, fmt.Errorf("thread_read: invalid arguments: %w", err)
 	}
 	if args.From > args.To {

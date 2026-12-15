@@ -126,6 +126,8 @@ When overflow pruning selects inline tool outputs, the agent MUST persist each p
 
 A child MUST receive `recall_block` only if its `child.spawned.tools` ceiling includes it. The tool MUST recall inline and spilled tool results from the child's active path after the last clear. It MUST also accept results from descendant paths that pass the same checks as `thread_read`. A digest alone MUST NOT grant access to other blobs. An inaccessible digest and an unknown digest MUST produce the same refusal.
 
+`thread_read` MUST accept exactly one JSON object and reject unknown or duplicate fields. The optional string `id` defaults to the current thread. The optional unsigned 64-bit integers `from_seq` and `to_seq` select an inclusive range and default to 0 and 18446744073709551615 respectively. The integer `limit` defaults to 8192 tokens. The tool MUST reject nulls, incorrect types, reversed ranges and limits outside 256 through 32768.
+
 The `thread_read` tool MUST read only the active path after the clear boundary of the target thread. A self read MUST return only events before `first_kept_seq` of the last summarizing compaction. A descendant read MUST check each hop against a `child.spawned` event on the readable path of its parent. It MUST refuse any other id with one text that does not reveal whether the id exists. When the token limit is reached, it MUST elide tool result bodies before it drops any message. Prompt projection MUST end a summary with a sentence naming `thread_read` and the last dropped seq, when that span holds a message or tool event. The sentence MUST NOT be stored in the journal.
 
 If the first line cannot fit with its continuation, `thread_read` MUST mark a truncated prefix with `[truncated]` and advance beyond that event.
