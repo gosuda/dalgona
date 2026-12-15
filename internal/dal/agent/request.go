@@ -145,8 +145,12 @@ func (w *worker) handleTTSRTrip(ctx context.Context, v view, partial *reply, tri
 	eligible := !w.attempt.hasSideEffects() && streamRecoveryCount(v.contextPath()) < 1
 	w.t.publish(Update{Kind: UpdateWarning, Thread: w.t.id, Warning: ttsrStatusNotice(trip, eligible)})
 	w.t.host.log.Warn("agent: ttsr aborted stream", "thread", w.t.id, "turn", w.turnID, "rule", trip.rule, "recovering", eligible)
+	reason, err := w.t.host.mask(trip.Error())
+	if err != nil {
+		return view{}, nil, err
+	}
 	if !eligible {
-		return view{}, nil, trip
+		return view{}, nil, errors.New(reason)
 	}
 	corrective, err := w.t.host.ttsrCorrectivePrompt(trip)
 	if err != nil {
@@ -156,7 +160,7 @@ func (w *worker) handleTTSRTrip(ctx context.Context, v view, partial *reply, tri
 		TurnID: w.turnID,
 		Kind:   event.GuardActionStreamRecovery,
 		Rule:   trip.rule,
-		Reason: event.CutText(trip.Error(), event.MaxInlineBytes),
+		Reason: event.CutText(reason, event.MaxInlineBytes),
 	}
 	if _, err = w.t.appendEvents(context.WithoutCancel(ctx), action); err != nil {
 		return view{}, nil, err

@@ -79,6 +79,35 @@ func TestTriggerCorrectionMaskFailureStopsBeforeRecovery(t *testing.T) {
 	}
 }
 
+func TestTriggerReasonMaskFailureStopsBeforeRecovery(t *testing.T) {
+	t.Parallel()
+	const phrase = "synthetic-violet"
+	authHome := t.TempDir()
+	store, err := auth.NewWithPatterns(authHome, []string{`rule:no-token.*` + phrase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Auth = store
+	})
+	installTrigger(t, h.home, "no-token", phrase)
+	h.model.push(text(phrase), text("must not retry"))
+	thread := h.start()
+	if err := os.Mkdir(filepath.Join(authHome, "secrets.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.submit(thread, "explain")
+	h.waitIdle(thread)
+
+	events := h.events(thread.ID())
+	if end := lastTurn(events); end.Status != statusFailed || !strings.Contains(end.Error, "secret masking failed") {
+		t.Fatalf("turn = %+v, want recovery reason masking failure", end)
+	}
+	if countGuardActions(events, event.GuardActionStreamRecovery) != 0 || h.model.count() != 1 {
+		t.Fatal("recorded or retried recovery despite reason masking failure")
+	}
+}
+
 func TestProjectInstructionsAreMaskedBeforeStore(t *testing.T) {
 	const secret = "token-abcdefgh1234"
 	store, err := auth.NewWithPatterns(t.TempDir(), []string{`token-[a-z0-9]{8,}`})
