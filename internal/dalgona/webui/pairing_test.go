@@ -222,7 +222,7 @@ func connectPairingTLS(t *testing.T, dial Dialer) *tls.Conn {
 	listener.conns <- tls.Server(far, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})
 	client := tls.Client(near, &tls.Config{RootCAs: pool, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS13})
 	t.Cleanup(func() {
-		_ = client.Close()
+		_ = near.Close()
 		cancel()
 		if err := <-done; err != nil {
 			t.Errorf("run after cancel: %v", err)
