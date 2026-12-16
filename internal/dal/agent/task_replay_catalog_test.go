@@ -16,8 +16,9 @@ func TestTaskCapDoesNotRejectRecordedYield(t *testing.T) {
 		"suffix":   `{"prompt":"inspect","model":"openai/gpt-child:max"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, withCatalog(t))
-			h.host.cacheModels("openai", []model.Model{{ID: "gpt-child", Efforts: []string{"max"}}}, time.Time{})
+			h.host.cacheModels("openai", []model.Model{{ID: "gpt-child", Efforts: []string{"max"}}})
 			parent := h.start()
 			seedSpawnCalls(t, h, parent, "task", 1)
 			h.model.push(yieldData("answer", `"recorded"`))
@@ -50,7 +51,7 @@ func TestLateEmptyCatalogCannotEvictNewAccount(t *testing.T) {
 		if err := h.cfg.Auth.SetAPIKey("stub", "sk-stub-test-key-0002"); err != nil {
 			t.Fatal(err)
 		}
-		h.host.cacheModels("stub", []model.Model{{ID: "current"}}, time.Time{})
+		h.host.cacheModels("stub", []model.Model{{ID: "current"}})
 		return clock()
 	}
 	published := h.host.storeCatalog(t.Context(), "stub", old, nil)

@@ -145,10 +145,7 @@ func (s *server) symbolSearch(ctx context.Context, params jsontext.Value) (jsont
 	if p.Limit < 0 {
 		return nil, invalidParams("invalid limit " + strconv.Itoa(p.Limit))
 	}
-	limit := p.Limit
-	if limit > maxSymbolSearchLimit {
-		limit = maxSymbolSearchLimit
-	}
+	limit := min(p.Limit, maxSymbolSearchLimit)
 	cwd, err := s.resolveAuthorizedCwd(p.Cwd)
 	if err != nil {
 		return nil, err

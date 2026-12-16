@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -1298,6 +1299,65 @@ func TestPromptHistoryBackspaceRemovesOnlyOnEmptyFilter(t *testing.T) {
 	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if got, want := historyTexts(m), []string{"alpha"}; !slices.Equal(got, want) {
 		t.Fatalf("history = %q, want beta removed by backspace on the empty filter %q", got, want)
+	}
+}
+
+func TestHistoryOwnsInputAbovePanelCommand(t *testing.T) {
+	t.Parallel()
+	const full = "fix  parser\nkeep spacing"
+	const newest = "find docs"
+	const draft = "unfinished"
+	esc := press(tea.KeyEscape, 0, "")
+	for _, action := range []string{"load", "cancel"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				caller := new(fakeCaller)
+				m := panelPicker(t, caller)
+				m, _ = drive(t, m, userMessageCompleted(t, full))
+				m, _ = drive(t, m, userMessageNotification(newest))
+				m = typeText(t, m, draft)
+				step := func(msg tea.Msg) {
+					t.Helper()
+					var cmd tea.Cmd
+					m, cmd = drive(t, m, msg)
+					commandMsgs(cmd)
+				}
+				step(press('q', tea.ModAlt, ""))
+				m = typeText(t, m, "/exit")
+				assertComposerValue(t, m.input.composer, "/exit")
+				step(press('r', tea.ModCtrl, ""))
+				assertContains(t, dockText(m), "History", "filter:", newest)
+
+				want := draft
+				switch action {
+				case "load":
+					step(press(tea.KeyDown, 0, ""))
+					step(press(tea.KeyEnter, 0, ""))
+					want = full
+					assertComposerValue(t, m.input.composer, full)
+				case "cancel":
+					step(tea.PasteMsg{Content: "fi"})
+					assertContains(t, dockText(m), "filter: fi", newest)
+					step(press('x', 0, "x"))
+					assertContains(t, dockText(m), "filter: fix", "● fix parser keep spacing")
+					step(esc)
+					assertContains(t, dockText(m), "History", "● "+newest)
+					step(esc)
+					assertComposerValue(t, m.input.composer, "/exit")
+				}
+				if m.list != nil {
+					t.Fatal("History stayed open")
+				}
+				step(esc)
+				assertComposerValue(t, m.input.composer, want)
+				step(press('!', 0, "!"))
+				assertComposerValue(t, m.input.composer, want+"!")
+				if m.quitting || len(caller.calls) != 0 || len(m.queue) != 0 || !slices.Equal(historyTexts(m), []string{full, newest}) {
+					t.Fatalf("history navigation: quit=%t, RPCs=%v, queue=%q, history=%q", m.quitting, caller.calls, queuedTexts(m.queue), historyTexts(m))
+				}
+			})
+		})
 	}
 }
 

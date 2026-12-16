@@ -126,6 +126,7 @@ const (
 	IconsAuto    Icons = "auto"
 	IconsUnicode Icons = "unicode"
 	IconsNerd    Icons = "nerd"
+	IconsASCII   Icons = "ascii"
 )
 
 type SandboxMode string
@@ -349,6 +350,7 @@ type Config struct {
 	Icons                                 Icons
 	StatusHide                            []string
 	Notifications                         bool
+	ReduceMotion                          bool
 	TLSCAFile                             string
 	EditStyle                             EditStyleSpec
 	CompactionThreshold                   float64
@@ -514,6 +516,7 @@ func (c *Config) settingsBase(raw []byte) (Config, error) {
 	next.Icons = fresh.Icons
 	next.StatusHide = fresh.StatusHide
 	next.Notifications = fresh.Notifications
+	next.ReduceMotion = fresh.ReduceMotion
 	next.ApprovalDecider.Decider = fresh.ApprovalDecider.Decider
 	next.EditReview.Enabled = fresh.EditReview.Enabled
 	next.Memory = fresh.Memory

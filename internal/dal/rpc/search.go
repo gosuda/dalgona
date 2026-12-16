@@ -37,10 +37,7 @@ func (r ThreadSearchRow) Encode(o *Writer) {
 	o.Str("preview", r.Preview)
 	o.Str("cwd", r.Cwd)
 	o.Int("updatedAt", r.UpdatedAt)
-	seq := r.Seq
-	if seq > uint64(math.MaxInt64) {
-		seq = uint64(math.MaxInt64)
-	}
+	seq := min(r.Seq, uint64(math.MaxInt64))
 	o.Int("seq", int64(seq))
 	o.Str("kind", r.Kind)
 	o.Str("snippet", r.Snippet)

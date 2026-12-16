@@ -161,13 +161,13 @@ func gradeRows(rep int, grade string) []string {
 	return lines
 }
 
-func (fx *fixture) refuseGate(variant string) error {
+func (fx *fixture) refuseGate() error {
 	fx.t.Helper()
 	before, err := fx.f.root.ReadFile(filepath.Join(fx.f.dir, "state.json"))
 	if err != nil {
 		fx.t.Fatal(err)
 	}
-	_, err = fx.f.gate(fx.s, variant, variant)
+	_, err = fx.f.gate(fx.s, "v1", "v1")
 	after, readErr := fx.f.root.ReadFile(filepath.Join(fx.f.dir, "state.json"))
 	if readErr != nil {
 		fx.t.Fatal(readErr)
@@ -185,7 +185,7 @@ func gateWithFirstRow(fx *fixture, first string) error {
 	rows := rowsFor(0, allGrade(true), noExtra)
 	rows[0] = first
 	fx.writeResults("v1", rows...)
-	return fx.refuseGate("v1")
+	return fx.refuseGate()
 }
 
 func noExtra(string) string { return "" }
@@ -410,14 +410,14 @@ func TestGateRefusals(t *testing.T) {
 			fx.changeP("two\n")
 			fx.check("v1")
 			fx.writeResults("v1", rowsFor(0, allGrade(true), noExtra)[:7]...)
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, "v1 is incomplete: 1 (case, rep) slots have no result or error row (h#0)"},
 		{"duplicate", func(fx *fixture) error {
 			fx.baseline(rowsFor(0, allGrade(false), noExtra))
 			fx.changeP("two\n")
 			fx.check("v1")
 			fx.writeResults("v1", append(rowsFor(0, allGrade(true), noExtra), rowLine("a", 0, true, ""))...)
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, "v1/results.jsonl has duplicate (case, rep) rows (a#0); keep one row per slot and gate again"},
 		{"transcript of a test case", func(fx *fixture) error {
 			fx.baseline(rowsFor(0, allGrade(false), noExtra))
@@ -425,7 +425,7 @@ func TestGateRefusals(t *testing.T) {
 			fx.check("v1")
 			fx.writeResults("v1", rowsFor(0, allGrade(true), noExtra)...)
 			fx.writeTrace("e_rep0.json")
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, "v1/traces holds transcripts for test cases (e_rep0.json); write traces for train cases only, delete these, and run again"},
 		{"stray trace file", func(fx *fixture) error {
 			fx.baseline(rowsFor(0, allGrade(false), noExtra))
@@ -433,7 +433,7 @@ func TestGateRefusals(t *testing.T) {
 			fx.check("v1")
 			fx.writeResults("v1", rowsFor(0, allGrade(true), noExtra)...)
 			fx.writeTrace("notes.txt")
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, "v1/traces holds a file that is not <case>_rep<k>.json: notes.txt"},
 		{"test row with text", func(fx *fixture) error {
 			fx.baseline(rowsFor(0, allGrade(false), noExtra))
@@ -446,21 +446,21 @@ func TestGateRefusals(t *testing.T) {
 				return ""
 			})
 			fx.writeResults("v1", rows...)
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, "test row e#0 carries text field explanation; keep output text of test cases out of results.jsonl"},
 		{"no score field", func(fx *fixture) error {
 			fx.baseline(rowsFor(0, allGrade(false), noExtra))
 			fx.changeP("two\n")
 			fx.check("v1")
 			fx.writeResults("v1", gradeRows(0, `{"pass":true}`)...)
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, `no train row carries the target metric "score"`},
 		{"no test row carries the target", func(fx *fixture) error {
 			fx.baseline(rowsFor(0, allGrade(false), noExtra))
 			fx.changeP("two\n")
 			fx.check("v1")
 			fx.writeResults("v1", append(rowsFor(0, allGrade(true), noExtra)[:4], gradeRows(0, `{"pass":true}`)[4:]...)...)
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, `no test row carries the target metric "score"`},
 		{"row without status", func(fx *fixture) error {
 			return gateWithFirstRow(fx, `{"case_id":"a","rep":0,"grade":true}`)
@@ -495,26 +495,26 @@ func TestGateRefusals(t *testing.T) {
 			fx.check("v1")
 			fx.changeP("three\n")
 			fx.writeResults("v1", rowsFor(0, allGrade(true), noExtra)...)
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, "the change paths changed after check(v1); call check again and run v1 again"},
 		{"gate without check", func(fx *fixture) error {
 			fx.baseline(rowsFor(0, allGrade(false), noExtra))
 			fx.writeResults("v1", rowsFor(0, allGrade(true), noExtra)...)
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, "call check(v1) before gate(v1)"},
 		{"row without rep", func(fx *fixture) error {
 			fx.baseline(rowsFor(0, allGrade(false), noExtra))
 			fx.changeP("two\n")
 			fx.check("v1")
 			fx.writeResults("v1", `{"case_id":"a","grade":true}`)
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, "v1/results.jsonl line 1: rep must be a non-negative integer"},
 		{"row with unknown status", func(fx *fixture) error {
 			fx.baseline(rowsFor(0, allGrade(false), noExtra))
 			fx.changeP("two\n")
 			fx.check("v1")
 			fx.writeResults("v1", `{"case_id":"a","rep":0,"status":"done","grade":true}`)
-			return fx.refuseGate("v1")
+			return fx.refuseGate()
 		}, "v1/results.jsonl line 1: status must be ok or truncated"},
 	}
 	for _, tc := range cases {

@@ -414,6 +414,67 @@ func TestCommandCodeMultiWireAndAllowlistedReasoningEffort(t *testing.T) {
 	}
 }
 
+func TestMiniMaxAnthropicRejectsNonObjectThinkingBeforeSend(t *testing.T) {
+	transport := Transport{
+		TransformBody: transformMiniMaxAnthropicBody,
+		Next: &stubTransport{fn: func(*http.Request) (*http.Response, error) {
+			t.Fatal("non-object thinking reached the provider")
+			return nil, nil
+		}},
+	}
+	for _, tc := range []struct{ modelID, value string }{
+		{"MiniMax-M4", `"private-value"`},
+		{"MiniMax-M4", `null`},
+		{"MiniMax-M3.1-Flash", `987654`},
+		{"MiniMax-M3.1-Flash", `["private-item"]`},
+		{"MiniMax-M2.7", `false`},
+		{"MiniMax-M2.7", `true`},
+	} {
+		meta := RequestMeta{Provider: "minimax", Wire: WireAnthropic, Request: model.Request{Model: tc.modelID}}
+		body := strings.NewReader(`{"system":"private-context","thinking":` + tc.value + `}`)
+		req := httptest.NewRequestWithContext(WithRequestMeta(t.Context(), meta), http.MethodPost, "/v1/messages", body)
+		req.Header.Set("X-Api-Key", "private-key")
+		resp, err := transport.RoundTrip(req)
+		if err == nil || resp != nil || !strings.Contains(err.Error(), "thinking") {
+			t.Fatalf("%s: expected a local thinking error", tc.modelID)
+		}
+		if strings.Contains(err.Error(), "private-") || strings.Contains(err.Error(), tc.value) {
+			t.Fatalf("%s: thinking error exposed request data", tc.modelID)
+		}
+	}
+}
+
+func TestMiniMaxAnthropicThinkingPolicy(t *testing.T) {
+	type thinking struct {
+		Type   string `json:"type"`
+		Budget int    `json:"budget_tokens"`
+	}
+	for _, tc := range []struct {
+		modelID, body string
+		want          thinking
+	}{
+		{"MiniMax-M4", `{}`, thinking{Type: "adaptive"}},
+		{"MiniMax-M3.1-Flash", `{"thinking":{}}`, thinking{Type: "adaptive"}},
+		{"MiniMax-M2.7", `{"thinking":{"type":"disabled"}}`, thinking{Type: "adaptive"}},
+		{"MiniMax-M4", `{"thinking":{"type":"enabled","budget_tokens":2048}}`, thinking{Type: "enabled", Budget: 2048}},
+		{"MiniMax-M3", `{"thinking":{"type":"disabled"}}`, thinking{Type: "disabled"}},
+	} {
+		meta := RequestMeta{Provider: "minimax", Wire: WireAnthropic, Request: model.Request{Model: tc.modelID}}
+		raw, err := transformMiniMaxAnthropicBody([]byte(tc.body), nil, meta)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.modelID, err)
+		}
+		if got := mustUnmarshal[thinking](t, decodeBodyJSON(t, raw)["thinking"]); got != tc.want {
+			t.Fatalf("%s: thinking = %+v, want %+v", tc.modelID, got, tc.want)
+		}
+	}
+	meta := RequestMeta{Provider: "minimax", Wire: WireAnthropic, Request: model.Request{Model: "MiniMax-M3"}}
+	raw, err := transformMiniMaxAnthropicBody([]byte(`{"thinking":null}`), nil, meta)
+	if err != nil || decodeBodyJSON(t, raw)["thinking"].Kind() != 'n' {
+		t.Fatal("optional thinking must preserve explicit null")
+	}
+}
+
 func TestMiniMaxAnthropicGuardsAndLegacyLightningDedup(t *testing.T) {
 	t.Setenv("MINIMAX_BASE_URL", "https://api.minimaxi.com/anthropic")
 	var seenURL string

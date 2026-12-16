@@ -284,7 +284,7 @@ func TestTopologySubscribeBroadcastsFlatUpdatesAndUnsubscribes(t *testing.T) {
 	threadID := startThread(t, r, c, nil)
 	awaitSubscribedThread(t, bus.started, threadID)
 
-	bus.publish(threadID, rpc.TopologyUpdatedNotification{
+	payload := rpc.TopologyPayload{
 		Recipe:      "teamwork",
 		ActiveCount: 1,
 		D2Source:    "direction: right\n",
@@ -294,7 +294,8 @@ func TestTopologySubscribeBroadcastsFlatUpdatesAndUnsubscribes(t *testing.T) {
 		Edges: []rpc.TopologyEdge{
 			{From: threadID, To: "w1", Kind: "needs"},
 		},
-	})
+	}
+	bus.publish(threadID, rpc.TopologyUpdatedNotification{TopologyPayload: payload})
 
 	msg := c.await(rpc.MethodTopologyUpdated, nil)
 	assertFlatTopologyNotification(t, msg, threadID)

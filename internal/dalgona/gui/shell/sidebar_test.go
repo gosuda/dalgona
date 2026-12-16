@@ -72,18 +72,18 @@ func TestSidebarResizeEdgeClampsWidthAndPersists(t *testing.T) {
 	h.frame(v)
 	h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(edgeX+250, 200)})
 	h.frame(v)
-	if w, _ := h.shell.SidebarState(); w != int(sidebarMaxResize) || persisted != int(sidebarMaxResize) {
-		t.Fatalf("oversized drag = (%d, persisted %d), want %d", w, persisted, int(sidebarMaxResize))
+	if w, _ := h.shell.SidebarState(); w != int(theme.RailMax) || persisted != int(theme.RailMax) {
+		t.Fatalf("oversized drag = (%d, persisted %d), want %d", w, persisted, int(theme.RailMax))
 	}
-	edgeX = float32(sidebarMaxResize)
+	edgeX = float32(theme.RailMax)
 	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(edgeX, 200)})
 	h.frame(v)
 	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(edgeX-400, 200)})
 	h.frame(v)
 	h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(edgeX-400, 200)})
 	h.frame(v)
-	if w, _ := h.shell.SidebarState(); w != int(sidebarMinResize) || persisted != int(sidebarMinResize) {
-		t.Fatalf("undersized drag = (%d, persisted %d), want %d", w, persisted, int(sidebarMinResize))
+	if w, _ := h.shell.SidebarState(); w != int(theme.RailMin) || persisted != int(theme.RailMin) {
+		t.Fatalf("undersized drag = (%d, persisted %d), want %d", w, persisted, int(theme.RailMin))
 	}
 }
 

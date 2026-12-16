@@ -310,6 +310,7 @@ func (s *server) watching(id string) bool {
 
 func (s *server) newTracker(id string) *tracker {
 	t := newTracker(id, s.host.Blob, s.childCwd, s.host.KeywordMatches, s.log)
+	t.loadArgs = s.loadArgumentBlob
 	t.price = s.host.PriceOf
 	t.pathMasker = s.host.Auth()
 	return t
@@ -617,6 +618,7 @@ func (s *server) applyUpdate(w *watch, update agent.Update) {
 
 type collector struct {
 	turns []*turnBuild
+	open  map[*rpc.Item]bool
 }
 
 type turnBuild struct {
@@ -645,7 +647,13 @@ func (c *collector) turn(method string, turn rpc.Turn) {
 }
 
 func (c *collector) item(method, turnID string, it *rpc.Item) {
-	if method != methodItemStarted {
+	if method == methodItemStarted {
+		if c.open == nil {
+			c.open = make(map[*rpc.Item]bool)
+		}
+		c.open[it] = true
+	} else if c.open[it] {
+		delete(c.open, it)
 		return
 	}
 	if b := c.find(turnID); b != nil {

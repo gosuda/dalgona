@@ -13,10 +13,12 @@ func TestStartupBandShowsApprovalWithoutOverridingConfig(t *testing.T) {
 	if got := bandItem(m, "approval"); got != "✓" {
 		t.Errorf("initial approval = %q, want ✓", got)
 	}
+	assertContains(t, bandRowOf(m), "✓ auto")
 	m.applySetting(settingValue{Key: "approval", Value: "ask"})
 	if got := bandItem(m, "approval"); got != "?" {
 		t.Errorf("configured approval = %q, want ?", got)
 	}
+	assertContains(t, bandRowOf(m), "? ask")
 	m.startThread()()
 	if got := caller.calls[0].params.(rpc.ThreadStartParams).ApprovalPolicy; got != "" {
 		t.Fatalf("display overrode configured approval with %q", got)

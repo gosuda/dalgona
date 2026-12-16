@@ -48,6 +48,7 @@ type body struct {
 	memo         weak.Pointer[string]
 	memoComplete bool
 	lines        int
+	diagnostic   string
 	last         byte
 	err          error
 	asked        uint64
@@ -80,6 +81,9 @@ func (b *body) countPage(data []byte) {
 	}
 	b.lines += bytes.Count(data, []byte{'\n'})
 	b.last = data[len(data)-1]
+	if b.diagnostic == "" && (b.ref.Field == fieldSpill || b.ref.Field == "aggregatedOutput") {
+		b.diagnostic = firstDiagnostic(string(data))
+	}
 }
 
 func (b *body) lineTotal() int {

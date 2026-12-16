@@ -196,7 +196,7 @@ func Restore(body []byte) (*Terminal, error) {
 	if len(body) > MaxCheckpointBytes {
 		return nil, fmt.Errorf("%w: checkpoint has %d bytes, more than %d", ErrLimitExceeded, len(body), MaxCheckpointBytes)
 	}
-	r := &checkpointReader{bodyReader: bodyReader{dec: jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowDuplicateNames(true))}}
+	r := &checkpointReader{dec: jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowDuplicateNames(true))}
 	t, err := r.terminal()
 	if err != nil {
 		return nil, err

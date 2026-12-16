@@ -48,16 +48,16 @@ func TestPoolABC401RefreshThenSiblingRotation(t *testing.T) {
 		t.Fatalf("initial Resolve = %+v", leaseA)
 	}
 	stepB := mustRecover(t, p, pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "anthropic"},
-		Current:        leaseA,
-		Status:         http.StatusUnauthorized,
-		Err:            errors.New("anthropic: status 401"),
+		SessionID: "s1", Provider: "anthropic",
+		Current: leaseA,
+		Status:  http.StatusUnauthorized,
+		Err:     errors.New("anthropic: status 401"),
 	})
 	if stepB.Action != pool.ActionRefreshSame || stepB.Lease.Bearer != "tok-a-2" || refreshCalls.Load() != 1 {
 		t.Fatalf("step (b) = %+v, refreshCalls=%d", stepB, refreshCalls.Load())
 	}
 	stepC := mustRecover(t, p, pool.RecoverRequest{
-		ResolveRequest:   pool.ResolveRequest{SessionID: "s1", Provider: "anthropic"},
+		SessionID: "s1", Provider: "anthropic",
 		Current:          stepB.Lease,
 		Status:           http.StatusUnauthorized,
 		Err:              errors.New("anthropic: status 401"),
@@ -122,10 +122,10 @@ func TestPoolRotatesAcrossRateLimitQuotaAndExpiredAndSummarizesCleanly(t *testin
 	tried[lease1.SlotID] = true
 
 	rec2 := mustRecover(t, p, pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "openai", Tried: tried},
-		Current:        lease1,
-		Status:         http.StatusTooManyRequests,
-		Body:           []byte(`{"error":{"type":"rate_limit_error"}}`),
+		SessionID: "s1", Provider: "openai", Tried: tried,
+		Current: lease1,
+		Status:  http.StatusTooManyRequests,
+		Body:    []byte(`{"error":{"type":"rate_limit_error"}}`),
 	})
 	if rec2.Action != pool.ActionRotateSlot || rec2.Lease.Label != "b@example.com" {
 		t.Fatalf("after 429 = %+v", rec2)
@@ -133,10 +133,10 @@ func TestPoolRotatesAcrossRateLimitQuotaAndExpiredAndSummarizesCleanly(t *testin
 	tried[rec2.Lease.SlotID] = true
 
 	rec3 := mustRecover(t, p, pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "openai", Tried: tried},
-		Current:        rec2.Lease,
-		Status:         http.StatusPaymentRequired,
-		Body:           []byte(`{"error":{"code":"insufficient_quota"}}`),
+		SessionID: "s1", Provider: "openai", Tried: tried,
+		Current: rec2.Lease,
+		Status:  http.StatusPaymentRequired,
+		Body:    []byte(`{"error":{"code":"insufficient_quota"}}`),
 	})
 	if rec3.Action != pool.ActionRotateSlot || rec3.Lease.Bearer != "secret-c-99999" {
 		t.Fatalf("after 402 = %+v", rec3)
@@ -144,10 +144,10 @@ func TestPoolRotatesAcrossRateLimitQuotaAndExpiredAndSummarizesCleanly(t *testin
 	tried[rec3.Lease.SlotID] = true
 
 	_, err := p.Recover(t.Context(), pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "openai", Tried: tried},
-		Current:        rec3.Lease,
-		Status:         http.StatusForbidden,
-		Body:           []byte(`{"error":{"code":"subscription_expired"}}`),
+		SessionID: "s1", Provider: "openai", Tried: tried,
+		Current: rec3.Lease,
+		Status:  http.StatusForbidden,
+		Body:    []byte(`{"error":{"code":"subscription_expired"}}`),
 	})
 	if !errors.Is(err, pool.ErrExhausted) {
 		t.Fatalf("expected ErrExhausted, got %v", err)
@@ -182,10 +182,10 @@ func TestPoolPostDeltaForbidsFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = p.Recover(t.Context(), pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{Provider: "anthropic"},
-		Current:        lease,
-		Status:         http.StatusTooManyRequests,
-		EmittedDelta:   true,
+		Provider:     "anthropic",
+		Current:      lease,
+		Status:       http.StatusTooManyRequests,
+		EmittedDelta: true,
 	})
 	if !errors.Is(err, pool.ErrPostDeltaNoFallback) {
 		t.Fatalf("post-delta Recover error = %v, want ErrPostDeltaNoFallback", err)
@@ -207,10 +207,10 @@ func TestPoolAdoptsExternalSlotAndReLoginHealsExpired(t *testing.T) {
 
 	mustAddSlot(t, storeB, "chatgpt", auth.Credential{Type: "oauth", Access: "fresh-b-tok", Refresh: "ref-b", AccountID: "acct-b", Email: "b@example.com"})
 	rec, err := p.Recover(t.Context(), pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{Provider: "chatgpt"},
-		Current:        lease,
-		Status:         http.StatusForbidden,
-		Body:           []byte(`{"error":{"code":"plan_expired"}}`),
+		Provider: "chatgpt",
+		Current:  lease,
+		Status:   http.StatusForbidden,
+		Body:     []byte(`{"error":{"code":"plan_expired"}}`),
 	})
 	if err != nil || rec.Lease.Label != "b@example.com" {
 		t.Fatalf("Recover after external AddSlot = %+v, %v", rec, err)
@@ -343,10 +343,10 @@ func TestPoolStepBRefreshTracksIdentityAfterExternalSlotRemoval(t *testing.T) {
 		t.Fatalf("RemoveSlot(0): %v", err)
 	}
 	rec := mustRecover(t, p, pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "anthropic"},
-		Current:        leaseA,
-		Status:         http.StatusUnauthorized,
-		Err:            errors.New("401"),
+		SessionID: "s1", Provider: "anthropic",
+		Current: leaseA,
+		Status:  http.StatusUnauthorized,
+		Err:     errors.New("401"),
 	})
 	if rec.Action != pool.ActionRotateSlot || rec.Lease.Label != "b@example.com" || rec.Lease.Bearer != "tok-b-1" {
 		t.Fatalf("after removing slot A externally, expected rotation to B (never cross-account adopt), got %+v", rec)
@@ -520,10 +520,10 @@ func TestPoolEnvBeforeStoredPrecedenceAndFallback(t *testing.T) {
 	tried[lease1.SlotID] = true
 
 	rec2 := mustRecover(t, p, pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "openai", Tried: tried},
-		Current:        lease1,
-		Status:         http.StatusTooManyRequests,
-		Body:           []byte(`{"error":{"type":"rate_limit_error"}}`),
+		SessionID: "s1", Provider: "openai", Tried: tried,
+		Current: lease1,
+		Status:  http.StatusTooManyRequests,
+		Body:    []byte(`{"error":{"type":"rate_limit_error"}}`),
 	})
 	if rec2.Action != pool.ActionRotateSlot || rec2.Lease.Bearer != "sk-stored-a" {
 		t.Fatalf("after env 429 = %+v; want rotation to stored slot a", rec2)
@@ -531,10 +531,10 @@ func TestPoolEnvBeforeStoredPrecedenceAndFallback(t *testing.T) {
 	tried[rec2.Lease.SlotID] = true
 
 	rec3 := mustRecover(t, p, pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "openai", Tried: tried},
-		Current:        rec2.Lease,
-		Status:         http.StatusUnauthorized,
-		Err:            errors.New("401 unauthorized"),
+		SessionID: "s1", Provider: "openai", Tried: tried,
+		Current: rec2.Lease,
+		Status:  http.StatusUnauthorized,
+		Err:     errors.New("401 unauthorized"),
 	})
 	if rec3.Action != pool.ActionRotateSlot || rec3.Lease.Bearer != "sk-stored-b" {
 		t.Fatalf("after stored a 401 = %+v; want rotation to stored slot b", rec3)
@@ -557,10 +557,10 @@ func TestPoolOrderedCandidatesIncludesSecondaryEnvCredentials(t *testing.T) {
 	tried[lease1.SlotID] = true
 
 	rec2 := mustRecover(t, p, pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "xai", Tried: tried},
-		Current:        lease1,
-		Status:         http.StatusPaymentRequired,
-		Body:           []byte(`{"error":{"code":"insufficient_quota"}}`),
+		SessionID: "s1", Provider: "xai", Tried: tried,
+		Current: lease1,
+		Status:  http.StatusPaymentRequired,
+		Body:    []byte(`{"error":{"code":"insufficient_quota"}}`),
 	})
 	if rec2.Action != pool.ActionRotateSlot || rec2.Lease.SlotIndex != -2 || rec2.Lease.Bearer != "xai-api-env" {
 		t.Fatalf("after oauth env 402 = %+v; want rotation to secondary XAI_API_KEY env", rec2)
@@ -568,10 +568,10 @@ func TestPoolOrderedCandidatesIncludesSecondaryEnvCredentials(t *testing.T) {
 	tried[rec2.Lease.SlotID] = true
 
 	rec3 := mustRecover(t, p, pool.RecoverRequest{
-		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "xai", Tried: tried},
-		Current:        rec2.Lease,
-		Status:         http.StatusTooManyRequests,
-		Body:           []byte(`{"error":{"type":"rate_limit_error"}}`),
+		SessionID: "s1", Provider: "xai", Tried: tried,
+		Current: rec2.Lease,
+		Status:  http.StatusTooManyRequests,
+		Body:    []byte(`{"error":{"type":"rate_limit_error"}}`),
 	})
 	if rec3.Action != pool.ActionRotateSlot || rec3.Lease.SlotIndex != 0 || rec3.Lease.Bearer != "xai-stored-key" {
 		t.Fatalf("after api env 429 = %+v; want rotation to stored slot", rec3)

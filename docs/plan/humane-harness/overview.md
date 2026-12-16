@@ -49,7 +49,7 @@ Values below match inspected manifests ([go.mod](../../../go.mod), [web/package.
 
 | Component | Baseline tree | Target pin | Source and security note |
 |---|---|---|---|
-| Go language / toolchain | `go 1.27.4` / `toolchain go1.27.5` | `go1.27.5` | [go.mod](../../../go.mod) lines 3 to 5, [dependencies.md](../../dal/decisions/dependencies.md) line 25 |
+| Go language / toolchain | Latest stable Go release | One version for binaries, tests, and libraries | [go.mod](../../../go.mod), [dependencies.md](../../dal/decisions/dependencies.md) |
 | Node.js CI runtime | `24` (CI) / `26.13.1` (doc) | `26.15.0` Active LTS | [.github/workflows/ci.yml](../../../.github/workflows/ci.yml) line 340, fixes `CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, `CVE-2026-143948` (`2026-12-09`) |
 | `pnpm` | `12.29.0` | `12.29.0` | [web/package.json](../../../web/package.json) line 6 |
 | `goldmark` | `github.com/yuin/goldmark v1.8.7` | `github.com/yuin/goldmark/v2 v2.1.17` | Commit `e4751ed822365890f0ebbbd646dab2101254e9c1` |

@@ -41,7 +41,11 @@ func loadTextCorpus(t *testing.T) textCorpus {
 
 func malformedFrames(t *testing.T, c textCorpus) map[string][]byte {
 	t.Helper()
-	frames := map[string][]byte{"leading_bom": []byte("\xef\xbb\xbf" + `{"id":1,"method":"probe","params":{"text":"a"}}`)}
+	frames := map[string][]byte{
+		"leading_bom":         []byte("\xef\xbb\xbf" + `{"id":1,"method":"probe","params":{"text":"a"}}`),
+		"trailing_delimiters": []byte(`{"id":1,"method":"probe","params":{"text":""}}}}`),
+		"truncated_field":     []byte(`{"id":1,"method":"probe","params":{"text":"truncated}}`),
+	}
 	for _, e := range c.InvalidEncodings {
 		var text []byte
 		switch e.Encoding {
@@ -91,6 +95,8 @@ func TestMalformedTextFailsAsParseErrorBeforeDispatch(t *testing.T) {
 }
 
 func TestTextSplitAcrossReadsArrivesOnce(t *testing.T) {
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
 	for _, v := range loadTextCorpus(t).Vectors {
 		got := make(chan string, 1)
 		left, right := net.Pipe()
@@ -109,12 +115,13 @@ func TestTextSplitAcrossReadsArrivesOnce(t *testing.T) {
 		}
 		go writeByteByByte(right, append(frame, '\n'))
 		go func() { _, _ = bufio.NewReader(right).ReadBytes('\n') }()
+		timeout.Reset(5 * time.Second)
 		select {
 		case text := <-got:
 			if text != v.Text {
 				t.Errorf("%s: handler got %q, want %q", v.ID, text, v.Text)
 			}
-		case <-time.After(5 * time.Second):
+		case <-timeout.C:
 			t.Fatalf("%s: no dispatch", v.ID)
 		}
 	}

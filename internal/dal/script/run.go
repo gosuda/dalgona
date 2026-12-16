@@ -296,7 +296,7 @@ func captureLast(file *syntax.File) {
 func (r *Runtime) Finish(parent context.Context, value starlark.Value, err error) Outcome {
 	r.inflight.Wait()
 	if err != nil || r.fatalStop() != nil {
-		return Outcome{Status: r.status(parent, err), Error: r.failure(parent, err), Prints: r.prints}
+		return r.failed(parent, err)
 	}
 	encoded, encErr := ToJSON(value)
 	if encErr != nil {
@@ -305,34 +305,22 @@ func (r *Runtime) Finish(parent context.Context, value starlark.Value, err error
 	return Outcome{Status: StatusCompleted, Value: encoded, Prints: r.prints}
 }
 
-func (r *Runtime) status(parent context.Context, err error) Status {
-	if stop := r.classify(parent, err); stop != nil {
-		return stop.status
-	}
-	return StatusFailed
-}
-
-func (r *Runtime) failure(parent context.Context, err error) Failure {
-	if stop := r.classify(parent, err); stop != nil {
-		return Failure{Code: stop.code, Message: stop.msg, Stage: stageRun}
-	}
-	if parse, ok := errors.AsType[*parseError](err); ok {
-		return Failure{Code: codeSyntax, Message: syntaxMessage(parse.err), Stage: stageParse}
-	}
-	return Failure{Code: codeError, Message: err.Error(), Stage: stageRun}
-}
-
-func (r *Runtime) classify(parent context.Context, err error) *stopError {
+func (r *Runtime) failed(ctx context.Context, err error) Outcome {
 	if stop := r.fatalStop(); stop != nil {
-		return stop
+		err = stop
+	} else if ctx.Err() != nil {
+		err = r.cancelled(ctx)
 	}
-	if parent.Err() != nil {
-		return &stopError{status: StatusCancelled, code: codeCancelled, msg: "cancelled: " + context.Cause(parent).Error()}
-	}
+	out := Outcome{Status: StatusFailed, Prints: r.prints}
 	if stop, ok := errors.AsType[*stopError](err); ok {
-		return stop
+		out.Status = stop.status
+		out.Error = Failure{Code: stop.code, Message: stop.msg, Stage: stageRun}
+	} else if parse, ok := errors.AsType[*parseError](err); ok {
+		out.Error = Failure{Code: codeSyntax, Message: syntaxMessage(parse.err), Stage: stageParse}
+	} else {
+		out.Error = Failure{Code: codeError, Message: err.Error(), Stage: stageRun}
 	}
-	return nil
+	return out
 }
 
 func syntaxMessage(err error) string {

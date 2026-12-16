@@ -9,7 +9,7 @@ export function rankItems<T>(
 	query: string,
 	items: readonly T[],
 	fields: (item: T) => readonly string[],
-	limit = 0,
+	limit: number = 0,
 ): Ranked<T>[] {
 	const candidates = items.map((item) => ({
 		fields: fields(item),

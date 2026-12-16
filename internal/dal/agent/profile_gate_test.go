@@ -64,7 +64,7 @@ func headerReference(body []byte, path, fallback string) string {
 	return fallback
 }
 
-func readCall(id, args string) call { return call{id: id, name: "read", args: args} }
+func readCall(args string) call { return call{id: "r1", name: "read", args: args} }
 
 func patchCall(id, input string) call {
 	return call{id: id, name: "patch", args: `{"input":` + string(jsonString(input)) + `}`}
@@ -175,7 +175,7 @@ type profileCase struct {
 }
 
 func (c profileCase) rounds() []response {
-	rounds := []response{calls(readCall("r1", c.first))}
+	rounds := []response{calls(readCall(c.first))}
 	for i, input := range c.edits {
 		rounds = append(rounds, calls(patchCall(fmt.Sprintf("p%d", i+1), input)))
 	}
@@ -257,12 +257,14 @@ func profileCases() []profileCase {
 }
 
 func TestProfileEditCompletionCarriesHashlineObject(t *testing.T) {
+	t.Parallel()
 	for _, test := range profileCases() {
 		t.Run(test.row+"/"+test.name, test.run)
 	}
 }
 
 func TestProfileEditCompletionPutsMembersInContractOrder(t *testing.T) {
+	t.Parallel()
 	t.Run("C15/non-profiled tool omits hashline meta", requireNonProfiledOmitsHashline)
 }
 
@@ -270,7 +272,7 @@ func requireNonProfiledOmitsHashline(t *testing.T) {
 	t.Parallel()
 	h := newProfileHarness(t, "hashline-light")
 	h.write("a.txt", threeLines)
-	events := h.runRounds(calls(readCall("r1", `{"path":"a.txt"}`)), calls(patchCall("p1", editTwo)))
+	events := h.runRounds(calls(readCall(`{"path":"a.txt"}`)), calls(patchCall("p1", editTwo)))
 	if meta := completedOutputs(events)["p1"].Meta; !strings.Contains(string(meta), `"hashline"`) {
 		t.Fatalf("patch completion lacks hashline member: %s", meta)
 	}
@@ -280,6 +282,7 @@ func requireNonProfiledOmitsHashline(t *testing.T) {
 }
 
 func TestLegacyEditCompletionHasNoMeta(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		reply Reply
@@ -316,6 +319,7 @@ func requireLegacyRefusalHasNoMeta(t *testing.T) {
 }
 
 func TestRefusalCompletionCarriesOutcome(t *testing.T) {
+	t.Parallel()
 	t.Run("C15/plan error", requirePlanErrorCarriesOutcome)
 	t.Run("AUTH-01 L-08/user decline", requireDeclineKeepsItsText)
 	t.Run("AUTH-01/in-band decline after planning", requireInBandDecline)
@@ -347,7 +351,7 @@ func requireAnsweredRefusal(t *testing.T, reply Reply, text string, want hashlin
 	t.Helper()
 	h := newProfileHarness(t, "hashline-light", withApproval(config.ApprovalAsk))
 	h.write("a.txt", threeLines)
-	events := h.runRoundsAnswering(reply, "p1", calls(readCall("r1", `{"path":"a.txt"}`)), calls(patchCall("p1", editTwo)))
+	events := h.runRoundsAnswering(reply, "p1", calls(readCall(`{"path":"a.txt"}`)), calls(patchCall("p1", editTwo)))
 	got := completedOutputs(events)["p1"]
 	if got.OK || got.Output != text || got.Recovered != "none" {
 		t.Fatalf("completion = %+v, want ok=false output %q recovered=none", got, text)
@@ -359,6 +363,7 @@ func requireAnsweredRefusal(t *testing.T, reply Reply, text string, want hashlin
 }
 
 func TestPrePlanRefusalCarriesNoObject(t *testing.T) {
+	t.Parallel()
 	t.Run("C15/invalid arguments", requireInvalidArgumentsHaveNoObject)
 	t.Run("C15/tool not found", requireUnknownToolHasNoObject)
 	t.Run("C15/in-band tool not found", requireInBandPrePlanDenial)
@@ -404,7 +409,7 @@ func requireSkippedCallHasNoObject(t *testing.T) {
 	t.Parallel()
 	h := newProfileHarness(t, "hashline-light", withApproval(config.ApprovalAsk))
 	h.write("a.txt", threeLines)
-	h.model.push(calls(readCall("r1", `{"path":"a.txt"}`)), calls(patchCall("p1", editTwo)), text("done"))
+	h.model.push(calls(readCall(`{"path":"a.txt"}`)), calls(patchCall("p1", editTwo)), text("done"))
 	thread := h.start()
 	updates := thread.Subscribe()
 	done := make(chan struct{})
@@ -454,13 +459,13 @@ func newInBandProfile(t *testing.T) inBandProfile {
 	return inBandProfile{h: h, thread: thread, w: w}
 }
 
-func (p inBandProfile) call(t *testing.T, id, name, args string) event.ToolCompleted {
+func (p inBandProfile) call(t *testing.T, name, args string) event.ToolCompleted {
 	t.Helper()
-	completed, err := p.w.inBandEvents(t.Context(), model.ToolCall{ID: id, Name: name, Args: jsontext.Value(args)})
+	completed, err := p.w.inBandEvents(t.Context(), model.ToolCall{ID: "c1", Name: name, Args: jsontext.Value(args)})
 	if err != nil {
-		t.Fatalf("in-band call %s: %v", id, err)
+		t.Fatalf("in-band call %s: %v", "c1", err)
 	}
-	if journaled := completedOutputs(p.h.events(p.thread.ID()))[id]; string(journaled.Meta) != string(completed.Meta) {
+	if journaled := completedOutputs(p.h.events(p.thread.ID()))["c1"]; string(journaled.Meta) != string(completed.Meta) {
 		t.Fatalf("journaled meta %s differs from the returned meta %s", journaled.Meta, completed.Meta)
 	}
 	return completed
@@ -469,7 +474,7 @@ func (p inBandProfile) call(t *testing.T, id, name, args string) event.ToolCompl
 func requireInBandDecline(t *testing.T) {
 	t.Parallel()
 	p := newInBandProfile(t)
-	got := p.call(t, "c1", "patch", createCall)
+	got := p.call(t, "patch", createCall)
 	if got.OK || got.Output != declineNoClient {
 		t.Fatalf("completion = %+v, want the decline %q", got, declineNoClient)
 	}
@@ -480,7 +485,7 @@ func requireInBandCancel(t *testing.T) {
 	t.Parallel()
 	p := newInBandProfile(t)
 	client := answerApprovals(t, p.thread, func(ApprovalPrompt) Reply { return ReplyCancel })
-	got := p.call(t, "c1", "patch", createCall)
+	got := p.call(t, "patch", createCall)
 	client.stop()
 	if got.OK || got.Output != "cancelled by user" {
 		t.Fatalf("completion = %+v, want the cancel text", got)
@@ -491,7 +496,7 @@ func requireInBandCancel(t *testing.T) {
 func requireInBandPlanRefusal(t *testing.T) {
 	t.Parallel()
 	p := newInBandProfile(t)
-	got := p.call(t, "c1", "patch", `{"input":`+string(jsonString(unknownEdit))+`}`)
+	got := p.call(t, "patch", `{"input":`+string(jsonString(unknownEdit))+`}`)
 	if got.OK || !strings.HasSuffix(got.Output, oneRefSuffix) {
 		t.Fatalf("completion = %+v, want a plan refusal", got)
 	}
@@ -501,7 +506,7 @@ func requireInBandPlanRefusal(t *testing.T) {
 func requireInBandPrePlanDenial(t *testing.T) {
 	t.Parallel()
 	p := newInBandProfile(t)
-	got := p.call(t, "c1", "absent", `{}`)
+	got := p.call(t, "absent", `{}`)
 	if got.OK || got.Output != "Tool absent not found" || len(got.Meta) != 0 {
 		t.Fatalf("completion = %+v, want a denial with no meta", got)
 	}
@@ -511,13 +516,14 @@ func requireInBandCancelBeforePlanning(t *testing.T) {
 	t.Parallel()
 	p := newInBandProfile(t)
 	p.w.inBand.markCancel()
-	got := p.call(t, "c1", "patch", createCall)
+	got := p.call(t, "patch", createCall)
 	if got.OK || got.Output != "cancelled by user" || len(got.Meta) != 0 {
 		t.Fatalf("completion = %+v, want the cancel text with no meta", got)
 	}
 }
 
 func TestRecoveredDeclineCompletionCarriesNoObject(t *testing.T) {
+	t.Parallel()
 	t.Run("C15/recovered decline", requireRecoveredDeclineHasNoObject)
 }
 

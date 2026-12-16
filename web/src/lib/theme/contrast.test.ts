@@ -18,6 +18,7 @@ describe("contrast", () => {
 			const ground = palette[theme].canvas;
 			for (const hue of hues) {
 				const colours = hue[pair];
+				expect(colours.point).not.toBe(palette[theme].accentText);
 				if (contrastRatio(colours.onPoint, colours.point) < 4.5) {
 					failures.push(`${theme} ${hue.name} ink on point`);
 				}

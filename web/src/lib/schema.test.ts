@@ -514,6 +514,7 @@ const expectedParsed: Readonly<Record<string, JsonValue>> = {
 	},
 	ServerRequestResolvedNotification: {
 		type: "requestResolved",
+		threadId: "thread-1",
 		requestId: "req-1",
 		resolution: null,
 	},
@@ -928,6 +929,25 @@ describe("dalgona schema conformance", () => {
 			const incomplete = { settings: [without(row, key)], version };
 			const error = thrownBy(() => parseSettingsReadResponse(incomplete));
 			expect(error, key).toMatchObject({ name: "InvalidPayload" });
+		}
+	});
+
+	it("dalgona/settings/read rejects non-boolean terminal motion and non-string icon choices", () => {
+		const motion = {
+			key: "reduce_motion",
+			defaultValue: false,
+			options: [true, false],
+		};
+		const icons = { key: "icons", value: "auto", defaultValue: "auto" };
+		for (const row of [
+			{ ...motion, value: "false" },
+			{ ...motion, value: 0 },
+			{ ...icons, options: ["auto", false] },
+			{ ...icons, options: "ascii" },
+		]) {
+			expect(
+				thrownBy(() => parseSettingsReadResponse({ settings: [row] })),
+			).toMatchObject({ name: "InvalidPayload" });
 		}
 	});
 

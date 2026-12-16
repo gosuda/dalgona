@@ -114,7 +114,7 @@ func TestDiffRowsShowOldNewAndSignColumns(t *testing.T) {
 	m := newModel(nil, Options{}, nil)
 	m.screen.width = 100
 	diff := "--- a/a.go\n+++ b/a.go\n@@ -8,3 +8,3 @@\n keep\n-old\n+new\n tail\n\\ No newline at end of file\n"
-	got := stripANSI(strings.Join(m.diffBody(diff, verbosityHigh), "\n"))
+	got := stripANSI(strings.Join(m.diffBody(diff), "\n"))
 	want := strings.Join([]string{
 		"--- a/a.go",
 		"+++ b/a.go",
@@ -134,7 +134,7 @@ func TestDiffWithoutReadableHeaderShowsNoNumberColumns(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
 	m.screen.width = 100
-	got := stripANSI(strings.Join(m.diffBody("@@\n-old\n+new", verbosityHigh), "\n"))
+	got := stripANSI(strings.Join(m.diffBody("@@\n-old\n+new"), "\n"))
 	if want := "@@\n-old\n+new"; got != want {
 		t.Fatalf("diff body %q, want %q", got, want)
 	}
@@ -145,7 +145,7 @@ func TestDiffNumberColumnFitsTheLargestNumberOfTheFile(t *testing.T) {
 	m := newModel(nil, Options{}, nil)
 	m.screen.width = 100
 	diff := "@@ -1 +1 @@\n-a\n+b\n@@ -99998,2 +99998,3 @@\n x\n+y\n z\n"
-	got := stripANSI(strings.Join(m.diffBody(diff, verbosityHigh), "\n"))
+	got := stripANSI(strings.Join(m.diffBody(diff), "\n"))
 	assertContains(t, got, "     1        -a", "            1 +b", "99999 100000  z")
 }
 

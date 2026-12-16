@@ -16,6 +16,7 @@ func TestRolesResolvePublishedCatalogIDs(t *testing.T) {
 		{"moonshot", "smol", "kimi-k3.1-pro"},
 	} {
 		t.Run(tc.provider+"/"+tc.role, func(t *testing.T) {
+			t.Parallel()
 			thread := tc.provider + "/" + Presets[tc.provider].Default
 			want := tc.provider + "/" + tc.offered
 			if got, warning := ResolveRole(tc.role, thread, []string{tc.offered}); got != want || warning != "" {

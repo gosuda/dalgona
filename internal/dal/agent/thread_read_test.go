@@ -214,7 +214,7 @@ func TestThreadReadRefusesRewoundAndAdvisorChildren(t *testing.T) {
 	a := transcriptChild(t, root)
 	appendTranscript(t, root, event.Branch{})
 	b := transcriptChild(t, root)
-	advisor, err := h.host.Start(t.Context(), ThreadSpec{Parent: root.ID(), Advisor: "critic", Overrides: Overrides{Tools: []tool.Tool{}, System: "critic"}})
+	advisor, err := h.host.Start(t.Context(), ThreadSpec{Parent: root.ID(), Advisor: "critic", Tools: []tool.Tool{}, System: "critic"})
 	if err != nil {
 		t.Fatal(err)
 	}

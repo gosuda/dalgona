@@ -17,14 +17,17 @@ func TestExecApprovalCarriesEscalationOnlyWhenEscalated(t *testing.T) {
 	)
 	threadID := startThread(t, r, c, nil)
 	startTurn(t, c, threadID, "run both")
+	timeout := time.NewTimer(waitLimit)
+	defer timeout.Stop()
 	for _, want := range []struct {
 		item      string
 		escalated bool
 	}{{"call-plain", false}, {"call-raw", true}} {
 		var req message
+		timeout.Reset(waitLimit)
 		select {
 		case req = <-c.requests:
-		case <-time.After(waitLimit):
+		case <-timeout.C:
 			t.Fatalf("no approval request for %s", want.item)
 		}
 		member, present := escalatedMember(t, req.Params)

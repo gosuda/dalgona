@@ -192,9 +192,7 @@ func (r *Reporter) signal() {
 }
 
 func (r *Reporter) startWorker() {
-	r.wg.Add(1)
-	go func() {
-		defer r.wg.Done()
+	r.wg.Go(func() {
 		for {
 			select {
 			case <-r.done:
@@ -203,7 +201,7 @@ func (r *Reporter) startWorker() {
 				r.drainSignaled()
 			}
 		}
-	}()
+	})
 }
 
 func (r *Reporter) drainSignaled() {

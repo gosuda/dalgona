@@ -11,10 +11,11 @@ var osc9Terminals = []string{"iTerm.app", "WezTerm", "ghostty"}
 
 func (m *model) windowTitle() string {
 	name := m.conn.product
+	separator := m.iconSet().separator
 	if m.conn.machine != "" {
-		name += " · " + m.conn.machine
+		name += separator + m.conn.machine
 	}
-	return sanitizeText(name + " · " + m.thread.title + " · " + stateWord(m.thread.state, m.thread.lastTurn))
+	return sanitizeText(name + separator + m.thread.title + separator + m.displayStateWord())
 }
 
 func (m *model) notifyLine(what string) string {
@@ -22,7 +23,7 @@ func (m *model) notifyLine(what string) string {
 	if m.conn.machine != "" {
 		name = m.conn.machine
 	}
-	return name + ": " + what + " · " + m.thread.title
+	return name + ": " + what + m.iconSet().separator + m.thread.title
 }
 
 func (m *model) notify(text string) tea.Cmd {

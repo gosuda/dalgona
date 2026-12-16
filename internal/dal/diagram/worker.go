@@ -81,7 +81,7 @@ func (r *Renderer) Render(ctx context.Context, req Request) (Result, error) {
 }
 
 func (r *Renderer) renderUncached(ctx context.Context, req Request, key [32]byte) (Result, error) {
-	ctx, cancel := r.withTimeout(ctx)
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	select {
 	case r.slots <- struct{}{}:
@@ -112,13 +112,6 @@ func deadlineExpired(ctx context.Context) error {
 		return context.DeadlineExceeded
 	}
 	return nil
-}
-
-func (r *Renderer) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
-	if _, hasDeadline := ctx.Deadline(); hasDeadline {
-		return ctx, func() {}
-	}
-	return context.WithTimeout(ctx, r.timeout)
 }
 
 func (r *Renderer) allocKittyID() uint32 {
@@ -164,10 +157,9 @@ func (r *Renderer) runSubprocess(ctx context.Context, req Request, kittyID uint3
 	if err = writeFrame(&stdin, payload); err != nil {
 		return Result{}, err
 	}
-	cmd := exec.Command(exe, r.args...)
+	cmd := exec.CommandContext(ctx, exe, r.args...)
 	configureWorkerCmd(cmd)
 	cmd.Stdin = &stdin
-	cmd.Stderr = io.Discard
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return Result{}, err
@@ -175,39 +167,27 @@ func (r *Renderer) runSubprocess(ctx context.Context, req Request, kittyID uint3
 	if err := cmd.Start(); err != nil {
 		return Result{}, err
 	}
-	if r.onSpawn != nil && cmd.Process != nil {
+	if r.onSpawn != nil {
 		r.onSpawn(cmd.Process.Pid)
 	}
 	return awaitWorker(ctx, cmd, stdout)
 }
 
-type workerRead struct {
-	data []byte
-	err  error
-}
-
-func awaitWorker(ctx context.Context, cmd *exec.Cmd, stdout io.Reader) (Result, error) {
-	got := make(chan workerRead, 1)
-	go func() {
-		frame, err := readFrame(stdout)
-		got <- workerRead{data: frame, err: err}
-	}()
-	select {
-	case out := <-got:
-		waitErr := cmd.Wait()
-		if out.err != nil {
-			if waitErr != nil {
-				return Result{}, waitErr
-			}
-			return Result{}, out.err
-		}
-		return decodeWireResult(out.data)
-	case <-ctx.Done():
-		killWorkerCmd(cmd)
-		_ = cmd.Wait()
-		<-got
-		return Result{}, ctx.Err()
+func awaitWorker(ctx context.Context, cmd *exec.Cmd, stdout io.ReadCloser) (Result, error) {
+	stop := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	frame, readErr := readFrame(stdout)
+	stop()
+	waitErr := cmd.Wait()
+	if err := deadlineExpired(ctx); err != nil {
+		return Result{}, err
 	}
+	if waitErr != nil {
+		return Result{}, waitErr
+	}
+	if readErr != nil {
+		return Result{}, readErr
+	}
+	return decodeWireResult(frame)
 }
 
 func WorkerMain(_ []string, stdin io.Reader, stdout, _ io.Writer) int {

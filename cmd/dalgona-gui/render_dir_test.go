@@ -9,20 +9,169 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/guitest"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/guitest/record"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const minDistinctRGBColors = 128
+
+type galleryScene struct {
+	name          string
+	width         int
+	height        int
+	theme         theme.Name
+	modal         bool
+	decision      bool
+	paletteQuery  string
+	drawer        string
+	panel         string
+	panelLabel    string
+	narrowSidebar bool
+}
+
+func galleryScenes() []galleryScene {
+	return []galleryScene{
+		{name: "wide-dark.png", width: 1280, height: 820, theme: theme.Night},
+		{name: "wide-light.png", width: 1280, height: 820, theme: theme.Day},
+		{name: "narrow-dark.png", width: 640, height: 820, theme: theme.Night},
+		{name: "modal-panel-dark.png", width: 1280, height: 820, theme: theme.Night, modal: true},
+		{name: "decision-dark.png", width: 1280, height: 820, theme: theme.Night, decision: true},
+		{name: "wide-dark-reduced-transparency.png", width: 1280, height: 820, theme: theme.Night.WithHighContrast()},
+		{name: "palette-dark.png", width: 1280, height: 820, theme: theme.Night, paletteQuery: "se"},
+		{name: "drawer-dark.png", width: 1280, height: 820, theme: theme.Night, drawer: "changes"},
+		{name: "narrow-drawer-dark.png", width: 640, height: 820, theme: theme.Night, narrowSidebar: true},
+		{name: "login-dark.png", width: 1280, height: 820, theme: theme.Night, panel: "login", panelLabel: "Signed in"},
+		{name: "preset-dark.png", width: 1280, height: 820, theme: theme.Night, panel: "preset", panelLabel: "This thread"},
+		{name: "usage-dark.png", width: 1280, height: 820, theme: theme.Night, panel: "usage", panelLabel: "Provider quotas (4)"},
+		{name: "agents-topology-dark.png", width: 1280, height: 820, theme: theme.Night, panel: "agents", panelLabel: "Wave 1 (2)"},
+		{name: "btw-dark.png", width: 1280, height: 820, theme: theme.Night, panel: "btw", panelLabel: "Answers stay outside the thread journal."},
+	}
+}
+
+func galleryWindow(t *testing.T, assets guitest.Assets, sc guitest.Scene) *guitest.Rig {
+	t.Helper()
+	r, err := guitest.New(t, assets, sc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.Empty {
+		err = r.Until("connected empty thread lane", func() bool {
+			ep := r.View.Endpoints()[0]
+			lane := r.View.Lane(guitest.EndpointID)
+			return ep.ID == guitest.EndpointID && ep.Live && lane.Loaded && !lane.Loading && lane.Err == nil && len(lane.Rows) == 0
+		})
+	} else {
+		err = r.Wait("Offscreen chrome verification", "claude-sonnet-4", "Context 34% used")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+const galleryDraft = "Add macOS and Windows PR triggers to .github/workflows/ci.yml"
+
+func waitingThread(f *guitest.Fixture) error {
+	f.Threads[0].Status = rpc.ThreadStatus{Type: "active", ActiveFlags: []string{"waitingOnApproval"}}
+	return nil
+}
+
+func showApproval(r *guitest.Rig) error {
+	if err := r.Fixture.Approval(); err != nil {
+		return err
+	}
+	return r.Until("enabled Accept action", func() bool {
+		button, ok := r.Button("Accept")
+		return ok && !button.Desc.Disabled
+	})
+}
+
+func openGalleryPanel(r *guitest.Rig, name, label string) error {
+	thread := state.ThreadKey{Endpoint: guitest.EndpointID, Thread: guitest.ThreadID}
+	r.Shell.OpenPanel(shell.Route{Panel: name, Thread: thread})
+	return r.Wait(label)
+}
+
+func (sc galleryScene) drive(r *guitest.Rig) error {
+	switch {
+	case sc.decision:
+		return showApproval(r)
+	case sc.modal:
+		if err := r.Click("claude-sonnet-4"); err != nil {
+			return err
+		}
+		return r.Until("model choices", func() bool {
+			return r.HasLabel("Claude Sonnet 4") && !r.HasLabel("Loading models…")
+		})
+	case sc.paletteQuery != "":
+		r.Shell.OpenPalette(sc.paletteQuery)
+		return r.Wait("Command palette", "Settings")
+	case sc.drawer != "":
+		r.Shell.OpenDrawer(sc.drawer)
+		return r.Wait("Inspection drawer", "internal/dalgona/gui/chrome/surface.go", "Quote")
+	case sc.panel != "":
+		return openGalleryPanel(r, sc.panel, sc.panelLabel)
+	case sc.narrowSidebar:
+		r.Shell.ToggleSidebar()
+		return r.Wait("Hide sidebar", "Enable macOS and Windows PR CI")
+	}
+	return nil
+}
+
+func capturePNG(t *testing.T, rig *guitest.Rig, dir, name string) string {
+	t.Helper()
+	img, err := rig.Capture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir == "" {
+		return ""
+	}
+	path := filepath.Join(dir, name)
+	if err := record.WritePNG(path, img); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func renderGallery(t *testing.T, dir string, scenes []galleryScene) []string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	assets, err := guitest.LoadAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 0, len(scenes))
+	for _, sc := range scenes {
+		t.Run(sc.name, func(t *testing.T) {
+			window := guitest.Scene{Size: image.Pt(sc.width, sc.height), Theme: sc.theme, Draft: galleryDraft}
+			if sc.decision {
+				window.Draft, window.Setup = "", waitingThread
+			}
+			r := galleryWindow(t, assets, window)
+			if err := sc.drive(r); err != nil {
+				t.Fatal(err)
+			}
+			paths = append(paths, capturePNG(t, r, dir, sc.name))
+		})
+	}
+	return paths
+}
 
 func TestRenderDir(t *testing.T) {
 	dir := os.Getenv("DALGONA_GUI_RENDER_DIR")
 	if dir == "" {
 		dir = t.TempDir()
 	}
-	paths, err := renderScenesToDir(dir)
-	if err != nil {
-		t.Fatalf("renderScenesToDir(%q): %v", dir, err)
-	}
-	scenes := defaultRenderScenes()
+	scenes := galleryScenes()
+	paths := renderGallery(t, dir, scenes)
 	if len(paths) != len(scenes) {
 		t.Fatalf("rendered %d files, want %d", len(paths), len(scenes))
 	}
@@ -128,7 +277,7 @@ func TestConfigureHeadlessEnv(t *testing.T) {
 		t.Setenv("LIBGL_ALWAYS_SOFTWARE", "")
 		t.Setenv("DISPLAY", "")
 		t.Setenv("WAYLAND_DISPLAY", "")
-		configureHeadlessEnv()
+		record.ConfigureHeadlessEnv()
 		if got := os.Getenv("EGL_PLATFORM"); got != "surfaceless" {
 			t.Fatalf("EGL_PLATFORM = %q, want surfaceless", got)
 		}
@@ -141,7 +290,7 @@ func TestConfigureHeadlessEnv(t *testing.T) {
 		t.Setenv("LIBGL_ALWAYS_SOFTWARE", "")
 		t.Setenv("DISPLAY", "")
 		t.Setenv("WAYLAND_DISPLAY", "")
-		configureHeadlessEnv()
+		record.ConfigureHeadlessEnv()
 		if got := os.Getenv("EGL_PLATFORM"); got != "gbm" {
 			t.Fatalf("EGL_PLATFORM = %q, want gbm", got)
 		}
@@ -151,7 +300,7 @@ func TestConfigureHeadlessEnv(t *testing.T) {
 		t.Setenv("LIBGL_ALWAYS_SOFTWARE", "")
 		t.Setenv("DISPLAY", ":0")
 		t.Setenv("WAYLAND_DISPLAY", "")
-		configureHeadlessEnv()
+		record.ConfigureHeadlessEnv()
 		if got := os.Getenv("EGL_PLATFORM"); got != "" {
 			t.Fatalf("EGL_PLATFORM = %q, want empty", got)
 		}

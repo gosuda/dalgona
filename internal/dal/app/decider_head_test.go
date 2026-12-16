@@ -39,7 +39,7 @@ func TestSmolCheckNeverProbesUnrelatedModels(t *testing.T) {
 			if got.Error != nil && got.Error.Message != tc.wantMessage {
 				t.Fatalf("smol check message = %q, want %q", got.Error.Message, tc.wantMessage)
 			}
-			catalog.requireRequests(t, false, tc.requests...)
+			catalog.requireRequests(t, tc.requests...)
 		})
 	}
 }

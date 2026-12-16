@@ -259,11 +259,27 @@ func rowCount(history, screen string, row string) int {
 
 func leakedLine(history string, dock []string) string {
 	for _, line := range dock {
-		if text := strings.TrimSpace(ansi.Strip(line)); text != "" && strings.Contains(history, text) {
-			return text
+		text := strings.TrimSpace(ansi.Strip(line))
+		if text == "" {
+			continue
+		}
+		for row := range strings.SplitSeq(history, "\n") {
+			if strings.TrimSpace(row) == text {
+				return text
+			}
 		}
 	}
 	return ""
+}
+
+func printBatchWithCommand(m *model) {
+	m.commit("lead", textLines(numberedLines(18)))
+	m.settleItem(fixtureItemKey("c-seq-20"), rpc.Item{
+		Type:    rpc.KindCommand,
+		Command: "seq 20",
+		Status:  rpc.StatusCompleted,
+		Output:  numberedOutput(20),
+	}, nil)
 }
 
 func TestPrintAfterDockShrinkLeavesNoDockInHistory(t *testing.T) {
@@ -278,18 +294,18 @@ func TestPrintAfterDockShrinkLeavesNoDockInHistory(t *testing.T) {
 		run.waitFor(t, "approval card open", func(_, s string) bool { return strings.Contains(s, "Approval · Run command") })
 		openDock := run.dock()
 		time.Sleep(decisionArmWindow)
-		run.send(commandOutput("seq 20", numberedOutput(20)))
+		run.send(printBatchWithCommand)
 		run.waitFor(t, "rows printed and approval closed", func(h, s string) bool {
-			return rowCount(h, s, "out-20") == 1 && !strings.Contains(s, "Approval · Run command")
+			return rowCount(h, s, "seq 20") == 1 && !strings.Contains(s, "Approval · Run command")
 		})
 		if !inject.printing.Load() {
 			t.Fatal("the approval closed when no print was in flight")
 		}
 		closedDock := run.dock()
-		run.waitFor(t, "tail rows printed", func(h, s string) bool {
-			return rowCount(h, s, "out-20") == 1 && rowCount(h, s, earlierLinesSummary(10)) == 1
+		run.waitFor(t, "command summary printed", func(h, s string) bool {
+			return rowCount(h, s, "seq 20") == 1 && rowCount(h, s, "out-") == 0
 		})
-		numberedTailOnce(t, run.history(), run.screen(), 20)
+		assertContains(t, entryText(t, run.read(func(m model) any { return m }).(model), fixtureItemKey("c-seq-20")), "out-01", "out-20")
 		if len(openDock) != 13 {
 			t.Fatalf("open dock holds %d lines, want 13", len(openDock))
 		}
@@ -316,15 +332,15 @@ func TestDockGrowDuringPrintKeepsHistoryClean(t *testing.T) {
 		defer run.stop()
 		run.send(commandDone("seq 30"))
 		run.waitFor(t, "first row printed", func(h, s string) bool { return rowCount(h, s, "seq 30") == 1 })
-		run.send(commandOutput("seq 20", numberedOutput(20)))
+		run.send(printBatchWithCommand)
 		run.waitFor(t, "approval card open during a print", func(h, s string) bool {
 			return inject.printing.Load() && strings.Contains(s, "Approval · Run command")
 		})
 		openDock := run.dock()
-		run.waitFor(t, "tail rows printed", func(h, s string) bool {
-			return rowCount(h, s, "out-20") == 1 && rowCount(h, s, earlierLinesSummary(10)) == 1
+		run.waitFor(t, "command summary printed", func(h, s string) bool {
+			return rowCount(h, s, "seq 20") == 1 && rowCount(h, s, "out-") == 0
 		})
-		numberedTailOnce(t, run.history(), run.screen(), 20)
+		assertContains(t, entryText(t, run.read(func(m model) any { return m }).(model), fixtureItemKey("c-seq-20")), "out-01", "out-20")
 		want := 1 + panelRows(panelApproval, emuHeight) + 2
 		if len(openDock) != want {
 			t.Fatalf("open dock holds %d lines, want %d", len(openDock), want)
@@ -368,26 +384,6 @@ func TestPrintOnAltScreenExitKeepsRows(t *testing.T) {
 			t.Fatal("the rows were printed while the emulator is on the alternate screen")
 		}
 	})
-}
-
-func earlierLinesSummary(n int) string {
-	return fmt.Sprintf("… %d earlier lines", n)
-}
-
-func numberedTailOnce(t *testing.T, history, screen string, rows int) {
-	t.Helper()
-	for i := 1; i <= rows; i++ {
-		want := 1
-		if i <= rows-outputTailLines {
-			want = 0
-		}
-		if got := rowCount(history, screen, fmt.Sprintf("out-%02d", i)); got != want {
-			t.Fatalf("row out-%02d appears %d times, want %d:\nhistory:\n%s\nscreen:\n%s", i, got, want, history, screen)
-		}
-	}
-	if got := rowCount(history, screen, earlierLinesSummary(rows-outputTailLines)); got != 1 {
-		t.Fatalf("earlier-lines summary appears %d times, want 1:\nhistory:\n%s\nscreen:\n%s", got, history, screen)
-	}
 }
 
 func dockLinesOnScreen(t *testing.T, dock []string, screen string) {

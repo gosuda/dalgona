@@ -35,6 +35,8 @@ type approval struct {
 	scroll       int
 	armedAt      time.Time
 	armScheduled time.Time
+	deadline     time.Time
+	reviewed     *approvalProof
 	steer        bool
 	answer       chan requestAnswer
 	card         *questionCard
@@ -52,7 +54,7 @@ func (m *model) resetArm(item *approval) {
 }
 
 func (m *model) needsApprovalArm(open approval) bool {
-	if open.card != nil || open.armedAt.IsZero() || open.armedAt.Equal(open.armScheduled) {
+	if open.card != nil && open.card.ask == nil || open.armedAt.IsZero() || open.armedAt.Equal(open.armScheduled) {
 		return false
 	}
 	return !open.steer || !m.canSteerApproval()
@@ -106,6 +108,9 @@ func (m *model) syncShownApproval() {
 }
 
 func (m *model) enqueueApproval(request approval) {
+	if request.card != nil {
+		request.deadline = request.card.deadline
+	}
 	if len(m.approvals) > 0 && m.approvals[0].shownID == "" {
 		m.approvals[0].shownID = approvalIdentity(m.approvals[0])
 	}
@@ -114,8 +119,15 @@ func (m *model) enqueueApproval(request approval) {
 }
 
 func (m *model) scheduleApprovalArm() tea.Cmd {
-	if m.leaving || len(m.approvals) == 0 {
+	if m.leaving {
 		return nil
+	}
+	if len(m.approvals) == 0 {
+		if m.confirm == nil || m.confirm.armedAt.Equal(m.confirm.armScheduled) {
+			return nil
+		}
+		m.confirm.armScheduled = m.confirm.armedAt
+		return m.armRepaint(m.confirm.armedAt)
 	}
 	m.syncShownApproval()
 	open := &m.approvals[0]
@@ -123,15 +135,23 @@ func (m *model) scheduleApprovalArm() tea.Cmd {
 		return nil
 	}
 	open.armScheduled = open.armedAt
-	if m.decisionArmed(open.armedAt) {
+	return m.armRepaint(open.armedAt)
+}
+
+func (m *model) armRepaint(armedAt time.Time) tea.Cmd {
+	if m.decisionArmed(armedAt) {
 		return nil
 	}
-	wait := max(decisionArmWindow-m.now().Sub(open.armedAt), time.Millisecond)
+	wait := max(decisionArmWindow-m.now().Sub(armedAt), time.Millisecond)
 	return m.conn.link.scope(tea.Tick(wait, func(time.Time) tea.Msg { return approvalArmedMsg{} }))
 }
 
+func (m *model) hasDecision() bool {
+	return len(m.approvals) > 0 || m.confirm != nil
+}
+
 func (m *model) rearmOpenDecision() {
-	if len(m.approvals) > 0 && (m.approvals[0].card == nil || !m.approvals[0].card.typing) {
+	if len(m.approvals) > 0 && !m.typingAnswer() && !m.editingAsk() {
 		m.resetArm(&m.approvals[0])
 	}
 	if m.confirm != nil {
@@ -141,21 +161,28 @@ func (m *model) rearmOpenDecision() {
 
 func (m *model) armDecision(item *approval) {
 	m.resetArm(item)
-	if item.card == nil && m.canSteerApproval() && m.composerHasDraft() {
-		item.steer = true
+	if item.card != nil {
+		item.steer = item.card.ask != nil && m.canSteerInDock() && m.composerHasDraft()
+		return
 	}
+	item.steer = m.canSteerApproval() && m.composerHasDraft()
 }
 
 func (m *model) composerHasDraft() bool {
-	return !textinput.Blank(m.input.composer.Value()) || len(m.input.composer.images()) > 0 || len(m.input.composer.chips) > 0
+	draft := m.input.draft()
+	return len(draft.chips) != 0 || !textinput.Blank(draft.Value())
+}
+
+func (m *model) canSteerInDock() bool {
+	return m.confirm == nil && m.list == nil && m.help == nil && m.settings == nil && m.login == nil && m.info == nil
 }
 
 func (m *model) canSteerApproval() bool {
-	return m.review == nil && m.confirm == nil && m.list == nil && m.help == nil && m.settings == nil && m.login == nil && m.info == nil
+	return m.review == nil && m.canSteerInDock()
 }
 
 func (m *model) approvalSteerable() bool {
-	return len(m.approvals) > 0 && m.approvals[0].card == nil && m.canSteerApproval()
+	return m.input.panelDraft == nil && len(m.approvals) > 0 && m.approvals[0].card == nil && m.canSteerApproval()
 }
 
 func (m *model) applyRequest(msg serverRequestMsg) tea.Cmd {
@@ -171,18 +198,30 @@ func (m *model) applyRequest(msg serverRequestMsg) tea.Cmd {
 	if m.requestClosed(request.threadID, msg) {
 		return nil
 	}
+	request.requestID, request.answer = msg.requestID, msg.answer
 	if open := m.openRequest(request.threadID, msg.requestID); open != nil {
-		open.answer = msg.answer
+		m.replayApproval(open, request)
 		return nil
 	}
-	request.requestID = msg.requestID
-	request.answer = msg.answer
 	if len(m.approvals) == 0 && !m.loginTyping() {
 		m.input.field = textField{}
 	}
 	m.enqueueApproval(request)
 	m.noteSubagentWaiting(request.threadID, true)
 	return m.awaitDecision(request.threadID, request.turnID, stateAwaitingApproval, "Waiting for approval")
+}
+
+func (m *model) replayApproval(open *approval, request approval) {
+	if open.card != nil || m.approvalFacts(*open) == m.approvalFacts(request) {
+		open.answer = request.answer
+		return
+	}
+	request.shownID, request.steer = open.shownID, open.steer
+	*open = request
+	if open == &m.approvals[0] {
+		m.invalidateApprovalReview()
+		m.resetArm(open)
+	}
 }
 
 func (m *model) awaitDecision(threadID, turnID, state, line string) tea.Cmd {
@@ -212,6 +251,14 @@ func (m *model) openRequest(threadID, requestID string) *approval {
 	return nil
 }
 
+func (m *model) invalidateApprovalReview() {
+	m.approvals[0].reviewed = nil
+	m.mousePending = mouseChoice{}
+	if m.review != nil {
+		m.review.decision = nil
+	}
+}
+
 func (m *model) applyPatchUpdated(params jsontext.Value) error {
 	event, err := decodeParams[rpc.FileChangePatchUpdatedNotification](params)
 	if err != nil {
@@ -221,10 +268,18 @@ func (m *model) applyPatchUpdated(params jsontext.Value) error {
 	if m.live.patches == nil {
 		m.live.patches = make(map[patchKey][]rpc.FileChange)
 	}
-	m.live.patches[patchKey{event.ThreadID, event.ItemID}] = changes
+	key := patchKey{event.ThreadID, event.ItemID}
+	if len(m.approvals) > 0 {
+		open := m.approvals[0]
+		if open.threadID == key.threadID && open.itemID == key.itemID && !slices.Equal(m.approvalChanges(open), changes) {
+			m.invalidateApprovalReview()
+		}
+	}
+	m.live.patches[key] = changes
 	if event.ThreadID == m.thread.id {
 		if index, ok := m.live.byID[event.ItemID]; ok {
 			m.live.items[index].Changes = changes
+			m.refreshToolReview(&m.live.items[index])
 		}
 	}
 	return nil
@@ -264,6 +319,11 @@ func (m *model) applyRequestResolved(params jsontext.Value) error {
 	card := m.approvals[index].card
 	m.dropApproval(index)
 	if card != nil {
+		m.noteAskResolution(card, event.Resolution)
+		if card.ask != nil {
+			m.noticef("%s", askResolution(event.Resolution))
+			return nil
+		}
 		m.noticef("%s", questionResolvedNotice(event.Resolution, card.attempts > 0))
 		if event.Resolution == "timedOut" {
 			m.commit(card.entryKey("question-status")+":timedOut", append(m.gutterRows(strings.Join(card.statusLines("Timed out"), "\n"), nil), ""))
@@ -356,6 +416,9 @@ func (m *model) answerVisibleApproval(key, decision string) tea.Cmd {
 		return nil
 	}
 	current := m.approvals[0]
+	if (key == "y" || key == "a") && !m.positiveApprovalVisible(current, key) {
+		return nil
+	}
 	current.answer <- requestAnswer{value: rpc.CommandExecutionRequestApprovalResponse{Decision: decision}}
 	m.dropApproval(0)
 	if key == "esc" {
@@ -392,15 +455,47 @@ func (m *model) steerApprovalKey(msg tea.KeyPressMsg, open *approval) tea.Cmd {
 
 func (m *model) approvalPanel() panelView {
 	current := m.approvals[0]
-	title := "Approval · " + approvalKind(current.method)
-	if len(m.approvals) > 1 {
-		title += fmt.Sprintf(" (1 of %d)", len(m.approvals))
-	}
-	actions := approvalChoices(&m.screen, threadHue(m.thread.id), m.decisionArmed(current.armedAt))
-	if current.steer && m.canSteerApproval() {
-		actions = steerApprovalChoices(&m.screen, threadHue(m.thread.id))
-	}
+	icons := m.iconSet()
+	title := "Approval" + icons.separator + approvalKind(current.method)
+	actions, cue := m.approvalActions(current)
+	title = m.decisionTitle(title, cue, panelRowWidth(&m.screen)-m.screen.cells(icons.topRail))
 	return panelView{kind: "approval", id: current.itemID, layout: panelApproval, decision: true, title: title, body: m.approvalLines(current, false), actions: actions, cursor: -1, scroll: current.scroll}
+}
+
+func (m *model) positiveApprovalVisible(open approval, key string) bool {
+	s := &m.screen
+	rows := panelRows(panelApproval, s.height)
+	if rows < 3 || panelRowWidth(s)-s.cells(s.iconSet().bottomRail) < len("y accept") {
+		return false
+	}
+	if key == "a" && s.approvalThreadHint() == "" {
+		return false
+	}
+	return rows > 3 || m.matchesApproval(open.reviewed, open)
+}
+
+func (m *model) approvalActions(open approval) ([]string, string) {
+	s := &m.screen
+	hue := threadHue(m.thread.id)
+	if open.steer && m.canSteerApproval() {
+		return steerApprovalChoices(s, hue), ""
+	}
+	armed := m.decisionArmed(open.armedAt)
+	if !armed && panelRows(panelApproval, s.height) < 3 {
+		hint := s.compactApprovalHint("Please wait")
+		if hint == approvalReviewKey {
+			return []string{hint}, "Please wait"
+		}
+		return []string{hint}, ""
+	}
+	actions := approvalChoices(s, hue, armed)
+	if !m.canSteerApproval() {
+		actions[1] = strings.Replace(actions[1], "Tab steer"+s.iconSet().separator, "", 1)
+	}
+	if armed && !m.positiveApprovalVisible(open, "y") {
+		actions[0] = "Review to end"
+	}
+	return actions, ""
 }
 
 func approvalKind(method string) string {
@@ -408,21 +503,6 @@ func approvalKind(method string) string {
 		return "Apply file changes"
 	}
 	return "Run command"
-}
-
-func (m *model) approvalLines(current approval, full bool) []string {
-	var lines []string
-	if current.threadID != m.thread.id {
-		lines = append(lines, "From thread "+textinput.Escaped(current.threadID))
-	}
-	if current.card != nil {
-		lines = append(lines, current.card.reviewLines()...)
-	}
-	lines = append(lines, m.approvalDetails(current, full)...)
-	for _, change := range m.approvalChanges(current) {
-		lines = append(lines, m.approvalChangeLinesMode(change, full)...)
-	}
-	return lines
 }
 
 func (m *model) wrappedApprovalCommandRows(text string) []string {
@@ -462,15 +542,21 @@ func (m *model) approvalDetails(current approval, full bool) []string {
 	if current.escalated {
 		lines = append(lines, "Escalated: this command runs outside the harness sandbox.")
 	}
-	if current.reason != "" {
+	if !textinput.Blank(current.reason) {
 		lines = append(lines, "reason: "+textinput.Escaped(current.reason))
 	}
 	return lines
 }
 
 func (m *model) approvalChanges(current approval) []rpc.FileChange {
+	if current.method != "item/fileChange/requestApproval" {
+		return nil
+	}
 	if changes, ok := m.live.patches[patchKey{current.threadID, current.itemID}]; ok {
 		return changes
+	}
+	if current.threadID != m.thread.id {
+		return nil
 	}
 	index := slices.IndexFunc(m.live.items, func(item liveItem) bool { return item.ID == current.itemID })
 	if index < 0 {
@@ -483,12 +569,32 @@ func (m *model) approvalChangeLines(change rpc.FileChange) []string {
 	return m.approvalChangeLinesMode(change, false)
 }
 
-func (m *model) approvalChangeLinesMode(change rpc.FileChange, full bool) []string {
-	header := changeLabel(change.Kind) + " " + change.Path
-	if change.DiffOmitted {
-		return []string{header, "diff omitted, larger than 1 MiB"}
+func (m *model) approvalChangeHeader(change rpc.FileChange, room int) string {
+	label := changeLabel(change.Kind) + " "
+	counts := ""
+	if !change.DiffOmitted {
+		minus := "−"
+		if m.iconSet().ascii {
+			minus = "-"
+		}
+		counts = fmt.Sprintf(" +%d %s%d", change.Additions, minus, change.Deletions)
 	}
-	lines := []string{fmt.Sprintf("%s +%d −%d", header, change.Additions, change.Deletions)}
+	path := change.Path
+	if space := room - m.screen.cells(label) - m.screen.cells(counts); space > 3 {
+		path = m.screen.fitSuffix(path, space)
+	}
+	return label + path + counts
+}
+
+func (m *model) approvalChangeLinesMode(change rpc.FileChange, full bool) []string {
+	room := 0
+	if !full {
+		room = panelBodyWidth(&m.screen)
+	}
+	lines := []string{m.approvalChangeHeader(change, room)}
+	if change.DiffOmitted {
+		return append(lines, "diff omitted, larger than 1 MiB")
+	}
 	if change.ASTSummary != nil {
 		summary := *change.ASTSummary
 		collapsed := !full && summary.CollapseBody
@@ -510,33 +616,73 @@ func (m *model) approvalChangeLinesMode(change rpc.FileChange, full bool) []stri
 	return lines
 }
 
-const approvalReviewKey = "Ctrl+O"
+const (
+	approvalReviewKey = "Ctrl+O"
+	fullApprovalHint  = "n decline · Esc cancel · Tab steer · Ctrl+O full view"
+)
 
-func (s *screenState) compactApprovalHint(action string) string {
-	if strings.HasPrefix(action, "Esc back to card") {
-		if panelRowWidth(s) >= len("Ctrl+O full view") {
-			return "Ctrl+O full view"
-		}
-		return approvalReviewKey
-	}
-	for _, hint := range [...]string{"n decline · Esc cancel · Ctrl+O full view", "n decline · Ctrl+O full view", "n decline Ctrl+O"} {
-		if s.cells(hint) <= panelRowWidth(s) {
+func (s *screenState) approvalHint(options ...string) string {
+	icons := s.iconSet()
+	room := panelRowWidth(s) - s.cells(icons.bottomRail)
+	for _, option := range options {
+		hint := icons.hint(option)
+		if s.cells(hint) <= room {
 			return hint
 		}
 	}
 	return approvalReviewKey
 }
 
+func (s *screenState) compactApprovalHint(action string) string {
+	var hint, minimum string
+	switch {
+	case strings.HasPrefix(action, "n decline"):
+		hint = s.approvalHint(fullApprovalHint, "n decline · Esc cancel · Ctrl+O full view", "n decline · Esc cancel · Ctrl+O view", "n decline · Ctrl+O full view", "n decline · Ctrl+O view")
+		minimum = "n decline Ctrl+O"
+	case strings.HasPrefix(action, "Please wait"):
+		hint = s.approvalHint("Please wait · Ctrl+O full view", "Please wait · Ctrl+O view", "Please wait · Ctrl+O")
+		minimum = "Please wait Ctrl+O"
+	default:
+		return s.approvalHint("Ctrl+O full view", "Ctrl+O view")
+	}
+	if hint != approvalReviewKey {
+		return hint
+	}
+	if s.cells(minimum) <= panelRowWidth(s) {
+		return minimum
+	}
+	return approvalReviewKey
+}
+
+func (s *screenState) approvalThreadHint() string {
+	icons := s.iconSet()
+	room := panelRowWidth(s) - s.cells(icons.bottomRail) - s.cells("y accept"+icons.separator)
+	for _, hint := range [...]string{"a accept for thread", "a for thread"} {
+		if s.cells(hint) <= room {
+			return hint
+		}
+	}
+	return ""
+}
+
 func approvalChoices(screen *screenState, hue int, armed bool) []string {
-	const second = "n decline · Esc cancel · Tab steer · Ctrl+O full view"
 	if !armed {
-		return []string{"y accept · arming… · a accept for thread", second}
+		review := screen.approvalHint("Ctrl+O full view", "Ctrl+O view")
+		icons := screen.iconSet()
+		if screen.cells(icons.hint(fullApprovalHint))+screen.cells(icons.bottomRail) <= panelRowWidth(screen) {
+			review = "Tab steer" + icons.separator + review
+		}
+		return []string{"Please wait", review}
 	}
 	th := screen.dockTheme()
-	return []string{th.liveTag(hue, "y accept") + " · " + th.paint(roleDim, "a accept for thread"), second}
+	primary := th.liveTag(hue, "y accept")
+	if hint := screen.approvalThreadHint(); hint != "" {
+		primary += screen.iconSet().separator + th.paint(roleDim, hint)
+	}
+	return []string{primary, screen.compactApprovalHint("n decline")}
 }
 
 func steerApprovalChoices(screen *screenState, hue int) []string {
 	th := screen.dockTheme()
-	return []string{th.liveTag(hue, "Enter steer") + " · " + th.paint(roleDim, "Tab card"), "Esc back to card · Ctrl+O full view"}
+	return []string{th.liveTag(hue, "Enter steer") + screen.iconSet().separator + th.paint(roleDim, "Tab card"), screen.approvalHint("Esc back to card · Ctrl+O full view", "Esc card · Ctrl+O view", "Ctrl+O full view", "Ctrl+O view")}
 }

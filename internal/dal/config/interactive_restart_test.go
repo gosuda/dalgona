@@ -13,7 +13,7 @@ func TestInteractiveSettingsSurviveRestart(t *testing.T) {
 		"sandbox.network": "deny", "sandbox.on_unavailable": "fail", "tool_mode": "normal",
 		"edit_style": "hashline", "shell_env": "inherit", "usage_reserve_pct": 0,
 		"verbosity": "high", "theme": "night", "icons": "unicode", "status_hide": []string{"cost", "queue"},
-		"edit_review.enabled": true, "memory.enabled": false, "lsp.enabled": true, "notifications": false,
+		"edit_review.enabled": true, "memory.enabled": false, "lsp.enabled": true, "notifications": false, "reduce_motion": true,
 	}
 	for _, spec := range config.InteractiveSettings {
 		t.Run(spec.Key, func(t *testing.T) {

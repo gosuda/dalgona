@@ -126,17 +126,15 @@ func (r *RelayIntake) PollOnce(ctx context.Context, after string) (string, error
 	if err != nil {
 		return after, err
 	}
-	handled, err := r.handlePage(ctx, after, page.Items)
-	if err != nil {
-		return handled, err
+	handled, admissionErr := r.handlePage(ctx, after, page.Items)
+	next := handled
+	if admissionErr == nil && page.Next != "" {
+		next = page.Next
 	}
-	if page.Next != "" {
-		if err := r.saveAfter(ctx, page.Next); err != nil {
-			return handled, err
-		}
-		return page.Next, nil
+	if err := r.settle(ctx, after, handled, next); err != nil {
+		return after, errors.Join(admissionErr, err)
 	}
-	return handled, nil
+	return next, admissionErr
 }
 
 func (r *RelayIntake) handlePage(ctx context.Context, after string, items []Envelope) (string, error) {
@@ -145,31 +143,23 @@ func (r *RelayIntake) handlePage(ctx context.Context, after string, items []Enve
 	for _, envelope := range items {
 		advanced, err := r.handleOne(ctx, envelope, now)
 		if err != nil {
-			if handled != after {
-				return handled, errors.Join(err, r.Client.Ack(ctx, handled))
-			}
 			return handled, err
 		}
 		handled = advanced
 	}
-	return handled, r.settle(ctx, after, handled)
+	return handled, nil
 }
 
-func (r *RelayIntake) settle(ctx context.Context, after, handled string) error {
-	if handled == "" || handled == after {
+func (r *RelayIntake) settle(ctx context.Context, after, through, next string) error {
+	if through != "" && through != after {
+		if err := r.Client.Ack(ctx, through); err != nil {
+			return err
+		}
+	}
+	if next == "" || next == after || r.SaveAfter == nil {
 		return nil
 	}
-	if err := r.Client.Ack(ctx, handled); err != nil {
-		return err
-	}
-	return r.saveAfter(ctx, handled)
-}
-
-func (r *RelayIntake) saveAfter(ctx context.Context, after string) error {
-	if r.SaveAfter == nil {
-		return nil
-	}
-	return r.SaveAfter(ctx, after)
+	return r.SaveAfter(ctx, next)
 }
 
 func (r *RelayIntake) handleOne(ctx context.Context, envelope Envelope, now time.Time) (string, error) {

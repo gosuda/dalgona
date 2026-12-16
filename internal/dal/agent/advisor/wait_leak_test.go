@@ -35,7 +35,7 @@ func TestWaitTurnEndStopsCleanlyWhenChildClosesDuringWorkerDrain(t *testing.T) {
 	blocker := advisorBlockTool{started: make(chan struct{}), release: make(chan struct{})}
 	h := newHarness(t, nil)
 	child := startThread(t, h, agent.ThreadSpec{
-		Overrides: agent.Overrides{Tools: []tool.Tool{blocker}},
+		Tools: []tool.Tool{blocker},
 	})
 	h.model.push(rolePrimary, calls(call{id: "b1", name: "block_advisor", args: `{}`}), text("done"))
 	if err := child.Submit(t.Context(), agent.Input{Kind: agent.InputPrompt, Text: "block"}); err != nil {

@@ -46,13 +46,13 @@ func identityServe(build string, pid int, retireCancel func()) func(context.Cont
 	}
 }
 
-func startServe(t *testing.T, parent context.Context, home string, serve ServeFunc, after ...RecoveredFunc) (context.CancelFunc, <-chan error) {
+func startServe(t *testing.T, parent context.Context, home string, serve ServeFunc) (context.CancelFunc, <-chan error) {
 	t.Helper()
 	t.Setenv("DALGONA_HOME", home)
 	listening := observeListen(t)
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, home, appHost, serve, after...) }()
+	go func() { done <- Run(ctx, home, appHost, serve) }()
 	select {
 	case err := <-done:
 		t.Fatalf("Run returned before it listened: %v", err)

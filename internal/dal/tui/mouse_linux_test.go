@@ -24,6 +24,7 @@ func TestMousePTY(t *testing.T) {
 		runMouseChild(t, mode)
 		return
 	}
+	t.Parallel()
 	for _, mode := range []string{"quit", "panic", "signal"} {
 		t.Run(mode, func(t *testing.T) { t.Parallel(); checkMousePTY(t, mode) })
 	}

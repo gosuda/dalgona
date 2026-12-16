@@ -180,7 +180,7 @@ func (t *postTool) Run(ctx context.Context, call tool.Call, _ tool.Env) (tool.Re
 	}
 	_, state, err := thread.Records()
 	if err != nil {
-		return tool.Result{OK: false, Output: []byte("post: no mail turn bound")}, nil
+		return tool.Result{Failure: tool.MachineryFailure(ctx, err)}, err
 	}
 	sender, err := t.service.Bind(ctx, state.SessionID, turnID)
 	if err != nil {

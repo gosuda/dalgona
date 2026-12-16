@@ -37,8 +37,7 @@ func atPath(path string, err error) error {
 }
 
 func pathOf(err error) (string, bool) {
-	var located *pathError
-	if errors.As(err, &located) {
+	if located, ok := errors.AsType[*pathError](err); ok {
 		return located.path, true
 	}
 	return "", false
@@ -49,8 +48,7 @@ func recoveryFor(env tool.Env, err error) *tool.Recovery {
 	if status := reasonRows[reason].status; status != tool.StatusNeedsContext && status != tool.StatusConflict {
 		return nil
 	}
-	var coverage *coverageError
-	if errors.As(err, &coverage) {
+	if coverage, ok := errors.AsType[*coverageError](err); ok {
 		return coverageRecovery(env.Snapshots, coverage)
 	}
 	path, located := pathOf(err)

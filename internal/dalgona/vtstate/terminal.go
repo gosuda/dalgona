@@ -224,22 +224,22 @@ func (t *Terminal) PendingCell() (PlacedCell, bool) {
 		return PlacedCell{}, false
 	}
 	c := t.cellFor(string(cluster), width)
-	x, y, ok := t.screen().provisional(int(c.Width), t.modes.has(modeAutoWrap))
-	return PlacedCell{Cell: c, Column: x, Row: y}, ok
+	x, y := t.screen().provisional(int(c.Width), t.modes.has(modeAutoWrap))
+	return PlacedCell{Cell: c, Column: x, Row: y}, true
 }
 
-func (s *screen) provisional(width int, autoWrap bool) (x, y int, ok bool) {
+func (s *screen) provisional(width int, autoWrap bool) (x, y int) {
 	x, y = s.cursor.x, s.cursor.y
 	if !autoWrap || (!s.cursor.wrapPending && x+width <= s.columns()) {
-		return x, y, true
+		return x, y
 	}
 	if y == s.scroll.bottom-1 && x >= s.scroll.left && x < s.scroll.right {
-		return 0, y, true
+		return 0, y
 	}
 	if y+1 >= s.height() {
-		return 0, y, true
+		return 0, y
 	}
-	return 0, y + 1, true
+	return 0, y + 1
 }
 
 func (t *Terminal) ScrollbackPushed() uint64 {

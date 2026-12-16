@@ -224,21 +224,31 @@ func formatAgentsCapsule(waiting, working, failed int) string {
 	}
 	parts := []string{
 		"Agents",
-		fmt.Sprintf("%d waiting", waiting),
-		fmt.Sprintf("%d working", working),
+		countText(waiting, "waiting"),
+		countText(working, "working"),
 	}
 	if failed > 0 {
-		parts = append(parts, fmt.Sprintf("%d failed", failed))
+		parts = append(parts, countText(failed, "failed"))
 	}
 	return strings.Join(parts, " · ")
 }
 
-func (m *model) subagentDockRow() string {
-	return ""
+func (m *model) bandAgents() segment {
+	d := &m.live.subagents
+	item := segment{id: "agents", text: m.agentsCapsuleText()}
+	if m.screen.width < topologyMinCols {
+		return item
+	}
+	item.full = fmt.Sprintf("Agents %3s Working %3s Waiting %3s Failed", numberText(d.working), numberText(d.waiting), numberText(d.failed))
+	item.cells = m.screen.cells(item.text)
+	if cells := m.screen.cells(item.full); cells <= item.cells {
+		item.text, item.full, item.cells = item.full, "", cells
+	}
+	return item
 }
 
 func (m *model) agentsCapsuleText() string {
-	return m.live.subagents.rendered
+	return m.iconSet().hint(m.live.subagents.rendered)
 }
 
 func (m *model) syncSubagentsFromTopology(topo *rpc.TopologyReadResult) tea.Cmd {
@@ -307,18 +317,6 @@ func topologyStateWord(state string) string {
 	}
 }
 
-func topologyResultFromNotification(event rpc.TopologyUpdatedNotification) rpc.TopologyReadResult {
-	return rpc.TopologyReadResult{
-		Recipe:      event.Recipe,
-		ActiveCount: event.ActiveCount,
-		DoneCount:   event.DoneCount,
-		FailedCount: event.FailedCount,
-		D2Source:    event.D2Source,
-		Nodes:       event.Nodes,
-		Edges:       event.Edges,
-	}
-}
-
 func (m *model) applyTopologyNotification(params jsontext.Value) (tea.Cmd, error) {
 	event, err := decodeTopologyUpdated(params)
 	if err != nil {
@@ -327,7 +325,7 @@ func (m *model) applyTopologyNotification(params jsontext.Value) (tea.Cmd, error
 	if event.ThreadID != "" && !m.acceptThread(event.ThreadID) {
 		return nil, nil
 	}
-	topo := topologyResultFromNotification(event)
+	topo := rpc.TopologyReadResult(event.TopologyPayload)
 	cmd := m.syncSubagentsFromTopology(&topo)
 	if m.info != nil && m.info.kind == infoAgents {
 		m.info.topology = &topo
@@ -416,11 +414,17 @@ func (m *model) renderAgentsHeader(topo *rpc.TopologyReadResult) string {
 	if m.live.agentsTab == agentsTabGraph {
 		tabs = th.paint(roleDim, "Cards") + " " + th.paintBold(roleText, "[Graph]")
 	}
-	summary := fmt.Sprintf("%d active · %d done · %d failed", topo.ActiveCount, topo.DoneCount, topo.FailedCount)
+	icons := m.iconSet()
+	return tabs + icons.separator + th.paint(roleDim, icons.topologySummary(topo))
+}
+
+func (icons *iconSet) topologySummary(topo *rpc.TopologyReadResult) string {
+	sep := icons.separator
+	summary := fmt.Sprintf("%d active%s%d done%s%d failed", topo.ActiveCount, sep, topo.DoneCount, sep, topo.FailedCount)
 	if topo.Recipe != "" {
-		summary = sanitizeText(topo.Recipe) + " · " + summary
+		summary = sanitizeText(topo.Recipe) + sep + summary
 	}
-	return tabs + " · " + th.paint(roleDim, summary)
+	return summary
 }
 
 func (m *model) renderAgentsCardsBody(topo *rpc.TopologyReadResult) []string {
@@ -443,7 +447,7 @@ func (m *model) renderWaveHeader(wave topologyWave) string {
 	th := m.screen.dockTheme()
 	label := fmt.Sprintf("Wave %d", wave.number)
 	meta := pluralText(len(wave.nodes), "agent")
-	return th.paintBold(roleText, label) + " · " + th.paint(roleDim, meta)
+	return th.paintBold(roleText, label) + m.iconSet().separator + th.paint(roleDim, meta)
 }
 
 func (m *model) renderAgentCard(node rpc.TopologyNode) []string {
@@ -457,9 +461,9 @@ func (m *model) renderAgentCard(node rpc.TopologyNode) []string {
 	}
 	line1 := stateCell + " " + th.paint(roleText, title)
 	if dur := formatNodeDuration(node.DurationMs); dur != "" {
-		line1 += " · " + th.paint(roleDim, dur)
+		line1 += m.iconSet().separator + th.paint(roleDim, dur)
 	}
-	line2 := th.paint(roleDim, "  model "+cmp.Or(sanitizeText(node.Model), "default")+" · needs "+formatNodeList(node.Needs, "none"))
+	line2 := th.paint(roleDim, "  model "+cmp.Or(sanitizeText(node.Model), "default")+m.iconSet().separator+"needs "+formatNodeList(node.Needs, "none"))
 	line3 := th.paint(roleDim, "  writes "+formatNodeList(node.Writes, "read-only"))
 	line4 := m.renderAgentSummaryLine(word, node.Summary)
 	return []string{
@@ -524,23 +528,28 @@ func (m *model) renderAgentsGraphBody(topo *rpc.TopologyReadResult) []string {
 		m.screen.fit(th.paint(roleDim, m.topologyGraphStatus(topo.D2Source)), width),
 		"",
 	}
-	for _, line := range renderTopologyWaveLaneLines(topo) {
+	for _, line := range m.iconSet().renderTopologyWaveLaneLines(topo) {
 		body = append(body, m.screen.fit(line, width))
 	}
 	return body
 }
 
 func (m *model) topologyGraphStatus(d2Source string) string {
+	icons := m.iconSet()
+	lanes := "Unicode wave lanes"
+	if icons.ascii {
+		lanes = "ASCII wave lanes"
+	}
 	if m.screen.width < topologyMinCols {
-		return "Fallback (<80 cols) · Unicode wave lanes"
+		return "Fallback (<80 cols)" + icons.separator + lanes
 	}
 	if m.inRemoteOrMux() {
-		return "Fallback (SSH/tmux) · Unicode wave lanes"
+		return "Fallback (SSH/tmux)" + icons.separator + lanes
 	}
 	if m.shouldRenderTopologyImage(d2Source) {
-		return "Graph · local >=80 cols · press o or Ctrl+O for D2 image"
+		return "Graph" + icons.separator + "local >=80 cols" + icons.separator + "press o or Ctrl+O for D2 image"
 	}
-	return "Graph · local >=80 cols · Unicode wave lanes"
+	return "Graph" + icons.separator + "local >=80 cols" + icons.separator + lanes
 }
 
 func groupTopologyWaves(topo *rpc.TopologyReadResult) []topologyWave {
@@ -644,8 +653,8 @@ func (m *model) openTopologyReview() tea.Cmd {
 		return nil
 	}
 	key := "topology:" + m.thread.id
-	laneLines := renderTopologyLaneTree(topo)
-	sourceLines := topologySourceLines(topo.D2Source, laneLines)
+	laneLines := m.iconSet().renderTopologyLaneTree(topo)
+	sourceLines := m.iconSet().topologySourceLines(topo.D2Source, laneLines)
 	diag := &diagramEntry{
 		kind:        "d2",
 		source:      topo.D2Source,
@@ -733,51 +742,42 @@ func (m *model) applyTopologyDiagram(msg topologyDiagramMsg) {
 	m.fitReview()
 }
 
-func topologySourceLines(d2Source string, fallback []string) []string {
+func (icons *iconSet) topologySourceLines(d2Source string, fallback []string) []string {
 	if strings.TrimSpace(d2Source) == "" {
 		return fallback
 	}
-	return gutterCard(append([]string{"topology d2 · source"}, strings.Split(d2Source, "\n")...))
+	return gutterCard(append([]string{"topology d2" + icons.separator + "source"}, strings.Split(d2Source, "\n")...))
 }
 
-func renderTopologyLaneTree(topo *rpc.TopologyReadResult) []string {
-	head := fmt.Sprintf("Topology · %d active · %d done · %d failed", topo.ActiveCount, topo.DoneCount, topo.FailedCount)
-	if topo.Recipe != "" {
-		head = fmt.Sprintf("Topology %s · %d active · %d done · %d failed", sanitizeText(topo.Recipe), topo.ActiveCount, topo.DoneCount, topo.FailedCount)
-	}
-	return gutterCard(append([]string{head}, renderTopologyWaveLaneLines(topo)...))
+func (icons *iconSet) renderTopologyLaneTree(topo *rpc.TopologyReadResult) []string {
+	head := "Topology" + icons.separator + icons.topologySummary(topo)
+	return gutterCard(append([]string{head}, icons.renderTopologyWaveLaneLines(topo)...))
 }
 
-func renderTopologyWaveLaneLines(topo *rpc.TopologyReadResult) []string {
+func (icons *iconSet) renderTopologyWaveLaneLines(topo *rpc.TopologyReadResult) []string {
 	waves := groupTopologyWaves(topo)
 	if len(waves) == 0 {
-		return []string{"└─ (no nodes)"}
+		return []string{icons.branch(true) + "(no nodes)"}
 	}
 	var lines []string
 	for _, wave := range waves {
 		lines = append(lines, fmt.Sprintf("Wave %d", wave.number))
 		for i, node := range wave.nodes {
-			connector := branchNext
-			if i == len(wave.nodes)-1 {
-				connector = branchLast
-			}
-			lines = append(lines, formatTopologyTreeNode(connector, node))
+			connector := icons.branch(i == len(wave.nodes)-1)
+			lines = append(lines, icons.formatTopologyTreeNode(connector, node))
 		}
 	}
 	if len(topo.Edges) > 0 {
 		lines = append(lines, "Edges")
 		for i, edge := range topo.Edges {
-			connector := branchNext
-			if i == len(topo.Edges)-1 {
-				connector = branchLast
-			}
+			connector := icons.branch(i == len(topo.Edges)-1)
 			lines = append(lines, fmt.Sprintf("%s%s -> %s (%s)", connector, sanitizeText(edge.From), sanitizeText(edge.To), sanitizeText(edge.Kind)))
 		}
 	}
 	return lines
 }
 
-func formatTopologyTreeNode(connector string, node rpc.TopologyNode) string {
+func (icons *iconSet) formatTopologyTreeNode(connector string, node rpc.TopologyNode) string {
 	label := cmp.Or(sanitizeText(node.Label), sanitizeText(node.ID))
 	word := topologyStateWord(node.State)
 	var parts []string
@@ -795,7 +795,7 @@ func formatTopologyTreeNode(connector string, node rpc.TopologyNode) string {
 	}
 	line := fmt.Sprintf("%s[%s] %s", connector, word, label)
 	if len(parts) > 0 {
-		line += " · " + strings.Join(parts, " · ")
+		line += icons.separator + strings.Join(parts, icons.separator)
 	}
 	return line
 }

@@ -50,7 +50,7 @@ func overflowSubscribers(t *testing.T, thread *Thread) {
 	release := make(chan struct{})
 	blockErr := make(chan error, 1)
 	go func() {
-		blockErr <- thread.do(context.Background(), func(a *actor) {
+		blockErr <- thread.do(func(a *actor) {
 			close(started)
 			<-release
 		})
@@ -58,7 +58,7 @@ func overflowSubscribers(t *testing.T, thread *Thread) {
 	<-started
 	floodErr := make(chan error, 1)
 	go func() {
-		floodErr <- thread.do(context.Background(), func(a *actor) {
+		floodErr <- thread.do(func(a *actor) {
 			for range subscriberBuffer + 10 {
 				a.publish(Update{Kind: UpdateTextDelta, Delta: "x"})
 			}

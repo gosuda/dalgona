@@ -154,7 +154,7 @@ var caughtUpNotes = []string{
 func resumedTurn() *resumedThread {
 	turn := rpc.Turn{ID: "turn-1", Status: "inProgress", Items: []rpc.Item{{Type: "userMessage", ID: "u1", Text: "go"}}}
 	thread := rpc.Thread{ID: "t1", Name: "demo", Status: rpc.ThreadStatus{Type: "active"}, Turns: []rpc.Turn{turn}}
-	return &resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: thread}}
+	return &resumedThread{Thread: thread}
 }
 
 func assertAnswerRows(t *testing.T, m model) {
@@ -285,6 +285,8 @@ func assertPacedStream(t *testing.T, deltas int, gap time.Duration) {
 func goroutinePeak(stop <-chan struct{}) <-chan int {
 	peak := make(chan int, 1)
 	go func() {
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
 		most := 0
 		for {
 			most = max(most, runtime.NumGoroutine())
@@ -292,7 +294,7 @@ func goroutinePeak(stop <-chan struct{}) <-chan int {
 			case <-stop:
 				peak <- most
 				return
-			case <-time.After(time.Millisecond):
+			case <-tick.C:
 			}
 		}
 	}()

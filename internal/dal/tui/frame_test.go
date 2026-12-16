@@ -239,6 +239,10 @@ func TestApprovalCardKeepsTitleAndActionsInSmallWindow(t *testing.T) {
 			})
 			lines := strings.Split(m.View().Content, "\n")
 			assertFrame(t, lines, size.width, size.height)
+			assertDisarmedDecision(t, strings.Join(lines, "\n"))
+			m = armModel(m)
+			lines = strings.Split(m.View().Content, "\n")
+			assertFrame(t, lines, size.width, size.height)
 			assertContains(t, strings.Join(lines, "\n"), "Approval · Run command", "n decline")
 			before := strings.Join(lines, "\n")
 			m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
@@ -527,7 +531,7 @@ func TestInvI8TickChangesOnlyFixedFields(t *testing.T) {
 	if before == after {
 		t.Fatal("the tick changed nothing, but the elapsed field should move")
 	}
-	normalize := strings.NewReplacer(liveOnGlyph, "D", liveOffGlyph, "D", "2s", "E", "3s", "E")
+	normalize := strings.NewReplacer(unicodeIcons.solid, "D", unicodeIcons.hollow, "D", "2s", "E", "3s", "E")
 	if normalize.Replace(before) != normalize.Replace(after) {
 		t.Fatalf("a tick changed more than the dot and the elapsed field:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
@@ -535,7 +539,7 @@ func TestInvI8TickChangesOnlyFixedFields(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			out := new(recordedOutput)
-			run := startRecorded(100, 24, out)
+			run := startRecorded(100, out)
 			defer run.stop()
 			run.send(commandDone("seq 3"))
 			waitModel(t, run, "row printed and frame settled", func(m model) bool {

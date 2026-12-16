@@ -164,8 +164,6 @@ func (p *listPanel) resumeHint() string {
 		return "Search with 3+ characters per word · " + listHint
 	case search.cancel != nil:
 		return "Searching threads… · Enter open · Esc close"
-	case search.err != "":
-		return "Tab retry · Search failed: " + search.err
 	case search.nextCursor != "":
 		return "Tab load more · ↑/↓ choose · Enter open"
 	case len(search.rows) == 0:

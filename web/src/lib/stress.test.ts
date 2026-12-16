@@ -602,6 +602,7 @@ describe("approval storms", () => {
 			port,
 			storm.map((approval) => ({
 				type: "requestResolved",
+				threadId: approval.threadId,
 				requestId: approval.id,
 				resolution: null,
 			})),

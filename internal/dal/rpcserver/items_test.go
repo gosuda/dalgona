@@ -5,14 +5,18 @@ import (
 	json "encoding/json/v2"
 	"log/slog"
 	"math/rand/v2"
+	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/tool"
+	"github.com/gosuda/dalgona/internal/dal/tool/todo"
 )
 
 var itemKinds = []string{rpc.KindUser, rpc.KindAgent, rpc.KindReasoning, rpc.KindCommand, rpc.KindFileChange, rpc.KindMCP, rpc.KindCompaction, rpc.KindDynamic}
@@ -139,6 +143,156 @@ func TestNestedTodoEmitsPlanUpdate(t *testing.T) {
 	plan, ok := sink.notes[index]().(rpc.TurnPlanUpdatedNotification)
 	if !ok || len(plan.Plan) != 1 || plan.Plan[0].Status != rpc.StatusInProgress {
 		t.Fatalf("plan notification = %#v, want one inProgress step", plan)
+	}
+}
+
+func TestNestedTodoProjectsMaskedNormalizedResultsWhenArgumentsAreOmitted(t *testing.T) {
+	t.Setenv("PLAN_PROBE_TOKEN", "plan-mask-value")
+	pair := projectionClients(t)
+	args := jsontext.Value(`{"items":[{"text":"` + strings.Repeat(" ", 300<<10) + `review plan-mask-value  ","status":"in_progress"},{"text":" verify ","status":"done"}]}`)
+	call := tool.Call{ID: "run/1", Name: "todo", Args: args}
+	result, err := todo.New().Run(t.Context(), call, tool.Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := pair.thread.MaskBytes(result.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, blob, err := pair.thread.StoreRaw(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = pair.thread.Append(t.Context(),
+		event.TurnStarted{TurnID: "turn"},
+		event.ToolStarted{TurnID: "turn", CallID: call.ID, Tool: call.Name, Class: "read", ArgsBlob: blob},
+		event.ToolCompleted{CallID: call.ID, OK: result.OK, Output: string(output), Meta: result.Meta, Recovered: "none"},
+		event.TurnCompleted{TurnID: "turn", Status: rpc.StatusCompleted},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range pair.arguments(t, rpc.KindDynamic) {
+		if fields := handMap(t, string(raw)); len(fields) != 1 || fields["omitted"] == nil || strings.Contains(string(raw), "review") {
+			t.Error("oversized todo input escaped generic argument suppression")
+		}
+	}
+	pair.requireNormalizedPlan(t)
+}
+
+func (p projectionPair) requireNormalizedPlan(t *testing.T) {
+	t.Helper()
+	const method = "turn/plan/updated"
+	notes := p.standard.collect()
+	events := p.native.eventsThroughTurnCompletion()
+	i := slices.IndexFunc(notes, func(n message) bool { return n.Method == method })
+	j := slices.IndexFunc(events, func(e rpc.Event) bool { return e.Method == method })
+	if i < 0 || j < 0 {
+		t.Fatalf("missing plan after successful todo: standard index %d, native index %d", i, j)
+	}
+	want := []rpc.TurnPlanStep{{Step: "review {{secret:PLAN_PROBE_TOKEN}}", Status: rpc.StatusInProgress}, {Step: "verify", Status: rpc.StatusCompleted}}
+	for _, raw := range []jsontext.Value{notes[i].Params, events[j].Params} {
+		var got rpc.TurnPlanUpdatedNotification
+		mustUnmarshal(t, raw, &got)
+		if got.ThreadID != p.thread.ID() || got.TurnID != "turn" || !slices.Equal(got.Plan, want) {
+			t.Error("plan lost its turn, normalized text, masking, or status")
+		}
+	}
+}
+
+func TestTodoPlanWithUnreadableArgumentsRequiresSuccessfulMetadata(t *testing.T) {
+	t.Parallel()
+	for _, deferred := range []bool{false, true} {
+		tr, sink := emissionTracker(t, func(*event.BlobRef) ([]byte, error) {
+			return []byte(`{"items":[{"text":"unverified","status":"done"}]}`), os.ErrNotExist
+		})
+		tr.deferred = deferred
+		tr.apply(1, event.TurnStarted{TurnID: "turn"})
+		empty := jsontext.Value(`{"items":[]}`)
+		seq := uint64(2)
+		for _, done := range []event.ToolCompleted{
+			{CallID: "lost", OK: true},
+			{CallID: "failed", Meta: empty},
+			{CallID: "clear", OK: true, Meta: empty},
+		} {
+			tr.apply(seq, event.ToolStarted{TurnID: "turn", CallID: done.CallID, Tool: "todo", Class: "read", ArgsBlob: blobRef("missing")})
+			tr.apply(seq+1, done)
+			seq += 2
+		}
+		const method = "turn/plan/updated"
+		last := len(sink.out) - 1
+		if slices.Contains(methodsOf(sink.out[:last]), method) {
+			t.Error("unreadable arguments or failed result changed the plan")
+		}
+		requireEmission(t, sink.out[last], method, `{"threadId":"t1","turnId":"turn","plan":[]}`)
+	}
+}
+
+func TestTodoPlanRequiresEveryMetadataStepOnBothTransports(t *testing.T) {
+	t.Setenv("PLAN_PROBE_TOKEN", "plan-mask-value")
+	pair := projectionClients(t)
+	const proposal = `{"items":[{"text":"original","status":"done"}]}`
+	blob, err := pair.thread.PutBlob([]byte(proposal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := []event.Event{event.TurnStarted{TurnID: "turn"}}
+	for i, meta := range []string{
+		`{"items":[{"text":"first","status":"done"},{"text":"wrong","status":"completed"}]}`,
+		`null`, `{}`, `{"items":null}`, `{"items":{}}`, `{"items":[null]}`, `{"items":[{}]}`,
+		`{"items":[{"text":"incomplete"}]}`, `{"items":[{"status":"pending"}]}`,
+		`{"items":[{"text":" \t\u2003","status":"pending"}]}`,
+		`{"items":[{"text":null,"status":"done"}]}`, `{"items":[{"text":"bad","status":null}]}`,
+		`{"items":[{"text":false,"status":"done"}]}`, `{"items":[{"text":"bad","status":1}]}`,
+		"", `{"items":[{"text":"  check plan-mask-value  ","status":"pending"}]}`, `{"items":[]}`,
+	} {
+		id := "run/" + strconv.Itoa(i+1)
+		records = append(records,
+			event.ToolStarted{TurnID: "turn", CallID: id, Tool: "todo", Class: "read", ArgsBlob: &blob},
+			event.ToolCompleted{CallID: id, OK: true, Meta: jsontext.Value(meta), Recovered: "none"},
+		)
+	}
+	records = append(records, event.TurnCompleted{TurnID: "turn", Status: rpc.StatusCompleted})
+	if err := pair.thread.Append(t.Context(), records...); err != nil {
+		t.Fatal(err)
+	}
+	want := handMap(t, proposal)
+	for _, raw := range pair.arguments(t, rpc.KindDynamic) {
+		if !reflect.DeepEqual(handMap(t, string(raw)), want) {
+			t.Error("malformed metadata replaced the completed todo's original arguments")
+		}
+	}
+	pair.requirePlanSequence(t, [][]rpc.TurnPlanStep{
+		{{Step: "original", Status: rpc.StatusCompleted}},
+		{{Step: "check {{secret:PLAN_PROBE_TOKEN}}", Status: "pending"}},
+		{},
+	})
+}
+
+func (p projectionPair) requirePlanSequence(t *testing.T, want [][]rpc.TurnPlanStep) {
+	t.Helper()
+	const method = "turn/plan/updated"
+	var standard, native [][]rpc.TurnPlanStep
+	plan := func(raw jsontext.Value) []rpc.TurnPlanStep {
+		var got rpc.TurnPlanUpdatedNotification
+		mustUnmarshal(t, raw, &got)
+		if got.ThreadID != p.thread.ID() || got.TurnID != "turn" {
+			t.Error("plan update routed to the wrong turn")
+		}
+		return got.Plan
+	}
+	for _, note := range p.standard.collect() {
+		if note.Method == method {
+			standard = append(standard, plan(note.Params))
+		}
+	}
+	for _, ev := range p.native.eventsThroughTurnCompletion() {
+		if ev.Method == method {
+			native = append(native, plan(ev.Params))
+		}
+	}
+	if !reflect.DeepEqual(standard, want) || !reflect.DeepEqual(native, want) {
+		t.Errorf("expected just the legacy plan, normalized update and explicit clear; standard %v, native %v", standard, native)
 	}
 }
 

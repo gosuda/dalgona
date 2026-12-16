@@ -10,11 +10,11 @@ import (
 func svgWidthAttribute(t *testing.T, line string) string {
 	t.Helper()
 	const prefix = `width="`
-	start := strings.Index(line, prefix)
-	if start < 0 {
+	_, after, ok := strings.Cut(line, prefix)
+	if !ok {
 		t.Fatalf("exported line %q misses a width attribute", line)
 	}
-	rest := line[start+len(prefix):]
+	rest := after
 	end := strings.Index(rest, `"`)
 	if end < 0 {
 		t.Fatalf("exported width in %q misses its closing quote", line)

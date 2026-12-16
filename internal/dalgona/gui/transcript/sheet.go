@@ -14,16 +14,17 @@ import (
 )
 
 type fieldText struct {
-	text    string
-	ready   bool
-	absent  bool
-	large   bool
-	total   uint64
-	lines   int
-	counted bool
-	capped  bool
-	failed  *body
-	content *body
+	text       string
+	ready      bool
+	absent     bool
+	large      bool
+	total      uint64
+	lines      int
+	counted    bool
+	capped     bool
+	failed     *body
+	content    *body
+	diagnostic string
 }
 
 type reader struct {
@@ -42,14 +43,18 @@ func (r reader) fullText(field string) fieldText {
 }
 
 func (r reader) load(field string, full bool) fieldText {
-	tail := ""
+	data := r.item.Tail
 	matches := r.item.Field == field
-	if matches && len(r.item.Tail) > 0 {
-		tail = string(r.item.Tail)
+	if !matches {
+		data = nil
 	}
+	if field == "aggregatedOutput" && !full && len(data) > tailKeep {
+		return fieldText{text: string(outputTail(data)), ready: true, large: true, total: uint64(len(data))}
+	}
+	tail := string(data)
 	b, ok := r.loader.want(r.thread, r.item, field, full)
 	if !ok {
-		return fieldText{text: tail, ready: true, absent: tail == "" && !matches}
+		return fieldText{text: tail, ready: true, absent: !matches}
 	}
 	text := b.text()
 	if tail != "" {
@@ -69,6 +74,7 @@ func (r reader) load(field string, full bool) fieldText {
 func (r reader) count(ft *fieldText, ref rpc.ContentReference) {
 	c := r.loader.counter(r.thread, r.item.Key, ref)
 	r.record(c)
+	ft.diagnostic = c.diagnostic
 	ft.lines, ft.counted, ft.capped = c.lineTotal(), c.complete(), c.total > countLimit
 	if c.err != nil && ft.failed == nil {
 		ft.failed = c
@@ -107,7 +113,6 @@ type sheet struct {
 	keywordWords    string
 	advisor         string
 	severity        string
-	files           int
 	args            bool
 	sources         []*body
 	diffLines       []diffLine
@@ -117,8 +122,9 @@ type sheet struct {
 	diffLimited     bool
 	patchProjection bool
 	thinkingLines   int
-	groupSummary    string
-	groupDuration   *int64
+	target          string
+	progress        string
+	diagnostic      string
 	userFoldable    bool
 	userExpanded    bool
 	userHiddenLines int
@@ -169,7 +175,7 @@ func buildSheet(in sheetInput) sheet {
 		return toolSheet(in)
 	case KindAdvisor:
 		return advisorSheet(in)
-	case KindPlanItem, KindCompaction, KindOther, KindGroup:
+	case KindPlanItem, KindCompaction, KindOther:
 	}
 	return plainSheet(in)
 }
@@ -183,7 +189,7 @@ func plainSheet(in sheetInput) sheet {
 		return s
 	case KindCompaction:
 		return sheet{format: document.FormatNotice, source: "Context compacted · earlier turns remain in the journal"}
-	case KindUser, KindAssistant, KindThinking, KindCommand, KindFileChange, KindTool, KindAdvisor, KindOther, KindGroup:
+	case KindUser, KindAssistant, KindThinking, KindCommand, KindFileChange, KindTool, KindAdvisor, KindOther:
 	}
 	return sheet{format: document.FormatNotice, source: kindLabel(in.entry.Item.Header.Type), full: true}
 }
@@ -394,13 +400,43 @@ func countWord(ft fieldText) string {
 	return n
 }
 
+func (in sheetInput) liveCommandTail() bool {
+	it := in.entry.Item
+	return in.entry.Live() && it.Field == "aggregatedOutput" && len(it.Tail) != 0
+}
+
 func commandSheet(in sheetInput) sheet {
-	s := sheet{format: document.FormatCode}
+	s := sheet{format: document.FormatNotice}
+	command := in.read.text("command")
+	s.failed = command.failed
+	switch {
+	case completeField(command) && command.text != "":
+		s.target = "$ " + summaryText(command.text)
+	case command.ready:
+		s.target = "Command unavailable"
+	}
+	if in.liveCommandTail() && !in.expanded {
+		s.progress = byteSize(uint64(len(in.entry.Item.Tail)))
+		return s
+	}
 	out := in.read.output("aggregatedOutput")
-	s.need(out)
-	tailSheet(&s, out.text, in.pres, out)
-	s.full = s.full || in.pres.Mode != ModeFull
+	s.outputSummary(in.entry, out)
+	if in.expanded {
+		s.commandDetails(in, out)
+	}
 	return s
+}
+
+func (s *sheet) commandDetails(in sheetInput, out fieldText) {
+	s.format, s.full = document.FormatCode, true
+	s.need(out)
+	tailSheet(s, out.text, in.pres, out)
+	switch {
+	case out.absent && !in.entry.Live():
+		s.note = "No output was recorded."
+	case out.content == nil && out.large:
+		s.note = "Showing the end of live output."
+	}
 }
 
 func byteSize(n uint64) string {
@@ -414,45 +450,45 @@ func byteSize(n uint64) string {
 }
 
 func toolSheet(in sheetInput) sheet {
-	s := sheet{format: document.FormatCode, full: in.pres.Mode != ModeFull, args: in.pres.Mode == ModeFull}
-	args := in.read.text("arguments")
-	if in.pres.Mode == ModeLine {
-		s.need(args)
-		s.format = document.FormatNotice
-		s.source = "Eval · " + countLabel(lineCount(evalCode(args.text)), "line", "lines") + " of code · " + stateWord(in.entry.status())
+	s := sheet{format: document.FormatNotice}
+	if in.entry.privateAsk() {
 		return s
 	}
 	out := toolOutput(in)
-	s.need(out)
-	text := tailored(out.text)
-	switch {
-	case in.pres.Mode != ModeHead:
-		tailSheet(&s, text, in.pres, out)
-	case out.large && !promotedComplete(out):
-		tailSheet(&s, text, Presentation{Mode: ModeTail, Tail: toolHeadLines}, out)
-	default:
-		s.source, s.note = toolPreview(text)
+	s.outputSummary(in.entry, out)
+	if !in.expanded && !hasToolTarget(in.entry) {
+		return s
 	}
-	if s.args && in.expanded {
-		s.need(args)
-		s.projectArguments(args.text, in.read.loader)
+	args := in.read.text("arguments")
+	if args.text == `{"omitted":"Arguments unavailable"}` {
+		s.note = "Arguments unavailable"
+		args.absent = true
+	} else {
+		s.target = toolTarget(in.entry, args)
 	}
+	if !in.expanded {
+		s.failed = cmp.Or(s.failed, args.failed)
+		return s
+	}
+	s.toolDetails(in, out, args)
 	return s
 }
 
-const toolHeadLines = 3
-
-func toolPreview(text string) (string, string) {
-	body := strings.TrimSuffix(text, "\n")
-	omitted := strings.Count(body, "\n") + 1 - toolHeadLines
-	if omitted < 2 {
-		return text, ""
+func (s *sheet) toolDetails(in sheetInput, out, args fieldText) {
+	s.format, s.full = document.FormatCode, true
+	s.need(out)
+	tailSheet(s, tailored(out.text), in.pres, out)
+	if out.absent && !in.entry.Live() {
+		s.note = "No result was recorded."
 	}
-	end := -1
-	for range toolHeadLines {
-		end += 1 + strings.IndexByte(body[end+1:], '\n')
+	if args.absent {
+		return
 	}
-	return body[:end], "… " + strconv.Itoa(omitted) + " more lines"
+	s.args = true
+	s.need(args)
+	if completeField(args) {
+		s.projectArguments(args.text, in.read.loader)
+	}
 }
 
 func (s *sheet) projectArguments(raw string, l *loader) {
@@ -478,6 +514,9 @@ func argumentRoles(text string) []lineRole {
 }
 
 func toolOutput(in sheetInput) fieldText {
+	if in.entry.privateAsk() {
+		return fieldText{absent: true, ready: true}
+	}
 	if _, ok := refNamed(in.entry.Item.Header, fieldSpill); ok {
 		return in.read.text(fieldSpill)
 	}
@@ -522,16 +561,6 @@ func partsText(ft fieldText, member string) fieldText {
 	return ft
 }
 
-func evalCode(args string) string {
-	var call struct {
-		Code string `json:"code"`
-	}
-	if json.Unmarshal([]byte(args), &call) != nil {
-		return ""
-	}
-	return call.Code
-}
-
 func advisorSheet(in sheetInput) sheet {
 	args := in.read.text("arguments")
 	note := partsText(in.read.text("contentItems"), "")
@@ -556,39 +585,46 @@ func advisorLabel(name, severity string) string {
 	return label + " · " + severity + ":"
 }
 
-func declinedChangeSheet(read reader) sheet {
-	args := read.fullText("arguments")
-	reason := read.output("aggregatedOutput")
-	s := sheet{format: document.FormatCode}
-	s.need(args)
-	s.need(reason)
+func declinedChangeSheet(in sheetInput) sheet {
+	args := in.read.fullText("arguments")
+	reason := in.read.output("aggregatedOutput")
+	s := sheet{format: document.FormatNotice, failed: args.failed}
+	s.outputSummary(in.entry, reason)
 	var proposal struct {
 		Paths []string `json:"paths"`
 	}
 	if args.ready && !args.absent {
 		s.projectionErr = json.Unmarshal([]byte(args.text), &proposal)
 	}
-	lines := proposal.Paths
-	if reason.text != "" {
-		lines = append(lines, reason.text)
+	if s.projectionErr == nil && len(proposal.Paths) > 0 {
+		s.target = summaryText(proposal.Paths[0])
+		s.progress = countLabel(len(proposal.Paths), "file", "files")
 	}
-	s.source = strings.Join(lines, "\n")
+	if in.expanded {
+		s.format, s.full = document.FormatCode, true
+		s.need(args)
+		s.need(reason)
+		s.source = strings.Join(append(proposal.Paths, reason.text), "\n")
+	}
 	return s
 }
 
 func changeSheet(in sheetInput) sheet {
 	if in.entry.status() == rpc.StatusDeclined {
-		return declinedChangeSheet(in.read)
+		return declinedChangeSheet(in)
 	}
-	s := sheet{format: document.FormatPatch, full: in.entry.Failed()}
 	changes, ft, err := readChanges(in.read)
-	s.need(ft)
-	if err != nil {
-		s.source = "The file changes could not be read: " + err.Error()
-		s.full = true
+	s := sheet{format: document.FormatNotice, failed: ft.failed, projectionErr: err}
+	if err == nil && len(changes) > 0 {
+		s.target = summaryText(changes[0].Path)
+		s.progress = changeProgress(changes)
+	}
+	if !in.expanded {
 		return s
 	}
-	if !completeField(ft) {
+	s.format, s.full = document.FormatPatch, true
+	s.need(ft)
+	if !completeField(ft) || err != nil {
 		return s
 	}
 	return diffSheet(s, changes, in)
@@ -604,12 +640,10 @@ func diffSheet(s sheet, changes []change, in sheetInput) sheet {
 	s.patchProjection = true
 	s.diffLines = p.lines
 	s.diffLimited = p.limited
-	s.full = p.limited || in.entry.Failed() || hasOmittedChange(changes)
 	for _, c := range changes {
 		s.diffPaths = append(s.diffPaths, c.Path)
 	}
 	indexDiffMarkers(&s)
-	s.files = len(changes)
 	return s
 }
 
@@ -626,15 +660,6 @@ func indexDiffMarkers(s *sheet) {
 	}
 }
 
-func hasOmittedChange(changes []change) bool {
-	for _, c := range changes {
-		if c.Omitted {
-			return true
-		}
-	}
-	return false
-}
-
 func readChanges(r reader) ([]change, fieldText, error) {
 	if len(r.item.Changes) > 0 {
 		return liveChanges(r.item.Changes), fieldText{ready: true}, nil
@@ -645,21 +670,6 @@ func readChanges(r reader) ([]change, fieldText, error) {
 	}
 	changes, err := parseChanges([]byte(ft.text))
 	return changes, ft, err
-}
-
-func fileCount(in sheetInput) int {
-	if len(in.entry.Item.Changes) > 0 {
-		return len(in.entry.Item.Changes)
-	}
-	ft := in.read.fullText("changes")
-	if !ft.ready {
-		return 1
-	}
-	parsed, err := parseChanges([]byte(ft.text))
-	if err != nil {
-		return 1
-	}
-	return len(parsed)
 }
 
 func (r reader) record(b *body) {

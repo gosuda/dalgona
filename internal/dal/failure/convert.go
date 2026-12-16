@@ -287,7 +287,7 @@ func projectArgs(name string, decoded any, workspace string) (any, string) {
 	case "todo":
 		return projectTodo(obj)
 	default:
-		return projectOpaqueArgs(name, obj, workspace)
+		return projectOpaqueArgs(name, obj)
 	}
 }
 
@@ -298,7 +298,7 @@ func projectNonObjectArgs(name string) (any, string) {
 	return nil, ReasonNonObject
 }
 
-func projectOpaqueArgs(name string, obj map[string]any, workspace string) (any, string) {
+func projectOpaqueArgs(name string, obj map[string]any) (any, string) {
 	switch name {
 	case "webfetch":
 		return projectWebfetch(obj)

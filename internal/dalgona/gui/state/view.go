@@ -188,16 +188,20 @@ type ItemView struct {
 }
 
 type RequestView struct {
-	Key        RequestKey
-	Method     string
-	Details    rpc.ContentSummary
-	Params     jsontext.Value
-	Loading    bool
-	Err        error
-	Answered   bool
-	Actionable bool
-	Warning    *AnswerWarning
-	Arrival    uint64
+	Key           RequestKey
+	Method        string
+	Turn          string
+	Item          string
+	QuestionCount int
+	Details       rpc.ContentSummary
+	Params        jsontext.Value
+	Loading       bool
+	Err           error
+	Answered      bool
+	Actionable    bool
+	Warning       *AnswerWarning
+	Arrival       uint64
+	ReceivedAt    time.Time
 }
 
 type MutationView struct {
@@ -508,15 +512,32 @@ func turnViews(p *projection) []TurnView {
 func requestViews(ep *endpointState, ts *threadState, live bool) []RequestView {
 	out := make([]RequestView, 0, len(ts.proj.requests))
 	for _, r := range ts.proj.requests {
-		to, waiting := ep.responders[r.id]
-		answered := (r.answered || waiting && to.answered) && r.warning == nil
+		to := ep.recipient(r.owner(ts.key.Thread), r)
+		waiting := to != nil && !to.detached
+		answered := r.answeredBy(to)
 		out = append(out, RequestView{
-			Key: RequestKey{Thread: ThreadKey{Endpoint: ep.id, Thread: r.owner(ts.key.Thread)}, Request: r.id}, Method: r.method, Details: r.details,
+			Key: RequestKey{Thread: ThreadKey{Endpoint: ep.id, Thread: r.owner(ts.key.Thread)}, Request: r.id}, Method: r.method,
+			Turn: r.target.Turn, Item: r.target.Item, QuestionCount: r.questions, Details: r.details,
 			Params: r.params, Loading: r.read != 0, Err: r.err, Answered: answered,
 			Actionable: live && waiting && !answered && r.params != nil, Warning: r.warning, Arrival: r.arrival,
+			ReceivedAt: r.receipt(to),
 		})
 	}
 	return out
+}
+
+func (r *request) answeredBy(to *responder) bool {
+	return (r.answered || to != nil && to.answered) && r.warning == nil
+}
+
+func (r *request) receipt(to *responder) time.Time {
+	if !r.structured {
+		return time.Time{}
+	}
+	if to != nil && to.at.Before(r.receivedAt) {
+		return to.at
+	}
+	return r.receivedAt
 }
 
 func resolvedViews(endpoint client.EndpointID, notes []resolvedNote) []ResolvedRequest {
@@ -524,7 +545,7 @@ func resolvedViews(endpoint client.EndpointID, notes []resolvedNote) []ResolvedR
 	for _, n := range notes {
 		out = append(out, ResolvedRequest{
 			Key: RequestKey{Thread: ThreadKey{Endpoint: endpoint, Thread: n.thread}, Request: n.id}, Method: n.method,
-			Item: n.item, Resolution: n.resolution, AnsweredHere: n.answeredHere,
+			Turn: n.target.Turn, Item: n.target.Item, QuestionCount: n.questions, Resolution: n.resolution, AnsweredHere: n.answeredHere,
 		})
 	}
 	return out

@@ -174,7 +174,7 @@ func (t *Thread) awaitQuestion(ctx context.Context, requestID string, replies ch
 }
 
 func (t *Thread) expireQuestion(requestID string) {
-	_ = t.do(context.Background(), func(a *actor) { a.resolveQuestion(requestID, asktool.Reply{Outcome: asktool.OutcomeTimedOut}) })
+	_ = t.do(func(a *actor) { a.resolveQuestion(requestID, asktool.Reply{Outcome: asktool.OutcomeTimedOut}) })
 }
 
 func (a *actor) resolveQuestion(requestID string, reply asktool.Reply) bool {

@@ -24,10 +24,10 @@ func svgDoc(body string) string {
 	return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100">` + body + `</svg>`
 }
 
-func opsOf(l *List, kind OpKind) []Op {
+func opsOf(l *List) []Op {
 	var out []Op
 	for _, o := range l.Ops {
-		if o.Kind == kind {
+		if o.Kind == OpFill {
 			out = append(out, o)
 		}
 	}

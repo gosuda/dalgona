@@ -67,7 +67,7 @@ func TestExecCompletionChecksObservedSpillBacking(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			w, home := spillTestWorker(t)
-			run := &changingExecSpill{pemExitRunner: pemExitRunner{output: pem}, path: row.path}
+			run := &changingExecSpill{output: pem, path: row.path}
 			w.t.runner = run
 			p, result := observeSpillExec(t, run)
 			run.output, run.missingStat = pem[:row.size], row.size == 0
@@ -107,7 +107,7 @@ func TestExecCompletionMasksGrowingInlineBacking(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			w, home := spillTestWorker(t)
 			run := &changingExecSpill{
-				pemExitRunner: pemExitRunner{output: row.observed}, path: spillFixturePath,
+				output: row.observed, path: spillFixturePath,
 				growAtStat: row.grow, shortRead: row.short,
 			}
 			w.t.runner = run
@@ -132,12 +132,12 @@ func TestRecoverExecMasksGrowingInlineBacking(t *testing.T) {
 		h.cfg.Auth = credentials
 		h.cfg.Runner = func(_ context.Context, _, _ string) (runner.Runner, error) {
 			return &changingExecSpill{
-				pemExitRunner: pemExitRunner{output: prefix}, path: spillFixturePath, growAtStat: full,
+				output: prefix, path: spillFixturePath, growAtStat: full,
 			}, nil
 		}
 	})
 	h.model.push(text("done"))
-	h.seed(execPrefix("c1", "true")...)
+	h.seed(execPrefix("true")...)
 	completed := completedOutputs(h.recoverSession())["c1"]
 	assertInlineMaskedPEM(t, completed, nil)
 	if completed.Recovered != recoveredReplay {

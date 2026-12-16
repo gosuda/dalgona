@@ -15,12 +15,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type Remote struct {
 	conn       io.ReadWriteCloser
-	writeMu    sync.Mutex
+	writing    chan struct{}
+	writeAbort chan *time.Timer
 	mu         sync.Mutex
 	next       int64
 	pending    map[int64]chan rpcResult
@@ -55,6 +57,8 @@ func (*Remote) RemoteHost() bool { return true }
 func NewRemote(ctx context.Context, boxID string, conn io.ReadWriteCloser) (*Remote, error) {
 	remote := &Remote{
 		conn:       conn,
+		writing:    make(chan struct{}, 1),
+		writeAbort: make(chan *time.Timer, 1),
 		pending:    make(map[int64]chan rpcResult),
 		done:       make(chan struct{}),
 		readerDone: make(chan struct{}),
@@ -508,9 +512,8 @@ func (r *Remote) call(ctx context.Context, method string, params jsontext.Value)
 		r.cancel(id)
 		return nil, err
 	}
-	if err := r.writePayload(payload); err != nil {
+	if err := r.writePayload(ctx, payload); err != nil {
 		r.cancel(id)
-		r.shutdown()
 		return nil, err
 	}
 	return r.wait(ctx, id, ch)
@@ -546,11 +549,45 @@ func (r *Remote) cancel(id int64) {
 	r.mu.Unlock()
 }
 
-func (r *Remote) writePayload(payload []byte) error {
-	payload = append(payload, '\n')
-	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
-	return writeFull(r.conn, payload)
+func (r *Remote) writePayload(ctx context.Context, payload []byte) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-r.done:
+		return errRemoteClosed
+	case r.writing <- struct{}{}:
+	}
+	defer func() { <-r.writing }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-r.done:
+		return errRemoteClosed
+	default:
+	}
+	return r.writeFrame(ctx, payload)
+}
+
+func (r *Remote) writeFrame(ctx context.Context, payload []byte) error {
+	var finished atomic.Bool
+	stop := context.AfterFunc(ctx, func() {
+		r.writeAbort <- time.AfterFunc(time.Second, func() {
+			if !finished.Swap(true) {
+				r.shutdown()
+			}
+		})
+	})
+	err := writeFull(r.conn, payload)
+	expired := finished.Swap(true)
+	if !stop() {
+		(<-r.writeAbort).Stop()
+	}
+	if expired || err != nil {
+		r.shutdown()
+		return errors.Join(ctx.Err(), errRemoteClosed, err)
+	}
+	return nil
 }
 
 func (r *Remote) readLoop() {

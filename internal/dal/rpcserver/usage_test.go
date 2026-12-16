@@ -1,6 +1,7 @@
 package rpcserver
 
 import (
+	"bytes"
 	"context"
 	json "encoding/json/v2"
 	"log/slog"
@@ -339,7 +340,7 @@ func appendOversizedJournalLine(t *testing.T, home, threadID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, writeErr := f.WriteString(strings.Repeat("x", maxJournalScanBytes+1024) + "\n")
+	_, writeErr := f.WriteString(strings.Repeat("x", (16<<20)+1024) + "\n")
 	_ = f.Close()
 	if writeErr != nil {
 		t.Fatal(writeErr)
@@ -363,7 +364,7 @@ func assertRevertedForkUsage(t *testing.T, c *wireClient, parentID, childID stri
 	}
 }
 
-func TestUsageReadExcludesRevertedAndInheritedForkSpendAndChecksScannerErr(t *testing.T) {
+func TestUsageReadExcludesRevertedAndInheritedForkSpendAndRejectsOversizedRecords(t *testing.T) {
 	r := newRig(t, config.ApprovalAuto)
 	r.cfg.Config.Models = map[string]config.ModelSpec{
 		"openai/gpt-test": {Price: &model.Price{InputMicros: 1_000_000, OutputMicros: 2_000_000}},
@@ -395,7 +396,52 @@ func TestUsageReadExcludesRevertedAndInheritedForkSpendAndChecksScannerErr(t *te
 	appendOversizedJournalLine(t, r.home, bigThread)
 	res := c.call(rpc.MethodUsageRead, map[string]any{})
 	if res.Error == nil {
-		t.Fatalf("usage/read with oversized journal line succeeded (%s), want error from scanner.Err()", res.Result)
+		t.Fatalf("usage/read with oversized journal line succeeded (%s), want a journal read error", res.Result)
+	}
+}
+
+func TestUsageReadStopsAtDamagedRecordWithoutCachingThePrefix(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	const modelID = "openai/gpt-test"
+	r.cfg.Config.Models = map[string]config.ModelSpec{modelID: {Price: &model.Price{InputMicros: 1_000_000}}}
+	reopen(t, r)
+	const marker = "unique second prompt"
+	id := seedUsageThread(t, r, modelID,
+		event.TurnStarted{TurnID: "one"},
+		event.UserMessage{TurnID: "one", ItemID: "u1", Kind: "prompt", Text: "first"},
+		event.AssistantMessage{TurnID: "one", ItemID: "a1", Text: "first answer", StopReason: "stop", Usage: event.Usage{Input: 1_000_000}},
+		event.TurnCompleted{TurnID: "one", Status: "completed"},
+		event.TurnStarted{TurnID: "two"},
+		event.UserMessage{TurnID: "two", ItemID: "u2", Kind: "prompt", Text: marker},
+		event.AssistantMessage{TurnID: "two", ItemID: "a2", Text: "second answer", StopReason: "stop", Usage: event.Usage{Input: 1_000_000}},
+		event.TurnCompleted{TurnID: "two", Status: "completed"},
+	)
+	path := filepath.Join(r.cfg.Config.Home, "sessions", id, "journal.jsonl")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(original, []byte(marker)) != 1 {
+		t.Fatal("expected a unique second prompt in the test journal")
+	}
+	damaged := bytes.Replace(original, []byte(marker), []byte("edited second prompt"), 1)
+	c := r.connect()
+	for _, tc := range []struct {
+		records []byte
+		cost    string
+		input   int64
+	}{
+		{damaged, "1.0000", 1_000_000},
+		{original, "2.0000", 2_000_000},
+	} {
+		if err := os.WriteFile(path, tc.records, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var got rpc.UsageReadResult
+		c.ok(rpc.MethodUsageRead, map[string]any{"threadId": id}, &got)
+		if got.TotalCostUSD != tc.cost || got.ThreadCostUSD != tc.cost || len(got.Models) != 1 || got.Models[0].InputTokens != tc.input {
+			t.Errorf("verified spend = %s/%s, models %+v; want %s for %d input tokens", got.TotalCostUSD, got.ThreadCostUSD, got.Models, tc.cost, tc.input)
+		}
 	}
 }
 
@@ -467,6 +513,29 @@ func (p declaredEffortTestProvider) Models(context.Context) ([]model.Model, erro
 	return []model.Model{{ID: "gpt-test", Efforts: []string{"low", "high"}}}, nil
 }
 
+func TestPresetListProjectsBuiltinsAndCustom(t *testing.T) {
+	clearUsageProviderKeys(t, auth.Providers())
+	r := newRig(t, config.ApprovalAuto)
+	if err := r.cfg.Auth.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-oai"}); err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.Config.Preset = "Deep"
+	r.cfg.Config.Presets = map[string]config.PresetSpec{
+		"Team": {Name: "Team", Default: "openai/gpt-6.1-sol", Slow: "openai/gpt-6-astra", Smol: "openai/gpt-6-luna"},
+	}
+	reopen(t, r)
+	list := callPresetListValidated(t, r.connect(), map[string]any{})
+	if list.Active != "Deep" || len(list.Presets) != 4 {
+		t.Fatalf("PresetList = %+v", list)
+	}
+	if !list.Presets[1].Active || list.Presets[1].Name != "Deep" || !list.Presets[1].Builtin {
+		t.Fatalf("Deep preset item = %+v", list.Presets[1])
+	}
+	if list.Presets[3].Name != "Team" || list.Presets[3].Builtin {
+		t.Fatalf("custom preset item = %+v", list.Presets[3])
+	}
+}
+
 func newPresetTestRig(t *testing.T) (*rig, *wireClient, string) {
 	t.Helper()
 	r := newRig(t, config.ApprovalYolo)
@@ -508,6 +577,9 @@ func TestPresetSetThreadAndGlobalScopeWithReset(t *testing.T) {
 
 	threadSet := callPresetSetValidated(t, c, map[string]any{"threadId": threadID, "name": "Focus", "scope": rpc.PresetScopeThread})
 	assertThreadPresetState(t, threadSet, "Focus", "Focus", false)
+	if role := threadSet.Roles[rpc.PresetRoleDefault]; !role.Inherited || role.Scope != rpc.PresetScopeGlobal || role.Effort != "low" {
+		t.Fatalf("thread preset default role = %+v, want inherited global scope with low effort", role)
+	}
 	if r.host.Config().Preset == "Focus" {
 		t.Fatalf("thread-scoped preset/set mutated global host preset: %q", r.host.Config().Preset)
 	}
@@ -677,6 +749,7 @@ func assertGlobalRoleSetAndReset(t *testing.T, c *wireClient) {
 }
 
 func TestUsageReadFourKindQuotasAndNegativeControls(t *testing.T) {
+	clearUsageProviderKeys(t, auth.QuotaProviders())
 	quotaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -754,6 +827,9 @@ func assertWindowsQuotaSnapshot(t *testing.T, snap rpc.ProviderQuotaSnapshot) {
 	if snap.Plan != "Pro" || len(snap.Windows) != 2 {
 		t.Fatalf("chatgpt snapshot = %+v, want Pro plan and 2 windows", snap)
 	}
+	if !snap.Windows[0].HasUsedPct || snap.Windows[0].UsedPct != 42.5 || !snap.Windows[1].HasUsedPct || snap.Windows[1].UsedPct != 12 {
+		t.Fatalf("chatgpt windows = %+v, want 42.5%% and 12%%", snap.Windows)
+	}
 }
 
 func assertBalanceQuotaSnapshot(t *testing.T, snap rpc.ProviderQuotaSnapshot) {
@@ -763,6 +839,9 @@ func assertBalanceQuotaSnapshot(t *testing.T, snap rpc.ProviderQuotaSnapshot) {
 	}
 	if snap.Balance == nil || snap.Balance.Amount != 16 {
 		t.Fatalf("openrouter balance = %+v, want amount 16", snap.Balance)
+	}
+	if !snap.Balance.HasLimit || snap.Balance.Limit != 20 || snap.Balance.Used != 4 || snap.Balance.Currency != "USD" {
+		t.Fatalf("openrouter balance = %+v, want 4 / 20 USD", snap.Balance)
 	}
 }
 

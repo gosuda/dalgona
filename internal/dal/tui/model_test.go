@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -81,10 +82,11 @@ func TestModelShowsConnectionLoss(t *testing.T) {
 	t.Parallel()
 	m := newModel(new(fakeCaller), Options{}, nil)
 	m.thread.id = "t1"
+	m.conn.product, m.thread.title = "dalgona", "Plan revision"
 	m = loseLink(t, m, errors.New("EOF"))
 	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"x","items":[],"status":"completed"}}`)))
 	assertContains(t, strings.Join(strings.Fields(m.View().Content), " "), "Offline")
-	assertShown(t, m, "connection lost: EOF; restart the TUI, then /resume t1")
+	assertContains(t, m.notice, "Connection lost: EOF", "Restart dalgona", "/resume", "Plan revision", "before resending")
 }
 
 func drive(t *testing.T, m model, msg tea.Msg) (model, tea.Cmd) {
@@ -184,8 +186,9 @@ func TestModelApprovalPromptAndDecision(t *testing.T) {
 				answer: answer,
 			}
 			m, _ = drive(t, m, request)
-			assertContains(t, m.View().Content, "Approval · Run command", "go test ./...", "y accept", "a accept for thread", "n decline", "Waiting")
+			assertDisarmedDecision(t, m.View().Content)
 			m = armModel(m)
+			assertContains(t, m.View().Content, "Approval · Run command", "go test ./...", "y accept", "a accept for thread", "n decline", "Waiting")
 			m, _ = drive(t, m, press(test.key, 0, string(test.key)))
 			response := <-answer
 			decision, ok := response.value.(rpc.CommandExecutionRequestApprovalResponse)
@@ -286,7 +289,8 @@ func TestModelSlashCommands(t *testing.T) {
 	for _, test := range direct {
 		t.Run(test.input, func(t *testing.T) {
 			t.Parallel()
-			caller, m := slashModel()
+			caller := new(fakeCaller)
+			m := panelPicker(t, caller)
 			name, argument, _ := slashOf(test.input)
 			checkCallResult(t, caller, m.executeSlash(name, argument), test.method)
 		})
@@ -294,31 +298,54 @@ func TestModelSlashCommands(t *testing.T) {
 	confirmed := []struct {
 		input  string
 		method string
+		action string
 	}{
-		{input: "/new", method: "thread/start"},
-		{input: "/clear", method: "thread/clear"},
-		{input: "/compact", method: "thread/compact/start"},
+		{input: "/new", method: "thread/start", action: "Enter start"},
+		{input: "/clear", method: "thread/clear", action: "Enter clear"},
+		{input: "/compact", method: "thread/compact/start", action: "Enter compact"},
 	}
 	for _, test := range confirmed {
 		t.Run(test.input, func(t *testing.T) {
 			t.Parallel()
-			caller, m := slashModel()
-			name, argument, _ := slashOf(test.input)
-			command := m.executeSlash(name, argument)
-			if command != nil || m.confirm == nil {
-				t.Fatal("slash command must open a confirm panel before its request")
-			}
-			m = armModel(m)
-			checkCallResult(t, caller, m.confirmKey("enter"), test.method)
+			checkConfirmedSlash(t, test.input, test.method, test.action)
 		})
 	}
 }
 
-func slashModel() (*fakeCaller, model) {
+func checkConfirmedSlash(t *testing.T, input, method, action string) {
+	t.Helper()
 	caller := new(fakeCaller)
-	m := newModel(caller, Options{}, nil)
-	m.thread.id = "t1"
-	return caller, m
+	m := panelPicker(t, caller)
+	name, argument, _ := slashOf(input)
+	now := time.Unix(100, 0)
+	m.conn.clock = func() time.Time { return now }
+	command := m.executeSlash(name, argument)
+	if command != nil || m.confirm == nil {
+		t.Fatal("slash command must open a confirm panel before its request")
+	}
+	now = now.Add(499 * time.Millisecond)
+	assertDisarmedDecision(t, m.View().Content)
+	assertConfirmationBlocked(t, &m, caller)
+	now = now.Add(time.Millisecond)
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 5}, {Width: len(action), Height: 24}} {
+		m, _ = drive(t, m, size)
+		if strings.Contains(stripANSI(m.View().Content), "Enter") {
+			t.Fatalf("hidden confirmation offered at %dx%d", size.Width, size.Height)
+		}
+		assertConfirmationBlocked(t, &m, caller)
+	}
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: len(action) + 1, Height: 24})
+	assertContains(t, stripANSI(m.View().Content), action)
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	assertContains(t, stripANSI(m.View().Content), action, "Esc keep")
+	checkCallResult(t, caller, m.confirmKey("enter"), method)
+}
+
+func assertConfirmationBlocked(t *testing.T, m *model, caller *fakeCaller) {
+	t.Helper()
+	if m.confirmKey("enter") != nil || m.confirm == nil || len(caller.calls) != 0 {
+		t.Fatal("Enter dispatched or closed an unavailable confirmation")
+	}
 }
 
 func checkCallResult(t *testing.T, caller *fakeCaller, command tea.Cmd, method string) {
@@ -412,7 +439,7 @@ func TestModelSessionOptionsDriveStatusAndThreadStart(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
 	m := newTestModel(caller, Options{Model: "openai/gpt-test", Approval: "yolo", Sandbox: "workspace-write", Cwd: "/repo/checkout"})
-	assertContains(t, m.View().Content, "openai/gpt-test ! ⊘ ▸ checkout")
+	assertContains(t, bandRowOf(m), "openai/gpt-test", "! yolo", "⊘ off", "▸ checkout")
 	m.startThread()()
 	params, ok := caller.calls[0].params.(rpc.ThreadStartParams)
 	if !ok || params.Model != "openai/gpt-test" || params.ApprovalPolicy != "never" || params.Sandbox != "workspace-write" || params.Cwd != "/repo/checkout" {

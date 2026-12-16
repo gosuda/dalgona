@@ -36,16 +36,16 @@ func blockedDraw(gate <-chan struct{}, art string) drawFunc {
 	}
 }
 
-func agentStarted(id string) notificationMsg {
-	return newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"`+id+`","text":""}}`))
+func agentStarted() notificationMsg {
+	return newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`))
 }
 
-func agentDelta(id, delta string) notificationMsg {
+func agentDelta(delta string) notificationMsg {
 	quoted, err := jsontext.AppendQuote(nil, delta)
 	if err != nil {
 		panic(err)
 	}
-	return newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"`+id+`","delta":`+string(quoted)+`}`))
+	return newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":`+string(quoted)+`}`))
 }
 
 type diagramRun struct {
@@ -66,7 +66,7 @@ func startDiagramRun(t *testing.T, draw func(gate <-chan struct{}) drawFunc) *di
 	r.send(func(m *model) { m.out.draw = draw(r.gate) })
 	r.send(commandDone("seq 3"))
 	r.waitFor(t, "the first row printed", func(h, s string) bool { return rowCount(h, s, "seq 3") == 1 })
-	r.send(agentStarted("a1"))
+	r.send(agentStarted())
 	return r
 }
 
@@ -84,9 +84,9 @@ func (r *diagramRun) quiet() {
 	synctest.Wait()
 }
 
-func gatedRun(t *testing.T, art string) *diagramRun {
+func gatedRun(t *testing.T) *diagramRun {
 	t.Helper()
-	return startDiagramRun(t, func(gate <-chan struct{}) drawFunc { return blockedDraw(gate, art) })
+	return startDiagramRun(t, func(gate <-chan struct{}) drawFunc { return blockedDraw(gate, diagramArt) })
 }
 
 func printedOrder(t *testing.T, history, screen string, wants ...string) {
@@ -108,9 +108,9 @@ func printedOrder(t *testing.T, history, screen string, wants ...string) {
 func TestKeyHandledWhileDiagramRenders(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		run := gatedRun(t, diagramArt)
+		run := gatedRun(t)
 		defer run.finish()
-		run.send(agentDelta("a1", diagramFence))
+		run.send(agentDelta(diagramFence))
 		run.quiet()
 		run.send(press('k', 0, "k"))
 		run.waitFor(t, "the key echoed while the renderer has not returned", func(_, s string) bool {
@@ -130,10 +130,10 @@ func TestKeyHandledWhileDiagramRenders(t *testing.T) {
 func TestRowsAfterDiagramWaitForIt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		run := gatedRun(t, diagramArt)
+		run := gatedRun(t)
 		defer run.finish()
-		run.send(agentDelta("a1", diagramFence))
-		run.send(agentDelta("a1", afterText+"\n\n"))
+		run.send(agentDelta(diagramFence))
+		run.send(agentDelta(afterText + "\n\n"))
 		run.quiet()
 		run.send(press('k', 0, "k"))
 		run.waitFor(t, "the key echoed while a row waits behind the renderer", func(_, s string) bool {
@@ -153,9 +153,9 @@ func TestRowsAfterDiagramWaitForIt(t *testing.T) {
 func TestDiagramTimeoutPrintsSource(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		run := gatedRun(t, diagramArt)
+		run := gatedRun(t)
 		defer run.finish()
-		run.send(agentDelta("a1", diagramFence))
+		run.send(agentDelta(diagramFence))
 		run.quiet()
 		time.Sleep(diagramBudget + time.Second)
 		run.quiet()
@@ -172,10 +172,10 @@ func TestDiagramTimeoutPrintsSource(t *testing.T) {
 func TestQuitFlushesRowsHeldBehindDiagram(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		run := gatedRun(t, diagramArt)
+		run := gatedRun(t)
 		defer run.finish()
-		run.send(agentDelta("a1", diagramFence))
-		run.send(agentDelta("a1", afterText+"\n\n"))
+		run.send(agentDelta(diagramFence))
+		run.send(agentDelta(afterText + "\n\n"))
 		run.quiet()
 		run.send(press('c', tea.ModCtrl, ""))
 		run.send(press('c', tea.ModCtrl, ""))
@@ -208,7 +208,7 @@ func TestSuspendWaitsForALoneDiagram(t *testing.T) {
 		results := make(chan renderedMsg, 8)
 		m := suspendModel(t, gate)
 		var command tea.Cmd
-		m, command = updateUnblocked(t, m, agentDelta("a1", diagramFence))
+		m, command = updateUnblocked(t, m, agentDelta(diagramFence))
 		runDiagramCommands(command, results)
 		m, command = updateUnblocked(t, m, press('z', tea.ModCtrl, ""))
 		if !m.suspending || hasMsg[tea.SuspendMsg](commandMsgs(command)) {
@@ -235,7 +235,7 @@ func suspendModel(t *testing.T, gate <-chan struct{}) model {
 	m = rawUpdate(t, m, commandOutput("seq", numberedOutput(3)))
 	m = settleFrames(m)
 	m.out.draw = blockedDraw(gate, diagramArt)
-	m = rawUpdate(t, m, agentStarted("a1"))
+	m = rawUpdate(t, m, agentStarted())
 	return settleFrames(m)
 }
 
@@ -321,9 +321,9 @@ func TestSuspendFlushesRowsHeldBehindDiagram(t *testing.T) {
 		results := make(chan renderedMsg, 8)
 		m := suspendModel(t, gate)
 		var command tea.Cmd
-		m, command = updateUnblocked(t, m, agentDelta("a1", diagramFence))
+		m, command = updateUnblocked(t, m, agentDelta(diagramFence))
 		runDiagramCommands(command, results)
-		m, command = updateUnblocked(t, m, agentDelta("a1", afterText+"\n\n"))
+		m, command = updateUnblocked(t, m, agentDelta(afterText+"\n\n"))
 		runDiagramCommands(command, results)
 		prints := m.anchorState().prints
 		m, command = updateUnblocked(t, m, press('z', tea.ModCtrl, ""))
@@ -369,7 +369,7 @@ func TestReviewCountsRowsHeldBehindDiagram(t *testing.T) {
 		results := make(chan renderedMsg, 8)
 		m := suspendModel(t, gate)
 		var command tea.Cmd
-		m, command = updateUnblocked(t, m, agentDelta("a1", diagramFence))
+		m, command = updateUnblocked(t, m, agentDelta(diagramFence))
 		runDiagramCommands(command, results)
 		m, _ = updateUnblocked(t, m, press('o', tea.ModCtrl, ""))
 		m, _ = updateUnblocked(t, m, press('[', 0, "["))
@@ -395,9 +395,9 @@ func TestReviewCountsRowsHeldBehindDiagram(t *testing.T) {
 func TestDiagramResultAfterThreadSwitchPrintsOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		run := gatedRun(t, diagramArt)
+		run := gatedRun(t)
 		defer run.finish()
-		run.send(agentDelta("a1", diagramFence))
+		run.send(agentDelta(diagramFence))
 		run.quiet()
 		other := rpc.Thread{ID: "t2", Name: "other", Turns: []rpc.Turn{{ID: "turn-9", Status: "completed", Items: []rpc.Item{{Type: "commandExecution", ID: "c-other", Command: "echo other", Status: "completed", Output: "other-output"}}}}}
 		run.send(resultMsg{op: "resumed", value: &resumedThread{Thread: other}})
@@ -406,21 +406,23 @@ func TestDiagramResultAfterThreadSwitchPrintsOnce(t *testing.T) {
 		run.waitFor(t, "the key echoed after the thread switch", func(_, s string) bool {
 			return strings.Contains(s, "› k")
 		})
-		if all := run.history() + run.screen(); strings.Contains(all, "other-output") {
+		if all := run.history() + run.screen(); strings.Contains(all, "echo other") || strings.Contains(all, "other-output") {
 			t.Fatalf("the other thread printed before the diagram of the first thread:\n%s", all)
 		}
 		run.release()
 		run.waitFor(t, "the card and the other thread printed", func(h, s string) bool {
-			return strings.Contains(h+s, "ART-TWO") && strings.Contains(h+s, "other-output")
+			return strings.Contains(h+s, "ART-TWO") && strings.Contains(h+s, "echo other")
 		})
 		run.send(renderedMsg{key: "block:t1:a1:0", lines: []string{"STALE-DUPLICATE"}})
 		run.quiet()
 		time.Sleep(time.Second)
 		run.quiet()
-		printedOrder(t, run.history(), run.screen(), diagramCard, "ART-TWO", "other-output")
-		if all := run.history() + run.screen(); strings.Contains(all, "STALE-DUPLICATE") {
-			t.Fatalf("a second result for one diagram printed:\n%s", all)
+		printedOrder(t, run.history(), run.screen(), diagramCard, "ART-TWO", "echo other")
+		if all := run.history() + run.screen(); strings.Contains(all, "STALE-DUPLICATE") || strings.Contains(all, "other-output") {
+			t.Fatalf("duplicate diagram or expanded command output in scrollback:\n%s", all)
 		}
+		run.send(press('o', tea.ModCtrl, ""))
+		run.waitFor(t, "resumed command output in review", func(_, screen string) bool { return strings.Contains(screen, "other-output") })
 	})
 }
 
@@ -447,7 +449,7 @@ func TestDiagramSourceOverLimitIsNotDrawn(t *testing.T) {
 				})
 				defer run.finish()
 				source := "# " + strings.Repeat("a", c.bytes-2)
-				run.send(agentDelta("a1", "```d2\n"+source+"\n```\n"))
+				run.send(agentDelta("```d2\n" + source + "\n```\n"))
 				run.quiet()
 				time.Sleep(time.Second)
 				run.quiet()
@@ -477,7 +479,7 @@ func TestDiagramDrawPanicPrintsSource(t *testing.T) {
 		RunFunc: wrapDrawFunc(func(context.Context, string, string) (string, error) { panic("boom") }),
 	})
 	b := block{text: "x -> y", diagram: "d2"}
-	lines, _ := renderDiagramResult(r, diagram.Request{Kind: diagram.KindD2, Source: b.text, MaxCols: 78}, b)
+	lines, _ := renderDiagramResult(r, diagram.Request{Kind: diagram.KindD2, Source: b.text, MaxCols: 78}, b, unicodeIcons.separator)
 	want := []string{"  diagram d2: render failed · source shown", "  x -> y", ""}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("a renderer that panics printed %q, want %q", lines, want)
@@ -537,7 +539,7 @@ func TestDiagramsPrintInCommitOrder(t *testing.T) {
 		defer run.finish()
 		defer releaseFirst()
 		defer releaseSecond()
-		run.send(agentDelta("a1", "```d2\nx -> y\n```\nMIDDLE\n\n```d2\na -> b\n```\nTAIL\n\n"))
+		run.send(agentDelta("```d2\nx -> y\n```\nMIDDLE\n\n```d2\na -> b\n```\nTAIL\n\n"))
 		run.quiet()
 		releaseSecond()
 		run.quiet()
@@ -598,7 +600,7 @@ func TestDiagramRendersOfEveryKindRunAtMostTwoAtATime(t *testing.T) {
 		counter := &renderCounter{}
 		run := startDiagramRun(t, counter.draw)
 		defer run.finish()
-		run.send(agentDelta("a1", diagramBurst()))
+		run.send(agentDelta(diagramBurst()))
 		run.quiet()
 		if calls, most := counter.read(); calls != 2 || most != 2 {
 			t.Fatalf("%d of %d diagrams reached a renderer, %d at once, want %d", calls, len(burstKinds), most, 2)
@@ -628,7 +630,7 @@ func TestWaitingDiagramRenderFailsAfterBudget(t *testing.T) {
 		counter := &renderCounter{}
 		run := startDiagramRun(t, counter.draw)
 		defer run.finish()
-		run.send(agentDelta("a1", diagramBurst()))
+		run.send(agentDelta(diagramBurst()))
 		run.quiet()
 		time.Sleep(diagramBudget + time.Second)
 		run.quiet()

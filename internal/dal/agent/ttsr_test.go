@@ -434,12 +434,14 @@ func TestTriggerCorrectionMasksRuleInstructions(t *testing.T) {
 	}
 
 	t.Run("body", func(t *testing.T) {
+		t.Parallel()
 		correction := correctionFor(t, "println", "Use structured logging with "+secret+" and keep the request ID.")
 		if !strings.Contains(correction, "Use structured logging with {{secret:auth:stub}} and keep the request ID.") {
 			t.Fatal("corrective request did not preserve the rule instructions around the masked value")
 		}
 	})
 	t.Run("phrase", func(t *testing.T) {
+		t.Parallel()
 		const body = "Use structured logging and keep the request ID."
 		correction := correctionFor(t, secret, body)
 		if !strings.Contains(correction, `contained "{{secret:auth:stub}}"`) || !strings.Contains(correction, body) {

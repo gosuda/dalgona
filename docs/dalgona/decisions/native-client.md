@@ -7,6 +7,10 @@ The desktop renders its own controls and documents without a browser engine.
 The existing daemon retains execution, journal, policy, credential, and runner authority.
 The desktop is a client of that authority.
 
+The shell MUST place navigation, the reading column and inspection from one geometry contract.
+The foreground decision MUST keep its actions reachable before supplementary header details.
+A temporary size limit MUST NOT overwrite saved pane preferences.
+
 The native UI follows [DESIGN.md](../../../DESIGN.md) and the existing [web behavior](../spec/web.md).
 Its complete contract starts at [native.md](../spec/native.md).
 Minimal design means few simultaneous controls, not missing components or inaccessible actions.
@@ -74,6 +78,9 @@ Its caller-facing operations complete a connection task without exposing its int
 Backend executable identity is explicit and never inferred from the GUI executable's bytes.
 The session worker owns protocol projections and applies ordered typed events.
 The Gio event loop owns widget, focus, and layout state.
+Each field owns one editor and one native input adapter.
+The editor owns the committed draft, selection, undo history, and layout.
+The adapter owns composition events and clipboard transfers. Both exchange values through `editinput`.
 Workers publish immutable snapshots tagged with endpoint, connection, and document identities.
 
 The document model owns selection and stable text positions across virtualized blocks.
@@ -90,7 +97,11 @@ Worker limits contain failures and resource use. They are not an operating-syste
 ## Enforcement
 
 The implementation must update `.golangci.yml` in the same change that introduces each new import boundary.
+The `editor-input` and `native-input` rules separate widget layout from native input transactions.
+The desktop check also rejects indirect imports of `platform` by `editor`.
+It rejects dependencies from `platform` to `editor`, Gio layout, and Gio widgets, including indirect imports.
 The `lifecycle-client` rule keeps `client` free of the agent core, journal, tools, server handlers, the daemon runtime, and thread runner binding.
+It also rejects provider imports from `llm`, its adapters, and `internal/dal/model`.
 Core packages must continue to reject presentation imports.
 The GUI must not import journal or agent internals to bypass the wire.
 The `gui-imports` rule holds `internal/dalgona/gui` to `internal/dal/rpc`, `internal/dal/completion`, `client`, `textinput`, `svgrender`, and the GUI packages, denying other `internal/`, `llm/`, and `llmstub` imports.
@@ -106,6 +117,7 @@ Desktop CI must run tests on the tagged files, not skip them in ordinary checks.
 
 The [component inventory](../spec/native-components.md) covers every existing web component.
 The [verification contract](../spec/native-verification.md) binds those components to observable tests.
+The [native design rules](../spec/native-design.md#v05-native-token-bindings) bind pane limits to the same tokens that keyboard and pointer resizing use.
 No required component may ship as an inert placeholder or an unimplemented CLI handoff.
 
 The platform work includes desktop accessibility bridges, native folder selection, image clipboard, and Korean IME verification.
@@ -135,3 +147,4 @@ Journal framing, recovery, approval order, and secret masking retain their exist
 - Source-only diagram rendering leaves an existing web component incomplete.
 - A read-only command log labeled Terminal hides the missing PTY contract.
 - Accessibility labels without OS bridges leave desktop screen readers unable to act on the UI.
+- Separate width limits for rendering and resizing let the visible pane disagree with its announced range.

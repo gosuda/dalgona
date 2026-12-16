@@ -196,7 +196,7 @@ func TestPrettyJSONFormatsOrKeepsRaw(t *testing.T) {
 func TestPrettyJSONFormatsLoaderBody(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
-	item := loaderItem("u1", "i1", "output", 7)
+	item := loaderItem("i1", "output", 7)
 	b, ok := l.want(thread, item, "output", false)
 	if !ok {
 		t.Fatal("want of a recorded field misses")

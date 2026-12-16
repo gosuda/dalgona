@@ -18,8 +18,8 @@ const (
 	narrowNotice    = "stream reset by peer: connection closed"
 	narrowHint      = "Ctrl+C again to exit"
 	runningHead     = "▪ Working      8s"
-	waitingHead     = "  Waiting      8s"
-	failedHead      = "  Failed  "
+	waitingHead     = "? Waiting      8s"
+	failedHead      = "x Failed  "
 )
 
 type narrowRow struct {
@@ -85,7 +85,7 @@ func TestLiveRowHintFitsFreeText(t *testing.T) {
 
 func TestLiveRowIdleHintFitsFreeText(t *testing.T) {
 	t.Parallel()
-	idle := "  Ready" + strings.Repeat(" ", 10)
+	idle := ": Ready" + strings.Repeat(" ", 10)
 	for _, row := range []narrowRow{
 		{20, "Ctrl+C again to ..."},
 		{40, idle + narrowHint},
@@ -106,9 +106,9 @@ func TestLiveRowActivityFitsFreeText(t *testing.T) {
 	t.Parallel()
 	for _, row := range []narrowRow{
 		{20, waitingHead + ".."},
-		{40, waitingHead + " Waiting for your a..."},
-		{60, waitingHead + " Waiting for your approval"},
-		{100, waitingHead + strings.Repeat(" ", 32) + "Waiting for your approval"},
+		{40, waitingHead + " Waiting for approval"},
+		{60, waitingHead + " Waiting for approval"},
+		{100, waitingHead + strings.Repeat(" ", 32) + "Waiting for approval"},
 	} {
 		t.Run(fmt.Sprintf("%dcols", row.width), func(t *testing.T) {
 			t.Parallel()
@@ -245,9 +245,9 @@ func TestLiveRowEveryMessageCoversThePlanAtForty(t *testing.T) {
 			m.live.retryUntil = m.now().Add(124 * time.Second)
 		}, runningHead + " rate limited · ret..."},
 		{"notice", func(m *model) { m.noticef("%s", narrowNotice) }, runningHead + " stream reset by pe..."},
-		{"approval wait", func(m *model) {
+		{"approval on another window", func(m *model) {
 			m.thread.state = stateAwaitingApproval
-		}, waitingHead + " Waiting for your a..."},
+		}, waitingHead + " Waiting for approval"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -269,7 +269,7 @@ func TestLiveRowSettingsErrorCoversThePlanAtForty(t *testing.T) {
 	m.live.plan = decoderPlan()
 	m.settings.saveErr = narrowNotice
 	row := stripANSI(m.liveRow())
-	const want = "  Ready   stream reset by peer: conn..."
+	const want = ": Ready   stream reset by peer: conn..."
 	if row != want {
 		t.Fatalf("live row with a settings error and a plan = %q, want %q", row, want)
 	}
@@ -281,7 +281,7 @@ func TestLiveRowQuestionWaitCoversThePlanAtForty(t *testing.T) {
 	m.screen.width = 40
 	m.live.plan = decoderPlan()
 	row := stripANSI(m.liveRow())
-	if want := "  Waiting Waiting for your answer"; row != want {
+	if want := "? Waiting Waiting for your answer"; row != want {
 		t.Fatalf("live row while a question waits with a plan = %q, want %q", row, want)
 	}
 }

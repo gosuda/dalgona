@@ -98,14 +98,7 @@ func TestCommitSplitsByHeight(t *testing.T) {
 	for i := range lines {
 		lines[i] = "line " + strconv.Itoa(i+1)
 	}
-	params, err := json.Marshal(map[string]any{
-		"threadId": "t1", "turnId": "turn-1", "completedAtMs": 3,
-		"item": map[string]any{"type": "commandExecution", "id": "i2", "command": "seq 30", "status": "completed", "aggregatedOutput": strings.Join(lines, "\n"), "exitCode": 0},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m = rawUpdate(t, m, newNotification("item/completed", params))
+	m.commit("many", lines)
 	bound := m.screen.height - len(m.dockLines())
 	if bound != 4 {
 		t.Fatalf("bound = %d, want 4 for an 8-row window with a 4-row dock", bound)
@@ -131,14 +124,14 @@ type rowStateCase struct {
 }
 
 func rowStateCases() []rowStateCase {
-	statuses := []struct{ status, word string }{{"completed", "Done"}, {"failed", "Failed"}, {"declined", "Declined"}, {"inProgress", "Working"}}
+	statuses := []struct{ status, word, mark string }{{"completed", "Done", "+"}, {"failed", "Failed", "x"}, {"declined", "Declined", "-"}, {"inProgress", "Working", "▪"}}
 	var cases []rowStateCase
 	for _, s := range statuses {
 		command := rpc.Item{Type: "commandExecution", Command: strings.Repeat("a", 200), Status: s.status}
 		change := rpc.Item{Type: "fileChange", Status: s.status, Changes: []rpc.FileChange{{Path: "a.go", Kind: "update", Additions: 1, Deletions: 1}}}
 		cases = append(cases,
-			rowStateCase{"command " + s.word, command, []string{"$", s.word, "a"}},
-			rowStateCase{"file change " + s.word, change, []string{s.word, "Edited", "a.go"}},
+			rowStateCase{"command " + s.word, command, []string{"$", s.word, "Shell", "a"}},
+			rowStateCase{"file change " + s.word, change, []string{s.mark, s.word, "Edited", "a.go"}},
 		)
 	}
 	return cases
@@ -172,9 +165,10 @@ func TestCommandSubjectUsesEmptyFieldsAtFortyColumns(t *testing.T) {
 		duration *int64
 		want     string
 	}{
-		{28, nil, nil, ""},
-		{18, new(0), nil, "exit 0"},
-		{20, nil, new(int64(2000)), "2s"},
+		{22, nil, nil, ""},
+		{13, new(0), nil, "exit 0"},
+		{14, nil, new(int64(2000)), "2s"},
+		{22, new(0), new(int64(2000)), ""},
 	} {
 		command := strings.Repeat("x", tc.length)
 		item := rpc.Item{Type: "commandExecution", Status: "completed", Command: command, ExitCode: tc.exit, DurationMs: tc.duration}
@@ -201,7 +195,8 @@ func TestFileChangeRowShowsPathsAndDiff(t *testing.T) {
 	m := newModel(nil, Options{}, nil)
 	m.screen.width = 100
 	item := rpc.Item{Type: "fileChange", Status: "completed", Changes: []rpc.FileChange{{Path: "a.go", Kind: "update", Diff: "@@\n-old\n+new", Additions: 1, Deletions: 1}}}
-	assertContains(t, stripANSI(settledText(&m, item)), "Edited a.go", "+1 −1", "-old", "+new")
+	assertContains(t, stripANSI(settledText(&m, item)), "Edited a.go", "+1 −1")
+	assertContains(t, settledEntry(t, item, verbosityMedium), "-old", "+new")
 }
 
 func TestFileChangeRowWithOmittedDiffShowsNoCutMeta(t *testing.T) {
@@ -210,7 +205,8 @@ func TestFileChangeRowWithOmittedDiffShowsNoCutMeta(t *testing.T) {
 	m.screen.width = 100
 	item := rpc.Item{Type: "fileChange", Status: "completed", Changes: []rpc.FileChange{{Path: "big.sql", Kind: "update", Additions: 3, Deletions: 2, DiffOmitted: true}}}
 	text := stripANSI(settledText(&m, item))
-	assertContains(t, text, "Edited big.sql", "diff omitted, larger than 1 MiB")
+	assertContains(t, text, "Edited big.sql", "diff omitted")
+	assertContains(t, settledEntry(t, item, verbosityMedium), "diff omitted, larger than 1 MiB")
 	for _, cut := range []string{"...", "+3", "−2"} {
 		if strings.Contains(text, cut) {
 			t.Fatalf("omitted-diff row holds %q: %q", cut, text)
@@ -306,7 +302,7 @@ func TestEvalRowAtMediumIsOneLine(t *testing.T) {
 	m := holdPrints(rowModel(t, 100))
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"a\nb\nc"},"status":"completed"}`)
 	text := strings.TrimSpace(stripANSI(strings.Join(pendingText(m.out.pending), "\n")))
-	if text != "Done     Eval 3 lines of code" {
+	if text != "+ Done     Eval 3 lines of code" {
 		t.Fatalf("eval row = %q, want one line", text)
 	}
 }
@@ -351,15 +347,21 @@ func TestFailedEvalTranscript(t *testing.T) {
 			}
 			m := notifyItem(t, holdPrints(rowModel(t, 100)), "item/completed", string(raw))
 			got := strings.TrimSpace(stripANSI(strings.Join(pendingText(m.out.pending), "\n")))
-			want := "Failed   Eval 1 line of code\n           " + strings.ReplaceAll(tc.body, "\n", "\n           ")
+			want := "x Failed   Eval 1 line of code · " + firstLine(tc.body)
 			if got != want {
-				t.Fatalf("row = %q, want %q", got, want)
+				t.Fatalf("failed eval summary = %q, want %q", got, want)
+			}
+			full := entryText(t, m, fixtureItemKey("e1"))
+			indent := "\n" + strings.Repeat(" ", bodyColumn)
+			assertContains(t, full, "x Failed   Eval lookup()"+indent+strings.ReplaceAll(tc.body, "\n", indent))
+			if strings.Contains(full, "invocation_id") {
+				t.Fatalf("eval review leaked a wire envelope: %q", full)
 			}
 		})
 	}
 }
 
-func TestFailedEvalKeepsLastTenOutputLines(t *testing.T) {
+func TestFailedEvalKeepsAllEvidenceInReview(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
 	m.screen.width = 100
@@ -369,10 +371,11 @@ func TestFailedEvalKeepsLastTenOutputLines(t *testing.T) {
 	}
 	item := rpc.Item{Type: "dynamicToolCall", Tool: "eval", Status: "failed", Arguments: []byte(`{"code":"tools.read(path = 'x')"}`), Output: strings.Join(output, "\n")}
 	text := stripANSI(settledText(&m, item))
-	assertContains(t, text, "Failed   Eval 1 line of code", "… 2 earlier lines", "out 03", "out 12")
+	assertContains(t, text, "Failed   Eval 1 line of code", "out 01")
 	if strings.Contains(text, "out 02") {
-		t.Fatalf("failed eval kept more than its last 10 output lines:\n%s", text)
+		t.Fatalf("failed eval opened output: %q", text)
 	}
+	assertContains(t, settledEntry(t, item, verbosityMedium), "out 01", "out 02", "out 12")
 }
 
 func TestEvalWithUndecodableArgumentsOmitsCount(t *testing.T) {
@@ -381,7 +384,7 @@ func TestEvalWithUndecodableArgumentsOmitsCount(t *testing.T) {
 	m.screen.width = 100
 	item := rpc.Item{Type: "dynamicToolCall", Tool: "eval", Status: "completed", Arguments: []byte(`[1]`)}
 	text := strings.TrimRight(stripANSI(settledText(&m, item)), "\n")
-	if text != "  Done     Eval" {
+	if text != "+ Done     Eval" {
 		t.Fatalf("eval row = %q, want the count omitted", text)
 	}
 }
@@ -401,7 +404,7 @@ func TestToolOutputHidesAnchorLines(t *testing.T) {
 		"[user@example.com]",
 	}, "\n")
 	item := rpc.Item{Type: "dynamicToolCall", Tool: "read", Status: "completed", Arguments: []byte(`{"path":"a.txt"}`), Output: output}
-	text := stripANSI(strings.Join(m.renderItem(item, verbosityHigh), "\n"))
+	text := stripANSI(strings.Join(m.renderItem(item, verbosityFull), "\n"))
 	assertContains(t, text, "1:hello from a.txt", "[Showing lines 1-1 of 1.]", "[notes#draft]", "[user@example.com]")
 	if header, _, _ := strings.Cut(stripANSI(settledText(&m, item)), "\n"); !strings.Contains(header, "4 lines") {
 		t.Fatalf("read row %q does not count the 4 lines left after the anchor lines", header)
@@ -420,7 +423,7 @@ func TestDiffDashLineInsideHunkIsRemovedLine(t *testing.T) {
 	m.screen.theme = newTheme(themeNight, true)
 	diff := "--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- note\n+++ x\n"
 	item := rpc.Item{Type: "fileChange", Status: "completed", Changes: []rpc.FileChange{{Path: "q.sql", Kind: "update", Diff: diff, Additions: 1, Deletions: 1}}}
-	row := settledText(&m, item)
+	row := strings.Join(m.renderItem(item, verbosityFull), "\n")
 	assertContains(t, row, m.screen.theme.paint(roleDim, "--- a/q.sql"), m.screen.theme.paint(roleFailedText, "--- note"), m.screen.theme.paint(roleAddedText, "+++ x"))
 }
 
@@ -544,7 +547,7 @@ func shapeItems() []rpc.Item {
 func requireBodyColumn(t *testing.T, width int, item rpc.Item, lines []string) {
 	t.Helper()
 	header := lines[0]
-	if len(header) <= bodyColumn || header[bodyColumn-1] != ' ' || header[bodyColumn] == ' ' {
+	if edge := ansi.Cut(header, bodyColumn-1, bodyColumn+1); len(edge) < 2 || edge[0] != ' ' || edge[1] == ' ' {
 		t.Fatalf("%d columns, %s %s: the label or subject does not start at cell %d: %q", width, item.Type, item.Status, bodyColumn, header)
 	}
 	bodies := 0
@@ -568,7 +571,7 @@ func TestRowBodiesShareOneColumn(t *testing.T) {
 		m := newModel(nil, Options{}, nil)
 		m.screen.width = width
 		for _, item := range shapeItems() {
-			requireBodyColumn(t, width, item, plainLines(m.renderItem(item, verbosityMedium)))
+			requireBodyColumn(t, width, item, plainLines(m.renderItem(item, verbosityFull)))
 		}
 	}
 }
@@ -579,7 +582,7 @@ func TestStateWordsPrintWhole(t *testing.T) {
 	m.screen.width = 100
 	for status, word := range map[string]string{"interrupted": "Stopped", "timedOut": "Timed out", "awaitingApproval": "Waiting", "declined": "Declined", "inProgress": "Working"} {
 		item := rpc.Item{Type: "commandExecution", Command: "go test", Status: status, Output: "x"}
-		lines := plainLines(m.renderItem(item, verbosityMedium))
+		lines := plainLines(m.renderItem(item, verbosityFull))
 		if !strings.HasPrefix(lines[0], "$ "+word+" ") {
 			t.Fatalf("status %s row = %q, want the whole word %q", status, lines[0], word)
 		}
@@ -589,31 +592,18 @@ func TestStateWordsPrintWhole(t *testing.T) {
 	}
 }
 
-func TestToolKeepsFirstThreeLinesAtMedium(t *testing.T) {
+func TestToolAndMCPResultsStayClosedUntilReview(t *testing.T) {
 	t.Parallel()
-	m := newModel(nil, Options{}, nil)
-	m.screen.width = 100
-	cases := []struct {
-		lines  int
-		want   []string
-		absent []string
-	}{
-		{3, []string{"out 003"}, []string{"more line"}},
-		{4, []string{"out 004"}, []string{"more line"}},
-		{5, []string{"out 003", "… 2 more lines · ctrl+o"}, []string{"out 004"}},
-		{40, []string{"out 003", "… 37 more lines · ctrl+o"}, []string{"out 004", "out 040"}},
-	}
-	for _, tc := range cases {
+	m := rowModel(t, 100)
+	for _, n := range []int{3, 4, 5, 40} {
 		for _, item := range []rpc.Item{
-			{Type: "dynamicToolCall", Tool: "search", Arguments: []byte(`{"pattern":"*"}`), Status: "completed", Output: countedLines("out", tc.lines)},
-			{Type: "mcpToolCall", Server: "github", Tool: "list_issues", Status: "completed", Output: countedLines("out", tc.lines)},
+			{Type: rpc.KindDynamic, Tool: "search", Arguments: []byte(`{"pattern":"*"}`), Status: rpc.StatusCompleted, Output: countedLines("out", n)},
+			{Type: rpc.KindMCP, Server: "github", Tool: "list_issues", Status: rpc.StatusCompleted, Output: countedLines("out", n)},
 		} {
-			text := stripANSI(settledText(&m, item))
-			assertContains(t, text, tc.want...)
-			for _, cut := range tc.absent {
-				if strings.Contains(text, cut) {
-					t.Fatalf("%s with %d lines holds %q:\n%s", item.Type, tc.lines, cut, text)
-				}
+			closed := settledText(&m, item)
+			full := settledEntry(t, item, verbosityMedium)
+			if strings.Contains(closed, "out ") || strings.Count(full, "out ") != n {
+				t.Fatalf("%s: expected all %d lines in review only, got summary %q and review %q", item.Type, n, closed, full)
 			}
 		}
 	}
@@ -646,63 +636,33 @@ func TestReadPrintsOnlyItsLineCount(t *testing.T) {
 	}
 }
 
-func TestDiffKeepsTwentyFourLinesAtMedium(t *testing.T) {
+func TestEveryVerbosityKeepsCompleteDiffInReviewOnly(t *testing.T) {
 	t.Parallel()
-	m := newModel(nil, Options{}, nil)
-	m.screen.width = 100
-	summary := rpc.ASTDiffSummary{Path: "a.go", Language: "go", ChangedLines: 85, Symbols: []rpc.ASTSymbolDelta{{Kind: "func", Name: "New", Change: "added"}}}
-	cases := []struct {
-		name   string
-		change rpc.FileChange
-		kept   int
-		marker string
-	}{
-		{"85 lines", rpc.FileChange{Path: "a.go", Kind: "add", Diff: countedLines("+line", 85), Additions: 85}, 24, "… 61 more lines · ctrl+o"},
-		{"25 lines", rpc.FileChange{Path: "a.go", Kind: "add", Diff: countedLines("+line", 25), Additions: 25}, 25, ""},
-		{"AST header", rpc.FileChange{Path: "a.go", Kind: "add", Diff: countedLines("+line", 85), Additions: 85, ASTSummary: &summary}, 24, "… 61 more lines · ctrl+o"},
-	}
-	for _, tc := range cases {
-		text := stripANSI(settledText(&m, rpc.Item{Type: "fileChange", Status: "completed", Changes: []rpc.FileChange{tc.change}}))
-		if got := strings.Count(text, "+line "); got != tc.kept {
-			t.Fatalf("%s: medium kept %d diff lines, want %d:\n%s", tc.name, got, tc.kept, text)
-		}
-		if (tc.marker == "" && strings.Contains(text, "more line")) || (tc.marker != "" && !strings.Contains(text, tc.marker)) {
-			t.Fatalf("%s: marker wrong, want %q:\n%s", tc.name, tc.marker, text)
+	m := rowModel(t, 100)
+	for _, n := range []int{24, 25, 85} {
+		change := rpc.FileChange{Path: "a.go", Kind: "add", Diff: countedLines("+line", n), Additions: n}
+		item := rpc.Item{Type: rpc.KindFileChange, Status: rpc.StatusCompleted, Changes: []rpc.FileChange{change}}
+		for _, level := range []string{verbosityLow, verbosityMedium, verbosityHigh} {
+			closed := m.renderItem(item, level)
+			full := settledEntry(t, item, level)
+			if len(closed) != 2 || strings.Contains(closed[0], "+line ") || strings.Count(full, "+line ") != n {
+				t.Fatalf("%s: expected %d lines in review only, got summary %q and review %q", level, n, closed, full)
+			}
 		}
 	}
 }
 
-func TestHighPrintsEveryLine(t *testing.T) {
+func TestFailedToolShowsFirstVisibleDiagnosticWithoutExpanding(t *testing.T) {
 	t.Parallel()
-	m := newModel(nil, Options{}, nil)
-	m.screen.width = 100
-	tool := rpc.Item{Type: "dynamicToolCall", Tool: "search", Arguments: []byte(`{"pattern":"*"}`), Status: "completed", Output: countedLines("out", 40)}
-	command := rpc.Item{Type: "commandExecution", Command: "seq 40", Status: "completed", Output: countedLines("out", 40)}
-	read := rpc.Item{Type: "dynamicToolCall", Tool: "read", Arguments: []byte(`{"path":"a.go"}`), Status: "completed", Output: countedLines("out", 40)}
-	for _, item := range []rpc.Item{tool, command, read} {
-		text := stripANSI(strings.Join(m.renderItem(item, verbosityHigh), "\n"))
-		assertContains(t, text, "out 001", "out 040")
-		if strings.Contains(text, "more line") || strings.Contains(text, "earlier line") {
-			t.Fatalf("high cut the %s body:\n%s", item.Type, text)
-		}
-	}
-	change := rpc.Item{Type: "fileChange", Status: "completed", Changes: []rpc.FileChange{{Path: "a.go", Kind: "add", Diff: countedLines("+line", 85), Additions: 85}}}
-	if got := strings.Count(stripANSI(strings.Join(m.renderItem(change, verbosityHigh), "\n")), "+line "); got != 85 {
-		t.Fatalf("high kept %d of 85 diff lines", got)
-	}
-}
-
-func TestFailedToolKeepsItsLastTenLines(t *testing.T) {
-	t.Parallel()
-	m := newModel(nil, Options{}, nil)
-	m.screen.width = 100
-	item := rpc.Item{Type: "dynamicToolCall", Tool: "search", Arguments: []byte(`{"pattern":"*"}`), Status: "failed", Output: countedLines("out", 15)}
+	m := rowModel(t, 100)
+	item := rpc.Item{Type: rpc.KindDynamic, Tool: "search", Arguments: []byte(`{"pattern":"*"}`), Status: rpc.StatusFailed, Output: "\n[a.go#ABCD]\n" + countedLines("out", 15)}
 	for _, level := range []string{verbosityLow, verbosityMedium, verbosityHigh} {
 		text := stripANSI(strings.Join(m.renderItem(item, level), "\n"))
-		assertContains(t, text, "… 5 earlier lines", "out 006", "out 015")
-		if strings.Contains(text, "out 005") || strings.Contains(text, "more line") {
-			t.Fatalf("%s: failed tool did not keep exactly its last 10 lines:\n%s", level, text)
+		assertContains(t, text, "Failed", "out 001")
+		if strings.Count(text, "out ") != 1 || strings.Contains(text, "#ABCD") {
+			t.Fatalf("%s: failed search showed more than its first diagnostic: %q", level, text)
 		}
+		assertContains(t, settledEntry(t, item, level), "out 001", "out 015")
 	}
 }
 
@@ -841,28 +801,28 @@ func TestReviewEntryHoldsCutSubjects(t *testing.T) {
 	}
 }
 
-func TestSubagentChildrenDoNotConsumeResultPreview(t *testing.T) {
+func TestSubagentReviewRetainsChildLinksAndResult(t *testing.T) {
 	t.Parallel()
 	m := rowModel(t, 80)
 	item := rpc.Item{Type: "dynamicToolCall", Tool: "task", Status: "completed", Output: `{"data":"5 files"}`}
 	children := []string{"one", "two", "three", "four"}
-	printed := stripANSI(strings.Join(m.renderSettled(item, children, verbosityMedium), "\n"))
+	m.settleItem(fixtureItemKey("task"), item, children)
+	printed := entryText(t, m, fixtureItemKey("task"))
 	for _, id := range children {
 		assertContains(t, printed, "child "+id+" · /resume "+id)
 	}
 	assertContains(t, printed, "5 files")
 }
 
-func TestSubagentResultOmitsAnchorsBeforePreviewAndReview(t *testing.T) {
+func TestSubagentOnlyShowsUnanchoredResultInReview(t *testing.T) {
 	t.Parallel()
 	m := rowModel(t, 80)
 	item := rpc.Item{Type: "dynamicToolCall", Tool: "task", Status: "completed", Output: `{"data":"done\n[a.go#ABCD]\nsecond\n[b.go#1234]\nthird"}`}
-	for _, text := range []string{stripANSI(settledText(&m, item)), settledEntry(t, item, verbosityMedium)} {
-		if strings.Contains(text, "[a.go#ABCD]") || strings.Contains(text, "[b.go#1234]") {
-			t.Fatalf("anchor in subagent output:\n%s", text)
-		}
-		assertContains(t, text, "done", "second", "third")
+	closed, full := stripANSI(settledText(&m, item)), settledEntry(t, item, verbosityMedium)
+	if strings.Contains(closed, "second") || strings.Contains(closed+full, "[a.go#ABCD]") || strings.Contains(closed+full, "[b.go#1234]") {
+		t.Fatalf("subagent disclosed a result or an anchor: %q, %q", closed, full)
 	}
+	assertContains(t, full, "done", "second", "third")
 }
 
 func TestReviewEntryNamesSpillAndImages(t *testing.T) {
@@ -921,7 +881,9 @@ func TestShellReviewEntryHoldsWholeOutput(t *testing.T) {
 	t.Parallel()
 	m := rowModel(t, 100)
 	m.applyShell(shellResultMsg{n: 1, command: "echo one\nseq 30", result: rpc.CommandExecResponse{Stdout: countedLines("out", 30)}})
-	assertContains(t, stripANSI(strings.Join(pendingText(m.out.pending), "\n")), "… 20 earlier lines")
+	if printed := stripANSI(strings.Join(pendingText(m.out.pending), "\n")); !strings.Contains(printed, "echo one") || strings.Contains(printed, "out ") {
+		t.Fatalf("local shell did not stay closed: %q", printed)
+	}
 	entry := entryText(t, m, "shell:1")
 	assertContains(t, entry, "out 001", "out 030")
 	if strings.Contains(entry, "earlier line") {

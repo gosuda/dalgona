@@ -1,4 +1,5 @@
 import { untrack } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import {
 	type Attachments,
 	messageInput,
@@ -20,7 +21,14 @@ import {
 	notificationPermission,
 } from "./notifications";
 import { RpcError } from "./protocol";
-import { questionResponse, resolutionNotice } from "./question";
+import {
+	isQuestionRequest,
+	questionRemainingMs,
+	questionResponse,
+	resolutionNotice,
+} from "./question";
+import { matchesField, validSelection } from "./questionAnswer";
+import { QuestionDraft } from "./questionDraft.svelte";
 import {
 	activeRequest,
 	appendThreadPage,
@@ -127,6 +135,7 @@ import type {
 	OutputPage,
 	PresetListResult,
 	PresetScope,
+	QuestionFact,
 	QuestionRequest,
 	QuestionSelection,
 	QuestionSubmission,
@@ -203,6 +212,8 @@ function roleEdits(model: string, effort: string): Record<string, JsonValue> {
 	};
 }
 
+const noQuestions: ReadonlyMap<string, QuestionFact> = new Map();
+
 export class Session {
 	private readonly conn: ConnectionDriver;
 	private readonly applyThemeSetting: (setting: ThemeSetting) => void;
@@ -262,7 +273,17 @@ export class Session {
 	advisor: AdvisorSummary = $state({ kind: "unknown" });
 	requests: readonly ServerRequest[] = $state.raw([]);
 	shownRequestId: RequestId | null = $state(null);
-	timedOutQuestions: ReadonlySet<string> = $state.raw(new Set());
+	private readonly observedQuestions = new SvelteMap<
+		string,
+		SvelteMap<string, QuestionFact>
+	>();
+	questionFacts: ReadonlyMap<string, QuestionFact> = $derived(
+		this.activeThreadId === null
+			? noQuestions
+			: (this.observedQuestions.get(this.activeThreadId) ?? noQuestions),
+	);
+	readonly questionDrafts: SvelteMap<RequestId, QuestionDraft> =
+		new SvelteMap();
 	questionSubmissions: ReadonlyMap<RequestId, QuestionSubmission> = $state.raw(
 		new Map(),
 	);
@@ -430,6 +451,7 @@ export class Session {
 			getState: () => this.connection,
 			setState: (state) => {
 				this.connection = state;
+				if (state === "disconnected") this.releaseQuestionDrafts();
 			},
 			setUserAgent: (userAgent) => {
 				this.userAgent = userAgent;
@@ -449,7 +471,13 @@ export class Session {
 			onInitialized: (generation) => this.loadInitialData(generation),
 			onNotification: (notification) => this.handleNotification(notification),
 			onRequest: (request) => {
+				if (this.questionDrafts.has(request.id)) return;
+				if (isQuestionRequest(request) && request.expiresAt !== undefined) {
+					if (this.requests.some((open) => open.id === request.id)) return;
+					this.questionDrafts.set(request.id, new QuestionDraft(request));
+				}
 				this.requests = trackRequest(this.requests, request);
+				if (isQuestionRequest(request)) this.recordQuestion(request, null);
 				this.syncShownRequest();
 				this.notifyAttention("waiting", request.threadId);
 			},
@@ -521,16 +549,16 @@ export class Session {
 			},
 			requestResolved: (notification) => {
 				const request = this.requests.find(
-					(entry) => entry.id === notification.requestId,
+					(entry) =>
+						entry.id === notification.requestId &&
+						entry.threadId === notification.threadId,
 				);
 				if (request === undefined) return;
-				if (notification.resolution === "timedOut") {
-					this.timedOutQuestions = new Set([
-						...this.timedOutQuestions,
-						itemKey(request.turnId, request.itemId),
-					]);
-				}
-				const submitted = this.questionSubmissions.has(request.id);
+				if (isQuestionRequest(request))
+					this.recordQuestion(request, notification.resolution);
+				const submitted = this.questionDrafts.has(request.id)
+					? null
+					: this.questionSubmissions.has(request.id);
 				this.settleRequest(request);
 				const text = resolutionNotice(notification.resolution, submitted);
 				if (text !== null) this.notify("info", text);
@@ -544,11 +572,17 @@ export class Session {
 					(open) => open.id === notification.requestId,
 				);
 				if (
-					submission === undefined ||
+					submission?.correction !== null ||
 					request?.threadId !== notification.threadId
 				) {
 					return;
 				}
+				if (!isQuestionRequest(request)) return;
+				if (
+					request.expiresAt !== undefined &&
+					!matchesField(request, notification.field)
+				)
+					return;
 				this.questionSubmissions = new Map(this.questionSubmissions).set(
 					notification.requestId,
 					{
@@ -600,6 +634,7 @@ export class Session {
 
 	stop(): void {
 		this.conn.stop();
+		this.releaseQuestionDrafts();
 	}
 
 	exit(): void {
@@ -607,11 +642,19 @@ export class Session {
 		this.clearConnectionRequests();
 	}
 
+	private releaseQuestionDrafts(): void {
+		for (const request of this.requests) {
+			if (this.questionDrafts.has(request.id)) this.settleRequest(request);
+		}
+	}
+
 	private clearConnectionRequests(): void {
 		this.loadingThreads = false;
 		this.requests = [];
 		this.shownRequestId = null;
 		this.questionSubmissions = new Map();
+		this.questionDrafts.clear();
+		this.observedQuestions.clear();
 	}
 
 	connect(): Promise<void> {
@@ -1918,22 +1961,39 @@ export class Session {
 		request: QuestionRequest,
 		selections: readonly QuestionSelection[],
 	): void {
-		if (this.questionSubmissions.get(request.id)?.correction === null) return;
-		this.conn
-			.requireClient()
-			.respond(request.id, questionResponse(request, selections));
-		this.questionSubmissions = new Map(this.questionSubmissions).set(
-			request.id,
-			{ selections, correction: null },
-		);
+		this.sendQuestion(request, selections);
 	}
 
 	cancelQuestion(request: QuestionRequest): void {
+		this.sendQuestion(request, null);
+	}
+
+	private sendQuestion(
+		request: QuestionRequest,
+		selections: readonly QuestionSelection[] | null,
+	): void {
+		if (!this.requests.includes(request)) return;
 		if (this.questionSubmissions.get(request.id)?.correction === null) return;
-		this.conn.requireClient().respond(request.id, { answers: {} });
+		if (selections !== null && request.expiresAt !== undefined) {
+			if (selections.length !== request.questions.length) return;
+			if (
+				!request.questions.every((question, index) => {
+					const answer = selections[index];
+					return answer !== undefined && validSelection(question, answer);
+				})
+			)
+				return;
+		}
+		const response =
+			selections === null
+				? { answers: {} }
+				: questionResponse(request, selections);
+		if (request.expiresAt !== undefined && questionRemainingMs(request) === 0)
+			return;
+		this.conn.requireClient().respond(request.id, response);
 		this.questionSubmissions = new Map(this.questionSubmissions).set(
 			request.id,
-			{ selections: [], correction: null },
+			{ selections: selections ?? [], correction: null },
 		);
 	}
 
@@ -2277,7 +2337,24 @@ export class Session {
 		).shownID;
 	}
 
+	private recordQuestion(
+		request: QuestionRequest,
+		resolution: string | null,
+	): void {
+		let facts = this.observedQuestions.get(request.threadId);
+		if (facts === undefined) {
+			facts = new SvelteMap<string, QuestionFact>();
+			this.observedQuestions.set(request.threadId, facts);
+		}
+		facts.set(itemKey(request.turnId, request.itemId), {
+			count: request.questions.length,
+			resolution:
+				resolutionNotice(resolution, null) === null ? null : resolution,
+		});
+	}
+
 	private settleRequest(request: ServerRequest): void {
+		this.questionDrafts.delete(request.id);
 		this.requests = resolveRequest(this.requests, request.id);
 		this.syncShownRequest();
 		this.patchChanges = forgetPatchChanges(this.patchChanges, request);

@@ -140,7 +140,7 @@ The web client has no free-text title or path field. The Settings panel offers f
 Cluster deletion uses the UAX #29 revision 49 rules in `web/src/lib/text/graphemes.ts` with the property table `web/src/lib/text/tables.ts`.
 `internal/dal/textinput/ucdgen.go` writes that table from the pinned Unicode 18.0.0 data files and checks their SHA-256 hashes first.
 Question text, chips, and file completions show non-layout controls and bidirectional controls as visible code-point marks. The marks are CSS content, so a copy keeps the source text. No real browser copy test is recorded.
-The question card keeps a submitted answer until `serverRequest/resolved`. A `warning` that names `requestId`, `reason`, and `field` MUST restore editing for one corrected response with the same request id.
+The question card MUST keep the submitted draft until resolution. A matching correction MUST preserve the original request ID and deadline.
 No real browser or IME evidence is recorded.
 
 ### Layout
@@ -156,6 +156,8 @@ No real browser or IME evidence is recorded.
 - The sidebar MUST group threads by working directory (`cwd`) and provide an inline filter field and a `Waiting` triage toggle.
 - Threads waiting on an approval or question MUST stay visible regardless of the sidebar filter and show a `Waiting` word tag with an attention cue.
 - Waiting attention from a known subagent thread MUST bubble up to its ancestor thread in the sidebar.
+- A waiting row MUST identify the first known reason as `needs approval` or `needs an answer`.
+- Child rows MUST preserve unknown status words and show `Status unavailable` when the child summary is missing.
 - At 52rem or narrower the transcript MUST NOT be a scroll container. Wheel input MUST scroll the document.
 - The open thread has an inline-start bar, a strong title, and a fill so it stays distinct under forced colours.
 - At 320px nothing MUST clip or scroll sideways. Long tokens wrap anywhere.
@@ -164,7 +166,7 @@ No real browser or IME evidence is recorded.
 - The header and expanded composer controls MUST follow document order. The page MUST reserve the sticky header height when scrolling to targets.
 - The viewport meta tag MUST include `viewport-fit=cover` and `interactive-widget=resizes-content`. The client MUST sync `--vvh` and `--vv-offset` from `window.visualViewport`. The header, dock, and overlay sheets MUST pad all four `env(safe-area-inset-*)` edges. The thread drawer MUST add safe-area padding only at the top, bottom, and leading edge.
 - The transcript follows new output only while the reader is within 32px of its end. Opening a thread follows its end. While no thread is open the client MUST NOT scroll to follow the transcript. While following, a `ResizeObserver` on `.transcript-inner` MUST keep streaming updates anchored to the end. Output that arrived after the client's last scroll or scroll event MUST NOT count as the reader leaving the end.
-- Transcript rows MUST have distinct keys even when a provider repeats a call id within one turn or across turns. Appending rows MUST preserve settled row keys for rendering, grouping and search. A render failure MUST name the page display problem and offer a `Reload` button.
+- Transcript rows MUST have distinct keys even when a provider repeats a call id within one turn or across turns. Appending rows MUST preserve settled row keys for rendering, disclosure and search. A render failure MUST name the page display problem and offer a `Reload` button.
 - Upward wheel input, downward touch drag, or `PageUp` on a scrollable transcript MUST disengage auto-follow immediately from pixel zero. A small upward scroll after that gesture MUST NOT snap back to the end.
 - The client MUST observe the actual scroll container: the transcript when it overflows, else its nearest scrolling ancestor, else the document. The client MUST resolve it on each scroll, so content that overflows only after it arrives is observed. Streaming MUST preserve the reader's position after scrolling away.
 - While a thread is open, the transcript MUST show Jump to latest whenever the reader is over 32px from the end. Whether a turn runs MUST NOT change that. The button MUST show appended items as `· N new`. Activating it MUST scroll to the end and focus the last row without changing that scroll position. Showing the button MUST NOT move focus.
@@ -255,7 +257,8 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - Item statuses read `Working`, `Done`, `Failed`, `Declined`, or `Waiting`. Other statuses show their raw value.
 - Unknown item kinds show their type in plain words, such as `Web search`.
 - A `dynamicToolCall` item with tool `advisor` shows as a note card: `advisor · <severity>: <note>`. The note is the text of `contentItems`. The severity is always text. The card's inline-start border marks the severity as a second cue.
-- Other dynamic tools show their `contentItems` text as output. An output line shaped `[<path>#<tag>]` or `[<path>@<ref>]`, where `<tag>` is a hashline tag and `<ref>` is a snapshot reference, MUST NOT show.
+- Other dynamic tools MUST hide their `contentItems` text until disclosure or full text opens. Disclosed arguments and output MUST render as literal text without automatic links. An output line shaped `[<path>#<tag>]` or `[<path>@<ref>]`, where `<tag>` is a hashline tag and `<ref>` is a snapshot reference, MUST NOT show.
+- Search MUST use only the tool name for a private `ask` record.
 - `turn/plan/updated` shows the latest plan of the current turn as a checklist. Each step has a text status: `Done`, `Working`, or `Pending`. The step in progress carries `aria-current="step"`. A new turn clears the plan.
 - The reasoning row reads `Thinking` inside an inline collapsible block with line count and duration in default verbosity.
 - Each message row MUST expose hover-reveal and keyboard-focusable turn actions for `Copy`, `Fork`, and `Rewind`.
@@ -272,14 +275,14 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - A failed turn ends with `The turn failed: <message>. Send your message again to retry, or start a new thread.`
 - A turn that is retrying after an error shows `Retrying after an error: <message>`.
 - An interrupted turn shows `Turn interrupted. Send a message to continue.`
-- Each applied file change MUST show one diff card with its path and its kind word. A declined file change MUST show each known proposed path and any decision reason, even without a diff.
+- Each expanded applied file change MUST show one diff card with its path and its kind word. A declined file change MUST show each known proposed path and any decision reason, even without a diff.
 - A diff card MUST show its line counts as text when the server sends `additions`.
 - The kind word MUST read `Added`, `Changed`, or `Deleted`.
 - A diff card MUST mark each added line and each removed line with its own element, and MUST keep the prefix character.
 - A diff card MUST show the old line number, the new line number, and the sign before each line of a hunk. The numbers, the end of a hunk, and an unreadable hunk header MUST follow the diff line rules in Transcript rows of `docs/dal/spec/tui.md`.
 - Each number column of a diff card MUST be at least `diffNumberWidth` wide and MUST fit the largest line number of the file. A diff card without line numbers MUST show no number columns.
 - The line numbers MUST NOT be part of the text of a line.
-- A diff card MUST follow the line limit and hidden-line note of its verbosity level, as Verbosity states.
+- The Changed Files drawer and full-text review MUST show every available diff line without a verbosity cap.
 - A diff card MUST show `Diff not shown.` when the server omits the diff.
 - Rows and diffs MUST be chosen by item kind, not by tool name.
 - A diff card MUST show its lines without an inner scroll container and MUST support unified and split diff views.
@@ -292,30 +295,29 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - Mobile drawer drag MUST use pointer capture, keep the grab offset, stay interruptible mid-flight, and rubber-band at bounds.
 - Releasing the mobile drawer MUST project velocity via `requestAnimationFrame` on `transform` and `opacity` only.
 
-Each file change MUST show its edit review as one line under its diff cards, for every verdict. A review line MUST show the summary text that the server sends, such as `No problems found`. The turn review MUST show as one line after the last row, and MUST show only for the open turn. A `flagged` review MUST use the warning text role, an `error` review MUST use bold failed text, and other reviews MUST use dim text. Review lines MUST NOT use a background. Review lines are live only, so the history MUST NOT show a verdict.
+Each expanded file change MUST show its edit review as one line under its diff cards, for every verdict. A review line MUST show the summary text that the server sends, such as `No problems found`. The turn review MUST show as one line after the last row, and MUST show only for the open turn. A `flagged` review MUST use the warning text role, an `error` review MUST use bold failed text, and other reviews MUST use dim text. Review lines MUST NOT use a background. Review lines are live only, so the history MUST NOT show a verdict.
 
 ### Verbosity
 
-- The setting `verbosity` takes `low`, `medium`, or `high`. The client MUST read it from `dalgona/settings/read`, and the default MUST be `medium`.
-- At `high`, every row MUST show its full text, except a failed row, which keeps its last 10 lines.
-- At `medium`, an `eval` row MUST show one line, such as `Eval · 2 lines of code · Done`.
-- At `medium`, a reasoning row MUST render an inline collapsible `Thinking` block with line count and duration. While text streams, it MUST preview its last line.
-- At `medium`, consecutive completed read-only exploration tool calls MUST collapse into a consequence-named `Explore` group that expands inline.
+- The client MUST read `verbosity` from `dalgona/settings/read`. Valid levels are `low`, `medium`, and `high`. The default is `medium`.
+- At `high`, the thinking block MUST show full reasoning. At other levels, it MUST show the line count and duration.
+- While reasoning streams at `medium` or `low`, its collapsed block MUST preview only the last line.
 - Painting a streaming delta for the last item MUST read a bounded number of transcript items regardless of history length.
-- Exploration summaries MUST count completed calls as steps, including repeated calls to the same source.
-- Web and desktop MUST share exploration, edit and run aliases. Both MUST trim and lowercase names, then strip namespaces separated by `__`, `/`, `:` or `.`.
-- At `medium`, completed non-eval tool calls MUST show the first three output lines followed by `… N more lines` when at least two remain.
-- At `medium`, a command row MUST show its last 10 lines and the total line count, such as `Showing the last 10 of 40 lines`.
-- At `medium`, a diff card MUST show at most 24 lines of each file, then a line `… N more lines`.
-- At `low`, consecutive completed tool rows MUST form one expandable group ordered by `edit > run > tool > explore`. Declined and running calls MUST stay visible outside groups.
-- A failed tool row MUST show its last 10 lines at every level, and it MUST end its tool group.
-- The `Open full text` control of a row MUST open the review, which MUST show the full text of the row or group.
-- `Ctrl+O` MUST open the review for the latest finished row when focus is in the transcript or the composer.
-- The review MUST close on Escape and MUST return focus to the control that opened it.
-- The review MUST close when another thread is shown.
-- The review MUST load spilled command output one page at a time from `dalgona/item/output/read`.
+- Every level MUST show one collapsed record per command, edit, nested call, or other tool. Completion and failure MUST NOT open it.
+- A record MUST retain its state and any known target, duration, exit code, and progress. Unknown totals MUST NOT become percentages.
+- A failed or declined call MAY show a short reason or the first nonblank diagnostic from complete, available output.
+- Disclosure MUST affect only the chosen call and keep focus on its control. Later updates MUST preserve that choice.
+- `Copy command` MUST copy the received command rather than its display projection.
+- Full text MUST preserve copy feedback across output updates, clear it when the received command changes, and ignore earlier commands’ late results.
+- Collapsing a command MUST discard unfinished copy announcements.
+- An `ask` record MUST expose only its name, observed question count, and state or confirmed resolution for that turn and call.
+- It MUST NOT expose questions, options, answers, notes, attachments, or other private content through disclosure, search, copy, or full text.
+- `Ctrl+O` in the transcript or composer MUST open full text for the latest finished non-private row.
+- Full text MUST follow the chosen row through completion. Escape MUST return focus to its opener. Changing threads MUST close it.
+- Spilled output MUST load one page at a time from `dalgona/item/output/read`.
+- Pages MUST advance within their original total. A failed read MUST leave the transcript available.
+- If two visible rows share an item ID, review MUST mark ambiguous spilled output unavailable instead of fetching another call's pages.
 - A spill descriptor with the wrong JSON type for path, bytes, or sha256 MUST fail validation without counting as no spill.
-- The levels, the default, the 10 and 24 line limits, the tool group line, and the `Thinking` line MUST match the Verbosity section of `docs/dal/spec/tui.md`. The command note, the diff note, and the end of a tool group follow this section.
 
 ### Markdown
 
@@ -356,7 +358,7 @@ The counter MUST start from the turn start that the server reports, in `turn/sta
 A thread that waits for a user answer or an approval MUST show `Waiting`.
 During a rate-limit wait the tag MUST show `rate limited · retrying in <m>m <ss>s · esc stops` in place of the counter until `dalgona/retry/wait` reports zero.
 A finished row MUST NOT tick.
-After an agent message, reasoning row, or command finishes, the client MUST ignore later starts, deltas, and completions for that item in that turn.
+After an agent message, reasoning row, or tool call finishes, the client MUST ignore later starts, deltas, and completions for that item in that turn.
 
 ### Approvals
 
@@ -388,26 +390,49 @@ The dock shows one request at a time, the oldest of the open thread. Approvals, 
 
 ### Questions
 
-The question card MUST show `Question required`, the header and the question of each question, and its options. The kicker MUST add `· <n> of <total>` when more than one request is open.
+The client MUST request `initialize.capabilities.structuredAsk: true` on every new connection.
+Model questions MUST follow the [structured offer and reply](../../dal/spec/ask.md#offer-and-reply).
+Invalid structured offers MUST NOT fall back to basic prompts.
+Untimed host requests retain their own reply format.
 
-The card MUST mark the first option `Recommended`. A question with options MUST accept one choice, or several when `multiSelect` is true. A question with `isOther` MUST also show a text field for an answer of its own.
+A basic card MUST show `Question required`, each header, prompt, and available choices.
+A queue of several requests MUST show the current position and total.
+Ordinary basic cards mark the first option `Recommended` without selecting it. Sandbox prompts use the offered action identities instead.
+`multiSelect` permits several choices. `isOther` adds a text field. A question without choices uses a text field.
+The chosen preview MUST appear in monospace.
 
-A question without options MUST show a text field only. The preview of the chosen option MUST appear in monospace below the options.
+A structured card MUST show one question at a time, its position, header, prompt, optional context, and remaining time.
+Only explicit defaults MAY preselect or recommend an answer. Option order MUST NOT imply a recommendation.
+The countdown MUST start at `max(0, expiresAt - serverTime)` on receipt and subtract elapsed monotonic time.
+Waiting in the queue, switching threads, editing, and correction MUST NOT restart it.
+The card MUST show `Recommendations apply at timeout` through Review and correction.
+At zero, an unsent card MUST show `Waiting for the host` and send neither answers nor dismissal.
+Only the host decides expiry.
 
-The request details MUST scroll inside their own region. The actions MUST stay outside that region. `Submit` MUST be the card's one solid fill.
+`Next` MUST require a valid answer. `Skip` MUST skip only the current question and preserve its note.
+`Review` MUST list every answer or skip and let the reader edit each one without losing other drafts.
+Every structured batch MUST reach Review before `Submit`, including a single question.
+Only explicit activation of `Submit` on Review MAY send the batch.
+`Dismiss` MUST ask for confirmation before discarding edits. `Keep editing` MUST preserve them.
+
+Question fields, errors, and Review MUST scroll inside one details region.
+The header and actions MUST remain outside that region. Only the primary action MAY use a solid fill.
+Changing pages MUST reset the scroll position. A correction MUST bring the affected field into view.
+Scrolling shortcuts MUST leave field editing, choice navigation and IME composition alone.
 While the title or an action of the question card has focus, ArrowUp and ArrowDown MUST scroll the question details by 48 px.
 PageUp and PageDown MUST scroll the question details by the height of the details minus 48 px. Each scroll MUST move at least 48 px.
 Home and End MUST scroll the question details to their top and to their end. The details region MUST NOT take a tab stop.
 
-Submit MUST send each answer as its original option labels in option order, then the accepted typed text.
+Basic Submit MUST send original option labels or offered IDs in option order, then the accepted typed text.
+Structured replies MUST preserve option IDs in offer order and keep typed text, Other, notes, and per-option notes distinct.
 Display escaping MUST NOT change an option's original label or identifier.
 Typed answers MUST obey the shared 2000 Unicode-scalar limit. They MUST NOT be trimmed or silently truncated.
 An over-limit candidate MUST remain recoverable, with a field error, and MUST NOT submit or advance.
 HTML `maxlength` MUST NOT enforce this quota because it counts UTF-16 code units.
-Skip MUST send every question with an empty list. Dismiss and Escape MUST send `{"answers": {}}`.
+Basic Skip MUST send every question with an empty list. Basic Dismiss and Escape MUST send `{"answers": {}}`. In a structured editor, Escape MUST focus the heading without losing text. Elsewhere it backs out before dismissing the first page.
 After submitting, the card MUST retain its answers until `serverRequest/resolved` closes the request.
-While it waits, the card MUST show `Answer sent. Waiting for the question to close.` and MUST NOT send another response.
-A validation warning for that request MUST restore editing and keep its original request ID, deadline, and complete answer text.
+While it waits, the basic card MUST show `Answer sent. Waiting for the question to close.` and MUST NOT send another response. A submitted structured card MUST show `Answer sent` without sending again or exposing the draft.
+Before expiry, a validation warning for that request MUST restore editing and keep its original request ID, deadline, and complete answer text.
 Its field error MUST stay until that answer changes, and an unchanged answer MUST NOT submit again.
 A correction whose field names no question of the card MUST show its error for the whole card until an answer changes.
 An unchanged card MUST NOT submit again while that error shows.
@@ -478,9 +503,14 @@ A waiting request MUST send `Waiting for your reply`.
 A turn that ends `completed`, `failed`, or `interrupted` MUST send `Done`, `Failed`, or `Stopped`.
 Each notification MUST name its thread in the body and use the thread id as its tag.
 The client MUST NOT ask for permission on load. It MUST ask only when the user chooses `Allow desktop notifications`.
-The last row of the Settings panel MUST show `Desktop notifications are on`, `Desktop notifications are blocked in this browser`, or `Desktop notifications are off`.
+The Notifications row of the Settings panel MUST show `Desktop notifications are on`, `Desktop notifications are blocked in this browser`, or `Desktop notifications are off`.
 The Settings panel row MUST show the button only while permission is undecided.
 A browser without the Notification API MUST show no Settings panel row.
+
+The Terminal section MUST offer Reduce motion only when the server sends `reduce_motion`.
+Icons MUST follow the server's supported choices in order.
+Without a choice list, the browser MUST offer only Auto, Unicode and Nerd.
+Saving these preferences MUST NOT change browser glyphs, motion or notification permission.
 
 ### Focus
 
@@ -511,8 +541,8 @@ Derived search keys and display escapes MUST remain separate from canonical text
 Multiline adapters MUST fold CRLF and lone CR to LF once under [input-text.md](../../dal/spec/input-text.md).
 A multiline paste into a one-line field MUST fail atomically with a field error and preserve the old value and selection.
 A dropped text with a line break MUST fail the same way.
-The one-line fields are the Other answer, the API key, the base branch, the commit id, and the thread filter.
-Their field error MUST read `This field takes one line. Nothing was pasted.`, and the next edit MUST clear it.
+The one-line fields include basic Other answers, single-line editors, the API key, the base branch, the commit id, and the thread filter. Structured notes and textarea answers accept multiline text.
+The one-line field error MUST read `This field takes one line. Nothing was pasted.`, and the next edit MUST clear it.
 The rejected candidate MUST remain recoverable without inserting a prefix.
 
 The browser owns native editing, selection, composition, and undo within each field.

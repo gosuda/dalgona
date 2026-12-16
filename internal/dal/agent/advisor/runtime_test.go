@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -839,7 +838,7 @@ func TestRuntime_statusCountsNotesAfterThePrimaryCompaction(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.model.push(rolePrimary, heavy("done", 5000), heavy("done", 5000), heavy("done", 5000))
+	h.model.push(rolePrimary, heavy("done"), heavy("done"), heavy("done"))
 	padding := strings.Repeat(" filler", 400)
 	h.submit(thread, "first prompt"+padding)
 	h.waitIdle(thread)
@@ -879,7 +878,7 @@ func TestRuntime_statusSumsAdvisorUsageAfterItsCompaction(t *testing.T) {
 		waitReviewSettled(h, rt)
 		h.waitIdle(thread)
 	}
-	h.model.setFallback(heavy("nothing to add", 5000))
+	h.model.setFallback(heavy("nothing to add"))
 	padding := strings.Repeat(" filler", 400)
 	review("first task" + padding)
 	review("second task" + padding)
@@ -932,8 +931,8 @@ func advisorStatus(t *testing.T, rt *Runtime) Status {
 	return statuses[0]
 }
 
-func heavy(body string, inputTokens int) response {
+func heavy(body string) response {
 	r := text(body)
-	r.body = strings.Replace(r.body, `"input_tokens":20`, `"input_tokens":`+strconv.Itoa(inputTokens), 1)
+	r.body = strings.Replace(r.body, `"input_tokens":20`, `"input_tokens":5000`, 1)
 	return r
 }

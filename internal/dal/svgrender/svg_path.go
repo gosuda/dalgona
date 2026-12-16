@@ -2,6 +2,7 @@ package svgrender
 
 import (
 	"math"
+	"slices"
 )
 
 type vec struct{ x, y float64 }
@@ -87,8 +88,8 @@ func (p *shape) reversedSubpaths() *shape {
 			return
 		}
 		out.moveTo(sub.segments[len(sub.segments)-1].end())
-		for i := len(sub.segments) - 1; i >= 0; i-- {
-			out.appendReversed(sub.segments[i])
+		for _, v := range slices.Backward(sub.segments) {
+			out.appendReversed(v)
 		}
 		if sub.closed {
 			out.close()

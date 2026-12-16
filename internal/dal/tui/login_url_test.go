@@ -281,7 +281,7 @@ func TestLoginURLStaysInReviewWhenNoBodyRowFits(t *testing.T) {
 	}
 	var seen []string
 	for range 400 {
-		for _, line := range strings.Split(ansi.Strip(m.View().Content), "\n") {
+		for line := range strings.SplitSeq(ansi.Strip(m.View().Content), "\n") {
 			line = strings.TrimRight(line, " ")
 			if !strings.HasPrefix(line, "Review ·") && !strings.HasPrefix(line, "↑/↓ scroll") && !slices.Contains(seen, line) {
 				seen = append(seen, line)
@@ -302,7 +302,7 @@ func reviewRowsJoined(t *testing.T, m model, presses int) string {
 	}
 	var seen []string
 	for range presses {
-		for _, line := range strings.Split(ansi.Strip(m.View().Content), "\n") {
+		for line := range strings.SplitSeq(ansi.Strip(m.View().Content), "\n") {
 			line = strings.TrimRight(line, " ")
 			if !strings.HasPrefix(line, "Review ·") && !strings.HasPrefix(line, "↑/↓ scroll") && !slices.Contains(seen, line) {
 				seen = append(seen, line)

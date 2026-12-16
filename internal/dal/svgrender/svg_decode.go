@@ -2,6 +2,7 @@ package svgrender
 
 import (
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -604,10 +605,8 @@ func (d *decoder) reference(n *svgNode, id string) (*svgNode, error) {
 	if !ok {
 		return nil, failAt(FailureInvalid, n.span, "<%s> refers to #%s, which the figure does not define", n.name, id)
 	}
-	for _, active := range d.references {
-		if active == target {
-			return nil, failAt(FailureInvalid, n.span, "<%s> reference to #%s forms a cycle; break the cycle", n.name, id)
-		}
+	if slices.Contains(d.references, target) {
+		return nil, failAt(FailureInvalid, n.span, "<%s> reference to #%s forms a cycle; break the cycle", n.name, id)
 	}
 	return target, nil
 }

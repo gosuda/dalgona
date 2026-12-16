@@ -60,7 +60,7 @@ func visibleComposerRows(m model, from int) []string {
 	for i := range count {
 		lead := strings.Repeat(" ", promptCells)
 		if from+i == 0 {
-			lead = promptText
+			lead = "› "
 		}
 		rows = append(rows, strings.TrimPrefix(lines[top+i], lead))
 	}

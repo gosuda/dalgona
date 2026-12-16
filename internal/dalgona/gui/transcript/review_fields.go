@@ -9,6 +9,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"gioui.org/widget"
 
@@ -60,11 +61,6 @@ func (f *viewField) text() string {
 	data := f.data
 	if !f.complete() {
 		data = validPrefix(data)
-	}
-	if f.base > 0 {
-		if cut := bytes.IndexByte(data, '\n'); cut >= 0 {
-			data = data[cut+1:]
-		}
 	}
 	text := strings.ToValidUTF8(string(data), "\uFFFD")
 	if f.complete() {
@@ -159,13 +155,12 @@ func (t *Transcript) sectionTitle(e Entry) (string, string) {
 		return "Command", meta
 	case KindThinking:
 		return "Thinking", meta
-	case KindUser, KindAssistant, KindFileChange, KindTool, KindAdvisor, KindPlanItem, KindCompaction, KindOther, KindGroup:
+	case KindUser, KindAssistant, KindFileChange, KindTool, KindAdvisor, KindPlanItem, KindCompaction, KindOther:
 	}
 	return cmp.Or(headerTitle(&row{entry: e, synth: synthNone}), kindLabel(e.Item.Header.Type)), meta
 }
 
 func fieldSpecs(e Entry) []fieldSpec {
-	code := document.FormatCode
 	switch e.Kind {
 	case KindUser:
 		return []fieldSpec{{name: "text", label: "Message", format: document.FormatNotice}}
@@ -173,13 +168,9 @@ func fieldSpecs(e Entry) []fieldSpec {
 		return []fieldSpec{{name: "text", label: "Message", format: document.FormatMarkdown}}
 	case KindThinking:
 		return []fieldSpec{{name: "content", label: "Thinking", format: document.FormatNotice}}
-	case KindCommand:
-		return []fieldSpec{{name: "command", label: "Command", format: code}, {name: "aggregatedOutput", label: "Output", format: code}}
-	case KindFileChange:
-		return []fieldSpec{{name: "changes", label: "Diffs", format: document.FormatPatch, convert: fullDiff}}
-	case KindTool, KindAdvisor:
+	case KindCommand, KindFileChange, KindTool, KindAdvisor:
 		return toolSpecs(e)
-	case KindPlanItem, KindCompaction, KindOther, KindGroup:
+	case KindPlanItem, KindCompaction, KindOther:
 	}
 	specs := make([]fieldSpec, 0, len(e.Item.Header.Contents))
 	for _, ref := range e.Item.Header.Contents {
@@ -190,10 +181,18 @@ func fieldSpecs(e Entry) []fieldSpec {
 
 func toolSpecs(e Entry) []fieldSpec {
 	code := document.FormatCode
-	args := fieldSpec{name: "arguments", label: "Arguments", format: code, pretty: true}
-	if e.Facts.tool == toolEval {
-		args.convert, args.pretty = evalCode, false
+	switch {
+	case e.privateAsk():
+		return nil
+	case e.Kind == KindCommand:
+		return []fieldSpec{{name: "command", label: "Command", format: code}, {name: "aggregatedOutput", label: "Output", format: code}}
+	case e.Kind == KindFileChange:
+		if e.status() == rpc.StatusDeclined {
+			return []fieldSpec{{name: "arguments", label: "Proposed paths", format: code, pretty: true}, {name: "aggregatedOutput", label: "Reason", format: code}}
+		}
+		return []fieldSpec{{name: "changes", label: "Diffs", format: document.FormatPatch, convert: fullDiff}}
 	}
+	args := fieldSpec{name: "arguments", label: "Arguments", format: code, pretty: true}
 	switch e.Item.Header.Type {
 	case rpc.KindMCP:
 		return []fieldSpec{args, {name: "result", label: "Result", format: code, convert: contentText}, {name: "error", label: "Error", format: code}}
@@ -257,8 +256,11 @@ func (r *reviewer) stepRecorded(tv *state.ThreadView, f *viewField, epoch uint64
 		f.receive(key, page, submit)
 		return
 	}
-	recent := f.asked != 0 && epoch-f.asked < settleEpochs
-	if !recent && f.wanted(r) {
+	if f.asked != 0 && epoch-f.asked < settleEpochs {
+		return
+	}
+	f.asked = 0
+	if f.wanted(r) {
 		f.asked, f.pull = epoch, false
 		submit(state.ReadContent{Thread: f.thread, Item: key.Item, ContentID: key.ContentID, Offset: key.Offset})
 	}
@@ -316,13 +318,32 @@ func (f *viewField) accept(page state.ContentPage) {
 		return
 	}
 	f.deferred = false
+	if f.next == f.base && f.base != 0 {
+		for len(page.Data) > 0 && !utf8.RuneStart(page.Data[0]) {
+			page.Data = page.Data[1:]
+			f.base++
+		}
+	}
 	f.data = append(f.data, page.Data...)
 	f.next = page.Next
-	if len(f.data) > viewerWindow {
-		drop := len(f.data) - viewerWindow/2
-		f.data = append([]byte(nil), f.data[drop:]...)
-		f.base += uint64(drop) //nolint:gosec // the retained window is smaller than the data, so the dropped byte count is positive
+	f.trimWindow()
+}
+
+func (f *viewField) trimWindow() {
+	if len(f.data) <= viewerWindow {
+		return
 	}
+	drop := len(f.data) - viewerWindow/2
+	if f.data[drop-1] != '\n' {
+		if next := bytes.IndexByte(f.data[drop:], '\n') + 1; next < len(f.data)-drop {
+			drop += next
+		}
+	}
+	for drop < len(f.data) && !utf8.RuneStart(f.data[drop]) {
+		drop++
+	}
+	f.data = bytes.Clone(f.data[drop:])
+	f.base = f.next - uint64(len(f.data))
 }
 
 func (f *viewField) reset() {
@@ -330,35 +351,38 @@ func (f *viewField) reset() {
 	f.deferred = false
 }
 
-func (f *viewField) seekMatch(offset uint64) bool {
+func (m *matchSpot) fitsWindow(base, size uint64) bool {
+	if m.offset < base {
+		return false
+	}
+	start := m.offset - base
+	return start <= size && uint64(max(m.length, 0)) <= size-start
+}
+
+func (f *viewField) seekMatch(m *matchSpot) bool {
 	if !f.hasRef || f.convert != nil || f.pretty {
 		return false
 	}
-	if offset < f.base {
-		start := offset - offset%uint64(document.PageBytes)
+	if m.offset < f.base {
+		start := m.offset - m.offset%uint64(document.PageBytes)
 		f.data, f.base, f.next, f.err, f.asked = nil, start, start, nil, 0
 		f.pull = true
 		return true
 	}
-	if !f.complete() && offset >= f.base+uint64(len(f.data)) {
-		f.pull = true
-		return true
+	if f.complete() || m.fitsWindow(f.base, f.next-f.base) {
+		return false
 	}
-	return false
+	if f.asked == 0 && f.err == nil {
+		f.pull = true
+	}
+	return true
 }
 
 func (f *viewField) viewSelection(doc *document.Document, m *matchSpot) (document.Selection, bool) {
-	if m.offset < f.base {
+	if !m.fitsWindow(f.base, uint64(len(doc.Source()))) {
 		return document.Selection{}, false
 	}
-	offset := m.offset - f.base
-	if offset > uint64(len(doc.Source())) {
-		return document.Selection{}, false
-	}
-	start := int(offset) //nolint:gosec // offset is bounded by the length of a Go string
-	if m.length > len(doc.Source())-start {
-		return document.Selection{}, false
-	}
+	start := int(m.offset - f.base) //nolint:gosec // offset is bounded by the length of a Go string
 	from, err1 := doc.Position(start, document.After)
 	to, err2 := doc.Position(start+m.length, document.Before)
 	return document.Caret(from).Extend(to), err1 == nil && err2 == nil

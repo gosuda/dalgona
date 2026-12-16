@@ -18,7 +18,7 @@ import (
 type execFaultRunner struct {
 	*runner.Local
 	startErr  error
-	readErr   error
+	failRead  func(string) error
 	started   chan struct{}
 	phantom   bool
 	signalled atomic.Bool
@@ -39,8 +39,8 @@ func (f *execFaultRunner) Start(ctx context.Context, spec runner.ProcessSpec) er
 }
 
 func (f *execFaultRunner) Read(ctx context.Context, id string, offset int64) (runner.Output, error) {
-	if f.readErr != nil {
-		return runner.Output{}, f.readErr
+	if f.failRead != nil {
+		return runner.Output{}, f.failRead(id)
 	}
 	if f.phantom {
 		if f.signalled.Load() {
@@ -78,10 +78,13 @@ func execText(w *workspaceWindow, workspaceID, text string) error {
 
 func awaitRunnerEntries(t *testing.T, gate *gatedRunner, count int) {
 	t.Helper()
+	timeout := time.NewTimer(waitLimit)
+	defer timeout.Stop()
 	for range count {
 		select {
 		case <-gate.entered:
-		case <-time.After(waitLimit):
+			timeout.Reset(waitLimit)
+		case <-timeout.C:
 			t.Fatalf("%d commands did not all reach the runner", count)
 		}
 	}
@@ -130,9 +133,17 @@ func TestWorkspaceExecMapsRunnerFailures(t *testing.T) {
 	fault.startErr = errors.New("runner refused to start")
 	refusedWith(t, execText(w, opened.WorkspaceID, "printf never"), rpc.ErrorUnavailable)
 	fault.startErr = nil
-	fault.readErr = errors.New("runner lost the process")
+	fault.failRead = func(id string) error {
+		local := fault.Local
+		t.Cleanup(func() {
+			if err := runner.AwaitExit(context.Background(), local, id, waitLimit); err != nil {
+				t.Errorf("waiting for lost command %s to exit: %v", id, err)
+			}
+		})
+		return errors.New("runner lost the process")
+	}
 	refusedWith(t, execText(w, opened.WorkspaceID, "printf lost"), rpc.ErrorUnknownOutcome)
-	fault.readErr = nil
+	fault.failRead = nil
 	if err := execText(w, opened.WorkspaceID, "printf back"); err != nil {
 		t.Fatalf("a command after the runner recovered: %v", err)
 	}

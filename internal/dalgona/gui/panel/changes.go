@@ -23,6 +23,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -91,7 +92,8 @@ func (c *Changes) close(s *scene) {
 
 type changesPanel struct {
 	thread     state.ThreadKey
-	filter     *platform.Editor
+	filter     *editor.Editor
+	source     *platform.EditorInput
 	selected   int
 	split      bool
 	prevBtn    Button
@@ -163,13 +165,14 @@ func (c *changesPanel) release(*[]state.Intent) {
 	c.asked = nil
 }
 
-func (c *changesPanel) ensureFilter() *platform.Editor {
+func (c *changesPanel) ensureFilter() *editor.Editor {
 	if c.filter != nil {
 		return c.filter
 	}
-	ed, err := platform.NewEditor(changesFilterPolicy, textinput.Draft{})
+	source := platform.NewEditorInput()
+	ed, err := editor.New(changesFilterPolicy, textinput.Draft{}, source)
 	if err == nil {
-		c.filter = ed
+		c.filter, c.source = ed, source
 	}
 	return c.filter
 }
@@ -190,13 +193,13 @@ func (c *changesPanel) updateFilter(gtx layout.Context, s *scene) {
 	if ed == nil {
 		return
 	}
-	ed.Clipboard, ed.Wake = s.env.Clipboard, s.env.Wake
+	c.source.Clipboard, c.source.Wake = s.env.Clipboard, s.env.Wake
 	for {
 		ev, ok := ed.Update(gtx)
 		if !ok {
 			return
 		}
-		if ev.Kind == platform.EditorCancel {
+		if ev.Kind == editor.Cancel {
 			s.frame.RequestDismiss()
 		}
 	}
@@ -378,7 +381,7 @@ func (c *changesPanel) layoutFilterBox(gtx layout.Context, s *scene) layout.Dime
 	}
 	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 		semantic.LabelOp(changesFilterLabel).Add(gtx.Ops)
-		return ed.Layout(gtx, platform.EditorStyle{
+		return ed.Layout(gtx, editor.Style{
 			Shaper:          s.env.Shaper,
 			Font:            giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
 			Size:            unit.Sp(theme.InputTextSize),

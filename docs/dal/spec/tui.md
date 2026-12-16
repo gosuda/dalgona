@@ -41,6 +41,27 @@ Before invoking Glamour, the terminal MUST limit combined quote and list nesting
 
 Streamed text MUST print each final block once, and the live row MUST show one tail row. The live tail MUST keep the newest 64 KiB of stream text, cut on a UTF-8 boundary. It MUST show the last line of that tail. An incomplete trailing terminal control sequence MUST stay in at most 4 KiB of pending state until its terminator, and MUST NOT reach visible text. Text after the terminator MUST show.
 
+A block MUST stay mutable until sealed. A seal fixes its source and its place in print order.
+The client MUST NOT dispatch a diagram before its closing fence.
+A pending diagram MUST hold later rows without printing a placeholder.
+On failure the client MUST print the source in the same position.
+A resize MUST fit unprinted rows to the new width without rewriting scrollback.
+
+When the clients adopt a tagged Marksani release, the live tail MUST follow these rules.
+Closing a line MAY retract tentative text, but MUST preserve the reading anchor and sealed rows.
+Mark only `Medium` and `Unsure` previews as uncertain. Remove this mark at seal.
+A pending status MUST describe unfinished work separately from uncertainty.
+
+| Pending construct | Mutable tail |
+|---|---|
+| Link or image | Show the inert label or alternative text. Only a validated, authored destination MAY activate. |
+| Formula | Show source with pending status. Typesetting MUST wait for real closure. |
+| Open fence | Show live code. Restore a tentative closer as text if later bytes disprove it. |
+| Diagram | Show code without starting a renderer. Graphical clients MUST reserve the figure space through success or fallback. |
+| Partial underline | Keep the preceding paragraph provisional and the marker visible until the line closes. |
+| Missing table separator | Show a tentative table only with structural evidence. Withdraw it when a later line disproves it. |
+| Unsure | Show escaped source. Never infer an action. |
+
 The dock holds, from the top, an optional faint hairline, the composer, an open panel, the live row, and the status band. The live row MUST be one row. From the left, fixed fields show the state tag, optional diagnostic, elapsed time, running calls, plan progress, and queued count. One space MUST separate each field after the elapsed time from the field before it. Free text MUST fit the cells left after the fixed fields, without cutting those fields. Its free text shows the hint, else the settings error. Otherwise it shows the rate-limit countdown while a retry wait runs, else the notice, else the activity.
 
 While a key hint shows, it MUST cover the calls, plan and queued cells, and the counts MUST return when the hint ends.
@@ -57,7 +78,9 @@ The space MUST go when 3 cells of the text would not fit after it.
 For a key hint, the space MUST go when the whole hint would not fit after it.
 A cut free text of fewer than 3 cells MUST show one `.` for each cell.
 
-The activity MUST come from an open question or approval first, then the retry countdown, then a running tool call.
+The activity MUST come from queued asks, an open decision, or a waiting thread status first.
+Otherwise it MUST show the retry countdown, then a running tool call.
+A waiting thread status without a local decision MUST show `Waiting for approval` or `Waiting for an answer` without opening a card.
 With no running tool call, the activity MUST be the first plan step that is in progress, else the first pending plan step.
 The plan step text MUST be the first line of the step after the sanitizer runs.
 The client MUST NOT remove leading numbering from the step text.
@@ -68,7 +91,7 @@ The composer shows `› ` in the thread hue, then the typed text. The terminal c
 States are `idle`, `running`, `awaiting approval`, `awaiting input`, `interrupted`, `failed`, and `disconnected`. Each state MUST appear as text. Color MUST NOT be the only signal. Live text MUST be cut to one row, and a cut text MUST end with `...`, except where fewer than 3 cells remain. At 40 columns no line may exceed 39 cells.
 
 The state words are `Working`, `Waiting`, `Stopped`, `Failed`, `Offline`, `Ready`, and `Done`. `running` shows `Working`, `awaiting approval` and `awaiting input` show `Waiting`, `interrupted` shows `Stopped`, `disconnected` shows `Offline`, and `idle` is named `Ready`, or `Done` after a completed turn. An idle live row MUST show its state in `dim` unless a diagnostic replaces it.
-The state tag starts at cell zero and its word starts at cell two.
+A confirmed completion MUST show `Done` in the live row and window title even when the duration is zero or absent. The state tag starts at cell zero and its word starts at cell two.
 The client MUST show one diagnostic when applicable, in priority order: `High context · 85%+`, `Stuck · <n> fails`, then `Verified`.
 A diagnostic replaces the idle word or follows the ten-cell activity tag and one space in a twenty-cell field.
 When both cannot fit, the diagnostic MUST take the tag position.
@@ -86,13 +109,18 @@ The TUI follows one thread. The first thread it sees, from a response or a notif
 
 A `/resume` or `/fork` load of another thread MUST print a separator row, `── <title> ──`, under the key `thread:<threadId>:<n>`. A `/new` load MUST print the row `started <title>` under the same key form. Earlier items of a long thread MUST print their cut note under the key `earlier:<threadId>:<n>`. A resumed thread MUST replay at most its newest 200 items. Its cut note MUST read `<N> earlier items not shown; the replay keeps the newest 200`.
 
-When the connection of `dal` ends, the TUI MUST enter `disconnected` and show `connection lost: <cause>; restart the TUI, then /resume <thread>`. When a read from the connection failed, `<cause>` MUST be that read error. In Dalgona, a machine that goes offline MUST enter `disconnected` and show `Machine <name>: offline: <cause>; use /machines to connect`. A later notification MUST NOT leave `disconnected`.
+When the connection of `dal` ends, the TUI MUST enter `disconnected` and name the cause and the product to restart.
+When a read from the connection failed, `<cause>` MUST be that read error.
+In Dalgona, a machine that goes offline MUST enter `disconnected`, name the machine and cause, and offer `/machines` to reconnect.
+A later notification MUST NOT leave `disconnected`.
+A disconnected client MAY show a local thread confirmation but MUST NOT execute its action.
+Before resending, the client MUST direct the user to inspect the thread with `/resume`.
 
 ## Status band
 
 The status band is one row of fixed fields at the bottom of the dock.
 
-The band MUST show these items in order: `machine`, `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `agents`, `cost`, `context`, and `mark`. The left group holds `machine` through `agents` when present. State words MUST NOT appear in the band. The right group holds `cost`, `context`, and `mark`.
+The band MUST show these items in order: `machine`, `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `agents`, `cost`, `context`, and `mark`. The left group holds `machine` through `agents` when present. Only worker counts MAY use state words in the band. The right group holds `cost`, `context`, and `mark`.
 
 - `machine` shows the selected Dalgona machine as `<label> [<phase>]`. Dal omits this item.
 - `model` shows the model name as text. The client MUST NOT hide it.
@@ -101,10 +129,19 @@ The band MUST show these items in order: `machine`, `model`, `effort`, `approval
 - `sandbox` shows one glyph for `read-only`, `workspace-write`, or `off`. When the harness sandbox is unavailable or in fallback, the client MUST show the `off` glyph and MUST NOT paint a confined glyph.
 - `folder` shows the folder name, cut to 16 cells with `...`.
 - `queue` shows `+` and the count of queued follow-ups. It is shown only when a follow-up is queued.
-- `agents` shows waiting and working subagent counts and any nonzero failure count. The client MUST omit it when all three counts are zero.
+- The compact `agents` summary shows waiting and working counts, plus failures when nonzero. Hide it when all counts are zero.
+  At 80 columns or more, show Working, Waiting and Failed in order if all three fit.
+  Use three cells per count, including zero. Show `99+` for larger counts.
 - `cost` shows the thread cost in US dollars, with no glyph. It is shown only when `tokenUsage.costUsdMicros` is present.
 - `context` shows the percent of the context window in use. In `nerd` mode, a moon gauge comes before the percent.
 - `mark` shows the product name.
+
+When space permits, label approval, sandbox, queue and context values.
+Use `ask`, `auto` or `yolo` for approval and `read-only`, `workspace` or `off` for the actual sandbox.
+Keep the `outer` indicator. Use `+2 queued` and `Context 14%` as spacing examples.
+Drop optional labels before dropping fields.
+Reserve the widest eligible effort slot while the current turn awaits its effort.
+A model without effort levels MUST NOT reserve a slot.
 
 During an active turn, the effort glyph MUST use `dalgona/turn/effort` for that thread and turn. The client MUST ignore a different thread or turn id. Before resolution, the client MUST hide the glyph. A resolved empty effort MUST hide the glyph, not use the thread default. Active resume MUST restore the optional `turnEffort`, including an empty string. Completion, interruption, failure, and thread switch MUST clear this value. When idle, the band MUST use the unchanged thread default. A model without declared effort levels MUST keep the effort item hidden.
 
@@ -180,9 +217,16 @@ The result MUST report remote effects whose outcome is unknown.
 
 ## Icons
 
-The setting `icons` MUST be `auto`, `unicode`, or `nerd`. Its default is `auto`.
+The setting `icons` accepts `auto`, `unicode`, `nerd` and `ascii`. Its default is `auto`.
+Use ASCII for `ascii`, `TERM=linux`, `TERM=dumb` or a non-UTF-8 locale before any font probe.
+Read the first nonempty value of `LC_ALL`, `LC_CTYPE` and `LANG`, in that order.
+In ASCII, use `1 2 3 4` for effort, `? A !` for approval and `R W X` for sandbox.
+Use `/` for the folder and `+` for the queue. Keep authored text intact.
 
-`auto` MUST start as `unicode`. When `KITTY_WINDOW_ID` is set and `icons` is loaded as `auto`, the client MUST send the capability request `kitty-query-font_family` once. A reply that does not name `kitty-query-font_family` MUST NOT change the glyphs. While `icons` is `auto`, a reply that names a Nerd Font MUST switch the client to `nerd`. A Nerd Font name matches `(?i)nerd ?font` or `NF[MP]?(-|$)`.
+Otherwise `auto` MUST start as `unicode`.
+With `KITTY_WINDOW_ID` set, request `kitty-query-font_family` once when loading an eligible `auto` setting.
+Only a matching reply to that request MAY switch an eligible client to `nerd`.
+A Nerd Font name matches `(?i)nerd ?font` or `NF[MP]?(-|$)`.
 
 | Item | Glyphs |
 |---|---|
@@ -254,20 +298,27 @@ On a terminal that does not answer, input and output remain available, but physi
 
 ## Panels
 
-A list panel MUST show its title in the first row and its hint in the last row.
+A list panel MUST show its title first and its hint last, except for the short selection layout below.
+At window heights 5 and 6, an ordinary panel with a selected item MUST show that item instead of the header at every width.
+The item MUST retain its click target. At height 6, the second row MUST show the current Esc action and any model save failure.
+This exception excludes confirmations, decisions and panels without a selection.
 A panel frame MUST use rounded faint rails (`╭─ `, `│`, and `╰─ `).
 A panel width MUST cap at 78 cells and shrink to the window width minus one cell on narrower windows. Header, body, and footer rows MUST obey that cap.
 A scrollable panel MUST right-align a dim `i/n` position counter on the header row when room permits, adding no row.
 A panel title MUST use sentence case.
 Every panel body row MUST start after the rail and a two-cell marker slot.
 A selected row MUST put `● ` in that slot, so its label keeps its column.
-A list with details MUST show them in one column, two cells after the widest label.
+At 61 columns or more, a list MUST show details in one column, two cells after the widest label.
 A label column that is cut for room MUST keep at least half the body width.
 A model row MUST NOT repeat a display name that is equal to the model id.
 A hint row MUST write each hint as the key and then the action, and MUST join the hints with ` · `.
 It MUST name each key as the Keys table does, such as `Enter`, `Esc`, `Ctrl+O`, and `↑/↓`.
 The panel MUST wrap hints at ` · ` until all fit or another line would displace the last item or another hint row. A hint wider than the physical row MUST wrap at word boundaries when space permits. Only a word wider than the row MAY split at cell boundaries.
-A list panel MUST show at most its panel height minus two item rows.
+Below 61 columns, an ordinary panel MUST use one footer with the actual `Esc` action first.
+At any width, this rule applies when two panel rows fit or a list has three panel rows.
+A wider panel without a selection MUST keep its status or error above the hint when three rows fit.
+Below 61 columns, the panel MUST show only the focused description, separate from the list.
+Outside the short selection layout, a list panel MUST show at most its panel height minus two item rows.
 Page movement MUST count only visible item rows, excluding the preview and hints.
 The list MUST filter its items by the text of the input line.
 The list MUST rank items with the shared completion ranker.
@@ -347,13 +398,13 @@ The bar MUST use narrow glyphs and fall back to ASCII outside the Nerd icon set.
 The model picker MUST cut the model label and details before cutting the selected effort.
 The model panel MUST offer `auto` exactly as `model/list` supplies it and MUST NOT add it.
 Enter MUST write `model` with `config/value/write`, and MUST write `model_reasoning_effort` after it when the effort changed.
-A failed write MUST keep the model picker open and MUST show `Could not save` in its hint row.
+A failed write MUST keep the model picker open and show `Could not save` whenever a hint row fits.
 
-The dalgona settings panel MUST list 17 settings in the order of [the interactive settings](config.md).
-The dal settings panel MUST omit Edit review, Memory, and LSP from display, navigation, and saves. It MUST keep the remaining 14 settings in order.
+The dalgona settings panel MUST list 18 settings in the order of [the interactive settings](config.md). Reduce motion MUST follow Notifications.
+The dal settings panel MUST omit Edit review, Memory, and LSP from display, navigation, and saves. It MUST keep the remaining 15 settings in order.
 The `sandbox.on_unavailable` row MUST read `Sandbox unavailable` followed by the action.
 While the Edit review row has focus, the detail area MUST show `Sends each edit's masked diff to the decider model.`.
-While the Icons row has focus, the detail area MUST show a glyph table. Its first row MUST name the columns `Unicode` and `Nerd`. The next rows MUST name Effort, Approval, Sandbox, Folder, Queue, and Context. Each of these rows MUST show the glyphs of its item in the two icon sets. The Context row MUST show the glyphs for 25 percent.
+The Icons detail area MUST name Unicode, Nerd and ASCII and show each set's glyphs. On ASCII-only terminals, show only ASCII examples. Include Effort, Approval, Sandbox, Folder, Queue and Context. Show Context at 25 percent.
 The detail area MUST show no text on the Approval, Verbosity, Theme, and Notifications rows.
 Both products MUST keep the settings panel at 17 rows.
 Settings MUST reserve rows only for visible details.
@@ -363,7 +414,7 @@ Each settings row MUST show its label in the first column and its value after it
 Up and Down MUST move between rows. Left and Right MUST change the value of a row. On Status, they MUST move between the status items.
 The detail area of Status MUST list the status items in columns of seven rows. A new column MUST start when a column holds seven items.
 Space MUST toggle a status item on Status, and MUST change the value of any other row.
-Theme, verbosity, and icons MUST take effect at once while the panel is open.
+Theme, verbosity, icons and Reduce motion MUST take effect at once while the panel is open.
 Enter MUST save changed rows in one `config/batchWrite` request using the wire names from `dalgona/settings/read`. The writable roots editor MUST accept Tab between paths and multiline paste. Spaces and commas within paths MUST remain intact.
 Opening the settings panel MUST request `dalgona/settings/read`.
 Reconnecting with the panel open MUST request a fresh panel snapshot and preserve unsaved edits.
@@ -415,8 +466,11 @@ The client MUST start a print only after the dock height, the window size, and t
 The client MUST keep the view frozen while a print is in flight. A window resize MUST rebuild the frozen frame at the new size.
 Inline frame output MUST strip screen-clear, cursor-home, and alternate-screen control sequences while preserving SGR formatting and terminal marks.
 Committed transcript rows MUST remain immutable after they enter scrollback.
-When the window narrows between prints, unprinted text MUST wrap at the new width and keep its original link targets within the byte limit.
-Printed transcript rows MUST enclose each http or https URL in an OSC 8 hyperlink.
+When the window narrows between prints, the client MUST refit a pending collapsed tool summary to one line.
+Other unprinted text MUST wrap at the new width and keep its original link targets within the byte limit.
+Printed transcript rows MUST enclose each complete http or https URL in an OSC 8 hyperlink.
+A collapsed tool summary MUST keep each complete link target when it first prints or fits a narrower window.
+A clipped URL or path MUST stay plain, even when the visible prefix names another valid target.
 A printed path MUST link only to a regular file inside the workspace of the thread that produced the row.
 A printed path MAY use forward or back slashes and a drive letter, and UNC or network paths MUST stay plain.
 Paths MUST stay plain on a remote machine and when `SSH_CONNECTION` or `SSH_TTY` is set.
@@ -431,7 +485,15 @@ In a window of fewer than two rows, the client MUST NOT start a print. The rows 
 The client MUST show an empty view until the first row prints. After the welcome row prints, the client MUST show the dock and status band subject to Layout.
 
 A failed `initialize` MUST print one row that starts with `Could not start:`.
-When thread creation fails because no model is configured, the client MUST offer `/model` and `/preset`.
+On first start without a configured model, the client MUST open the provider list once and preserve the draft.
+Closing the list MUST leave `/login` available.
+After login, the client MUST offer `/model` or `/preset` and start the first thread only after configuration succeeds.
+A successful first login from Decider MUST show Setup and direct the user back to Decider in `/preset`.
+Login alone MUST NOT select a decider or send the draft.
+If an explicit new thread has no model, the client MUST offer `/model` and `/preset`.
+Authentication errors MUST direct the user to `/login` and exhausted quota to `/model`.
+For an unknown outcome, the client MUST offer `/resume` to inspect the thread before sending again.
+An invalid flag MUST produce one diagnostic naming the product's help command.
 
 The client MUST print one thread row for every thread load, also when the same thread loads again. A reload MUST NOT print an item row again.
 
@@ -457,6 +519,11 @@ When it drops entries, its first entry MUST be the line `<N> older items dropped
 A resize MUST keep the source line at the top of the review.
 While a Markdown block renders outside the update loop, the review MUST show the source of the block.
 The review of a live answer of more than 2 KiB MUST show the source text of the answer.
+While tool calls run, `ctrl+o` MUST append one live review entry per running tool call under its scoped item key.
+Command output deltas, file patch updates, and spawned child IDs MUST refresh open live tool entries in place.
+When a running command exceeds the 64 KiB live tail or has a catch-up gap, its live review entry MUST note `Earlier output unavailable`.
+When the selected live tool call completes, the review MUST stay on that call's stable key and show its authoritative settled entry.
+While a structured Ask card is open, `ctrl+o` MUST show only `Ask · <n> question(s) · Waiting` without disclosing private question data.
 
 ## Mouse
 
@@ -470,7 +537,8 @@ Click a completion to select it and click it again to complete as Tab does.
 
 The wheel scrolls review or the panel under the pointer. A picker moves its window three rows and keeps its cursor on the nearest visible item. Other panels use their navigation keys.
 
-Clicking a picker row selects it and invokes Enter. Settings rows take focus without saving. Question options use Enter for single selection and Space for multiple selection.
+Clicking a picker row selects it and invokes Enter. Settings rows take focus without saving. Basic question options use Enter for single selection and Space for multiple selection.
+Structured Ask options use Space and MUST ignore clicks while editing, steering, viewing a sub-panel, or waiting at `0:00`.
 
 Approval decisions and confirmation actions require two clicks on the same armed action within two seconds. The first click cannot grant permission. Keyboard guards also apply to clicks. Signing out and removing a provider slot also require two clicks.
 
@@ -591,7 +659,7 @@ Command triggers MUST use literal ASCII `/`, `!`, and `@` under the shared input
 Unicode lookalikes MUST remain text. Parsing MUST NOT normalize the draft or trim argument payloads.
 The palette MUST list at most 8 matching commands and MUST NOT open for `//`.
 With no matching command, the palette MUST keep its rows and MUST show `No matching command: try /help.` in its first row.
-The palette MUST show the command descriptions in one column.
+At 61 columns or more, the palette MUST show command descriptions in one column. Below 61 columns it MUST show only the focused description when space permits.
 Up and Down MUST move the highlight. With no matching command, Up and Down MUST act on the composer. Tab MUST complete the highlighted command to `/name `, and it MUST keep the text after the token. It MUST keep each chip of the draft. The palette MUST end the first token at a chip.
 Enter on a draft whose first token touches a chip MUST read the token as the command and the chip as its argument.
 Enter MUST run the highlighted command when the draft contains only its first token and the command requires no argument.
@@ -767,22 +835,35 @@ A confirmed rewind MUST call `thread/read` with `includeTurns` before it calls `
 
 ## Approvals
 
-`item/commandExecution/requestApproval` and `item/fileChange/requestApproval` open the approval card. Requests queue in arrival order, and the card shows the oldest one. A request that joins a non-empty queue MUST NOT change the text on the input line. The title MUST read `Approval · Run command` or `Approval · Apply file changes`. When requests queue, the title MUST append ` (1 of <n>)` without repeating `Waiting`.
+`item/commandExecution/requestApproval` and `item/fileChange/requestApproval` open the approval card. Requests queue in arrival order, and the card shows the oldest one. A request that joins a non-empty queue MUST NOT change the text on the input line. The title MUST read `Approval · Run command` or `Approval · Apply file changes`. The foreground title MUST show `+N` for the queued requests. When space permits, append the earliest queued question's remaining `m:ss`. An approval MUST NOT acquire a deadline from a queued question. Preserve the count before the queued clock.
 
 The body holds at most six rows and scrolls with `up` and `down`. `up` and `down` MUST move the body by one row and stop when its first or last row shows. The body shows:
 
 - `From thread <id>` when the request comes from another thread.
 - `$ <command>` when the request has a command, and `cwd <cwd>` when it names a working directory. A clipped working directory MUST retain its tail and show `...` at the start of the path.
-- `reason: <reason>` when the request has a reason.
+- `reason: <reason>` when supplied, or `Reason not supplied` otherwise.
+- The target, thread, sandbox or escalation, and the scope and duration of a thread grant.
+- `Timeout never grants approval.` Show the timeout consequence of a queued question separately.
 - For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. Its diff lines use the columns of Transcript rows. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
 
 The card MUST wrap commands across available body rows with a two-cell continuation indent.
-When rows overflow, the card MUST mark hidden lines and show Ctrl+O for full view when space permits.
+When rows overflow, show the exact number of hidden wrapped lines. Show Ctrl+O for full view when space permits.
 
 Approval action rows MUST follow the same wrapping rule as other hints.
-The first row MUST read `y accept · a accept for thread`. During the 500 ms arming window it MUST read `y accept · arming… · a accept for thread` in dim text without fill. The second row MUST read `n decline · Esc cancel · Tab steer · Ctrl+O full view`. Steering MUST show `Enter steer · Tab card` and `Esc back to card · Ctrl+O full view`. Once armed, `y accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, armed `y accept` MUST be bold reverse video with no colour.
+During the 500 ms guard the card MUST show `Please wait`, with navigation only, no decision keys and no fill.
+When armed, the first row MUST read `y accept · a accept for thread` if both actions fit.
+The second row MUST read `n decline · Esc cancel · Tab steer · Ctrl+O full view` when steering is available.
+Steering MUST show `Enter steer · Tab card` and `Esc back to card · Ctrl+O full view`.
+An available `y accept` MUST carry the only point fill, in the thread hue.
+With colour off or insufficient contrast, use bold reverse video instead.
 
 A card with too few rows MUST drop body rows first, then the `y accept` row. The `n decline` row MUST be the last action row to drop. A window of four rows shows the title and the `n decline` row. A window of five or more rows MUST show both action rows.
+When no evidence fits, the card MUST withhold acceptance until the user reaches the end of full Review for this request.
+Show `Review to end` in place of the unavailable action when that row fits.
+A hidden action MUST NOT accept a request, even after Review.
+Changes to evidence MUST invalidate completed Review and any pending pointer confirmation.
+Refusal MUST remain available without Review when its action fits.
+Mouse decisions MUST require two matching clicks within the confirmation window.
 
 When approval hints overflow, the card MUST drop Tab steer before Esc cancel, then shorten Ctrl+O full view to Ctrl+O. If decline and review cannot fit together, the card MUST keep Ctrl+O. Decision keys MUST NOT answer when the card or Ctrl+O cannot fit.
 
@@ -822,15 +903,18 @@ The row MUST end with one blank line.
 The live row MUST show the plan progress as a field, and `turn/completed` MUST clear that field. `turn/completed` MUST also end each item of the turn that did not complete, except an advisor item. The live row MUST NOT show the activity, text, or running calls of an ended item.
 An ended agent message MUST print the text that it streamed as transcript rows.
 
-Deltas append to the live item with the same id. `item/started` and `item/completed` MUST keep text and output already streamed.
+Deltas append to the live item with the same id.
+`item/started` and `item/completed` MUST keep streamed text, and MUST keep streamed output when `item/completed` omits output.
+Non-empty output in `item/completed` MUST replace a bounded live command tail.
+For non-`ask` dynamic and MCP tool calls with the same tool name, `item/completed` MUST keep started `arguments` when completion omits them.
 
 ## Subagents
 
 A running `task` call MUST show `Subagent` as its activity, and the calls field MUST count it.
 The `dalgona/thread/childSpawned` notification carries no call id, so the client MUST attach the child ID to the newest running `task` call. A finished `task` call MUST NOT receive a child ID.
-At `medium` and `high`, a finished `task` call MUST print one `Subagent` row, and the row MUST list each child as `child <id> · /resume <id>`.
-At `low`, the `task` call MUST be counted in the open group line instead.
-The row MUST show the first line of the `data` member, or `error: <text>` from the `error` member, of the call result.
+At every verbosity, a finished `task` call MUST print one collapsed `Subagent` row without expanding `data` or child links inline.
+When a `task` call fails or returns `error`, the collapsed row MUST keep its first visible `error: <text>` or diagnostic line.
+Its `Ctrl+O` review entry MUST include full arguments, each live child as `child <id> · /resume <id>`, and the unanchored result text.
 Rows loaded from thread history MUST NOT list child IDs, because the thread read carries none.
 
 While subagents are active, the status band MUST show a subagent summary when space permits.
@@ -982,10 +1066,12 @@ The `theme` setting MUST be `auto`, `auto-soft`, `day`, `soft-day`, `night`, or 
 `auto` MUST show `night` on a dark terminal and `day` on a light one.
 `auto-soft` MUST show `soft-night` on a dark terminal and `soft-day` on a light one.
 The client MUST learn the background from the terminal's reply to a background colour request.
-Until that reply arrives, `auto` and `auto-soft` MUST show the night theme.
+Until that reply arrives, `auto` and `auto-soft` MUST use default ink.
+The client MUST use default ink for unreadable pairs and apply new colours only to the dock and future rows.
 `NO_COLOR` with any non-empty value MUST turn colour off.
-A terminal that reports the `ANSI256`, `ANSI`, or `ASCII` colour profile MUST also turn colour off.
-With colour off, the client MUST keep bold, dim, and reverse video, and MUST NOT emit colour.
+The terminal MUST use explicit ANSI256 indices and restrict ANSI16 colour to redundant marks and signs.
+The ASCII profile MUST suppress colour.
+Without colour, the terminal MUST keep bold and reverse video and reserve the faint attribute for decoration.
 Without colour, Markdown MUST use the no-TTY style.
 Without colour, emphasis and strong text MUST use bold without visible markers.
 Asterisks MUST allow punctuation inside emphasis beside Chinese, Japanese, or Korean characters.
@@ -1003,7 +1089,7 @@ A theme change MUST NOT rewrite a written row.
 ## Transcript rows
 
 A finished item MUST print once as a row.
-The client MUST identify an item by its thread, turn, and item ID.
+The client MUST identify an item by its thread, turn, and item ID, encoding separators so scoped IDs do not collide.
 The turn of a streamed item MUST come from the notifications of that item, not from the tracked turn.
 The same item ID in a later turn MUST print as a new row.
 A replay of a printed turn and item MUST NOT print again.
@@ -1017,7 +1103,7 @@ With colour on, Markdown MUST use only the text, dim, faint, and accent-text rol
 An open fenced code block MUST stay in one mutable streaming block until its closing fence or answer end. Finished code blocks MUST remain immutable and print each row after the gutter as typed. Each code row MUST wrap inside the rest of the row. Opening and closing fence delimiters and info languages MUST be dim.
 One blank row MUST follow the closing fence row.
 Every other transcript row MUST also start after the gutter of two cells.
-This applies to item rows, plan rows, group lines, advisor cards, review rows, question entries, notice rows, and diagram cards.
+This applies to item rows, plan rows, advisor cards, review rows, question entries, notice rows, and diagram cards.
 Only a row mark, such as `$` before a command, MAY use the gutter.
 Once the theme is known, a command mark MUST be bold, a failed non-zero exit MUST be bold failed-text, and command output MUST be dim.
 File change counts MUST paint additions in bold added-text and deletions in normal-weight failed-text when they fit the meta field.
@@ -1025,6 +1111,7 @@ The prompt row starts with the prompt mark instead.
 The state column MUST start with a mark or two blank cells.
 The state-word field MUST be 9 cells wide and end with a space.
 The label MUST print in full up to 20 cells, and one space MUST follow it.
+A command item MUST use the `$` mark and the label `Shell`.
 A file change that lists no file MUST use the label `Change`.
 A nonempty meta field MUST occupy 9 cells, and a nonempty duration MUST occupy 8 cells, right aligned.
 An empty meta or duration field MUST take no cells at any window width.
@@ -1036,27 +1123,36 @@ A state word wider than 8 cells MUST widen its field for that row.
 The client MUST NOT cut a state word, and body lines MUST still start at cell 11.
 A number that does not fit the meta field MUST print in whole thousands with `k`, as in `12k lines` or `+12k −3k`.
 The client MUST NOT cut a digit.
-A meta text that still does not fit MUST widen the meta field and narrow the subject.
+On narrow rows, the client MUST drop the duration and non-error meta before cutting the subject.
+A failed non-zero `exit <n>` meta MUST stay visible on narrow rows.
+If a pending collapsed tool row exceeds a narrowed window before printing, the client MUST re-render it as one closed line.
 The client MUST count output lines after it removes anchor lines.
 Output with no visible character MUST print no body.
 A tool output line shaped `[<path>#<tag>]` or `[<path>@<ref>]`, where `<tag>` is a hashline tag and `<ref>` is a snapshot reference, MUST NOT print.
 A row MUST end with one blank line.
 The state word MUST be `Done` for `completed`, `Failed` for `failed`, `Declined` for `declined`, and `Working` for `inProgress`.
 A failed row MUST show `Failed` in bold failed-text, with no background.
+Every settled tool item (`commandExecution`, `fileChange`, `mcpToolCall`, and non-advisor `dynamicToolCall`) MUST print one collapsed row at every verbosity.
+The collapsed row MUST hide output, diff, and argument bodies on both successful and failed calls.
+For `Failed` or `Declined`, the collapsed row MUST append the first non-blank visible diagnostic to the subject.
+The separator MUST be ` · ` or ` : ` in ASCII mode.
+When a server omits tool arguments with `Arguments unavailable`, the collapsed row MUST show `Arguments unavailable` without inventing arguments.
 A successful `todo` call MUST NOT print a tool row.
-At `medium` and `high`, a nested tool call MUST print its own row under its `<run>/<n>` item ID.
-At `medium`, an `eval` item MUST print one line with its code line count and its state word.
-At `high`, an `eval` item MUST print its first code line as its subject and its output as body lines.
-A failed `eval` row MUST show printed lines followed by the error message without the JSON envelope.
+At every verbosity, a nested tool call MUST print its own collapsed row under its `<run>/<n>` item ID.
+An `eval` item MUST print one collapsed row with its state word and code line count when arguments decode.
+In `Ctrl+O` review, an `eval` entry MUST show its first code line as subject, full code in detail, and full output.
+A failed `eval` review body MUST show printed lines followed by the error message without the JSON envelope.
 The message MUST preserve line breaks and include the stage unless it is `run` or absent.
-A file change MUST print one row for each file, with its added and removed counts.
-A declined file change MUST show each known proposed path as the row subject.
-The row MUST include the decision reason when supplied, even without a diff.
-When an AST diff summary is available for a file change, the TUI MUST render an `AST · <summary>` structural header above the diff.
-When `collapseBody` is false, the TUI MUST preserve the verbatim unified diff below the AST header.
-When `collapseBody` is true outside high verbosity, the TUI MAY collapse hunk lines to symbol deltas with a `ctrl+o` hint.
-Full review via `Ctrl+O` MUST always preserve the verbatim unified diff below the AST header.
-A file change whose diff the server omitted MUST show no counts. Its body MUST be the line `diff omitted, larger than 1 MiB`.
+An `ask` tool item MUST show `Ask` as its live activity and print one collapsed `Ask` row at every verbosity.
+Its `Ask` row and `Ctrl+O` review entry MUST show only its state word plus any matching same-turn offer count and resolution.
+Once printed, an `Ask` row MUST stay immutable and MUST NOT infer an outcome or reuse offer facts across turns.
+An `Ask` row and its review entry MUST NEVER disclose arguments, questions, options, drafts, answers, outputs, spills, or attachments.
+A `fileChange` item MUST print one collapsed row with its change label, path, and counts, or `Changed` and `<n> files · <path>` for multiple files.
+A declined `fileChange` without changes MUST show its first proposed path (or `<n> files · <path>`) and decision reason on one collapsed row.
+Diff hunks and `AST ·` headers MUST NOT expand in the collapsed transcript row at any verbosity.
+In `Ctrl+O` review, a `fileChange` MUST show one row per file with counts, or one `Declined` row per proposed path with reason.
+When an AST diff summary is available, `Ctrl+O` review MUST render the `AST · <summary>` header above the verbatim unified diff.
+A file change whose diff the server omitted MUST show `diff omitted` without counts in its collapsed row, and `diff omitted, larger than 1 MiB` in `Ctrl+O` review.
 A diff line in a hunk MUST show the old line number, the new line number, and the sign, then its text.
 The client MUST count these numbers from the `@@ -a,b +c,d @@` header of the hunk. A count that the header does not show is 1.
 A hunk ends when its lines use the counts of its header.
@@ -1098,44 +1194,39 @@ A diagram worker MUST NOT write its logs to the terminal.
 ## Verbosity
 
 The `verbosity` setting MUST be `low`, `medium`, or `high`, and its default MUST be `medium`.
-At `high`, the client MUST write every block of an item in full, except for a failed item.
-At `medium`, the client MUST print each item as its own row.
-At `medium`, the client MUST write reasoning as one line, `Thinking · N lines · ctrl+o`.
-At `medium`, the client MUST keep the last 10 lines of command output, after a line `… N earlier lines · ctrl+o`.
-At `medium`, the client MUST keep 24 lines of each file diff, then a line `… N more lines · ctrl+o`.
-At `medium`, a successful `read` call MUST print no output, and its meta field MUST show `N lines`.
-At `medium`, a successful `read` of empty or blank output MUST show `0 lines`.
-At `medium`, every other successful tool call MUST keep its first 3 output lines, then a line `… N more lines · ctrl+o`.
-A marker line MUST hide at least 2 lines.
-When a marker line would hide 1 line, the client MUST print that line instead.
-A count of 1 MUST use the singular noun `line`.
-The `AST ·` header and its symbol lines MUST NOT count toward the 24 diff lines.
-At `low`, a successful file change MUST print no diff. It counts only in the open group line.
-At `low`, the client MUST write reasoning as one line, as at `medium`.
-At `low`, the client MUST hold each successful tool item of a turn in an open group, except failed items.
-At `low`, the client MUST write the open group as one line.
-The line MUST read `Ran N commands · edited M files · called K tools`. The line MUST omit a part whose count is 0. A count of 1 MUST use the singular noun: `command`, `file`, or `tool`.
-The open group MUST print when an agent message starts or the turn completes.
-A failed item MUST keep its last 10 lines at every level.
-A failed item MUST write the open group before its own row.
-`ctrl+o` MUST open the full text of an item at every level.
-The review entry of an item MUST hold its full render at every level.
-The full render MUST include every output line, also for a failed item, the full diff, and every plan step in full.
-When the row subject was cut, the full render MUST include the whole command, path, eval code, task prompt, or tool arguments.
-A `!` shell row MUST store the same full render as its review entry.
+At every verbosity, each settled tool item MUST print one collapsed row in arrival order with hidden bodies on successful and failed calls.
+There MUST be no low-verbosity tool group line.
+Failed tool calls MUST preserve their status, non-zero exit code, and first visible diagnostic line on that collapsed row.
+A completed unspilled `read` call MUST show `N lines` in meta, with `0 lines` for empty or blank output.
+Other completed unspilled generic dynamic tool calls with visible output MUST show `N lines` in meta, using singular `1 line`.
+For unknown item types, previews MUST keep the first three lines at low and medium verbosity and all lines at high verbosity.
+A failed unknown item MUST instead keep the last ten lines at every verbosity.
+A preview MUST omit lines only when it can replace at least two lines with their count and a Ctrl+O hint.
+At `low` and `medium`, the client MUST write reasoning as one line, `Thinking · N lines · ctrl+o`.
+At `high`, the client MUST write reasoning as a `Thinking` row with its full dim body, and MUST print `uncertain` review verdicts.
+Plan rows MUST show up to five single-line steps plus `+N more` in scrollback at every verbosity, and every step in full in review.
+Local `!` and `!!` shell results MUST print one collapsed row at every verbosity and store the full command and output in review.
+A local shell call that fails with an RPC error MUST print `Failed` with its error body inline and its full command in review.
+`ctrl+o` MUST open the full text of an item at every level, except private `ask` items.
+For every non-`ask` item, the review entry MUST hold its full render at every level.
+The full render MUST include every output line, even on failures, the full diff with any AST header, and every plan step in full.
+When the subject was cut, the full render MUST include the whole command, directory, path, eval code, task prompt, child links, or tool arguments.
 Anchor lines MUST NOT appear in the review entry.
-When an item names a spilled output, its review entry MUST end with `full output spilled to <path> · <n> bytes · sha256 <hash>`.
-Each image attachment MUST add the line `image <name> · <mime> · <n> bytes · <path>`.
+When a non-`ask` item names a spilled output, its review entry MUST end with `Full output unavailable in this review` and `full output spilled to <path> · <n> bytes · sha256 <hash>`.
+Each image attachment on a non-`ask` item MUST add the line `image <name> · <mime> · <n> bytes · <path>`.
 A `data:` URL MUST NOT print.
 
 ## Motion
 
-The client MUST run one tick chain for motion. The chain MUST run only while a turn is live or a rate-limit wait is open.
+The client MUST run one tick chain for motion.
+The chain MUST run only for a live turn, an active retry wait, or a question with time left.
+An expired question MUST stay open without scheduling more ticks of its own.
 Stale spinner ticks MUST NOT advance animation or alter active tick tracking. Environment motion updates MUST reset active tick tracking.
 Ending a turn, failing without retry, returning to idle, switching threads, losing a connection, or exiting MUST clear turn, retry, and spinner timers.
-The live dot MUST alternate between U+25AA and U+25AB every 500 milliseconds.
-With `DAL_NO_MOTION` set to a non-empty value, the client MUST keep the dot on U+25AA and MUST tick once a second.
-The elapsed time MUST update once a second, also with `DAL_NO_MOTION` set.
+Only the Working mark MUST alternate every 500 milliseconds, between U+25AA and U+25AB or ASCII `*` and `o`.
+Keep the mark solid when `reduce_motion` is true or either `DAL_NO_MOTION` or `NO_MOTION` is nonempty.
+Elapsed time, retries and question countdowns MUST continue to update once per second under reduced motion.
+Environment overrides MUST NOT change the saved preference.
 The elapsed time of a turn MUST start at zero when the client sends the turn. A turn the client did not send MUST start at zero when its `turn/started` arrives. The client MUST NOT take the start from the whole-second `startedAt` of `turn/started`. The elapsed time MUST NOT show the age of an earlier turn.
 A rate-limit wait MUST show `rate limited · retrying in <m>m <ss>s · esc stops`, updated each second.
 The countdown MUST round the remaining time up to the whole second, so it reads `0m 00s` only once the wait has passed.
@@ -1189,73 +1280,133 @@ An invalid or stale mark MUST leave the original text visible without marks. It 
 
 ## Questions
 
-A `item/tool/requestUserInput` request joins the decision queue behind earlier approvals and questions. The card shows the oldest open decision. The TUI MUST show one question card for each request. Its title reads `Question <i> of <n> · <header>`.
+The TUI MUST advertise `initialize.capabilities.structuredAsk: true` under [Ask tool](ask.md#offer-and-reply).
+An `item/tool/requestUserInput` request joins the decision queue behind earlier approvals and questions, and the card shows the oldest open decision.
+An empty question request MUST return `{"answers":{}}` without opening a card.
+A request with host clock fields and per-question `default` objects MUST open the structured Ask card.
+An untimed legacy or host prompt without those fields MUST open the basic prompt card.
+While an unsent question card is open before expiry, the live row MUST say `Waiting for your answer`.
+After submission while awaiting confirmation before expiry, the live row MUST say `Waiting for the server`.
+A question request that the TUI accepts MUST send `<product>: Waiting for your answer · <title>` when notifications are on and the window is blurred.
 
-While a question waits, the live row MUST say `Waiting for your answer`.
+### Structured Ask
 
-Rows mode moves with `up`, `k`, `down`, and `j`. `tab`, `right`, and `l` move to the next tab. `shift+tab`, `left`, and `h` move back. Review is the final tab. Forward navigation from Review returns to the first question. Reverse navigation from the first question opens Review.
+Structured model offers MUST follow [Ask tool](ask.md) and [Protocol](protocol.md#server-requests).
+The client MUST capture monotonic receipt time when the wire request arrives and compute the deadline from `max(0, expiresAt - serverTime)`.
+A queued or replayed structured offer MUST keep its original monotonic deadline.
+While earlier decisions stand in front of queued structured offers, the live row MUST show `<n> queued · <clocks>`.
+The card header MUST show the current page title and a `M:SS` countdown rounded up to whole seconds and clamped at `0:00`.
+At width 25 or wider, the header MUST show `<i/n> · <clock> left` on question pages and `<clock> left` on other pages.
+Unsent cards of four or more rows and sent cards MUST show `Recommendations apply at timeout` in the footer before `0:00`.
+On shorter unsent cards without a notice or hint, the live row MUST show `Recommendations apply at timeout`.
 
-Digits pick an option. `space` toggles a multi-select option. In a single-select question, `enter` picks the option under the cursor and advances. In a multi-select question, `enter` advances without changing the picks. On the last question, `enter` opens Review without sending answers. On Review, `enter` submits. In rows mode, `s` submits from every tab. `esc` dismisses the card. Question cards MUST disarm option selection, toggles, submission, and dismissal for 500 ms on arrival and warning reopen.
+Only explicit offered `default.picks` and nonempty `default.text` MAY preselect answers or show a bold accent `Recommended` badge.
+Focus (`●`) and option order MUST NOT imply a recommendation.
+Each question page MUST show one question, its optional context, and either choices or a typed editor.
+Typed editors MUST label `Text`, `Multiline text`, `Number`, `Range`, `Date (YYYY-MM-DD)`, `Email`, or `URL`, plus offered `min`, `max`, and placeholder.
+Choices MUST use `( )`/`(x)` for single or boolean questions and `[ ]`/`[x]` for multi-select, plus `Other` when `isOther` is true.
+The focused option MUST show its description, any option note when picked, and its preview, or `No preview` when another option has a preview.
+Boolean questions MUST accept `y` and `n` to choose and advance, forbid `Other` and multi-select, and require a verdict or Skip when unmarked.
 
-Review shows each question header in bold and its answers in option order, joined with `; `. It shows `(no answer)` in dim text for an unanswered question. Its title reads `Review · <n> questions`, or `Review · 1 question`. Arrow keys scroll a Review body that does not fit. Returning to a question keeps its answers for editing. Entering Review resets its scroll position.
+On a question page, `↑`/`Shift+Tab` and `↓`/`Tab` MUST cycle focus, and digits `1-N` or `Space` MUST choose or toggle.
+`Enter` or `→` MUST advance, and `←` or `Esc` MUST step back to the previous question or to Review while revising.
+`s` MUST mark only the current question locally skipped and advance without dismissing the batch.
+`n` or `a` (boolean uses `a`) MUST edit the question note, and `o` MUST edit an option note only for a chosen option.
+`e` MUST edit an editor or `Other`, and `PgUp`/`PgDn` MUST scroll.
+`p` MUST open the scrollable preview sub-panel, and `?` MUST open the scrollable actions sub-panel.
+Clearing `Other` MUST remove it without restoring recommendations, and typed `Other` text MUST NOT match option labels.
+While editing a field, the input line MUST show `Answer: `, `Other: `, `Note: `, or `Option note: `.
+Edits MUST apply `internal/dal/textinput` grapheme boundaries, newline folding, NUL rejection, and the 2000-scalar limit, reporting rejections as `Edit refused: <cause>`.
+`Ctrl+U` MUST clear the field, `Enter` MUST insert a newline in `textarea` (`Esc` finishes), and `Enter` in single-line `text` MUST advance.
+While editing, shortcut letters such as `s`, `d`, and `n` MUST stay literal text.
+Before advancing, the client MUST check that the current non-skipped question has a valid answer, date `YYYY-MM-DD`, or finite bounded JSON number.
+When a structured Ask arrives over a non-empty composer draft, focus MUST start in composer steering (`Tab answer`).
+Pressing `Tab` or `Esc` MUST return focus to the Ask card and re-arm the 500 ms guard.
 
-An empty question request returns an empty answer map without opening a card.
+Advancing past the last question MUST open `Review · 1 question` or `Review · <n> questions`, even for a single question, without submitting.
+Review MUST list each question header, its status (`Recommended`, `Edited`, `Skipped`, or `Unanswered`), selected answers, notes, and `Submit`.
+In Review, `Enter` or `e` on a question MUST reopen it for revision.
+Pressing `Enter` on `Submit` MUST check every question, reopening the first invalid one for revision, before sending the structured JSON reply.
+The primary action hint MUST carry the view fill once armed and show dim `arming…` without fill during the 500 ms disarm window.
+Decision keys MUST NOT act when window height is under four rows or panel width is narrower than `Enter Submit`.
+Pressing `d` MUST open `Dismiss questions?` (`Enter Dismiss · Esc keep`).
+Outside editing and revision, pressing `Esc` on the first question MUST dismiss immediately when unedited, and MUST open `Dismiss questions?` when any edit exists.
 
-The marker slot of [Panels](#panels) also applies to each body row of the question card.
-The Other row MUST show the option mark of its question. The mark is set while the row holds typed text.
-The Other row opens typing. Typing uses the input line with the label `answer: `. `enter` stores the typed text and advances. `esc` leaves typing, or dismisses a free-text question. An `s` entered while typing remains answer text and does not submit.
+After sending a reply or dismissal (`{"answers":{}}`), the card MUST stay open showing `Answer sent` and ignore action keys until resolution or correction.
+A replay of an open structured Ask MUST keep the card, `sent` state, draft, and original deadline.
+A matching `warning` with `reason`, `message`, and structured `field` path MUST reopen that question or Review and keep the draft and deadline.
+That warning MUST show the error in bold failed text and re-arm the 500 ms guard.
+A warning for another thread or request, or after `serverRequest/resolved`, MUST change nothing.
+The host alone decides expiry.
+At or after `0:00`, the card MUST show `0:00` and `Waiting for the host`.
+When zero rows show or a mouse hint waits at `0:00`, the live row MUST show `0:00 · Waiting for the host`.
+At or after `0:00`, the client MUST NOT close the card or send defaults, drafts, replies, or dismissals.
+Any late correction warning arriving at or after `0:00` MUST keep edits local and unsent.
+On `serverRequest/resolved`, the client MUST close the card, discard private drafts, and show `Question answered`, `Question dismissed`, `Question timed out`, `Question closed: the turn was interrupted`, or `Question closed: the agent continues without an answer`.
+Structured Ask MUST NOT append local submission rows or timeout rows to scrollback.
+Raw Ask inputs, drafts, options, selected answers, notes, outputs, and attachments MUST stay out of generic records, review, `/copy`, and search.
+
+### Basic and host prompts
+
+Untimed legacy and host prompts (including `Sandbox` for `sandbox_choice` and `Sandbox access` for `sandbox_root_grant`) retain the basic prompt card.
+Its title MUST read `Question <i> of <n> · <header>`.
+Basic prompts without explicit defaults MUST NOT display a `Recommended` label.
+Rows mode moves with `up`, `k`, `down`, and `j`, `tab`/`right`/`l` moves forward, and `shift+tab`/`left`/`h` moves back across questions and Review.
+Digits pick an option, and `space` toggles a multi-select option.
+`enter` picks and advances in single-select or advances in multi-select, and opens Review on the last question.
+On Review, `enter` submits, `s` submits from every tab in rows mode, and `esc` dismisses the card.
+Basic question cards MUST disarm option selection, toggles, submission, and dismissal for 500 ms on arrival and warning reopen.
+
+Review shows each question header in bold and its answers in option order, joined with `; `, or `(no answer)` in dim text.
+Its title reads `Review · <n> questions`, or `Review · 1 question`.
+Arrow keys scroll a Review body that does not fit, entering Review resets its scroll position, and returning to a question keeps its answers.
+
+The marker slot of [Panels](#panels) applies to each body row, and the Other row MUST show its question's option mark while it holds text.
+Typing uses the input line with the label `answer: `.
+`enter` stores the typed text and advances, `esc` leaves typing or dismisses a free-text question, and `s` stays answer text while typing.
 A question card that becomes the oldest request MUST show only its own typed text on the input line.
-Typed answers MUST obey the shared 2000 Unicode-scalar limit. An over-limit candidate MUST remain recoverable and MUST NOT advance, truncate, or submit.
-An over-limit insertion MUST leave the current answer and caret unchanged.
-Whitespace-only eligibility checks MUST NOT trim accepted answer text.
-Selected options MUST send their original server labels or identifiers. Display escaping MUST NOT change those identities.
+Typed answers MUST obey the 2000-scalar limit without truncating, advancing, or submitting, and whitespace-only checks MUST NOT trim accepted text.
+Selected options MUST send their original server labels or identifiers, and display escaping MUST NOT change those identities.
 
-The card keeps its title and its hint rows. A window of four rows shows the title and one hint row. A window of three rows or fewer does not draw the card. The hint rows list `↑/↓ move`, `1-7 pick`, `Space toggle`, `Enter choose`, and `Tab next`, then `s submit · Esc dismiss`. The hint rows MUST wrap at whole hints and MUST keep `s submit · Esc dismiss` on one row. They MUST take their rows before the body. From three rows, they MUST leave the title and the option under the cursor. After that, the preview drops first, then the question text, then the options scroll. If the rows left cannot hold every hint, the card MUST drop whole hints and MUST keep both actions. A single-select question drops `Space toggle` first. A multi-select question drops `Space toggle` last.
+The basic card keeps its title and hint rows.
+A window of four rows shows the title and one hint row, and three rows or fewer do not draw the card.
+The hint rows list `↑/↓ move`, `1-7 pick`, `Space toggle`, `Enter choose`, and `Tab next`, then `s submit · Esc dismiss`.
+Hint rows MUST wrap at whole hints, keep `s submit · Esc dismiss` on one row, and take rows before the body.
+From three rows, they MUST leave the title and the option under the cursor, dropping preview, question text, then scrolling options.
+When rows cannot hold every hint, the card MUST drop whole hints and keep both actions.
+A single-select question MUST drop `Space toggle` first, and a multi-select question MUST drop `Space toggle` last.
+The preview shows the description and first preview line, ending with `… <n> more lines · Ctrl+O` when truncated.
+For basic prompts, `ctrl+o` shows every question, option, and full preview, and `esc` returns at the same cursor without answering.
+The `s submit` hint MUST carry the view's only fill in the thread hue when contrast permits.
+Before the background reply, automatic themes MUST show the hint in bold reverse video with default ink.
+The same rule applies when colour is off or the thread hue is unreadable.
 
-The preview shows the description and the first line of the preview of the option under the cursor. A preview with more lines MUST end its row with `… <n> more lines · ctrl+o`. The full-screen review opened with `ctrl+o` shows every question, every option, and the full preview of each option. `esc` returns to the card at the same cursor row and sends no answer. This full-screen review is separate from the answer Review tab.
-
-The `s submit` hint carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, it MUST be bold reverse video with no colour.
-
-A submit sends each answer. A dismiss sends `{"answers":{}}`.
-A complete response that passes local validation and enters the retained sender MUST append a local submission entry.
+A basic submit sends `{"answers":{"q1":{"answers":["chosen value"]}}}` and a dismiss sends `{"answers":{}}`.
+A complete basic response that passes local validation and enters the retained sender MUST append a local submission entry.
 Each question line MUST read `<header>: Local submission #<n>: <answers joined by "; ">` through its safe display projection.
-An empty answer list MUST use `skip requested`. An explicit dismissal MUST use `dismiss requested`.
+An empty answer list MUST use `skip requested`, and an explicit dismissal MUST use `dismiss requested`.
 These entries MUST describe local send attempts without claiming delivery, server acceptance, or the winning client.
 A local validation or enqueue failure MUST create no entry and consume no attempt ordinal.
 A later transport write failure MUST follow the existing error or connection-loss path without relabeling or silently resending the attempt.
 
-The entry identity MUST keep row kind, `threadId`, `turnId`, `itemId`, `requestId`, and local attempt ordinal as separate fields.
-Any serialized key MUST encode these fields without collisions.
-The `turnId` MUST come from the original question request, not the current turn when the entry is printed.
-Attempt ordinals MUST start at 1 and advance only when a response enters the retained sender.
-The request lifecycle MUST preserve its counter and submitted values across correction and request replay.
-Each corrected response MUST receive a new ordinal and an immutable local submission entry.
-Repeated local commit of the same full identity MUST produce no duplicate entry.
+The entry identity MUST keep row kind, `threadId`, `turnId`, `itemId`, `requestId`, and local attempt ordinal as separate fields without key collisions.
+The `turnId` MUST come from the original question request, not the current turn when printed.
+Attempt ordinals MUST start at 1, advance only on retained send, and survive correction and replay.
+Each corrected response MUST receive a new ordinal and immutable entry, and repeated commit of the same full identity MUST produce no duplicate.
 
-A matching `serverRequest/resolved` MUST close only the request with the same thread and request IDs.
-It MUST NOT promote a local submission or draft to an accepted answer.
-A question with no local submission MUST print no local submission entry.
-A timeout MUST retain its `Timed out` status entry under a separate row kind with the same thread, turn, item, and request identity.
-Duplicate resolution MUST NOT print another status entry.
-The client MUST keep ordinary recorded tool results separate from local submission entries.
-This behavior MUST NOT add question or answer events to the journal.
+A matching `serverRequest/resolved` MUST close only the matching thread and request ID without promoting a local submission or draft to an accepted answer.
+A basic question with no local submission MUST print no local submission entry.
+A basic timeout MUST close the card with `Question timed out` and discard unsent text.
+It MUST write `<header>: Timed out` once under a separate `question-status` row kind with the same thread, turn, item, and request identity.
+Duplicate resolution MUST NOT print another status entry, and this behavior MUST NOT add question or answer events to the journal.
 
-After submitting, the card MUST retain its answers until `serverRequest/resolved` closes the request.
-Its hint row MUST read `Answer sent; waiting for the agent`, and its keys MUST send nothing.
-A validation warning for that request MUST restore editing and keep its original request ID, deadline, and complete answer text.
-The warning MUST open the question its `field` names, with the typed answer on the input line.
-The notice MUST read `Answer not accepted: <message>; edit it and submit again`.
-A warning for another thread or request MUST change no card.
-After this window sent an answer, an `answered` resolution MUST show `Question answered`.
-The card MUST NOT treat local submission as proof that the daemon accepted an answer.
-A replay of the same request MUST keep the card, its answers, and its attempt count, and MUST permit a new response.
+After a basic submit, the card MUST retain its answers until `serverRequest/resolved`, show `Answer sent; waiting for the agent`, and send nothing on keys.
+A matching basic validation warning (`answers.<questionId>.answers[<index>]`) MUST restore editing at that question and keep the request ID, deadline, and answer text.
+The notice MUST read `Answer not accepted: <message>; edit it and submit again`, and warnings for other threads or requests MUST change no card.
+After this window sent an answer, an `answered` resolution MUST show `Question answered`, without treating local submission as proof of acceptance.
+A replay of the same basic request MUST keep the card, its answers, and its attempt count, and MUST permit a new response.
 
-A question request that the TUI accepts MUST send a desktop notification `<product>: Waiting for your answer · <title>`, when notifications are on and the window is blurred.
-
-
-At expiry the card closes and the notice says `Question timed out`. The row `<header>: Timed out` is written once. Unsent typed text is lost.
-
-The sandbox choice is an ask card with the options Accept and Dangerously accept, and no Other row.
+The sandbox choice is a basic prompt with header `Sandbox`, options `Accept` and `Dangerously accept`, and no Other row.
 
 ## Presets, usage, agents, and run
 
@@ -1286,5 +1437,5 @@ The sandbox choice is an ask card with the options Accept and Dangerously accept
 - `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.
 - `/run <target> [prompt]` and `dal run` MUST start built-in recipes (`boost`, `teamwork`, `swarm`) or workspace `.star` files.
 - The agent loop MUST enforce a deterministic 64-call `loop_guard` ring (`loopRingCap = 64`).
-- The status band MUST show `Agents · N waiting · M working` when subagent counts are present and space permits. Viewing a child thread MUST show a `Back to <parent>` navigation bar.
+- The [status band](#status-band) MUST keep its height when subagent counts change. Viewing a child thread MUST show a `Back to <parent>` navigation bar.
 - `/agents` MUST show Wave-grouped agent cards and an opt-in 4-palette D2 `Graph` tab.

@@ -34,9 +34,7 @@ func (e *exchangeTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 }
 
-func fixedGitHub(value string) func(context.Context) (string, error) {
-	return func(context.Context) (string, error) { return value, nil }
-}
+func fixedGitHub(context.Context) (string, error) { return "gh-1", nil }
 
 func newSource(github func(context.Context) (string, error), transport http.RoundTripper) *tokenSource {
 	return newTokenSource(github, &http.Client{Transport: transport}, "https://token.test/exchange")
@@ -53,7 +51,7 @@ func bearerIs(t *testing.T, source *tokenSource, want string) {
 func TestCopilotExchangeCaches(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		transport := &exchangeTransport{}
-		source := newSource(fixedGitHub("gh-1"), transport)
+		source := newSource(fixedGitHub, transport)
 		bearerIs(t, source, "cop-1")
 		bearerIs(t, source, "cop-1")
 		if transport.calls.Load() != 1 {
@@ -92,7 +90,7 @@ func TestCopilotExchangeFollowsTheGitHubToken(t *testing.T) {
 func TestCopilotExchangeSharesOneRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		transport := &exchangeTransport{release: make(chan struct{})}
-		source := newSource(fixedGitHub("gh-1"), transport)
+		source := newSource(fixedGitHub, transport)
 		const callers = 8
 		tokens := make([]string, callers)
 		errs := make([]error, callers)
@@ -116,7 +114,7 @@ func TestCopilotExchangeSharesOneRefresh(t *testing.T) {
 
 func TestCopilotExchangeStopsAfterThirtySeconds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		source := newSource(fixedGitHub("gh-1"), &exchangeTransport{release: make(chan struct{})})
+		source := newSource(fixedGitHub, &exchangeTransport{release: make(chan struct{})})
 		start := time.Now()
 		_, err := source.bearer(t.Context())
 		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 30*time.Second {
@@ -128,7 +126,7 @@ func TestCopilotExchangeStopsAfterThirtySeconds(t *testing.T) {
 func TestCopilotWaitingCallerHonoursItsContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		transport := &exchangeTransport{release: make(chan struct{})}
-		source := newSource(fixedGitHub("gh-1"), transport)
+		source := newSource(fixedGitHub, transport)
 		first := make(chan error, 1)
 		go func() {
 			_, err := source.bearer(t.Context())

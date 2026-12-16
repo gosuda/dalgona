@@ -135,6 +135,7 @@ func TestHandlerAnswersUnknownPathAndWrongMethod(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rec := serve(t, h, tc.route, tc.auth, userHello)
 			if rec.Code != tc.want {
 				t.Fatalf("status = %d, want %d, body = %s", rec.Code, tc.want, rec.Body.String())

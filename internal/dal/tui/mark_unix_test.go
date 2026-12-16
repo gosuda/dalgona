@@ -49,7 +49,7 @@ func captureWelcome(t *testing.T, proto tea.ImageProtocol) string {
 	}()
 	synctest.Test(t, func(t *testing.T) {
 		record := new(recordedOutput)
-		run := startRecordedWith(new(fakeCaller), 80, 24, io.MultiWriter(slave, record), tea.WithImageProtocol(proto))
+		run := startRecordedWith(new(fakeCaller), 80, io.MultiWriter(slave, record), tea.WithImageProtocol(proto))
 		defer run.stop()
 		synctest.Wait()
 		run.send(func(m *model) {

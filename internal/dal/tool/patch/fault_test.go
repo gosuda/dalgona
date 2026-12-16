@@ -91,11 +91,5 @@ func TestCancellationAfterFirstMutationStillRestores(t *testing.T) {
 	if actual := readFixture(t, cwd, "b.txt"); actual != "b-before\n" {
 		t.Fatalf("second target changed to %q", actual)
 	}
-	matches, err := filepath.Glob(filepath.Join(cwd, "*.dalgona-*"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(matches) != 0 {
-		t.Fatalf("patch residue remains: %v", matches)
-	}
+	requireNoResidue(t, cwd)
 }

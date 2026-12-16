@@ -88,15 +88,13 @@ func outcomeOf(err error) tool.Outcome {
 }
 
 func classify(err error) (tool.Reason, tool.ErrorClass) {
-	var tagged *reasonError
-	if errors.As(err, &tagged) {
+	if tagged, ok := errors.AsType[*reasonError](err); ok {
 		return tagged.reason, tagged.class
 	}
 	if reason, found := sentinelReason(err); found {
 		return reason, reasonRows[reason].class
 	}
-	var styled styleError
-	if errors.As(err, &styled) {
+	if _, ok := errors.AsType[styleError](err); ok {
 		return tool.ReasonInvalidSyntax, tool.ErrClassParse
 	}
 	if interruption(err) {

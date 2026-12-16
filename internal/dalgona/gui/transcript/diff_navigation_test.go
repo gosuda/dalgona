@@ -191,6 +191,10 @@ func assertSplitScroll(t *testing.T, h *harness, left, right image.Rectangle) {
 
 func startDiff(t *testing.T, h *harness) {
 	t.Helper()
+	if n, ok := h.button("Details"); ok && !n.Desc.Selected {
+		h.click("Details")
+		h.settle()
+	}
 	h.router.Source().Execute(key.FocusCmd{Tag: h.tr.FocusTag()})
 	h.keyPress(key.NameHome, 0)
 	h.frame()

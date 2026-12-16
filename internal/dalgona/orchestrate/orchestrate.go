@@ -5,10 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
@@ -16,12 +13,9 @@ import (
 )
 
 const (
-	defaultParallel  = 4
-	nodeStatePending = "pending"
 	nodeStateRunning = "running"
 	nodeStateDone    = "done"
 	nodeStateFailed  = "failed"
-	depOutputLimit   = 16384
 )
 
 type WorkerInput struct {
@@ -64,7 +58,6 @@ type RunResult struct {
 }
 
 type runState struct {
-	mu        sync.Mutex
 	runID     string
 	plan      corescripthost.CompiledPlan
 	spec      RunSpec
@@ -96,10 +89,7 @@ func Run(ctx context.Context, plan corescripthost.CompiledPlan, spec RunSpec) (R
 	if err := st.resolveWorkspace(); err != nil {
 		return RunResult{}, err
 	}
-	if err := st.executeWaves(ctx); err != nil {
-		return st.result(), err
-	}
-	return st.result(), nil
+	return st.finish(st.executeWaves(ctx))
 }
 
 func (st *runState) resolveWorkspace() error {
@@ -154,18 +144,20 @@ func newRunState(plan corescripthost.CompiledPlan, spec RunSpec) *runState {
 	}
 }
 
-func (st *runState) result() RunResult {
-	st.mu.Lock()
-	defer st.mu.Unlock()
+func (st *runState) finish(err error) (RunResult, error) {
+	if err != nil {
+		corescripthost.StopUnfinished(st.snap.Nodes)
+		st.emitSnapshot()
+	}
 	return RunResult{
 		Recipe:   st.plan.Recipe,
-		Outputs:  maps.Clone(st.outputs),
+		Outputs:  st.outputs,
 		Final:    st.finalOut,
-		Snapshot: st.snapshotLocked(),
-	}
+		Snapshot: st.snapshot(),
+	}, err
 }
 
-func (st *runState) snapshotLocked() agent.TopologySnapshot {
+func (st *runState) snapshot() agent.TopologySnapshot {
 	snap := st.snap.Clone()
 	snap.ActiveCount, snap.DoneCount, snap.FailedCount = agent.CountTopologyNodes(snap.Nodes)
 	snap.D2Source = agent.RenderTopologyD2(snap)
@@ -173,17 +165,16 @@ func (st *runState) snapshotLocked() agent.TopologySnapshot {
 }
 
 func (st *runState) emitSnapshot() {
-	if st.spec.OnSnapshot == nil {
-		return
+	if st.spec.OnSnapshot != nil {
+		st.spec.OnSnapshot(st.snapshot())
 	}
-	st.mu.Lock()
-	snap := st.snapshotLocked()
-	st.mu.Unlock()
-	st.spec.OnSnapshot(snap)
 }
 
 func (st *runState) executeWaves(ctx context.Context) error {
 	for len(st.done) < len(st.plan.Graph.Nodes) {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
 		wave := st.nextReadyWave()
 		if len(wave) == 0 {
 			return errors.New("orchestrate: no runnable nodes remaining")
@@ -242,30 +233,20 @@ func (st *runState) prepareWaveBase(ctx context.Context) (string, error) {
 }
 
 func (st *runState) runWaveWorkers(ctx context.Context, wave []corescripthost.Node, baseCommit string) []waveOutcome {
+	outcomes := make([]waveOutcome, len(wave))
+	run := func(i int) {
+		outcomes[i] = st.runOneNode(ctx, wave[i], baseCommit)
+	}
 	if st.spec.SharedWorkspace {
-		outcomes := make([]waveOutcome, len(wave))
-		for i, node := range wave {
-			outcomes[i] = st.runOneNode(ctx, node, baseCommit)
+		for i := range wave {
+			if ctx.Err() != nil {
+				break
+			}
+			run(i)
 		}
 		return outcomes
 	}
-	limit := st.spec.MaxParallel
-	if limit <= 0 {
-		limit = defaultParallel
-	}
-	sem := make(chan struct{}, min(limit, len(wave)))
-	outcomes := make([]waveOutcome, len(wave))
-	var wg sync.WaitGroup
-	for i, node := range wave {
-		wg.Add(1)
-		go func(slot int, n corescripthost.Node) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			outcomes[slot] = st.runOneNode(ctx, n, baseCommit)
-		}(i, node)
-	}
-	wg.Wait()
+	corescripthost.RunWaveWorkers(ctx, len(wave), st.spec.MaxParallel, run)
 	return outcomes
 }
 
@@ -273,41 +254,51 @@ func (st *runState) runOneNode(ctx context.Context, node corescripthost.Node, ba
 	start := time.Now()
 	releaseLease, err := st.acquireNodeLease(ctx, node.ID)
 	if err != nil {
-		return st.failNodeOutcome(node, start, err)
+		return st.failNodeOutcome(ctx, node, start, err)
 	}
 	defer releaseLease()
 	if st.spec.BeforeNode != nil {
 		if beforeErr := st.spec.BeforeNode(ctx, node); beforeErr != nil {
-			return st.failNodeOutcome(node, start, beforeErr)
+			return st.failNodeOutcome(ctx, node, start, beforeErr)
 		}
 	}
-	workspace := st.spec.RepoDir
-	var wt corescripthost.NodeWorktree
-	if st.workspace.Root != "" {
-		wt, err = st.workspace.CreateNodeWorktree(ctx, st.spec.WorktreeRoot, node.ID, baseCommit)
-		if err != nil {
-			return st.failNodeOutcome(node, start, err)
-		}
-		defer wt.Remove(st.workspace)
-		workspace = wt.Workspace(st.workspace)
+	if ctx.Err() != nil {
+		return waveOutcome{node: node}
 	}
-	out, err := st.executeNodeWorker(ctx, node, workspace)
+	out, patch, err := st.runInWorkspace(ctx, node, baseCommit)
 	if err != nil {
-		return st.failNodeOutcome(node, start, err)
-	}
-	var patch []byte
-	if wt.Dir != "" {
-		patch, err = wt.CapturePatch(ctx, st.workspace, node)
-		if err != nil {
-			return st.failNodeOutcome(node, start, err)
-		}
+		return st.failNodeOutcome(ctx, node, start, err)
 	}
 	st.leases.ClearFailure(node.ID)
 	return waveOutcome{node: node, output: out, patch: patch, elapsed: time.Since(start)}
 }
 
+func (st *runState) runInWorkspace(ctx context.Context, node corescripthost.Node, baseCommit string) (WorkerOutput, []byte, error) {
+	if st.workspace.Root == "" {
+		out, err := st.executeNodeWorker(ctx, node, st.spec.RepoDir)
+		return out, nil, err
+	}
+	wt, err := st.workspace.CreateNodeWorktree(ctx, st.spec.WorktreeRoot, node.ID, baseCommit)
+	if err != nil {
+		return WorkerOutput{}, nil, err
+	}
+	defer wt.Remove(st.workspace)
+	out, err := st.executeNodeWorker(ctx, node, wt.Workspace(st.workspace))
+	if err != nil {
+		return WorkerOutput{}, nil, err
+	}
+	patch, err := wt.CapturePatch(ctx, st.workspace, node)
+	return out, patch, err
+}
+
 func (st *runState) executeNodeWorker(ctx context.Context, node corescripthost.Node, workspace string) (WorkerOutput, error) {
+	if err := context.Cause(ctx); err != nil {
+		return WorkerOutput{}, err
+	}
 	out, err := st.spec.Worker(ctx, st.buildWorkerInput(node, workspace))
+	if err == nil {
+		err = context.Cause(ctx)
+	}
 	if err != nil {
 		err = fmt.Errorf("orchestrate: node %s: %w", node.ID, err)
 	} else if len(node.Schema) > 0 && !corescripthost.OutputMatches(node.Schema, out.Text) {
@@ -356,47 +347,20 @@ func (st *runState) acquireNodeLease(ctx context.Context, nodeID string) (func()
 	}, nil
 }
 
-func (st *runState) failNodeOutcome(node corescripthost.Node, start time.Time, err error) waveOutcome {
-	if stagErr := st.leases.RecordFailure(node.ID, err.Error()); stagErr != nil {
-		err = errors.Join(err, stagErr)
-	}
-	return waveOutcome{node: node, elapsed: time.Since(start), err: err}
+func (st *runState) failNodeOutcome(ctx context.Context, node corescripthost.Node, start time.Time, err error) waveOutcome {
+	return waveOutcome{node: node, elapsed: time.Since(start), err: st.leases.NodeFailure(ctx, node.ID, err)}
 }
 
 func (st *runState) buildWorkerInput(node corescripthost.Node, workspace string) WorkerInput {
-	st.mu.Lock()
-	deps := make(map[string]string, len(node.Needs))
-	for _, need := range node.Needs {
-		deps[need] = st.outputs[need]
-	}
-	st.mu.Unlock()
+	in := node.WorkerInput(workspace, st.outputs)
 	return WorkerInput{
 		RunID:     st.runID,
 		Node:      node,
-		Prompt:    composeNodePrompt(node, deps),
+		Prompt:    in.Prompt,
 		Workspace: workspace,
-		DependsOn: deps,
+		DependsOn: in.DependsOn,
 		Postbox:   st.spec.Postbox,
 	}
-}
-
-func composeNodePrompt(node corescripthost.Node, deps map[string]string) string {
-	var b strings.Builder
-	b.WriteString(node.Prompt)
-	for _, need := range node.Needs {
-		b.WriteString("\n\nResult of ")
-		b.WriteString(need)
-		b.WriteString(":\n")
-		b.WriteString(boundedNeedText(deps[need], depOutputLimit))
-	}
-	return b.String()
-}
-
-func boundedNeedText(text string, limit int) string {
-	if len(text) <= limit {
-		return text
-	}
-	return text[:limit]
 }
 
 func (st *runState) settleWave(ctx context.Context, outcomes []waveOutcome) error {
@@ -415,13 +379,14 @@ func (st *runState) settleWave(ctx context.Context, outcomes []waveOutcome) erro
 		}
 	}
 	if firstErr != nil {
-		st.emitSnapshot()
 		return firstErr
+	}
+	if err := context.Cause(ctx); err != nil {
+		return err
 	}
 	if len(patches) > 0 {
 		if err := corescripthost.ApplyPatchesAtomic(ctx, st.workspace.Root, patches); err != nil {
 			st.markFailed(outcomes...)
-			st.emitSnapshot()
 			return err
 		}
 	}
@@ -431,16 +396,12 @@ func (st *runState) settleWave(ctx context.Context, outcomes []waveOutcome) erro
 }
 
 func (st *runState) markNodes(nodes []corescripthost.Node, state string) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	for _, n := range nodes {
 		st.snap.Nodes[st.nodeIdx[n.ID]].State = state
 	}
 }
 
 func (st *runState) markFailed(outcomes ...waveOutcome) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	for _, o := range outcomes {
 		idx := st.nodeIdx[o.node.ID]
 		st.snap.Nodes[idx].State = nodeStateFailed
@@ -449,8 +410,6 @@ func (st *runState) markFailed(outcomes ...waveOutcome) {
 }
 
 func (st *runState) recordWaveSuccess(outcomes []waveOutcome) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	for _, o := range outcomes {
 		idx := st.nodeIdx[o.node.ID]
 		st.snap.Nodes[idx].State = nodeStateDone

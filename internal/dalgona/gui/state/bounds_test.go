@@ -31,11 +31,11 @@ func holdFirstSnapshot(p *fakePort) {
 	})
 }
 
-func expectResyncs(t *testing.T, p *fakePort, step string, local, box int) {
+func expectResyncs(t *testing.T, p *fakePort, step string, local int) {
 	t.Helper()
 	synctest.Wait()
-	if got := [2]int{p.tally(p.disconnects, "local"), p.tally(p.disconnects, "box")}; got != [2]int{local, box} {
-		t.Fatalf("%s: local and box were resynchronized %v times, want %v", step, got, [2]int{local, box})
+	if got := [2]int{p.tally(p.disconnects, "local"), p.tally(p.disconnects, "box")}; got != [2]int{local, 0} {
+		t.Fatalf("%s: local and box were resynchronized %v times, want %v", step, got, [2]int{local, 0})
 	}
 }
 
@@ -84,16 +84,16 @@ func TestMailboxOverflowResyncsOnlyItsEndpointAndKeepsMutationOutcomes(t *testin
 				for _, name := range c.fits {
 					rename(p, link, name)
 				}
-				expectResyncs(t, p, "at the bound", 0, 0)
+				expectResyncs(t, p, "at the bound", 0)
 				rename(p, link, c.over)
-				expectResyncs(t, p, "past the bound", 1, 0)
+				expectResyncs(t, p, "past the bound", 1)
 				v := expectFreshAfterOverflow(t, p)
 				if mu := expectMutation(t, v, MutationUnknown); mu.Payload.Text != "ship it" || len(p.calls(methodTurnStart)) != 1 {
 					t.Fatalf("the pending send became %+v after %d turn/start calls", mu, len(p.calls(methodTurnStart)))
 				}
 				p.event(p.link("box"), "t1", "item/agentMessage/delta", deltaNote{TurnID: "turn-1", ItemID: "item-1", Delta: " more"})
 				expectTail(t, threadView(t, p, box), "other more")
-				expectResyncs(t, p, "after the other endpoint streamed", 1, 0)
+				expectResyncs(t, p, "after the other endpoint streamed", 1)
 			})
 		})
 	}
@@ -117,9 +117,9 @@ func TestLiveQueueBehindASpilledEventHoldsAtMostEightMiB(t *testing.T) {
 		third := strings.Repeat("n", 3<<20)
 		rename(p, link, third)
 		rename(p, link, third)
-		expectResyncs(t, p, "six of eight MiB queued", 0, 0)
+		expectResyncs(t, p, "six of eight MiB queued", 0)
 		rename(p, link, third)
-		expectResyncs(t, p, "nine of eight MiB queued", 1, 0)
+		expectResyncs(t, p, "nine of eight MiB queued", 1)
 	})
 }
 

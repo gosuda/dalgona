@@ -19,6 +19,7 @@ concurrency:
 env:
   GOPROXY: https://proxy.golang.org|https://goproxy.io|direct
   GOCACHEPROG: ""
+  GOTOOLCHAIN: local
 
 jobs:
   desktop:
@@ -55,7 +56,8 @@ jobs:
           NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
         id: go
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
           cache: false
       - &go_cache_paths
         name: Resolve Go cache paths
@@ -286,13 +288,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcursor-dev libxfixes-dev libegl1-mesa-dev libgles2-mesa-dev libvulkan-dev pkg-config xvfb xauth dbus
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        env:
-          NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
-        id: go
-        with:
-          go-version-file: go.mod
-          cache: false
+      - *setup_go
+      - name: Require the latest stable Go release in go.mod
+        if: matrix.check == 'lint'
+        run: |
+          unset GOCACHEPROG
+          required="go$(go list -m -f '{{.GoVersion}}')"
+          latest=$(go env GOVERSION)
+          if [[ "$required" != "$latest" ]]; then
+            echo "::error file=go.mod::Update the go directive from $required to $latest and refresh the dependency record."
+            exit 1
+          fi
       - name: Resolve Go cache paths
         id: cache_paths
         uses: ./.github/actions/go-cache-paths
@@ -346,13 +352,7 @@ jobs:
         with:
           persist-credentials: false
       - *download_web
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        env:
-          NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
-        id: go
-        with:
-          go-version-file: go.mod
-          cache: false
+      - *setup_go
       - name: Resolve Go cache paths
         id: cache_paths
         uses: ./.github/actions/go-cache-paths

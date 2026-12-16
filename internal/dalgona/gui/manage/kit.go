@@ -16,6 +16,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -224,7 +225,8 @@ func (t *toggle) layout(gtx layout.Context, env scene, label string, off bool) l
 }
 
 type field struct {
-	editor  *platform.Editor
+	editor  *editor.Editor
+	source  *platform.EditorInput
 	policy  textinput.Policy
 	secret  bool
 	refusal string
@@ -234,20 +236,21 @@ func newField(policy textinput.Policy, secret bool) *field {
 	return &field{policy: policy, secret: secret}
 }
 
-func (f *field) ensure() *platform.Editor {
+func (f *field) ensure() *editor.Editor {
 	if f.editor != nil {
 		return f.editor
 	}
-	editor, err := platform.NewEditor(f.policy, textinput.Draft{})
+	source := platform.NewEditorInput()
+	ed, err := editor.New(f.policy, textinput.Draft{}, source)
 	if err != nil {
 		f.refusal = refusalText(err)
 		return nil
 	}
 	if f.secret {
-		editor.Mask = '•'
+		ed.Mask = '•'
 	}
-	f.editor = editor
-	return editor
+	f.editor, f.source = ed, source
+	return ed
 }
 
 func (f *field) text() string {
@@ -276,22 +279,22 @@ func (f *field) update(gtx layout.Context, frame *panel.Frame) (changed, submitt
 			break
 		}
 		switch ev.Kind {
-		case platform.EditorChange:
+		case editor.Change:
 			f.refusal, changed = "", true
-		case platform.EditorRejected:
+		case editor.Rejected:
 			e.TakeRejected()
 			f.refusal = refusalText(ev.Err)
-		case platform.EditorSubmit:
+		case editor.Submit:
 			submitted = f.enter(e) || submitted
-		case platform.EditorCancel:
+		case editor.Cancel:
 			frame.RequestDismiss()
-		case platform.EditorKey:
+		case editor.Key:
 		}
 	}
 	return changed, submitted
 }
 
-func (f *field) enter(e *platform.Editor) bool {
+func (f *field) enter(e *editor.Editor) bool {
 	if f.policy.Lines != textinput.MultiLine {
 		return true
 	}
@@ -357,7 +360,7 @@ func (f *field) box(gtx layout.Context, env scene, p theme.Palette, off bool) la
 	if e == nil {
 		return layout.Dimensions{}
 	}
-	e.Clipboard, e.Wake = env.Clipboard, env.Wake
+	f.source.Clipboard, f.source.Wake = env.Clipboard, env.Wake
 	pad := chrome.Dp(gtx, theme.Space2)
 	inline := chrome.Dp(gtx, theme.Space3)
 	width := gtx.Constraints.Max.X
@@ -373,7 +376,7 @@ func (f *field) box(gtx layout.Context, env scene, p theme.Palette, off bool) la
 	}
 	in := styleFor(p, toneBody)
 	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
-		return e.Layout(gtx, platform.EditorStyle{Shaper: env.Shaper, Font: giofont.Font{Typeface: in.Face}, Size: unit.Sp(theme.InputTextSize), Text: chrome.Material(gtx, p.Text), Selection: chrome.Material(gtx, p.Tone)})
+		return e.Layout(gtx, editor.Style{Shaper: env.Shaper, Font: giofont.Font{Typeface: in.Face}, Size: unit.Sp(theme.InputTextSize), Text: chrome.Material(gtx, p.Text), Selection: chrome.Material(gtx, p.Tone)})
 	})
 	size := image.Pt(width, max(dims.Size.Y+2*pad, chrome.Dp(gtx, theme.ControlHeight)))
 	radius := chrome.Dp(gtx, theme.RadiusControl)

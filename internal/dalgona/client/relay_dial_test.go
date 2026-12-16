@@ -203,6 +203,7 @@ func TestRelayRefusesTLSBelow13AndUntrustedCertificates(t *testing.T) {
 }
 
 func TestDaemonRemoteConfigurationFaultsFailAfterOneDial(t *testing.T) {
+	t.Parallel()
 	files := writeRelayFiles(t)
 	srv, _ := startRelayServer(t, files, tls.VersionTLS13, refuseEveryToken)
 	for _, test := range []struct {

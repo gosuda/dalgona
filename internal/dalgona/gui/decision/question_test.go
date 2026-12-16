@@ -73,7 +73,7 @@ func (h *harness) typed() string {
 	return h.dock.cards[h.dock.shownID].answers[0].text()
 }
 
-func TestQuestionCardLabelsItsQuestionsAndRecommendsTheFirstOption(t *testing.T) {
+func TestQuestionCardLabelsItsQuestionsWithoutInferringRecommendations(t *testing.T) {
 	h := newHarness(t)
 	sc, _ := questionScene(choiceParams)
 	h.frame(sc)
@@ -84,8 +84,8 @@ func TestQuestionCardLabelsItsQuestionsAndRecommendsTheFirstOption(t *testing.T)
 		}
 	}
 	first := h.must("linux &amp; mac", semantic.CheckBox)
-	if !strings.HasPrefix(first.Desc.Description, "Recommended") {
-		t.Fatalf("the first option is not marked Recommended: %q", first.Desc.Description)
+	if strings.Contains(first.Desc.Description, "Recommended") {
+		t.Fatalf("the first option is marked Recommended: %q", first.Desc.Description)
 	}
 	if second := h.must("windows", semantic.CheckBox); strings.Contains(second.Desc.Description, "Recommended") {
 		t.Fatal("a later option is marked Recommended")

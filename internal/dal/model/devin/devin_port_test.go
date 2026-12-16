@@ -296,12 +296,12 @@ func filteringFixtureResponse() []byte {
 		{ModelUIDView: []byte("fusion-gpt-6-sol-high-sidekick-swe-2-high"), ModelInfo: &wire.ModelInfo{ModelRouter: true, HarnessUIDs: [][]byte{[]byte("fusion")}}},
 		{ModelUIDView: []byte("fusion-sidekick-swe-2-high"), ModelInfo: &wire.ModelInfo{ModelRouter: true, HarnessUIDs: [][]byte{[]byte("fusion")}}},
 		{ModelUIDView: []byte("fusion"), ModelInfo: &wire.ModelInfo{ModelRouter: true, DisplayOption: 3, HarnessUIDs: [][]byte{[]byte("fusion")}}},
-		{ModelUIDView: []byte("adaptive"), ModelInfo: &wire.ModelInfo{ModelRouter: true, DisplayOption: 3}, ModelFamilyMetadataView: encodeFamilyMeta("Adaptive", false, familyEntry("Reasoning Effort", "Medium", 1))},
-		{ModelUIDView: []byte("gemini-3-7-flash-low"), ContextWindow: 400000, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000, DisplayOption: 8, ModelFeaturesView: encodeModelFeatures(true, true, true, true)}, ModelFamilyMetadataView: encodeFamilyMeta("Gemini 3.7 Flash", false, familyEntry("Reasoning Effort", "Low", 0))},
-		{ModelUIDView: []byte("gemini-3-7-flash-high"), ContextWindow: 400000, DefaultModelInFamily: true, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000, DisplayOption: 8, ModelFeaturesView: encodeModelFeatures(true, true, true, true)}, ModelFamilyMetadataView: encodeFamilyMeta("Gemini 3.7 Flash", false, familyEntry("Reasoning Effort", "High", 1))},
-		{ModelUIDView: []byte("claude-sonnet-4-6"), ContextWindow: 200000, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000, DisplayOption: 8}, ModelFamilyMetadataView: encodeFamilyMeta("Claude Sonnet 4.6", false, familyEntry("Reasoning Effort", "High", 1), familyEntry("Thinking", "No Thinking", 0))},
-		{ModelUIDView: []byte("claude-sonnet-4-6-thinking"), ContextWindow: 200000, DefaultModelInFamily: true, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000, DisplayOption: 8}, ModelFamilyMetadataView: encodeFamilyMeta("Claude Sonnet 4.6", false, familyEntry("Reasoning Effort", "High", 1), familyEntry("Thinking", "Thinking", 1))},
-		{ModelUIDView: []byte("claude-sonnet-4-6-thinking-1m"), ContextWindow: 1000000, DefaultModelInFamily: true, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000, DisplayOption: 8}, ModelFamilyMetadataView: encodeFamilyMeta("Claude Sonnet 4.6", false, familyEntry("Reasoning Effort", "High", 1), familyEntry("Thinking", "Thinking", 1), familyEntry("1M Context", "1M Context", 1))},
+		{ModelUIDView: []byte("adaptive"), ModelInfo: &wire.ModelInfo{ModelRouter: true, DisplayOption: 3}, ModelFamilyMetadataView: encodeFamilyMeta("Adaptive", familyEntry("Reasoning Effort", "Medium", 1))},
+		{ModelUIDView: []byte("gemini-3-7-flash-low"), ContextWindow: 400000, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000, DisplayOption: 8, ModelFeaturesView: encodeModelFeatures(true, true, true)}, ModelFamilyMetadataView: encodeFamilyMeta("Gemini 3.7 Flash", familyEntry("Reasoning Effort", "Low", 0))},
+		{ModelUIDView: []byte("gemini-3-7-flash-high"), ContextWindow: 400000, DefaultModelInFamily: true, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000, DisplayOption: 8, ModelFeaturesView: encodeModelFeatures(true, true, true)}, ModelFamilyMetadataView: encodeFamilyMeta("Gemini 3.7 Flash", familyEntry("Reasoning Effort", "High", 1))},
+		{ModelUIDView: []byte("claude-sonnet-4-6"), ContextWindow: 200000, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000, DisplayOption: 8}, ModelFamilyMetadataView: encodeFamilyMeta("Claude Sonnet 4.6", familyEntry("Reasoning Effort", "High", 1), familyEntry("Thinking", "No Thinking", 0))},
+		{ModelUIDView: []byte("claude-sonnet-4-6-thinking"), ContextWindow: 200000, DefaultModelInFamily: true, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000, DisplayOption: 8}, ModelFamilyMetadataView: encodeFamilyMeta("Claude Sonnet 4.6", familyEntry("Reasoning Effort", "High", 1), familyEntry("Thinking", "Thinking", 1))},
+		{ModelUIDView: []byte("claude-sonnet-4-6-thinking-1m"), ContextWindow: 1000000, DefaultModelInFamily: true, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000, DisplayOption: 8}, ModelFamilyMetadataView: encodeFamilyMeta("Claude Sonnet 4.6", familyEntry("Reasoning Effort", "High", 1), familyEntry("Thinking", "Thinking", 1), familyEntry("1M Context", "1M Context", 1))},
 	}}
 	return wire.AppendModelConfigResponse(nil, &resp)
 }
@@ -381,8 +381,8 @@ func (rec *routingRecorder) handler(t *testing.T) http.HandlerFunc {
 func (rec *routingRecorder) serveConfigs(w http.ResponseWriter) {
 	resp := wire.GetCliModelConfigsResponse{Models: []wire.ClientModelConfig{
 		{ModelUIDView: []byte("adaptive"), ModelInfo: &wire.ModelInfo{ModelRouter: true, DisplayOption: 3}},
-		{ModelUIDView: []byte("fusion"), ModelInfo: &wire.ModelInfo{ModelRouter: true, DisplayOption: 3, HarnessUIDs: [][]byte{[]byte("fusion")}, ModelFeaturesView: encodeModelFeatures(false, true, false, true)}},
-		{ModelUIDView: []byte("serial-only"), ModelInfo: &wire.ModelInfo{ModelFeaturesView: encodeModelFeatures(false, true, false, false)}},
+		{ModelUIDView: []byte("fusion"), ModelInfo: &wire.ModelInfo{ModelRouter: true, DisplayOption: 3, HarnessUIDs: [][]byte{[]byte("fusion")}, ModelFeaturesView: encodeModelFeatures(false, false, true)}},
+		{ModelUIDView: []byte("serial-only"), ModelInfo: &wire.ModelInfo{ModelFeaturesView: encodeModelFeatures(false, false, false)}},
 	}}
 	_, _ = w.Write(wire.AppendModelConfigResponse(nil, &resp))
 }
@@ -788,8 +788,8 @@ func TestCollapsedLaneRoutesReasoningEffort(t *testing.T) {
 		switch r.URL.Path {
 		case "/exa.api_server_pb.ApiServerService/GetCliModelConfigs":
 			resp := wire.GetCliModelConfigsResponse{Models: []wire.ClientModelConfig{
-				{ModelUIDView: []byte("gemini-3-7-flash-low"), ModelFamilyMetadataView: encodeFamilyMeta("Gemini 3.7 Flash", false, familyEntry("Reasoning Effort", "Low", 0))},
-				{ModelUIDView: []byte("gemini-3-7-flash-high"), DefaultModelInFamily: true, ModelFamilyMetadataView: encodeFamilyMeta("Gemini 3.7 Flash", false, familyEntry("Reasoning Effort", "High", 1))},
+				{ModelUIDView: []byte("gemini-3-7-flash-low"), ModelFamilyMetadataView: encodeFamilyMeta("Gemini 3.7 Flash", familyEntry("Reasoning Effort", "Low", 0))},
+				{ModelUIDView: []byte("gemini-3-7-flash-high"), DefaultModelInFamily: true, ModelFamilyMetadataView: encodeFamilyMeta("Gemini 3.7 Flash", familyEntry("Reasoning Effort", "High", 1))},
 			}}
 			_, _ = w.Write(wire.AppendModelConfigResponse(nil, &resp))
 		case "/exa.auth_pb.AuthService/GetUserJwt":
@@ -912,10 +912,10 @@ func appendProtoBool(dst []byte, field protowire.Number, value bool) []byte {
 	return protowire.AppendVarint(dst, 1)
 }
 
-func encodeModelFeatures(images, tools, thinking, parallel bool) []byte {
+func encodeModelFeatures(images, thinking, parallel bool) []byte {
 	var out []byte
 	out = appendProtoBool(out, 11, images)
-	out = appendProtoBool(out, 12, tools)
+	out = appendProtoBool(out, 12, true)
 	out = appendProtoBool(out, 15, thinking)
 	return appendProtoBool(out, 21, parallel)
 }
@@ -932,13 +932,13 @@ func familyEntry(key, name string, order uint64) []byte {
 	return appendProtoBytes(entry, 2, val)
 }
 
-func encodeFamilyMeta(label string, isDefault bool, entries ...[]byte) []byte {
+func encodeFamilyMeta(label string, entries ...[]byte) []byte {
 	var out []byte
 	out = appendProtoBytes(out, 1, []byte(label))
 	for _, e := range entries {
 		out = appendProtoBytes(out, 2, e)
 	}
-	return appendProtoBool(out, 3, isDefault)
+	return appendProtoBool(out, 3, false)
 }
 
 func readProtoBoolField(t *testing.T, raw []byte, number protowire.Number) bool {

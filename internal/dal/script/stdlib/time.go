@@ -42,6 +42,17 @@ func timeNow(now func() float64) builtinFunction {
 	}
 }
 
+func SleepDuration(seconds float64, invalid string) (time.Duration, error) {
+	if seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return 0, errors.New(invalid)
+	}
+	ns := seconds * float64(time.Second)
+	if ns >= 1<<63 {
+		return 0, errors.New("sleep duration exceeds the signed nanosecond range")
+	}
+	return time.Duration(ns), nil
+}
+
 func timeSleep(sleep func(time.Duration) error) builtinFunction {
 	return func(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		var value starlark.Value
@@ -52,10 +63,11 @@ func timeSleep(sleep func(time.Duration) error) builtinFunction {
 		if !ok {
 			return nil, errors.New("time.sleep expects a number")
 		}
-		if seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
-			return nil, errors.New("sleep length must be non-negative and finite")
+		d, err := SleepDuration(seconds, "sleep length must be non-negative and finite")
+		if err != nil {
+			return nil, err
 		}
-		if err := sleep(time.Duration(seconds * float64(time.Second))); err != nil {
+		if err := sleep(d); err != nil {
 			return nil, fmt.Errorf("time.sleep: %w", err)
 		}
 		return starlark.None, nil

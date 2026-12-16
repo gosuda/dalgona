@@ -170,8 +170,8 @@ func labeledModel(t *testing.T, set *labeledCatalog, initial string) *machineMod
 
 func slashMachines(t *testing.T, m *machineModel, argument string) {
 	t.Helper()
-	command, handled := m.active.model.machineSlashCommand("machines", argument)
-	if !handled || command == nil {
+	command := m.active.model.executeSlash("machines", argument)
+	if command == nil {
 		t.Fatalf("/machines %s produced no action", argument)
 	}
 	_, follow := m.Update(command())
@@ -250,6 +250,31 @@ func TestPairingFailureNeverShowsTheCode(t *testing.T) {
 	}
 }
 
+func TestNarrowMachineFormEscapeGoesBackAndOnlyWorkingCanStop(t *testing.T) {
+	t.Parallel()
+	m := labeledModel(t, new(labeledCatalog), "proof")
+	screen := &m.active.model.screen
+	screen.width, screen.height = 40, 30
+	m.openMachineForm("ssh")
+	form := m.panel.form
+	assertContains(t, strings.Join(m.panel.view(screen).actions, " "), "Esc back", "Enter continue")
+	form.step = len(form.fields())
+	assertContains(t, strings.Join(m.panel.view(screen).actions, " "), "Esc back", "Enter confirm")
+	screen.height = 6
+	actions := strings.Join(m.panel.view(screen).actions, " ")
+	if strings.Contains(actions, "confirm") || m.machineKey(press(tea.KeyEnter, 0, "")) != nil {
+		t.Fatal("invisible consent was offered or accepted")
+	}
+	assertContains(t, actions, "Esc back")
+	m.panel.working = true
+	assertContains(t, strings.Join(m.panel.view(screen).actions, " "), "Esc stop setup")
+	m.panel.working = false
+	m.machineKey(press(tea.KeyEscape, 0, ""))
+	if m.panel == nil || m.panel.form != nil || m.panel.view(screen).title != "Machines" {
+		t.Fatal("Esc did not return to Machines")
+	}
+}
+
 func TestDalgonaMachineGoingOfflineNamesTheMachineAndTheCause(t *testing.T) {
 	t.Parallel()
 	m := labeledModel(t, new(labeledCatalog), "proof")
@@ -260,9 +285,7 @@ func TestDalgonaMachineGoingOfflineNamesTheMachineAndTheCause(t *testing.T) {
 	if view.thread.state != stateDisconnected || view.input.composer.Value() != "draft stays" {
 		t.Fatalf("state = %q and draft = %q, want disconnected with the draft kept", view.thread.state, view.input.composer.Value())
 	}
-	if want := "Machine proof: offline: EOF; use /machines to connect"; view.notice != want {
-		t.Fatalf("notice = %q, want %q", view.notice, want)
-	}
+	assertContains(t, view.notice, "Machine proof offline", "EOF", "/machines to connect", "draft")
 }
 
 func filteredResumeMachines(t *testing.T) *machineModel {

@@ -35,8 +35,8 @@ func liveAnswer(t *testing.T, m model, turn, id, text string) model {
 	return m
 }
 
-func answerTurn(turn, id, text string) rpc.Turn {
-	return rpc.Turn{ID: turn, Status: "completed", Items: []rpc.Item{{ID: id, Type: "agentMessage", Text: text}}}
+func answerTurn(turn, text string) rpc.Turn {
+	return rpc.Turn{ID: turn, Status: "completed", Items: []rpc.Item{{ID: "a1", Type: "agentMessage", Text: text}}}
 }
 
 func loadThread(t *testing.T, m model, turns ...rpc.Turn) model {
@@ -71,11 +71,11 @@ func TestAnswerPrintsOncePerThreadTurnAndItem(t *testing.T) {
 	m = loadThread(t, m)
 	m = liveAnswer(t, m, "turn-1", "a1", "first answer")
 	requireCopies(t, m, "live turn-1", map[string]int{"first answer": 1})
-	m = loadThread(t, m, answerTurn("turn-1", "a1", "first answer"))
+	m = loadThread(t, m, answerTurn("turn-1", "first answer"))
 	requireCopies(t, m, "reload after the live answer", map[string]int{"first answer": 1})
 	m = liveAnswer(t, m, "turn-2", "a1", "second answer")
 	requireCopies(t, m, "same item ID in a later live turn", map[string]int{"first answer": 1, "second answer": 1})
-	turns := []rpc.Turn{answerTurn("turn-1", "a1", "first answer"), answerTurn("turn-2", "a1", "second answer"), answerTurn("turn-3", "a1", "third answer")}
+	turns := []rpc.Turn{answerTurn("turn-1", "first answer"), answerTurn("turn-2", "second answer"), answerTurn("turn-3", "third answer")}
 	m = loadThread(t, m, turns...)
 	m = loadThread(t, m, turns...)
 	requireCopies(t, m, "two reloads", map[string]int{"first answer": 1, "second answer": 1, "third answer": 1})
@@ -87,7 +87,7 @@ func TestReloadSkipsPrintedAnswerWhoseTextGrew(t *testing.T) {
 	m.screen.width = 80
 	m = loadThread(t, m)
 	m = liveAnswer(t, m, "turn-1", "a1", "first answer")
-	m = loadThread(t, m, answerTurn("turn-1", "a1", "first answer\n\nlate tail"))
+	m = loadThread(t, m, answerTurn("turn-1", "first answer\n\nlate tail"))
 	requireCopies(t, m, "reload of a printed item with more text", map[string]int{"first answer": 1, "late tail": 0})
 }
 
@@ -97,7 +97,7 @@ func TestHistoryAnswerPrintsDiagramFenceAsCard(t *testing.T) {
 	m.screen.width = 80
 	m.out.draw = func(context.Context, string, string) (string, error) { return "ART-ROW", nil }
 	text := "intro line\n\n```mermaid\ngraph LR\n a-->b\n```\n\noutro line"
-	m, command := drive(t, m, resultMsg{op: "resumed", value: &resumedThread{Thread: rpc.Thread{ID: "t1", Name: "Plan", Turns: []rpc.Turn{answerTurn("turn-1", "a1", text)}}}})
+	m, command := drive(t, m, resultMsg{op: "resumed", value: &resumedThread{Thread: rpc.Thread{ID: "t1", Name: "Plan", Turns: []rpc.Turn{answerTurn("turn-1", text)}}}})
 	requireCopies(t, m, "while the diagram renders", map[string]int{"intro line": 1, "outro line": 1, "diagram mermaid · drawing": 1, "```": 0})
 	for _, msg := range flatten(command) {
 		if drawn, ok := msg.(renderedMsg); ok {

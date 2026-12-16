@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -27,6 +28,22 @@ type exitedRunner struct {
 
 func (r *exitedRunner) Read(context.Context, string, int64) (Output, error) {
 	return Output{Exit: &Exit{Code: 0}}, nil
+}
+
+func TestStopAndAwaitExitUsesRedialUntilExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fresh := &killRecorder{}
+		dead := &deadStopRunner{stopFake: &stopFake{sigErr: errRemoteClosed}, fresh: fresh}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		started := time.Now()
+		if err := StopAndAwaitExit(ctx, dead, "interrupted", 5*time.Second); err != nil {
+			t.Fatalf("fresh runner recorded exit after KILL: %v", err)
+		}
+		if !slices.Equal(fresh.signals, []Signal{SignalTerm, SignalKill}) || time.Since(started) < 5*time.Second {
+			t.Fatalf("fresh runner saw %v over %v, want TERM and five seconds of grace before KILL", fresh.signals, time.Since(started))
+		}
+	})
 }
 
 func TestAwaitExitReturnsNilWhenExitArrivesFirst(t *testing.T) {

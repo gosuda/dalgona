@@ -30,8 +30,9 @@ var pointCases = []struct {
 	terminal  []tea.Msg
 	fill, ink color.Color
 }{
-	{name: "auto before the background reply is night blue", setting: "auto", fill: nightFill, ink: nightInk},
-	{name: "auto-soft before the background reply is soft night blue", setting: "auto-soft", fill: nightFill, ink: nightInk},
+	{name: "auto before the background reply is bold reverse", setting: "auto"},
+	{name: "auto-soft before the background reply is bold reverse", setting: "auto-soft"},
+	{name: "auto after a dark reply is night blue", setting: "auto", terminal: []tea.Msg{tea.BackgroundColorMsg{Color: color.Black}}, fill: nightFill, ink: nightInk},
 	{name: "explicit day is day blue", setting: "day", fill: dayFill, ink: dayInk},
 	{name: "auto after a light reply is day blue", setting: "auto", terminal: []tea.Msg{tea.BackgroundColorMsg{Color: color.White}}, fill: dayFill, ink: dayInk},
 	{name: "NO_COLOR before the background reply is bold reverse", setting: "auto", terminal: []tea.Msg{
@@ -142,7 +143,7 @@ func TestDecisionPointFollowsDockTheme(t *testing.T) {
 					m, _ = drive(t, m, card.request)
 					if card.name == "approval accept" {
 						unarmed := m.View().Content
-						assertContains(t, ansi.Strip(unarmed), "y accept · arming…")
+						assertDisarmedDecision(t, unarmed)
 						assertNoPointFill(t, unarmed, tc.fill)
 						m = armModel(m)
 					}
@@ -177,7 +178,7 @@ func submitRow(screen string) string {
 
 func TestQuestionActionsStayVisibleAcrossWidths(t *testing.T) {
 	t.Parallel()
-	navigation := []string{"↑/↓ move", "1-7 pick", "Space toggle", "Enter choose", "Tab next"}
+	navigation := []string{"↑/↓ move", "1-3 pick", "Space toggle", "Enter choose", "Tab next"}
 	cases := []struct {
 		name                string
 		data, title, option string
@@ -200,7 +201,7 @@ func TestQuestionActionsStayVisibleAcrossWidths(t *testing.T) {
 			row := submitRow(screen)
 			assertContains(t, row, "s submit · Esc dismiss")
 			assertContains(t, row, tc.row...)
-			assertPoint(t, view, "s submit", nightFill, nightInk)
+			assertPoint(t, view, "s submit", nil, nil)
 		})
 	}
 }

@@ -69,6 +69,7 @@ func TestPanelErrorsExplainRecoveryWithoutWireCodes(t *testing.T) {
 	} {
 		for _, width := range []int{60, 120} {
 			t.Run(fmt.Sprintf("%s/%d", op, width), func(t *testing.T) {
+				t.Parallel()
 				m := newTestModel(nil, Options{})
 				m.screen.width, m.screen.height = width, 30
 				err := errors.New("rpc error -32603: offline")
@@ -90,14 +91,12 @@ func TestDeclinedEditKeepsTargetAndDecisionWithoutDiff(t *testing.T) {
 		item := rpc.Item{Type: rpc.KindFileChange, Status: rpc.StatusDeclined, Arguments: jsontext.Value(`{"path":"notes.md"}`), Output: "outside the requested scope"}
 		for _, level := range []string{verbosityMedium, verbosityHigh, verbosityFull} {
 			view := stripANSI(strings.Join(m.renderItem(item, level), "\n"))
-			if !strings.Contains(view, "Declined notes.md: outside the requested scope") {
-				t.Errorf("%d columns, %s: missing declined target or reason: %q", width, level, view)
-			}
+			assertContains(t, view, "Declined", "notes.md", "outside the requested scope")
 		}
-		live := liveItem{Item: rpc.Item{Type: rpc.KindFileChange, Arguments: jsontext.Value(`{"input":"*** Begin Patch\n*** Update File: notes.md\n@@\n-old line\n+new line\n*** End Patch\n"}`)}}
+		live := liveItem{Type: rpc.KindFileChange, Arguments: jsontext.Value(`{"input":"*** Begin Patch\n*** Update File: notes.md\n@@\n-old line\n+new line\n*** End Patch\n"}`)}
 		item.Arguments = jsontext.Value(`{"paths":["[masked].md"]}`)
 		settled := live.settle(item)
-		assertContains(t, stripANSI(settledText(&m, settled)), "Declined [masked].md: outside the requested scope")
+		assertContains(t, stripANSI(settledText(&m, settled)), "Declined", "[masked].md", "outside the requested scope")
 		item.Arguments = nil
 		settled = live.settle(item)
 		text := stripANSI(settledText(&m, settled))

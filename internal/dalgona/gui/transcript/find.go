@@ -19,6 +19,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -27,7 +28,8 @@ import (
 const findBarWidth = 460
 
 type finder struct {
-	field      *platform.Editor
+	field      *editor.Editor
+	source     *platform.EditorInput
 	open       bool
 	focus      bool
 	prev       widget.Clickable
@@ -62,15 +64,16 @@ func (t *Transcript) ModalActive() bool {
 func (t *Transcript) OpenFind() {
 	f := &t.find
 	if f.field == nil {
-		field, err := platform.NewEditor(textinput.Policy{
+		source := platform.NewEditorInput()
+		field, err := editor.New(textinput.Policy{
 			Lines: textinput.SingleLine,
 			Limit: textinput.Limit{Unit: textinput.Bytes, Max: document.PageBytes},
-		}, textinput.Draft{})
+		}, textinput.Draft{}, source)
 		if err != nil {
 			t.notice = "Find could not open: " + err.Error()
 			return
 		}
-		f.field = field
+		f.field, f.source = field, source
 	}
 	f.open, f.focus = true, true
 }
@@ -152,28 +155,28 @@ func (f *finder) claimFocus(gtx layout.Context) {
 
 func (t *Transcript) updateFind(gtx layout.Context, env shell.Env, p *pane) bool {
 	f := &t.find
-	f.field.Clipboard, f.field.Wake = env.Clipboard, env.Wake
+	f.source.Clipboard, f.source.Wake = env.Clipboard, env.Wake
 	for {
 		ev, ok := f.field.Update(gtx)
 		if !ok {
 			return true
 		}
 		switch ev.Kind {
-		case platform.EditorCancel:
+		case editor.Cancel:
 			t.closeFind(gtx)
 			return false
-		case platform.EditorSubmit:
+		case editor.Submit:
 			if ev.Modifiers.Contain(key.ModShift) {
 				t.findStep(env, p, -1)
 			} else {
 				t.findStep(env, p, 1)
 			}
-		case platform.EditorChange:
+		case editor.Change:
 			t.findStep(env, p, 0)
-		case platform.EditorRejected:
+		case editor.Rejected:
 			f.field.TakeRejected()
 			f.status = ev.Err.Error()
-		case platform.EditorKey:
+		case editor.Key:
 		}
 	}
 }

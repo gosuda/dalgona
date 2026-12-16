@@ -194,6 +194,402 @@ test("stream bursts skip intermediate history scans and paint the newest delta",
 	}
 });
 
+async function frames(count: number): Promise<void> {
+	for (let index = 0; index < count; index += 1) {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		requestAnimationFrame(() => resolve());
+		await promise;
+	}
+}
+
+const liveCall = {
+	id: "shared",
+	turnId: "turn",
+	status: "inProgress",
+	output: "first chunk",
+	durationMs: null,
+};
+const liveCommand = {
+	...liveCall,
+	kind: "commandExecution" as const,
+	command: "pwd",
+	exitCode: null,
+};
+const liveTool = {
+	...liveCall,
+	kind: "toolCall" as const,
+	name: "read",
+	arguments: { path: "first.ts" },
+};
+const delivery = { threadId: "thread-1", turnId: liveCall.turnId };
+
+async function openCall(target: RegExp | HTMLElement) {
+	const toggle =
+		target instanceof RegExp
+			? screen.getByRole("button", { name: target, expanded: false })
+			: target;
+	await fireEvent.click(toggle);
+	const row = toggle.closest("li");
+	if (!row) throw new Error("Missing live call");
+	await fireEvent.click(
+		within(row).getByRole("button", { name: "Open full text" }),
+	);
+	const dialog = screen.getByRole("dialog");
+	return (text: string) => {
+		expect(screen.getByRole("button", { expanded: true })).toBe(toggle);
+		expect(within(row).getByText(text)).toBeTruthy();
+		expect(screen.getByRole("dialog")).toBe(dialog);
+		expect(dialog.textContent).toContain(text);
+		expect(dialog.textContent).not.toContain("sibling result");
+	};
+}
+
+const collidingCalls = [
+	{
+		live: liveCommand,
+		name: /pwd/u,
+		sibling: { ...liveCommand, command: "date" },
+		siblingName: /date/u,
+	},
+	{
+		live: liveTool,
+		name: /first\.ts/u,
+		sibling: { ...liveTool, arguments: { path: "other.ts" } },
+		siblingName: /other\.ts/u,
+	},
+];
+
+test.each(collidingCalls)(
+	"$live.kind keeps disclosure and full text when a collision arrives with completion",
+	async ({ live, name, sibling }) => {
+		const started = reduceNotification(emptyTranscript(delivery.threadId), {
+			...delivery,
+			type: "itemStarted",
+			item: live,
+		});
+		const { rerender } = render(Transcript, {
+			props: props(started.items),
+		});
+		const check = await openCall(name);
+		check(live.output);
+		const completed = { ...live, status: "completed", output: "final result" };
+		const done = reduceNotification(started, {
+			...delivery,
+			type: "itemCompleted",
+			item: completed,
+		});
+		const other = { ...sibling, status: "completed", output: "sibling result" };
+		await rerender({ items: [other, ...done.items], turnStatus: "completed" });
+		check(completed.output);
+		await rerender({ items: [...done.items, other] });
+		check(completed.output);
+		await rerender({ items: [other] });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(screen.queryByRole("button", { expanded: true })).toBeNull();
+	},
+);
+
+test.each(collidingCalls)(
+	"$live.kind closes disclosure and full text when a replay changes the invocation after a collision",
+	async ({ live, name, sibling, siblingName }) => {
+		const first = { ...live, status: "completed" };
+		const other = { ...sibling, status: "completed" };
+		const { rerender } = render(Transcript, {
+			props: { ...props([first, other]), turnStatus: "completed" },
+		});
+		await rerender({ items: [structuredClone(first)] });
+		const check = await openCall(name);
+		check(first.output);
+
+		await rerender({ items: [structuredClone(other)] });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(screen.queryByRole("button", { expanded: true })).toBeNull();
+		expect(screen.queryByText(other.output)).toBeNull();
+
+		const checkOther = await openCall(siblingName);
+		const replay = { ...structuredClone(other), output: "updated result" };
+		await rerender({ items: [replay] });
+		checkOther(replay.output);
+	},
+);
+
+test.each(collidingCalls)(
+	"$live.kind never transfers disclosure or full text to a returning sibling with the same invocation",
+	async ({ live, name }) => {
+		const first = { ...live, status: "completed" };
+		const other = { ...first, output: "sibling result" };
+		const { rerender } = render(Transcript, {
+			props: { ...props([first, other]), turnStatus: "completed" },
+		});
+		const [toggle] = screen.getAllByRole("button", { name, expanded: false });
+		if (!toggle) throw new Error("Missing first call");
+		const check = await openCall(toggle);
+		check(first.output);
+
+		await rerender({ items: [first] });
+		check(first.output);
+		await rerender({ items: [other] });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(screen.queryByRole("button", { expanded: true })).toBeNull();
+		expect(screen.queryByText(other.output)).toBeNull();
+
+		const collapsed = screen.getByRole("button", { name, expanded: false });
+		await fireEvent.click(collapsed);
+		expect(screen.getByText(other.output)).toBeTruthy();
+		expect(screen.queryByText(first.output)).toBeNull();
+	},
+);
+
+test.each(collidingCalls)(
+	"$live.kind keeps focus and disclosure on the second copy when both copies receive one completion",
+	async ({ live, name }) => {
+		const started = reduceNotification(emptyTranscript(delivery.threadId), {
+			...delivery,
+			type: "itemStarted",
+			item: live,
+		});
+		const { rerender } = render(Transcript, {
+			props: props([...started.items, ...started.items]),
+		});
+		const [first, second] = screen.getAllByRole("button", { name });
+		if (!second) throw new Error("Missing second call");
+		second.focus();
+		await fireEvent.click(second);
+		expect(screen.getByText(live.output)).toBeTruthy();
+
+		const completed = { ...live, status: "completed", output: "final result" };
+		const done = reduceNotification(started, {
+			...delivery,
+			type: "itemCompleted",
+			item: completed,
+		});
+		await rerender({
+			items: [...done.items, ...done.items],
+			turnStatus: "completed",
+		});
+		expect(document.activeElement).toBe(second);
+		expect(screen.getAllByRole("button", { name })[1]).toBe(second);
+		expect(screen.getByRole("button", { expanded: true })).toBe(second);
+		expect(screen.getByRole("button", { expanded: false })).toBe(first);
+		expect(screen.getByText(completed.output)).toBeTruthy();
+		expect(screen.queryByText(live.output)).toBeNull();
+	},
+);
+
+test("a duplicate live command keeps its open result through delta, replay and reorder but not a clone", async () => {
+	const past = {
+		...liveCommand,
+		command: "date",
+		status: "completed",
+		output: "sibling result",
+	};
+	const state = {
+		...emptyTranscript(delivery.threadId),
+		items: [past, liveCommand, reply("later", "later", true)],
+	};
+	const { rerender } = render(Transcript, { props: props(state.items) });
+	const check = await openCall(/pwd/u);
+	const streamed = reduceNotification(state, {
+		...delivery,
+		type: "delta",
+		channel: "command",
+		itemId: liveCommand.id,
+		delta: " and more",
+	});
+	await rerender({ items: streamed.items });
+	await frames(1);
+	await tick();
+	check("first chunk and more");
+	const replayed = reduceNotification(streamed, {
+		...delivery,
+		type: "itemStarted",
+		item: { ...liveCommand },
+	});
+	await rerender({ items: replayed.items });
+	await frames(1);
+	await tick();
+	check("first chunk and more");
+	const completed = { ...liveCommand, status: "completed", output: "final" };
+	const done = reduceNotification(replayed, {
+		...delivery,
+		type: "itemCompleted",
+		item: completed,
+	});
+	await rerender({
+		items: [...done.items.slice(1), past],
+		turnStatus: "completed",
+	});
+	check(completed.output);
+	await rerender({ items: [{ ...completed }, past] });
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByRole("button", { expanded: true })).toBeNull();
+});
+
+test.each([
+	{ insertion: "before", survivor: "incumbent" },
+	{ insertion: "after", survivor: "incumbent" },
+	{ insertion: "before", survivor: "newcomer" },
+	{ insertion: "after", survivor: "newcomer" },
+])(
+	"after insertion $insertion, only the surviving $survivor keeps disclosure and full text",
+	async ({ insertion, survivor }) => {
+		const a = { ...liveCommand, status: "completed" };
+		const b = { ...a, command: "date", output: "second chunk" };
+		const { rerender } = render(Transcript, {
+			props: { ...props([a]), turnStatus: "completed" },
+		});
+		await rerender({ items: insertion === "before" ? [b, a] : [a, b] });
+		const chosen = survivor === "incumbent" ? a : b;
+		const other = chosen === a ? b : a;
+		const check = await openCall(chosen === a ? /pwd/u : /date/u);
+		await rerender({ items: [chosen] });
+		check(chosen.output);
+		await rerender({ items: [{ ...other }] });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(screen.queryByRole("button", { expanded: true })).toBeNull();
+		const collapsed = screen.getByRole("button", { expanded: false });
+		expect(collapsed.textContent).toContain(other.command);
+		expect(screen.queryByText(other.output)).toBeNull();
+	},
+);
+
+test("completion and reorder keep disclosure and full text on the second copy of a live command", async () => {
+	const command = { ...liveCommand };
+	const state = {
+		...emptyTranscript(delivery.threadId),
+		items: [command, command],
+	};
+	const { rerender } = render(Transcript, { props: props(state.items) });
+	const [first, second] = screen.getAllByRole("button", {
+		name: /pwd/u,
+		expanded: false,
+	});
+	if (!second) throw new Error("Missing second command");
+	const check = await openCall(second);
+	check(command.output);
+
+	const completed = { ...command, status: "completed", output: "final result" };
+	const done = reduceNotification(state, {
+		...delivery,
+		type: "itemCompleted",
+		item: completed,
+	});
+	for (const { items, openIndex } of [
+		{ items: done.items, openIndex: 1 },
+		{ items: done.items.toReversed(), openIndex: 0 },
+	]) {
+		await rerender({ items });
+		await frames(1);
+		await tick();
+		check(completed.output);
+		const toggles = screen.getAllByRole("button", { name: /pwd/u });
+		expect(toggles[openIndex]).toBe(second);
+		expect(screen.getByRole("button", { expanded: false })).toBe(first);
+		expect(screen.queryByText(command.output)).toBeNull();
+	}
+	const survivor = done.items[1];
+	if (!survivor) throw new Error("Missing completed command");
+	await rerender({ items: [survivor] });
+	await frames(1);
+	await tick();
+	check(completed.output);
+	expect(screen.getByRole("button", { name: /pwd/u })).toBe(second);
+
+	await rerender({ items: [command] });
+	await frames(1);
+	await tick();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByRole("button", { expanded: true })).toBeNull();
+	expect(screen.queryByText(command.output)).toBeNull();
+	await fireEvent.click(
+		screen.getByRole("button", { name: /pwd/u, expanded: false }),
+	);
+	expect(screen.getByText(command.output)).toBeTruthy();
+	expect(screen.queryByText(completed.output)).toBeNull();
+});
+
+test("appending after the same command twice preserves the chosen control and focus", async () => {
+	const a = { ...liveCommand, status: "completed" };
+	const c = { ...a, command: "date", output: "other result" };
+	const { rerender } = render(Transcript, {
+		props: { ...props([a, a]), turnStatus: "completed" },
+	});
+	const [first, second] = screen.getAllByRole("button", { name: /pwd/u });
+	if (!second) throw new Error("Missing second command");
+	second.focus();
+	await fireEvent.click(second);
+	await rerender({ items: [a, a, c] });
+	expect(document.activeElement).toBe(second);
+	expect(screen.getByRole("button", { expanded: true })).toBe(second);
+	expect(screen.getByRole("button", { name: /pwd/u, expanded: false })).toBe(
+		first,
+	);
+	expect(screen.getByText(a.output)).toBeTruthy();
+	expect(screen.queryByText(c.output)).toBeNull();
+});
+
+test("Ask facts disappear while a previously unique call is ambiguous", async () => {
+	const ask = { ...liveTool, name: "ask", status: "completed" };
+	const questionFacts = new Map([
+		[itemKey(ask.turnId, ask.id), { count: 2, resolution: "answered" }],
+	]);
+	const { rerender } = render(Transcript, {
+		props: { ...props([ask]), questionFacts, turnStatus: "completed" },
+	});
+	expect(screen.getByText("2 questions")).toBeTruthy();
+	await rerender({ items: [ask, { ...ask }] });
+	expect(screen.queryByText("2 questions")).toBeNull();
+	expect(screen.queryByText("Answered")).toBeNull();
+	await rerender({ items: [ask] });
+	expect(screen.getByText("2 questions")).toBeTruthy();
+	await rerender({ items: [liveTool] });
+	const check = await openCall(/first\.ts/u);
+	await rerender({ items: [ask, liveTool] });
+	check(liveTool.output);
+	expect(screen.queryByText("2 questions")).toBeNull();
+	await rerender({ items: [ask] });
+	await rerender({ items: [{ ...liveTool }] });
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByRole("button", { expanded: true })).toBeNull();
+});
+
+test("disclosure and review cannot transfer to a reordered replacement with duplicate IDs", async () => {
+	const first = {
+		kind: "commandExecution" as const,
+		turnId: "turn",
+		id: "same",
+		command: "pwd",
+		status: "completed",
+		output: "first result",
+		exitCode: 0,
+		durationMs: null,
+	};
+	const second = { ...first, command: "date", output: "other result" };
+	const { rerender } = render(Transcript, {
+		props: { ...props([first, second]), turnStatus: "completed" },
+	});
+	const toggle = screen.getByRole("button", { name: /pwd/u });
+	await fireEvent.click(toggle);
+	const row = toggle.closest("li");
+	if (!row) throw new Error("Missing command row");
+	await fireEvent.click(
+		within(row).getByRole("button", { name: "Open full text" }),
+	);
+	const dialog = screen.getByRole("dialog");
+	expect(dialog.textContent).toContain(first.output);
+	await rerender({ items: [second, first] });
+	expect(screen.getByRole("button", { expanded: true })).toBe(toggle);
+	expect(within(row).getByText(first.output)).toBeTruthy();
+	expect(dialog.textContent).toContain(first.output);
+	expect(dialog.textContent).not.toContain(second.output);
+	await rerender({ items: [{ ...first }, { ...second }] });
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByRole("button", { expanded: true })).toBeNull();
+	expect(screen.queryByText(second.output)).toBeNull();
+	await rerender({ items: [first, second] });
+	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("a stale spill cannot request the next page or replace a reopened command", async () => {
 	const command: TranscriptItem = {
 		id: "same",
@@ -587,14 +983,6 @@ describe("following the end", () => {
 		};
 	}
 
-	async function frames(count: number): Promise<void> {
-		for (let index = 0; index < count; index += 1) {
-			const { promise, resolve } = Promise.withResolvers<void>();
-			requestAnimationFrame(() => resolve());
-			await promise;
-		}
-	}
-
 	const jump = () => screen.queryByRole("button", { name: /Jump to latest/ });
 
 	test("output that arrives before the scroll event of the follow scroll keeps following", async () => {
@@ -861,95 +1249,39 @@ describe("following the end", () => {
 });
 
 describe("transcript scannability, thinking blocks, turn actions, and search", () => {
-	test.each([2, 3, 4, 5, 6])("medium folds at five: %i lines", (count) => {
-		const output = ["one", "two", "three", "four", "five", "six"]
-			.slice(0, count)
-			.join("\n");
-		const { container } = render(Transcript, {
-			props: props([
-				{
-					id: "lookup",
-					kind: "toolCall",
-					name: "lookup",
-					arguments: {},
-					output,
-					status: "completed",
-					durationMs: 10,
-				},
-			]),
-		});
-		const visible = container.querySelector("article > pre")?.textContent;
-		if (count < 5) {
-			expect(visible).toBe(output);
-			expect(screen.queryByText(/more lines/u)).toBeNull();
-			return;
-		}
-		expect(visible).toBe("one\ntwo\nthree");
-		expect(screen.getByText(`… ${count - 3} more lines`)).toBeTruthy();
-	});
-
-	test("medium keeps three tool lines and opens all ten", async () => {
-		const output =
-			"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
-		const { container } = render(Transcript, {
-			props: props([
-				{
-					id: "lookup",
-					kind: "toolCall",
-					name: "lookup",
-					arguments: {},
-					output,
-					status: "completed",
-					durationMs: 10,
-				},
-			]),
-		});
-		expect(container.querySelector("article > pre")?.textContent).toBe(
-			"one\ntwo\nthree",
-		);
-		expect(screen.getByText(/… 7 more lines/u)).toBeTruthy();
-		await fireEvent.click(screen.getByRole("button", { name: "Show all" }));
-		expect(
-			screen.getByText(/four five six seven eight nine ten/u),
-		).toBeTruthy();
-	});
-
-	test("collapses consecutive explore calls into a consequence-named collapsible group in default verbosity", () => {
-		const { container } = render(Transcript, {
-			props: {
-				...props([
-					{
-						id: "e1",
-						kind: "toolCall",
-						name: "read_file",
-						arguments: { path: "a.ts" },
-						output: "alpha",
-						status: "completed",
-						durationMs: 10,
-					},
-					{
-						id: "e2",
-						kind: "toolCall",
-						name: "grep",
-						arguments: { pattern: "foo" },
-						output: "match",
-						status: "completed",
-						durationMs: 15,
-					},
-				]),
-				turnStatus: "completed",
-			},
-		});
-		const rows = container.querySelectorAll(".items > li");
-		expect(rows).toHaveLength(1);
-		expect(
-			rows[0]?.querySelector(".consequence-label")?.textContent?.trim(),
-		).toBe("Explore");
-		expect(rows[0]?.querySelector(".tool-group")?.textContent).toBe(
-			"Explored 2 steps",
-		);
-		expect(rows[0]?.querySelectorAll(".group-members > li")).toHaveLength(2);
-	});
+	test.each(["low", "medium", "high"] as const)(
+		"%s keeps consecutive reads separate and expands only the selected result",
+		async (verbosity) => {
+			const calls = ["first", "second"].map((id) => ({
+				id,
+				kind: "toolCall" as const,
+				name: "read",
+				arguments: { path: `${id}.txt` },
+				output: `${id} body`,
+				status: "completed",
+				durationMs: 15,
+			}));
+			const { container, rerender } = render(Transcript, {
+				props: { ...props(calls), verbosity, turnStatus: "completed" },
+			});
+			expect(screen.getAllByRole("listitem")).toHaveLength(2);
+			expect(container.textContent).not.toContain("body");
+			const first = screen.getByRole("button", {
+				expanded: false,
+				name: /read.*first.txt.*Done/u,
+			});
+			const second = screen.getByRole("button", {
+				expanded: false,
+				name: /read.*second.txt.*Done/u,
+			});
+			await fireEvent.click(second);
+			await rerender({ verbosity: verbosity === "high" ? "low" : "high" });
+			expect(screen.getByRole("button", { expanded: true })).toBe(second);
+			expect(first.getAttribute("aria-expanded")).toBe("false");
+			expect(container.textContent).toContain("second body");
+			expect(container.textContent).not.toContain("first body");
+		},
+	);
 
 	test("renders inline collapsible Thinking block with line count and duration in default verbosity", () => {
 		const { container } = render(Transcript, {

@@ -31,6 +31,7 @@ func TestInteractiveSettingsDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("status_hide = %v, want empty", cfg.StatusHide)
 	}
 	requireConfigValue(t, cfg.Notifications, true)
+	requireConfigValue(t, cfg.Setting("reduce_motion"), false)
 
 	cfg, err = loadConfig(t, config.ProductDalgona, "", "theme = \"auto-soft\"\nicons = \"nerd\"\n", config.Flags{})
 	if err != nil {
@@ -39,7 +40,8 @@ func TestInteractiveSettingsDefaultsAndValidation(t *testing.T) {
 	requireConfigValue(t, cfg.Theme, config.ThemeAutoSoft)
 	requireConfigValue(t, cfg.Icons, config.IconsNerd)
 
-	requireLoadFailure(t, "icons = \"emoji\"\n", "icons must be one of auto, unicode, nerd")
+	requireLoadFailure(t, "icons = \"emoji\"\n", "icons must be one of auto, unicode, nerd, ascii")
+	requireLoadFailure(t, "reduce_motion = \"true\"\n", "settings.toml")
 	requireLoadFailure(t, "verbosity = \"loud\"\n", "verbosity must be one of low, medium, high")
 	requireLoadFailure(t, "status_hide = [\"model\"]\n", "status_hide: model cannot be hidden")
 	requireLoadFailure(t, "status_hide = [\"nope\"]\n", "status_hide: unsupported item nope")
@@ -91,6 +93,7 @@ func TestConfigWithAppliesAndRejectsSettings(t *testing.T) {
 	}{
 		{edit: config.SettingEdit{Key: "approval", Value: "edits"}, want: "approval must be one of auto, yolo, ask"},
 		{edit: config.SettingEdit{Key: "notifications", Value: "yes"}, want: "notifications must be a boolean"},
+		{edit: config.SettingEdit{Key: "reduce_motion", Value: "true"}, want: "reduce_motion must be a boolean"},
 		{edit: config.SettingEdit{Key: "status_hide", Value: "folder"}, want: "status_hide must be a list of strings"},
 		{edit: config.SettingEdit{Key: "status_hide", Value: []string{"model"}}, want: "status_hide: model cannot be hidden"},
 		{edit: config.SettingEdit{Key: "remotes.work", Value: "x"}, want: "unsupported setting remotes.work"},
@@ -153,6 +156,7 @@ func TestInteractiveSettingsRegistryMatchesDefaultsAndOrder(t *testing.T) {
 		"tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
 		"verbosity", "theme", "icons", "status_hide",
 		"edit_review.enabled", "memory.enabled", "lsp.enabled", "notifications",
+		"reduce_motion",
 	}
 	gotKeys := make([]string, 0, len(config.InteractiveSettings))
 	for _, spec := range config.InteractiveSettings {
@@ -189,8 +193,8 @@ func requireInteractiveProductAvailability(t *testing.T) {
 			t.Fatalf("setting %s unavailable for dalgona", spec.Key)
 		}
 	}
-	if !slices.Equal(dalgonaOnly, []string{"edit_review.enabled", "memory.enabled", "lsp.enabled"}) || dalCount != 14 {
-		t.Fatalf("dalgonaOnly = %v, dalCount = %d, want [edit_review.enabled memory.enabled lsp.enabled] and 14", dalgonaOnly, dalCount)
+	if !slices.Equal(dalgonaOnly, []string{"edit_review.enabled", "memory.enabled", "lsp.enabled"}) || dalCount != 15 {
+		t.Fatalf("dalgonaOnly = %v, dalCount = %d, want [edit_review.enabled memory.enabled lsp.enabled] and 15", dalgonaOnly, dalCount)
 	}
 }
 
@@ -232,6 +236,7 @@ func TestConfigWithAppliesExpandedInteractiveSettings(t *testing.T) {
 		config.SettingEdit{Key: "memory.enabled", Value: false},
 		config.SettingEdit{Key: "lsp.enabled", Value: true},
 		config.SettingEdit{Key: "notifications", Value: false},
+		config.SettingEdit{Key: "reduce_motion", Value: true},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -250,6 +255,7 @@ func TestConfigWithAppliesExpandedInteractiveSettings(t *testing.T) {
 	requireConfigValue(t, cfg.Setting("usage_reserve_pct"), 37)
 	requireConfigValue(t, cfg.Setting("memory.enabled"), false)
 	requireConfigValue(t, cfg.Setting("lsp.enabled"), true)
+	requireConfigValue(t, cfg.Setting("reduce_motion"), true)
 	for _, tc := range []struct {
 		edit config.SettingEdit
 		want string

@@ -128,7 +128,7 @@ func runPTYStartupScenario(t *testing.T, bin ptyBinaries) {
 	})
 
 	waitForStartupDock(t, s, filepath.Base(ws), 36)
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	assertStartupVisuals(t, s, filepath.Base(ws))
 	assertBinarySlashPaletteParity(t, s)
 
@@ -158,7 +158,7 @@ func runPTYDiagramKittyScenario(t *testing.T, bin ptyBinaries) {
 	})
 
 	waitForStartupDock(t, s, filepath.Base(ws), 36)
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	s.sendInput(t, "show diagrams\r")
 
 	s.waitUntil(t, "d2 and mermaid diagrams rendered", ptyWaitTimeout, func(history, screen, _ string) bool {
@@ -167,14 +167,14 @@ func runPTYDiagramKittyScenario(t *testing.T, bin ptyBinaries) {
 			strings.Contains(all, "diagram mermaid ·") &&
 			strings.Contains(all, "Diagrams ready.")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	assertDiagramsRenderedNotFailed(t, s)
 
 	s.sendInput(t, "\x0f")
 	s.waitUntil(t, "review alt-screen open", ptyWaitTimeout, func(_, _, _ string) bool {
 		return s.isAltScreen() && strings.HasPrefix(s.physicalRow(0), "Review · ")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 
 	stepToDiagramAndCycleKitty(t, s, "diagram mermaid", []string{"alpha", "beta"}, []string{"graph LR", "alpha --> beta"})
 	stepToDiagramAndCycleKitty(t, s, "diagram d2", []string{"client", "server"}, []string{"client -> server: request"})
@@ -183,7 +183,7 @@ func runPTYDiagramKittyScenario(t *testing.T, bin ptyBinaries) {
 	s.waitUntil(t, "review closed back to primary dock", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return !s.isAltScreen() && strings.Contains(screen, "local/qwen-test")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 
 	exitCode := s.quitCleanly(t)
 	if exitCode != 0 {
@@ -216,8 +216,8 @@ func stepToDiagramAndCycleKitty(t *testing.T, s *ptySession, headerWant string, 
 		head := s.physicalRow(0)
 		return strings.Contains(head, headerWant) && strings.Contains(head, "· box")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
-	assertReviewFrameBounded(t, s, 120, 36, headerWant, "· box")
+	s.waitSettled(t, ptySettleQuiet)
+	assertReviewFrameBounded(t, s, headerWant, "· box")
 	assertScreenHasAll(t, s, headerWant+" box art", boxTokens...)
 
 	beforeUploads := len(kittyUploadIDs(s.rawString()))
@@ -227,21 +227,21 @@ func stepToDiagramAndCycleKitty(t *testing.T, s *ptySession, headerWant string, 
 			len(kittyUploadIDs(raw)) > beforeUploads &&
 			strings.ContainsRune(raw, kitty.Placeholder)
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
-	assertReviewFrameBounded(t, s, 120, 36, headerWant, "· image")
+	s.waitSettled(t, ptySettleQuiet)
+	assertReviewFrameBounded(t, s, headerWant, "· image")
 
 	s.sendInput(t, "m")
 	s.waitUntil(t, headerWant+" source mode", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(s.physicalRow(0), "· source") && containsAll(screen, sourceTokens...)
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
-	assertReviewFrameBounded(t, s, 120, 36, headerWant, "· source")
+	s.waitSettled(t, ptySettleQuiet)
+	assertReviewFrameBounded(t, s, headerWant, "· source")
 
 	s.sendInput(t, "m")
 	s.waitUntil(t, headerWant+" cycled back to box mode", ptyWaitTimeout, func(_, _, _ string) bool {
 		return strings.Contains(s.physicalRow(0), "· box")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 }
 
 func runPTYDiagramItermScenario(t *testing.T, bin ptyBinaries) {
@@ -259,13 +259,13 @@ func runPTYDiagramItermScenario(t *testing.T, bin ptyBinaries) {
 	})
 
 	waitForStartupDock(t, s, filepath.Base(ws), 36)
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	s.sendInput(t, "show diagrams\r")
 	s.waitUntil(t, "iterm diagrams rendered", ptyWaitTimeout, func(history, screen, _ string) bool {
 		all := history + "\n" + screen
 		return strings.Contains(all, "diagram mermaid ·") && strings.Contains(all, "Diagrams ready.")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 
 	s.sendInput(t, "\x0f")
 	s.waitUntil(t, "iterm review opened", ptyWaitTimeout, func(_, _, _ string) bool {
@@ -280,12 +280,12 @@ func runPTYDiagramItermScenario(t *testing.T, bin ptyBinaries) {
 	s.waitUntil(t, "iterm OSC 1337 image emitted", ptyWaitTimeout, func(_, _, raw string) bool {
 		return strings.Contains(s.physicalRow(0), "· image") && strings.Contains(raw, "\x1b]1337;File=")
 	})
-	assertReviewFrameBounded(t, s, 120, 36, "diagram mermaid", "· image")
+	assertReviewFrameBounded(t, s, "diagram mermaid", "· image")
 	s.sendInput(t, "m")
 	s.waitUntil(t, "iterm mermaid source mode", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(s.physicalRow(0), "· source") && strings.Contains(screen, "alpha --> beta")
 	})
-	assertReviewFrameBounded(t, s, 120, 36, "diagram mermaid", "· source")
+	assertReviewFrameBounded(t, s, "diagram mermaid", "· source")
 	s.sendInput(t, "\x1b")
 	s.waitUntil(t, "iterm review closed", ptyWaitTimeout, func(_, _, _ string) bool {
 		return !s.isAltScreen()
@@ -311,12 +311,14 @@ func runPTYApprovalArmingSteerScenario(t *testing.T, bin ptyBinaries) {
 	})
 
 	waitForStartupDock(t, s, filepath.Base(ws), 36)
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	s.sendInput(t, "run approved command\r")
 
 	s.waitUntil(t, "unarmed approval card shown", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
-			strings.Contains(screen, "y accept · arming…")
+			strings.Contains(screen, "Please wait") &&
+			!strings.Contains(screen, "y accept") &&
+			!strings.Contains(screen, "a accept for thread")
 	})
 	s.sendInput(t, "y")
 	time.Sleep(ptyArmHoldCheck)
@@ -325,7 +327,7 @@ func runPTYApprovalArmingSteerScenario(t *testing.T, bin ptyBinaries) {
 	s.waitUntil(t, "approval card armed past 500ms", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
 			strings.Contains(screen, "y accept") &&
-			!strings.Contains(screen, "arming…")
+			!strings.Contains(screen, "Please wait")
 	})
 
 	steerWhileApprovingAndAccept(t, s)
@@ -353,7 +355,9 @@ func steerWhileApprovingAndAccept(t *testing.T, s *ptySession) {
 	s.sendInput(t, "\r")
 	s.waitUntil(t, "steer submitted and approval re-armed", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
-			strings.Contains(screen, "y accept · arming…")
+			strings.Contains(screen, "Please wait") &&
+			!strings.Contains(screen, "y accept") &&
+			!strings.Contains(screen, "a accept for thread")
 	})
 	s.sendInput(t, "y")
 	time.Sleep(ptyArmHoldCheck)
@@ -362,7 +366,7 @@ func steerWhileApprovingAndAccept(t *testing.T, s *ptySession) {
 	s.waitUntil(t, "re-armed approval ready past 500ms", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
 			strings.Contains(screen, "y accept") &&
-			!strings.Contains(screen, "arming…")
+			!strings.Contains(screen, "Please wait")
 	})
 	s.sendInput(t, "y")
 	s.waitUntil(t, "approved command and steered answer finished", ptyWaitTimeout, func(history, screen, _ string) bool {
@@ -370,7 +374,7 @@ func steerWhileApprovingAndAccept(t *testing.T, s *ptySession) {
 		return !strings.Contains(screen, "Approval · Run command") &&
 			strings.Contains(all, "Approved and steered cleanly.")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 }
 
 func assertApprovalStillOpen(t *testing.T, s *ptySession, phase string) {
@@ -433,13 +437,13 @@ func runPTYResizeCleanExitScenario(t *testing.T, bin ptyBinaries) {
 	})
 
 	waitForStartupDock(t, s, wsName, 36)
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 
 	s.sendInput(t, "?")
 	s.waitUntil(t, "help panel open at 120x36", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "╭─ Keys") && strings.Contains(screen, "╰─ ")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	assertPanelAndDockFit(t, s, 120, 36)
 
 	resizeAndVerifyHelpDock(t, s, 60, 24, "")
@@ -449,13 +453,13 @@ func runPTYResizeCleanExitScenario(t *testing.T, bin ptyBinaries) {
 	s.waitUntil(t, "help panel closed after resize", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return !strings.Contains(screen, "╭─ Keys") && strings.Contains(s.physicalRow(35), "dal")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 
 	s.sendInput(t, "hello\r")
 	s.waitUntil(t, "post-resize prompt answered", ptyWaitTimeout, func(history, screen, _ string) bool {
 		return strings.Contains(history+"\n"+screen, "Hello from pty e2e.")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 
 	if exitCode := s.quitCleanly(t); exitCode != 0 {
 		t.Fatalf("dal resize exit code = %d, want 0", exitCode)
@@ -475,7 +479,7 @@ func resizeAndVerifyHelpDock(t *testing.T, s *ptySession, cols, rows uint16, wan
 		}
 		return strings.Contains(screen, "╭─ Keys") && strings.Contains(screen, "╰─ ") && findHairlineRow(s, w, h) >= 0
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	assertPanelAndDockFit(t, s, w, h)
 }
 
@@ -601,13 +605,13 @@ func assertHairlineStyledFaintNoBg(t *testing.T, s *ptySession, y, width int) {
 	}
 }
 
-func assertReviewFrameBounded(t *testing.T, s *ptySession, cols, rows int, wantHeader ...string) {
+func assertReviewFrameBounded(t *testing.T, s *ptySession, wantHeader ...string) {
 	t.Helper()
 	if !s.isAltScreen() {
 		t.Fatal("review frame is not on the alternate screen")
 	}
-	assertReviewChrome(t, s, rows, wantHeader...)
-	assertRowsFitWidth(t, s, cols, rows)
+	assertReviewChrome(t, s, s.rows, wantHeader...)
+	assertRowsFitWidth(t, s, s.cols, s.rows)
 }
 
 func assertReviewChrome(t *testing.T, s *ptySession, rows int, wantHeader ...string) {
@@ -800,6 +804,11 @@ func (p *stubProcess) drainStderr(pipe io.ReadCloser, ready chan<- string) {
 				sent = true
 			}
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		p.mu.Lock()
+		fmt.Fprintf(&p.stderr, "llmstub stderr scan: %v\n", err)
+		p.mu.Unlock()
 	}
 }
 
@@ -1042,9 +1051,9 @@ func (s *ptySession) waitUntil(t *testing.T, what string, timeout time.Duration,
 	}
 }
 
-func (s *ptySession) waitSettled(t *testing.T, quiet, timeout time.Duration) {
+func (s *ptySession) waitSettled(t *testing.T, quiet time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(ptyWaitTimeout)
 	for {
 		s.mu.Lock()
 		elapsed := time.Since(s.lastOutput)
@@ -1053,7 +1062,7 @@ func (s *ptySession) waitSettled(t *testing.T, quiet, timeout time.Duration) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("PTY output never settled for %v within %v", quiet, timeout)
+			t.Fatalf("PTY output never settled for %v within %v", quiet, ptyWaitTimeout)
 		}
 		time.Sleep(min(quiet-elapsed, 20*time.Millisecond))
 	}
@@ -1238,7 +1247,7 @@ func startHumanePTYSession(t *testing.T, cols, rows uint16) *humanePTYEnv {
 	s.waitUntil(t, "in-process PTY startup", ptyWaitTimeout, func(history, screen, _ string) bool {
 		return strings.Contains(history+"\n"+screen, "dal") && strings.Contains(screen, "local/qwen-test")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	return env
 }
 
@@ -1446,7 +1455,7 @@ func assertPTYSubagentDock(t *testing.T, env *humanePTYEnv) {
 	s.waitUntil(t, "committed transcript row", ptyWaitTimeout, func(history, screen, _ string) bool {
 		return strings.Contains(history+"\n"+screen, "Immutable baseline transcript row.")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 
 	idleDock := ptyDockRowCount(s)
 	if idleDock != 4 {
@@ -1457,9 +1466,9 @@ func assertPTYSubagentDock(t *testing.T, env *humanePTYEnv) {
 		Item: rpc.Item{Type: "dynamicToolCall", ID: "sub-1", Tool: "task", Status: "inProgress", Arguments: jsontext.Value(`{"prompt":"auth"}`)},
 	})
 	s.waitUntil(t, "fixed-slot subagent capsule (1 working)", ptyWaitTimeout, func(_, screen, _ string) bool {
-		return strings.Contains(screen, "Agents · 0 waiting · 1 working")
+		return strings.Contains(screen, "1 Working   0 Waiting   0 Failed")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	if got := ptyDockRowCount(s); got != idleDock {
 		t.Fatalf("active subagent PTY dock height = %d, want zero-jitter %d", got, idleDock)
 	}
@@ -1477,9 +1486,9 @@ func assertPTYSubagentDock(t *testing.T, env *humanePTYEnv) {
 		},
 	})
 	s.waitUntil(t, "batched 2 active subagent capsule", ptyWaitTimeout, func(_, screen, _ string) bool {
-		return strings.Contains(screen, "Agents · 0 waiting · 2 working")
+		return strings.Contains(screen, "2 Working   0 Waiting   0 Failed")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	if got := ptyDockRowCount(s); got != idleDock {
 		t.Fatalf("subagent PTY dock height drifted to %d, want fixed %d", got, idleDock)
 	}
@@ -1488,9 +1497,9 @@ func assertPTYSubagentDock(t *testing.T, env *humanePTYEnv) {
 		ThreadID: "t-pty-1", Turn: rpc.Turn{ID: "turn-1", Status: "completed"},
 	})
 	s.waitUntil(t, "subagent capsule cleared on turn end", ptyWaitTimeout, func(_, screen, _ string) bool {
-		return !strings.Contains(screen, "Agents ·") && ptyDockRowCount(s) == idleDock
+		return !strings.Contains(screen, "Agents ·") && !strings.Contains(screen, " Working   ") && ptyDockRowCount(s) == idleDock
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 }
 
 func assertPTYBtwZeroMutation(t *testing.T, s *ptySession) {
@@ -1504,7 +1513,7 @@ func assertPTYBtwZeroMutation(t *testing.T, s *ptySession) {
 	s.waitUntil(t, "/btw modal closed", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return !strings.Contains(screen, "Side question (/btw)")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 
 	transcriptAfter := ptyTranscriptAboveDock(s)
 	if strings.Contains(transcriptAfter, "Lock conn before state.") || strings.Contains(transcriptAfter, "explain lock order") {
@@ -1516,6 +1525,9 @@ func assertPTYBtwZeroMutation(t *testing.T, s *ptySession) {
 }
 
 func TestTUIPTYHumaneHarness(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("LC_ALL", "C.UTF-8")
+	t.Setenv("KITTY_WINDOW_ID", "")
 	env := startHumanePTYSession(t, 120, 36)
 	assertPTYSubagentDock(t, env)
 	assertPTYBtwZeroMutation(t, env.session)

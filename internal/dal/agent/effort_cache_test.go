@@ -2,21 +2,26 @@ package agent
 
 import (
 	"testing"
-	"time"
 
 	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestExplicitEffortCacheWarning(t *testing.T) {
 	t.Parallel()
-	t.Run("unsafe", func(t *testing.T) { checkEffortWarning(t, false) })
-	t.Run("safe", func(t *testing.T) { checkEffortWarning(t, true) })
+	t.Run("unsafe", func(t *testing.T) {
+		t.Parallel()
+		checkEffortWarning(t, false)
+	})
+	t.Run("safe", func(t *testing.T) {
+		t.Parallel()
+		checkEffortWarning(t, true)
+	})
 }
 
 func checkEffortWarning(t *testing.T, safe bool) {
 	t.Helper()
 	h := newHarness(t)
-	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", CacheSafeEffort: safe, Efforts: []string{"low", "high"}}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", CacheSafeEffort: safe, Efforts: []string{"low", "high"}}})
 	thread := h.start()
 	sub := thread.Subscribe()
 	for i, level := range []string{"low", "low", "high", "low"} {

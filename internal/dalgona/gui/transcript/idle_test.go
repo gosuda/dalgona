@@ -27,6 +27,8 @@ import (
 
 func TestTranscriptIdleRequestsNoPollingFrames(t *testing.T) {
 	withTranscript(t, spillTurn, func(t *testing.T, h *harness) {
+		h.click("Details")
+		h.settle()
 		h.settleUntil("Showing the last 10 of 30000 lines.")
 		_, _ = h.router.WakeupTime()
 		for i := range 5 {
@@ -40,8 +42,11 @@ func TestTranscriptIdleRequestsNoPollingFrames(t *testing.T) {
 
 func TestTranscriptPendingAccessSchedulesDeadlineWithoutPolling(t *testing.T) {
 	withTranscript(t, spillTurn, func(t *testing.T, h *harness) {
+		h.click("Details")
+		h.settle()
 		h.ax = accesstest.New()
 		h.frame()
+		_, _ = h.router.WakeupTime()
 		n := h.ax.Find(t, studyRangeName, platform.RoleDocument)
 		call := readCall{content: h.d.turns[0].Items[0].Contents[2].ContentID, offset: accessPageBytes}
 		gate := holdAccessRead(h, call)
@@ -89,6 +94,8 @@ func TestTranscriptDragStopsInvalidatingAtViewportEdge(t *testing.T) {
 
 func TestTranscriptPendingLoaderAndCopyScheduleNoPollingFrames(t *testing.T) {
 	withTranscript(t, spillTurn, func(t *testing.T, h *harness) {
+		h.click("Details")
+		h.settle()
 		h.settleUntil("Showing the last 10 of 30000 lines.")
 		contentID := h.d.turns[0].Items[0].Contents[2].ContentID
 		gate := make(chan struct{})
@@ -149,6 +156,11 @@ func withWakeTranscript(t *testing.T, save func(context.Context, platform.Dialog
 	defer h.tr.Close()
 	d.owner.Submit(state.Connect{Endpoint: "local"})
 	d.owner.Submit(state.OpenView{Window: "w1", Thread: h.key})
+	driveOnWake(t, h, woke, func() bool {
+		h.frame()
+		return h.has("Details")
+	})
+	h.click("Details")
 	driveOnWake(t, h, woke, func() bool {
 		h.frame()
 		return h.has("Showing the last 10 of 30000 lines.")

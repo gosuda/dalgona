@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -63,9 +64,9 @@ func TestStatusBandDropsWholeItems(t *testing.T) {
 		present []string
 		absent  []string
 	}{
-		{60, []string{"▸ ws", "+  2", "⣿", "dalgona", "25%"}, nil},
-		{37, []string{"+  2", "⣿", "dalgona", "25%"}, []string{"▸ ws"}},
-		{28, []string{"⣿", "dalgona", "25%"}, []string{"▸ ws", "+  2"}},
+		{60, []string{"▸ ws", "+2", "⣿", "dalgona", "25%"}, nil},
+		{37, []string{"+2", "⣿", "dalgona", "25%"}, []string{"▸ ws"}},
+		{28, []string{"⣿", "dalgona", "25%"}, []string{"▸ ws", "+2"}},
 		{27, []string{"dalgona", "25%"}, []string{"⣿"}},
 		{25, []string{"25%", "✓", "⊡"}, []string{"dalgona"}},
 		{17, []string{"gpt-...", "✓", "⊡", "25%"}, []string{"dalgona"}},
@@ -119,7 +120,7 @@ func TestStatusBandStatusHide(t *testing.T) {
 	m.screen.width = 80
 	m, _ = drive(t, m, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "statusHide", Value: []any{"folder"}}}}})
 	row := bandRowOf(m)
-	if strings.Contains(row, "▸ ws") || !strings.Contains(row, "+  2") {
+	if strings.Contains(row, "▸ ws") || !strings.Contains(row, "+2 queued") {
 		t.Fatalf("statusHide folder left row %q", row)
 	}
 	m = bandModel("/work/ws")
@@ -185,7 +186,7 @@ func TestContextItemUpdatesFromUsage(t *testing.T) {
 }
 
 func contextShare(used, window int) string {
-	return fmt.Sprintf("%3d%%", int(math.Round(100*float64(used)/float64(window))))
+	return fmt.Sprintf("Context %d%%", int(math.Round(100*float64(used)/float64(window))))
 }
 
 func assertEstimateStored(t *testing.T, usage rpc.ThreadTokenUsage) {
@@ -211,8 +212,7 @@ func assertEstimateCleared(t *testing.T, usage rpc.ThreadTokenUsage) {
 func TestIconsAutoSwitchesOnNerdFontReply(t *testing.T) {
 	t.Parallel()
 	const autoGlyph = "\U000f167a"
-	m := bandModel("/work/ws")
-	m.screen.width = 80
+	m := probingKittyModel(t)
 	if row := bandRowOf(m); !strings.Contains(row, "✓") || strings.Contains(row, autoGlyph) {
 		t.Fatalf("no reply should give Unicode: %q", row)
 	}
@@ -227,10 +227,13 @@ func TestIconsAutoSwitchesOnNerdFontReply(t *testing.T) {
 }
 
 func kittyQueryCount(cmds ...tea.Cmd) int {
+	query := tea.RequestCapability("kitty-query-font_family")()
 	sent := 0
 	for _, cmd := range cmds {
-		if cmd != nil && fmt.Sprint(cmd()) == kittyFontQuery {
-			sent++
+		for _, msg := range commandMsgs(cmd) {
+			if msg == query {
+				sent++
+			}
 		}
 	}
 	return sent
@@ -248,6 +251,7 @@ func TestKittyQueryNeedsKittyAndAutoIcons(t *testing.T) {
 	}{
 		{"unicode setting sends nothing", kitty, "unicode", 0},
 		{"nerd setting sends nothing", kitty, "nerd", 0},
+		{"ascii setting sends nothing", kitty, "ascii", 0},
 		{"no kitty sends nothing", plain, "auto", 0},
 		{"auto under kitty sends one query", kitty, "auto", 1},
 	}
@@ -266,9 +270,61 @@ func TestKittyQueryNeedsKittyAndAutoIcons(t *testing.T) {
 	}
 }
 
+func TestKittyQueryWaitsForForegroundAutoMachine(t *testing.T) {
+	t.Parallel()
+	kitty := tea.EnvMsg{"TERM=xterm-kitty", "LANG=C.UTF-8", "KITTY_WINDOW_ID=1"}
+	for _, tc := range []struct {
+		env           tea.EnvMsg
+		icons         string
+		queries       int
+		before, after string
+	}{
+		{kitty, "auto", 1, "✓", "\U000f167a"},
+		{kitty, "unicode", 0, "✓", "✓"},
+		{tea.EnvMsg{"TERM=xterm-kitty", "LANG=C", "KITTY_WINDOW_ID=1"}, "auto", 0, "A", "A"},
+		{tea.EnvMsg{"TERM=xterm", "LANG=C.UTF-8"}, "auto", 0, "✓", "✓"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			m, err := newMachineModel(machineViewCatalog{}, Options{InitialMachine: "local"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.active.model = playTerminal(m.active.model)
+			send := func(msg tea.Msg, want int) {
+				t.Helper()
+				_, cmd := m.Update(msg)
+				if got := kittyQueryCount(cmd); got != want {
+					t.Fatalf("%v icons=%s: %T sent %d font queries, want %d", tc.env, tc.icons, msg, got, want)
+				}
+				m.active.model = settleFrames(m.active.model)
+			}
+			connect := func(id, icons string) {
+				t.Helper()
+				link := Link{Endpoint: id, Generation: 1}
+				send(MachinePhase{Link: link, Phase: "connected"}, 0)
+				reply := &settingsReply{Settings: []settingValue{{Key: "icons", Value: icons}}}
+				send(machineMsg{link: link, body: resultMsg{op: "settings", value: reply}}, 0)
+			}
+			send(tc.env, 0)
+			connect("local", "ascii")
+			connect("proof", tc.icons)
+			assertContains(t, stripANSI(m.View().Content), "local [connected]", " A ")
+			selectProof := machineAction{verb: "select", id: "proof"}
+			send(selectProof, tc.queries)
+			assertContains(t, stripANSI(m.View().Content), "@proof [connected]", " "+tc.before+" ")
+			send(tea.CapabilityMsg{Content: nerdReply}, 0)
+			assertContains(t, stripANSI(m.View().Content), "@proof [connected]", " "+tc.after+" ")
+			send(machineAction{verb: "select", id: "local"}, 0)
+			assertContains(t, stripANSI(m.View().Content), "local [connected]", " A ")
+			send(selectProof, 0)
+			assertContains(t, stripANSI(m.View().Content), "@proof [connected]", " "+tc.after+" ")
+		})
+	}
+}
+
 func TestUnrelatedCapabilityKeepsNerdChoice(t *testing.T) {
 	t.Parallel()
-	m := newTestModel(nil, Options{})
+	m := probingKittyModel(t)
 	m.applyCapability(tea.CapabilityMsg{Content: "kitty-query-font_family=JetBrainsMono Nerd Font Mono"})
 	m.applyCapability(tea.CapabilityMsg{Content: "Tc"})
 	if !m.screen.kittyNerd {
@@ -287,7 +343,7 @@ func TestBandFieldsKeepColumns(t *testing.T) {
 	second.thread.usage.Last.InputTokens = 200000
 	second.thread.effort = "low"
 	second.queue = make([]followup, 12)
-	markers := map[string]string{"approval": "✓", "sandbox": "⊡", "queue": "+", "context": "%", "mark": "dalgona"}
+	markers := map[string]string{"approval": "✓", "sandbox": "⊡", "queue": "queued", "context": "%", "mark": "dalgona"}
 	for name, marker := range markers {
 		want := bandMarkerColumn(t, first, name, marker)
 		if got := bandMarkerColumn(t, second, name, marker); got != want {
@@ -296,17 +352,14 @@ func TestBandFieldsKeepColumns(t *testing.T) {
 	}
 	tight := bandModel("/work/ws")
 	tight.screen.width = 38
-	row := bandRowOf(tight)
-	queue, _, found := strings.Cut(row, "+  2")
-	if !found {
-		t.Fatalf("count field missing from band row %q", row)
-	}
-	percent, _, found := strings.Cut(row, "%")
-	if !found {
-		t.Fatalf("percent missing from band row %q", row)
-	}
-	if got, want := tight.screen.cells(percent)-tight.screen.cells(queue), 4+1+3; got != want {
-		t.Errorf("percent sits %d cells after the count field, want %d", got, want)
+	for _, tc := range []struct {
+		n     int
+		count string
+	}{{9, "+9"}, {10, "+10"}, {100, "+99+"}} {
+		tight.queue = make([]followup, tc.n)
+		row := bandRowOf(tight)
+		requireBandAt(t, row, tc.count, 24-len(tc.count))
+		requireBandAt(t, row, "25% dalgona", 26)
 	}
 }
 
@@ -423,7 +476,7 @@ func TestEffortResumeEmptyAndStaleNotifications(t *testing.T) {
 		m.thread.levels["gpt-test"] = []string{"low", "medium", "high", "max"}
 		m.applyResumed(resumedWithTurnEffort(effort))
 		want := resumedEffortGlyph(effort)
-		if got := m.effortText(unicodeIcons); got != want {
+		if got := bandItem(m, "effort"); got != want {
 			t.Fatalf("resumed effort %q glyph = %q, want %q", effort, got, want)
 		}
 		staleEffortsKeepGlyph(t, &m, want)
@@ -434,15 +487,15 @@ func TestEffortResumeEmptyAndStaleNotifications(t *testing.T) {
 	}
 	m := bandModel("/work")
 	m.thread.turnID = "unresolved"
-	if got := m.effortText(unicodeIcons); got != "" {
+	if got := bandItem(m, "effort"); got != "" {
 		t.Fatalf("unresolved active turn claimed a glyph: %q", got)
 	}
 }
 
 func resumedWithTurnEffort(effort string) *resumedThread {
 	return &resumedThread{
-		ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "t1", Turns: []rpc.Turn{{ID: "active", Status: "inProgress"}}}},
-		effort:             "low", turnEffort: &effort, model: "gpt-test",
+		Thread: rpc.Thread{ID: "t1", Turns: []rpc.Turn{{ID: "active", Status: "inProgress"}}},
+		effort: "low", turnEffort: &effort, model: "gpt-test",
 	}
 }
 
@@ -462,7 +515,7 @@ func staleEffortsKeepGlyph(t *testing.T, m *model, want string) {
 		if err := m.applyTurnEffort([]byte(raw)); err != nil {
 			t.Fatal(err)
 		}
-		if got := m.effortText(unicodeIcons); got != want {
+		if got := bandItem(*m, "effort"); got != want {
 			t.Fatalf("stale effort changed glyph to %q, want %q", got, want)
 		}
 	}
@@ -556,7 +609,7 @@ func TestBandShowsCostWhenKnown(t *testing.T) {
 	}
 	row := bandRowOf(costModel(12345000, false))
 	last := -1
-	for _, marker := range []string{"+  2", "$12.35", "25%", "dalgona"} {
+	for _, marker := range []string{"+2 queued", "$12.35", "25%", "dalgona"} {
 		at := strings.Index(row, marker)
 		if at <= last {
 			t.Fatalf("marker %q sits at byte %d in row %q, want queue, cost, context, mark in that order", marker, at, row)
@@ -602,7 +655,7 @@ func TestCostItemKeepsSevenCells(t *testing.T) {
 	for cols := 20; cols <= 60; cols++ {
 		short, long := costModel(1000, false), costModel(99990000, true)
 		short.screen.width, long.screen.width = cols, cols
-		for _, marker := range []string{"▸ ws", " +  2", "⣿", "dalgona"} {
+		for _, marker := range []string{"▸ ws", " +2", "⣿", "dalgona"} {
 			a, b := strings.Contains(bandRowOf(short), marker), strings.Contains(bandRowOf(long), marker)
 			if a != b {
 				t.Errorf("width %d: %q shown = %v for $0.00 and %v for $99.99+", cols, marker, a, b)
@@ -619,7 +672,7 @@ func TestStatusBandDropsCostBetweenQueueAndEffort(t *testing.T) {
 		gone   int
 	}{
 		{"folder", "▸ ws", 45},
-		{"queue", "+  2", 40},
+		{"queue", "+2", 40},
 		{"cost", "$12.35", 35},
 		{"effort", "⣿", 27},
 		{"mark", "dalgona", 25},

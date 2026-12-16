@@ -32,7 +32,7 @@ func TestSmolCheckNeverSubstitutesSignedInFallback(t *testing.T) {
 			if got.OK || got.Error == nil || got.Error.Kind != "signin" || !strings.Contains(got.Error.Message, "/login") {
 				t.Errorf("unsigned Google head: ok=%v model=%s error=%+v", got.OK, got.Model, got.Error)
 			}
-			catalog.requireRequests(t, false)
+			catalog.requireRequests(t)
 		})
 	}
 }

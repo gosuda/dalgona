@@ -29,7 +29,7 @@ func TestEffortGlyphFollowsCapturedRequestLifecycle(t *testing.T) {
 		turn := runLifecycleTurn(ctx, t, wire, &m, test)
 		switch i {
 		case 0:
-			delayed = resumeActiveTurn(ctx, t, &m, test.wantEffort)
+			delayed = resumeActiveTurn(t, &m, test.wantEffort)
 			wire.completeTurn(m.thread.id, turn.ID)
 		case 1:
 			applyStaleResume(t, &m, delayed, turn.ID, test.wantEffort)
@@ -64,9 +64,9 @@ func effortShown(m *model) string {
 	return *m.thread.turnEffort
 }
 
-func resumeActiveTurn(ctx context.Context, t *testing.T, m *model, wantEffort string) resultMsg {
+func resumeActiveTurn(t *testing.T, m *model, wantEffort string) resultMsg {
 	t.Helper()
-	applied := invokeResume(ctx, t, m)
+	applied := invokeResumeOf(t, m, m.thread.id)
 	resumed, ok := applied.value.(*resumedThread)
 	if !ok || resumed.turnEffort == nil || *resumed.turnEffort != wantEffort {
 		t.Fatalf("active resume result = %+v, want turn effort %q", applied, wantEffort)
@@ -75,15 +75,10 @@ func resumeActiveTurn(ctx context.Context, t *testing.T, m *model, wantEffort st
 	if !strings.Contains(bandRowOf(*m), "⣿") {
 		t.Fatalf("resume lost the active turn glyph: %q", bandRowOf(*m))
 	}
-	return invokeResume(ctx, t, m)
+	return invokeResumeOf(t, m, m.thread.id)
 }
 
-func invokeResume(ctx context.Context, t *testing.T, m *model) resultMsg {
-	t.Helper()
-	return invokeResumeOf(ctx, t, m, m.thread.id)
-}
-
-func invokeResumeOf(ctx context.Context, t *testing.T, m *model, threadID string) resultMsg {
+func invokeResumeOf(t *testing.T, m *model, threadID string) resultMsg {
 	t.Helper()
 	msg, ok := m.resumeThread(threadID)().(resultMsg)
 	if !ok || msg.op != "resumed" || msg.err != nil {
@@ -114,7 +109,7 @@ func TestResumeReplaysHeldTargetNotifications(t *testing.T) {
 	m := wire.openThread(ctx, t)
 	current := m.thread.id
 	target := wire.spawnThread(ctx, t, &m)
-	held := invokeResumeOf(ctx, t, &m, target.ID)
+	held := invokeResumeOf(t, &m, target.ID)
 	var turn rpc.TurnStartResponse
 	wire.call(ctx, t, "turn/start", rpc.TurnStartParams{
 		ThreadID: target.ID,
@@ -182,7 +177,7 @@ func TestResumeLatestRequestSupersedesPending(t *testing.T) {
 	m.thread.id = "a"
 	m.resumeThread("b")
 	m.resumeThread("c")
-	m.applyResumed(&resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "b"}}, resumeSeq: 1})
+	m.applyResumed(&resumedThread{Thread: rpc.Thread{ID: "b"}, resumeSeq: 1})
 	if m.thread.id != "a" {
 		t.Fatalf("stale resume switched thread to %q", m.thread.id)
 	}
@@ -193,7 +188,7 @@ func TestResumeLatestRequestSupersedesPending(t *testing.T) {
 	if m.pending == nil || m.pending.target != "c" {
 		t.Fatalf("stale resume error cleared the newer pending target: %+v", m.pending)
 	}
-	m.applyResumed(&resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "c", Name: "see"}}, resumeSeq: 2})
+	m.applyResumed(&resumedThread{Thread: rpc.Thread{ID: "c", Name: "see"}, resumeSeq: 2})
 	if m.thread.id != "c" {
 		t.Fatalf("newest resume did not apply: %q", m.thread.id)
 	}
@@ -233,7 +228,7 @@ func TestResumePendingOverflowPreservesThread(t *testing.T) {
 	if !strings.Contains(m.notice, "snapshot for b. Run /resume again.") {
 		t.Fatalf("overflow notice missing: %q", m.notice)
 	}
-	m.applyResumed(&resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "b"}}, resumeSeq: 1})
+	m.applyResumed(&resumedThread{Thread: rpc.Thread{ID: "b"}, resumeSeq: 1})
 	if m.thread.id != "a" {
 		t.Fatalf("failed resume installed the snapshot on %q", m.thread.id)
 	}
@@ -244,7 +239,7 @@ func TestResumePendingOverflowPreservesThread(t *testing.T) {
 
 func requireFailedResumeRefused(t *testing.T, m *model, current string) {
 	t.Helper()
-	m.applyResumed(&resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "b"}}, resumeSeq: 1})
+	m.applyResumed(&resumedThread{Thread: rpc.Thread{ID: "b"}, resumeSeq: 1})
 	if m.thread.id != current || m.conn.threadOpen {
 		t.Fatalf("failed resume installed the snapshot: thread %q open %v", m.thread.id, m.conn.threadOpen)
 	}

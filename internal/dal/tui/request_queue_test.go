@@ -83,7 +83,7 @@ func TestSecondRequestKeepsTypedAnswer(t *testing.T) {
 	})
 	t.Run("API key survives two approvals", func(t *testing.T) {
 		t.Parallel()
-		m := openAPIKeyField(t, "sk-1234")
+		m := openAPIKeyField(t)
 		m, _ = drive(t, m, queuedApproval("req-1", "cmd-1", make(chan requestAnswer, 1)))
 		assertField(t, m, "sk-1234", "the first approval arrived")
 		m, _ = drive(t, m, queuedApproval("req-2", "cmd-2", make(chan requestAnswer, 1)))
@@ -99,11 +99,11 @@ func TestSecondRequestKeepsTypedAnswer(t *testing.T) {
 	})
 }
 
-func openAPIKeyField(t *testing.T, key string) model {
+func openAPIKeyField(t *testing.T) model {
 	t.Helper()
 	m := openLoginPanel(t, new(fakeCaller), "openai")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	return typeText(t, m, key)
+	return typeText(t, m, "sk-1234")
 }
 
 func dismissFirstOfTwoQuestions(t *testing.T, typedBefore bool) model {
@@ -143,7 +143,7 @@ func TestQueuedQuestionStartsWithEmptyAnswer(t *testing.T) {
 
 func TestQueuedQuestionNeverShowsAPIKey(t *testing.T) {
 	t.Parallel()
-	m := openAPIKeyField(t, "sk-1234")
+	m := openAPIKeyField(t)
 	m, _ = drive(t, m, queuedApproval("req-1", "cmd-1", make(chan requestAnswer, 1)))
 	answer := make(chan requestAnswer, 1)
 	m, _ = drive(t, m, queuedQuestion("req-2", "q-2", answer))
@@ -165,7 +165,7 @@ func TestQueuedQuestionNeverShowsAPIKey(t *testing.T) {
 
 func TestChoiceQuestionKeepsTheAPIKey(t *testing.T) {
 	t.Parallel()
-	m := openAPIKeyField(t, "sk-1234")
+	m := openAPIKeyField(t)
 	answer := make(chan requestAnswer, 1)
 	m, _ = drive(t, m, serverRequestMsg{method: "item/tool/requestUserInput", requestID: "req-1", params: []byte(choiceQuestion("q-1")), answer: answer})
 	if len(m.approvals) != 1 || m.approvals[0].card == nil || m.approvals[0].card.typing {
@@ -192,7 +192,7 @@ func TestChoiceQuestionKeepsTheAPIKey(t *testing.T) {
 
 func TestFreeTextQuestionTakesTheAPIKeyField(t *testing.T) {
 	t.Parallel()
-	m := openAPIKeyField(t, "sk-1234")
+	m := openAPIKeyField(t)
 	m, _ = drive(t, m, queuedQuestion("req-1", "q-1", make(chan requestAnswer, 1)))
 	if len(m.approvals) != 1 || m.approvals[0].card == nil || !m.approvals[0].card.typing {
 		t.Fatalf("free-text question is not the open typing card: %#v", m.approvals)
@@ -205,7 +205,7 @@ func TestFreeTextQuestionTakesTheAPIKeyField(t *testing.T) {
 
 func TestClosedQuestionLeavesTheAPIKeyFieldEmpty(t *testing.T) {
 	t.Parallel()
-	m := openAPIKeyField(t, "sk-1234")
+	m := openAPIKeyField(t)
 	m, _ = drive(t, m, queuedQuestion("req-1", "q-1", make(chan requestAnswer, 1)))
 	m = typeText(t, m, "draft")
 	m, _ = drive(t, m, queuedApproval("req-2", "cmd-2", make(chan requestAnswer, 1)))

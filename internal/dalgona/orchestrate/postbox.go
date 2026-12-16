@@ -152,11 +152,15 @@ func (s *Postbox) drainQueue() {
 }
 
 func (s *Postbox) Close(ctx context.Context) error {
-	if s.closed.Swap(true) {
-		return nil
+	if !s.closed.Swap(true) {
+		close(s.closing)
+		s.cancel()
 	}
-	close(s.closing)
-	s.cancel()
+	select {
+	case <-s.stopped:
+		return nil
+	default:
+	}
 	select {
 	case <-s.stopped:
 		return nil
@@ -462,9 +466,11 @@ func (snd *PostboxSender) Post(ctx context.Context, request PostboxRequest) (Pos
 	if snd.service.closed.Load() {
 		return PostboxReceipt{}, errors.New("post: service closed")
 	}
+	if err := ctx.Err(); err != nil {
+		return PostboxReceipt{}, err
+	}
 	reply := make(chan postResult, 1)
 	pending := routedPost{
-		ctx:        ctx,
 		sender:     snd.thread,
 		senderID:   snd.threadID,
 		senderTurn: snd.turnID,

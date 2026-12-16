@@ -257,6 +257,7 @@ func spillTurn(d *daemon) []rpc.HistoryTurn {
 
 func TestSpilledOutputReadsItsReferenceAndCountsAllLines(t *testing.T) {
 	withTranscript(t, spillTurn, func(t *testing.T, h *harness) {
+		h.click("Details")
 		h.settleUntil("Showing the last 10 of 30000 lines.")
 		h.expect("row 30000", "row 29991")
 		if h.has("row 29990") || h.has("row 00001") {
@@ -392,11 +393,11 @@ func TestUserImageRejectsBytesThatMissTheirDigest(t *testing.T) {
 }
 
 func questionTurn(d *daemon) []rpc.HistoryTurn {
-	details := []byte(`{"threadId":"t1","turnId":"u1","itemId":"q1","questions":[]}`)
+	details := []byte(`{"threadId":"t1","turnId":"u1","itemId":"q1","questions":[{"id":"a","question":"private-question-one"},{"id":"b","question":"private-question-two"}]}`)
 	d.contents["req-1"] = details
 	sum := sha256.Sum256(details)
 	d.pending = []rpc.PendingRequest{{RequestID: "req-1", Method: "item/tool/requestUserInput", Details: rpc.ContentSummary{Total: rpc.FormatDecimal(uint64(len(details))), Digest: hex.EncodeToString(sum[:])}}}
-	return []rpc.HistoryTurn{frozenTurn("u1", rpc.StatusInProgress, d.header("q1", rpc.KindDynamic, map[string]any{"tool": "question", "status": rpc.StatusInProgress}))}
+	return []rpc.HistoryTurn{frozenTurn("u1", rpc.StatusInProgress, d.header("q1", rpc.KindDynamic, map[string]any{"tool": "ask", "status": rpc.StatusInProgress}))}
 }
 
 func TestTimedOutRequestLabelsItsItemFromTheResolutions(t *testing.T) {

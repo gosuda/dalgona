@@ -2,6 +2,7 @@ package figure
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -144,8 +145,8 @@ func insideFigure(l *List, p Point) bool {
 
 func firstOutside(l *List, points []Point, stack []Affine) (Point, bool) {
 	for _, p := range points {
-		for i := len(stack) - 1; i >= 0; i-- {
-			p = stack[i].Apply(p)
+		for _, s := range slices.Backward(stack) {
+			p = s.Apply(p)
 		}
 		if !insideFigure(l, p) {
 			return p, true
@@ -186,7 +187,7 @@ func checkWithinBounds(t *testing.T, l *List) {
 
 func checkThemePaint(t *testing.T, l *List, label string, theme Theme) {
 	t.Helper()
-	if got := opsOf(l, OpFill)[0].Paint.Color; got != theme.Surface {
+	if got := opsOf(l)[0].Paint.Color; got != theme.Surface {
 		t.Errorf("background paint = %v, want the theme surface %v", got, theme.Surface)
 	}
 	if got := labelChunk(t, l, label).Runs[0].Fill.Color; got != theme.Text {

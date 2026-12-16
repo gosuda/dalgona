@@ -86,8 +86,8 @@ func (f *fakeHerdr) setup(product Product) setup {
 	}
 }
 
-func (f *fakeHerdr) reporter(product Product) *reporter {
-	return f.setup(product).reporter()
+func (f *fakeHerdr) reporter() *reporter {
+	return f.setup(Dalgona).reporter()
 }
 
 func clockAt(nanos int64) (*atomic.Int64, func() time.Time) {
@@ -221,7 +221,7 @@ func TestStatesMapToWorkingBlockedOrIdleOnly(t *testing.T) {
 		t.Run(c.fault, func(t *testing.T) {
 			t.Parallel()
 			f := newFakeHerdr()
-			f.reporter(Dalgona).report(t.Context(), app.Status{Endpoint: "local", State: c.state, ThreadID: "thread-a"})
+			f.reporter().report(t.Context(), app.Status{Endpoint: "local", State: c.state, ThreadID: "thread-a"})
 			args := f.snapshot()[0]
 			if got, message := flagValue(args, "--state"), flagValue(args, "--message"); got != c.want || message != c.message {
 				t.Fatalf("%q reported --state %q --message %q, want %q %q", c.state, got, message, c.want, c.message)
@@ -313,7 +313,7 @@ func TestResumeBreakingHerdrRulesIsLeftOutOfTheReport(t *testing.T) {
 		t.Run(c.fault, func(t *testing.T) {
 			t.Parallel()
 			f := newFakeHerdr()
-			f.reporter(Dalgona).report(t.Context(), app.Status{Endpoint: "e", Remote: c.remote, State: "running", ThreadID: "thread-a"})
+			f.reporter().report(t.Context(), app.Status{Endpoint: "e", Remote: c.remote, State: "running", ThreadID: "thread-a"})
 			args := f.snapshot()[0]
 			if flagValue(args, "--state") != "working" {
 				t.Fatalf("report lost its state: %q", args)
@@ -615,7 +615,7 @@ func TestMalformedSplitResponseSkipsRun(t *testing.T) {
 			t.Parallel()
 			f := newFakeHerdr()
 			f.splitReply = payload
-			f.reporter(Dalgona).subagentPane(t.Context(), "child-1", "/workspace")
+			f.reporter().subagentPane(t.Context(), "child-1", "/workspace")
 			requireArgv(t, f.snapshot(), [][]string{{"pane", "split", testPane, "--direction", "right", "--cwd", "/workspace", "--no-focus"}})
 			if got := f.failures.Load(); got != 1 {
 				t.Fatalf("failure logged %d times, want once", got)
@@ -628,7 +628,7 @@ func TestUnsafeChildIDNeverReachesThePaneShell(t *testing.T) {
 	t.Parallel()
 	for _, childID := range []string{"x; rm -rf ~", "$(id)", "a'b", "-rf", ""} {
 		f := newFakeHerdr()
-		f.reporter(Dalgona).subagentPane(t.Context(), childID, "/workspace")
+		f.reporter().subagentPane(t.Context(), childID, "/workspace")
 		if calls := f.snapshot(); len(calls) != 0 || f.failures.Load() != 1 {
 			t.Errorf("child %q reached herdr (%d failures logged):\n%s", childID, f.failures.Load(), formatArgv(calls))
 		}

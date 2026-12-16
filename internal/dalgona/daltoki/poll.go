@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -167,28 +169,24 @@ func (p *Poller) Pass(ctx context.Context) (PollResult, error) {
 	if err != nil {
 		return PollResult{}, err
 	}
-	state := p.newScan(cursor, found)
 	resume, err := parsePhase(cursor.NextURL)
 	if err != nil {
 		return PollResult{}, err
 	}
+	state := p.newScan(cursor, found)
 	complete, err := p.runTargets(ctx, state, resume)
 	if err != nil {
-		return PollResult{}, err
+		return PollResult{Wait: state.wait}, err
 	}
-	if !complete {
-		if err := p.store.SaveCursor(ctx, state.cursor); err != nil {
-			return PollResult{}, err
-		}
-		return PollResult{Cursor: state.cursor, Complete: false, Admitted: state.admitted, Wait: state.wait}, nil
+	if complete {
+		state.cursor.Since = state.cursor.ScanStartedAt
+		state.cursor.NextURL = ""
+		state.cursor.BoundaryIDs = pruneBoundary(state.cursor.BoundaryIDs, state.seen)
 	}
-	state.cursor.Since = state.cursor.ScanStartedAt
-	state.cursor.NextURL = ""
-	state.cursor.BoundaryIDs = pruneBoundary(state.cursor.BoundaryIDs, state.seen)
 	if err := p.store.SaveCursor(ctx, state.cursor); err != nil {
-		return PollResult{}, err
+		return PollResult{Wait: state.wait}, err
 	}
-	return PollResult{Cursor: state.cursor, Complete: true, Admitted: state.admitted, Wait: state.wait}, nil
+	return PollResult{Cursor: state.cursor, Complete: complete, Admitted: state.admitted, Wait: state.wait}, nil
 }
 
 func (p *Poller) newScan(cursor PollCursor, found bool) *scanState {
@@ -199,6 +197,8 @@ func (p *Poller) newScan(cursor PollCursor, found bool) *scanState {
 	if found && cursor.NextURL == "" {
 		cursor.ScanStartedAt = now
 	}
+	cursor.BoundaryIDs = slices.Clone(cursor.BoundaryIDs)
+	cursor.Labelled = maps.Clone(cursor.Labelled)
 	state := &scanState{
 		cursor:   cursor,
 		boundary: make(map[int64]bool, len(cursor.BoundaryIDs)),
@@ -222,7 +222,7 @@ func (p *Poller) newScan(cursor PollCursor, found bool) *scanState {
 func (p *Poller) runTargets(ctx context.Context, state *scanState, resume scanTarget) (bool, error) {
 	for _, target := range p.scanOrder(resume) {
 		if !state.budgetLeft() {
-			state.cursor.NextURL = p.continuationURL(ctx, state, target)
+			state.cursor.NextURL = p.continuationURL(state, target)
 			return false, nil
 		}
 		done, err := p.runPhase(ctx, state, target)
@@ -289,7 +289,7 @@ func (p *Poller) targetsForRepo(resume scanTarget, r github.Repository) []scanTa
 	}
 }
 
-func (p *Poller) continuationURL(ctx context.Context, state *scanState, target scanTarget) string {
+func (p *Poller) continuationURL(state *scanState, target scanTarget) string {
 	if state.cursor.NextURL != "" && !isContinuation(state.cursor.NextURL) {
 		return state.cursor.NextURL
 	}
@@ -421,10 +421,10 @@ func (p *Poller) issuesPhase(ctx context.Context, state *scanState, repo github.
 			Since:      state.cursor.Since.Add(-pollOverlap),
 		})
 		state.pages++
+		state.observe(meta)
 		if err != nil {
 			return false, err
 		}
-		state.observe(meta)
 		state.rememberETag(requestURL, meta.ETag)
 		if err := p.admitIssues(ctx, state, repo, page.Items); err != nil {
 			return false, err
@@ -454,10 +454,10 @@ func (p *Poller) commentsPhase(ctx context.Context, state *scanState, repo githu
 			Since:      state.cursor.Since.Add(-pollOverlap),
 		})
 		state.pages++
+		state.observe(meta)
 		if err != nil {
 			return false, err
 		}
-		state.observe(meta)
 		state.rememberETag(requestURL, meta.ETag)
 		if err := p.admitComments(ctx, state, repo, page.Items); err != nil {
 			return false, err
@@ -536,10 +536,10 @@ func (p *Poller) drainIssueEvents(ctx context.Context, state *scanState, repo gi
 			ETag:       state.etags[requestURL],
 		})
 		state.pages++
+		state.observe(meta)
 		if err != nil {
 			return requestURL, false, err
 		}
-		state.observe(meta)
 		state.rememberETag(requestURL, meta.ETag)
 		if err := p.admitEvents(ctx, state, repo, number, page.Items); err != nil {
 			return requestURL, false, err
@@ -599,10 +599,10 @@ func (p *Poller) listLabelled(ctx context.Context, state *scanState, repo github
 			Labels:     []string{"daltoki"},
 		})
 		state.pages++
+		state.observe(meta)
 		if err != nil {
 			return labelledListing{}, err
 		}
-		state.observe(meta)
 		if meta.NotModified {
 			return labelledListing{notModified: true}, nil
 		}
@@ -756,18 +756,12 @@ func (p *Poller) Run(ctx context.Context, interval time.Duration) error {
 	}
 	for {
 		result, err := p.Pass(ctx)
-		delay := interval
 		if err != nil {
 			p.logger.Error("daltoki: polling pass failed", "error", err)
-		} else {
-			if result.Complete {
-				p.logger.Debug("daltoki: polling pass complete", "admitted", result.Admitted)
-			}
-			if result.Wait > delay {
-				delay = result.Wait
-			}
+		} else if result.Complete {
+			p.logger.Debug("daltoki: polling pass complete", "admitted", result.Admitted)
 		}
-		timer := time.NewTimer(delay)
+		timer := time.NewTimer(max(interval, result.Wait))
 		select {
 		case <-ctx.Done():
 			timer.Stop()

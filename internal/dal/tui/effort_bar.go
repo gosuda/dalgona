@@ -12,7 +12,6 @@ const (
 	nerdRail  = "⎯⎯"
 	asciiMark = "*"
 	nerdMark  = "⬤"
-	stopCells = 3
 )
 
 func newEffortPick(item rpc.Model, active string) effortPick {
@@ -87,7 +86,11 @@ func (m *model) effortControl(p effortPick, selected bool) string {
 		return word
 	}
 	width := panelBodyWidth(&m.screen)
-	if width < 42 || len(p.levels)*stopCells+m.screen.cells(word)+4 > width {
+	stops := len(p.levels) * (m.screen.cells(rail) + 1)
+	if p.current != "auto" {
+		stops += m.screen.cells(mark) - 1
+	}
+	if width < 42 || stops+m.screen.cells(word)+4 > width {
 		return "< " + word + " >"
 	}
 	return m.effortBar(p, rail, mark, word)

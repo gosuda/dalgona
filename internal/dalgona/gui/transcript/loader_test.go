@@ -16,18 +16,18 @@ func loaderRef(field string, total uint64) rpc.ContentReference {
 	return rpc.ContentReference{ContentID: "content-" + field, Field: field, Total: rpc.FormatDecimal(total)}
 }
 
-func loaderItem(turn, id, field string, total uint64) state.ItemView {
+func loaderItem(id, field string, total uint64) state.ItemView {
 	return state.ItemView{
-		Key:    state.ItemKey{Turn: turn, Item: id},
+		Key:    state.ItemKey{Turn: "u1", Item: id},
 		Header: rpc.ItemHeader{ID: id, Type: "tool", ItemRevision: "rev-" + id, Contents: []rpc.ContentReference{loaderRef(field, total)}},
 		Field:  "output",
 	}
 }
 
-func tailItem(turn, id, field, tail string, contents []rpc.ContentReference) state.ItemView {
+func tailItem(field, tail string, contents []rpc.ContentReference) state.ItemView {
 	return state.ItemView{
-		Key:    state.ItemKey{Turn: turn, Item: id},
-		Header: rpc.ItemHeader{ID: id, Type: "tool", ItemRevision: "rev-" + id, Contents: contents},
+		Key:    state.ItemKey{Turn: "u1", Item: "i1"},
+		Header: rpc.ItemHeader{ID: "i1", Type: "tool", ItemRevision: "rev-i1", Contents: contents},
 		Field:  field,
 		Tail:   []byte(tail),
 	}
@@ -478,7 +478,7 @@ func TestLoaderBeginTracksEpochAndWanted(t *testing.T) {
 	if l.epoch != 1 || l.clock != 1 {
 		t.Fatalf("begin reads epoch %d clock %d, want 1 1", l.epoch, l.clock)
 	}
-	item := loaderItem("u1", "i1", "output", 10)
+	item := loaderItem("i1", "output", 10)
 	l.want(thread, item, "output", false)
 	if len(l.wanted) != 1 {
 		t.Fatalf("wanted holds %d bodies, want 1", len(l.wanted))
@@ -639,9 +639,9 @@ func TestLoaderPumpAsksForMissingPages(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	link := client.Link{Endpoint: "local", Generation: 1}
-	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{loaderItem("u1", "i1", "output", 10)}})
+	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{loaderItem("i1", "output", 10)}})
 	l.begin(view)
-	b, _ := l.want(thread, loaderItem("u1", "i1", "output", 10), "output", false)
+	b, _ := l.want(thread, loaderItem("i1", "output", 10), "output", false)
 	var got []state.Intent
 	submit := func(i state.Intent) { got = append(got, i) }
 	if !l.pump(view, submit) {
@@ -670,11 +670,11 @@ func TestLoaderPumpAdmitsFourReadsInFlight(t *testing.T) {
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	link := client.Link{Endpoint: "local", Generation: 1}
 	items := []state.ItemView{
-		loaderItem("u1", "i1", "output", 10),
-		loaderItem("u1", "i2", "output", 10),
-		loaderItem("u1", "i3", "output", 10),
-		loaderItem("u1", "i4", "output", 10),
-		loaderItem("u1", "i5", "output", 10),
+		loaderItem("i1", "output", 10),
+		loaderItem("i2", "output", 10),
+		loaderItem("i3", "output", 10),
+		loaderItem("i4", "output", 10),
+		loaderItem("i5", "output", 10),
 	}
 	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: items})
 	l.begin(view)
@@ -707,7 +707,7 @@ func TestLoaderPumpWaitsForSettleEpochs(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	link := client.Link{Endpoint: "local", Generation: 1}
-	item := loaderItem("u1", "i1", "output", 10)
+	item := loaderItem("i1", "output", 10)
 	turn := state.TurnView{ID: "u1", Items: []state.ItemView{item}}
 	var got []state.Intent
 	submit := func(i state.Intent) { got = append(got, i) }
@@ -739,7 +739,7 @@ func TestLoaderReceiveIgnoresLoadingPages(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	link := client.Link{Endpoint: "local", Generation: 1}
-	item := loaderItem("u1", "i1", "output", 10)
+	item := loaderItem("i1", "output", 10)
 	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}})
 	l.begin(view)
 	b, _ := l.want(thread, item, "output", false)
@@ -758,7 +758,7 @@ func TestLoaderReceiveLoadsDataPages(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	link := client.Link{Endpoint: "local", Generation: 1}
-	item := loaderItem("u1", "i1", "output", 10)
+	item := loaderItem("i1", "output", 10)
 	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}})
 	l.begin(view)
 	b, _ := l.want(thread, item, "output", false)
@@ -787,7 +787,7 @@ func TestLoaderReceiveDefersAskedEpochErrors(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	link := client.Link{Endpoint: "local", Generation: 1}
-	item := loaderItem("u1", "i1", "output", 10)
+	item := loaderItem("i1", "output", 10)
 	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}})
 	l.begin(view)
 	b, _ := l.want(thread, item, "output", false)
@@ -811,7 +811,7 @@ func TestLoaderReceiveRecordsSettledErrors(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	link := client.Link{Endpoint: "local", Generation: 1}
-	item := loaderItem("u1", "i1", "output", 10)
+	item := loaderItem("i1", "output", 10)
 	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}})
 	l.begin(view)
 	b, _ := l.want(thread, item, "output", false)
@@ -837,8 +837,8 @@ func TestLoaderPumpSkipsSettledBodies(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	link := client.Link{Endpoint: "local", Generation: 1}
-	badItem := loaderItem("u1", "i1", "output", 10)
-	doneItem := loaderItem("u1", "i2", "output", 4)
+	badItem := loaderItem("i1", "output", 10)
+	doneItem := loaderItem("i2", "output", 4)
 	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{badItem, doneItem}})
 	l.begin(view)
 	bad, _ := l.want(thread, badItem, "output", false)
@@ -960,7 +960,7 @@ func TestLiveTailPageReadsRecordedSlice(t *testing.T) {
 		{"past tail", 12, 1, "", true},
 	}
 	for _, c := range cases {
-		item := tailItem("u1", "i1", "output", "hello world", []rpc.ContentReference{loaderRef("output", 11)})
+		item := tailItem("output", "hello world", []rpc.ContentReference{loaderRef("output", 11)})
 		tv, _ := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}}).Thread(thread)
 		got, err := captureTail(item).page(tv, key, c.offset, c.limit)
 		if c.fail {
@@ -996,7 +996,7 @@ func TestLiveTailPageRejectsChangedSource(t *testing.T) {
 		{"missing turn", func(*state.ItemView) {}, false},
 	}
 	for _, c := range cases {
-		base := tailItem("u1", "i1", "output", "hello world", []rpc.ContentReference{loaderRef("output", 11)})
+		base := tailItem("output", "hello world", []rpc.ContentReference{loaderRef("output", 11)})
 		shown := base
 		c.mutate(&shown)
 		var tv *state.ThreadView
@@ -1014,12 +1014,12 @@ func TestLiveTailPageRejectsChangedSource(t *testing.T) {
 func TestPageRequestMatchesRecordedContents(t *testing.T) {
 	ref := loaderRef("output", 10)
 	key := state.ItemKey{Turn: "u1", Item: "i1"}
-	with := &state.ThreadView{Turns: []state.TurnView{{ID: "u1", Items: []state.ItemView{tailItem("u1", "i1", "output", "hello", []rpc.ContentReference{ref})}}}}
+	with := &state.ThreadView{Turns: []state.TurnView{{ID: "u1", Items: []state.ItemView{tailItem("output", "hello", []rpc.ContentReference{ref})}}}}
 	req := pageRequest{thread: state.ThreadKey{Endpoint: "local", Thread: "t1"}, item: key, ref: ref}
 	if !req.matches(with) {
 		t.Fatal("request with a recorded reference misses")
 	}
-	without := &state.ThreadView{Turns: []state.TurnView{{ID: "u1", Items: []state.ItemView{tailItem("u1", "i1", "output", "hello", nil)}}}}
+	without := &state.ThreadView{Turns: []state.TurnView{{ID: "u1", Items: []state.ItemView{tailItem("output", "hello", nil)}}}}
 	if req.matches(without) {
 		t.Fatal("request with a dropped reference matches")
 	}
@@ -1106,7 +1106,7 @@ func TestPageRequestStepRoutesLiveAndRecorded(t *testing.T) {
 		{
 			"stale link",
 			func() pageStepSetup {
-				item := tailItem("u1", "i1", "output", tail, []rpc.ContentReference{ref})
+				item := tailItem("output", tail, []rpc.ContentReference{ref})
 				return pageStepSetup{
 					loaderView(thread, client.Link{Endpoint: "local", Generation: 2}, state.TurnView{ID: "u1", Items: []state.ItemView{item}}),
 					pageRequest{thread: thread, item: key, ref: ref, asked: 1, link: link},
@@ -1116,7 +1116,7 @@ func TestPageRequestStepRoutesLiveAndRecorded(t *testing.T) {
 		{
 			"live hit",
 			func() pageStepSetup {
-				item := tailItem("u1", "i1", "output", tail, []rpc.ContentReference{ref})
+				item := tailItem("output", tail, []rpc.ContentReference{ref})
 				view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}})
 				return pageStepSetup{view, pageRequest{thread: thread, item: key, ref: ref, live: captureTail(item), offset: 2, limit: 5}}
 			}, 9, "llo w", nil, true, 0, 0,
@@ -1124,7 +1124,7 @@ func TestPageRequestStepRoutesLiveAndRecorded(t *testing.T) {
 		{
 			"live stale",
 			func() pageStepSetup {
-				kept := tailItem("u1", "i1", "output", tail, []rpc.ContentReference{ref})
+				kept := tailItem("output", tail, []rpc.ContentReference{ref})
 				shown := kept
 				shown.Header.ItemRevision = "rev-other"
 				view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{shown}})
@@ -1134,7 +1134,7 @@ func TestPageRequestStepRoutesLiveAndRecorded(t *testing.T) {
 		{
 			"recorded ask",
 			func() pageStepSetup {
-				item := tailItem("u1", "i1", "output", "", []rpc.ContentReference{ref})
+				item := tailItem("output", "", []rpc.ContentReference{ref})
 				return pageStepSetup{
 					loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}}),
 					pageRequest{thread: thread, item: key, ref: ref, offset: 4, limit: 10},
@@ -1144,7 +1144,7 @@ func TestPageRequestStepRoutesLiveAndRecorded(t *testing.T) {
 		{
 			"recent ask",
 			func() pageStepSetup {
-				item := tailItem("u1", "i1", "output", "", []rpc.ContentReference{ref})
+				item := tailItem("output", "", []rpc.ContentReference{ref})
 				return pageStepSetup{
 					loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}}),
 					pageRequest{thread: thread, item: key, ref: ref, offset: 4, limit: 10, asked: 7, link: link},
@@ -1154,7 +1154,7 @@ func TestPageRequestStepRoutesLiveAndRecorded(t *testing.T) {
 		{
 			"abandoned",
 			func() pageStepSetup {
-				item := tailItem("u1", "i1", "output", "", []rpc.ContentReference{ref})
+				item := tailItem("output", "", []rpc.ContentReference{ref})
 				return pageStepSetup{
 					loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}}),
 					pageRequest{thread: thread, item: key, ref: ref, offset: 4, limit: 10, asked: 5, link: link, abandoned: true},
@@ -1164,7 +1164,7 @@ func TestPageRequestStepRoutesLiveAndRecorded(t *testing.T) {
 		{
 			"recorded changed",
 			func() pageStepSetup {
-				item := tailItem("u1", "i1", "output", "", nil)
+				item := tailItem("output", "", nil)
 				return pageStepSetup{
 					loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}}),
 					pageRequest{thread: thread, item: key, ref: ref, offset: 4, limit: 10, asked: 5, link: link},
@@ -1182,7 +1182,7 @@ func TestBridgeStepAsksRecordedSource(t *testing.T) {
 	link := client.Link{Endpoint: "local", Generation: 1}
 	ref := loaderRef("output", 100)
 	key := state.ItemKey{Turn: "u1", Item: "i1"}
-	item := tailItem("u1", "i1", "output", "", []rpc.ContentReference{ref})
+	item := tailItem("output", "", []rpc.ContentReference{ref})
 	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}})
 	req := pageRequest{thread: thread, item: key, ref: ref, offset: 4, limit: 10}
 	var got []state.Intent
@@ -1251,7 +1251,7 @@ func checkPageRequestConsume(t *testing.T, h pageConsumeHarness, c pageConsumeCa
 
 func runPageConsumeCase(t *testing.T, h pageConsumeHarness, in pageConsumeInput) {
 	t.Helper()
-	tv := &state.ThreadView{Turns: []state.TurnView{{ID: "u1", Items: []state.ItemView{tailItem("u1", "i1", "output", "", in.contents)}}}}
+	tv := &state.ThreadView{Turns: []state.TurnView{{ID: "u1", Items: []state.ItemView{tailItem("output", "", in.contents)}}}}
 	req := pageRequest{thread: h.thread, item: h.key, ref: h.ref, offset: 0, limit: in.limit, asked: in.asked, abandoned: in.abandoned}
 	var got []state.Intent
 	res, ok := req.consume(tv, h.pageKey, in.page, func(i state.Intent) { got = append(got, i) })
@@ -1453,7 +1453,7 @@ func TestLoaderPromoteRejectsOverBudgetBody(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	link := client.Link{Endpoint: "local", Generation: 1}
-	item := loaderItem("u1", "i1", "output", over)
+	item := loaderItem("i1", "output", over)
 	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}})
 	l.begin(view)
 	b := l.wantRef(thread, item.Key, loaderRef("output", over), false)
@@ -1475,7 +1475,7 @@ func TestLoaderPromoteRestartsSmallTailBody(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	link := client.Link{Endpoint: "local", Generation: 1}
-	item := loaderItem("u1", "i1", "output", small)
+	item := loaderItem("i1", "output", small)
 	view := loaderView(thread, link, state.TurnView{ID: "u1", Items: []state.ItemView{item}})
 	l.begin(view)
 	b := l.wantRef(thread, item.Key, loaderRef("output", small), false)

@@ -111,17 +111,20 @@ func TestServeChildApprovalWithdrawnAtOfferGetsNoRequestAfterItsResolution(t *te
 	}
 	observer := parent.Subscribe()
 	defer parent.Unsubscribe(observer)
+	timeout := time.NewTimer(waitLimit)
+	defer timeout.Stop()
 	for range 40 {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := trustInBackground(ctx, child)
 		requestID := awaitApprovalOffer(t, observer)
 		cancel()
+		timeout.Reset(waitLimit)
 		select {
 		case err := <-done:
 			if err == nil {
 				t.Fatal("RequestWorkspaceApproval returned no error after its context ended")
 			}
-		case <-time.After(waitLimit):
+		case <-timeout.C:
 			t.Fatal("RequestWorkspaceApproval did not return")
 		}
 		c.await("serverRequest/resolved", func(m message) bool {

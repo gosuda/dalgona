@@ -64,6 +64,7 @@ type model struct {
 	out            outState
 	watchdog       uiWatchdog
 	notice         string
+	noticeAction   string
 	noticeError    bool
 	noticeRetry    bool
 	noticePrinted  bool
@@ -106,6 +107,8 @@ type connInfo struct {
 	machine        string
 	machinePhase   string
 	threadOpen     bool
+	startup        startupPhase
+	loginHandled   bool
 	foreground     bool
 	remote         string
 	opts           Options
@@ -140,7 +143,7 @@ type threadInfo struct {
 	turnStartedAt    time.Time
 	turnSent         bool
 	interruptPending bool
-	lastTurn         time.Duration
+	lastTurnStatus   string
 	effort           string
 	turnEffort       *string
 	turnEffortAuto   bool
@@ -163,8 +166,7 @@ type liveState struct {
 	deltas     *deltaDecoder
 	plan       []rpc.TurnPlanStep
 	retryUntil time.Time
-	group      []rpc.Item
-	groupN     int
+	asks       map[string]askRecord
 	planN      int
 	planTurn   string
 	patches    map[patchKey][]rpc.FileChange
@@ -175,9 +177,14 @@ type liveState struct {
 	caughtUp   string
 }
 
+type suspendedDraft struct {
+	editor
+	list *listPanel
+}
+
 type inputState struct {
 	composer      editor
-	panelDraft    *editor
+	panelDraft    *suspendedDraft
 	exitPrefix    string
 	history       history
 	keywords      []keyword
@@ -195,6 +202,13 @@ type inputState struct {
 	pasting       bool
 }
 
+func (s *inputState) draft() *editor {
+	if s.panelDraft != nil {
+		return &s.panelDraft.editor
+	}
+	return &s.composer
+}
+
 type screenState struct {
 	hits          *dockHits
 	width         int
@@ -208,10 +222,14 @@ type screenState struct {
 	reported      colorprofile.Profile
 	dark          bool
 	hasDark       bool
+	background    uint32
 	motion        bool
+	reduceMotion  bool
+	envNoMotion   bool
 	spin          spinner.Model
 	ticking       bool
 	iconsSetting  string
+	asciiOnly     bool
 	statusHide    []string
 	kittyAsked    bool
 	kittyWindow   bool
@@ -267,10 +285,11 @@ type itemCompletion struct {
 }
 
 type serverRequestMsg struct {
-	method    string
-	requestID string
-	params    jsontext.Value
-	answer    chan requestAnswer
+	method     string
+	requestID  string
+	receivedAt time.Time
+	params     jsontext.Value
+	answer     chan requestAnswer
 }
 
 type requestAnswer struct {
@@ -322,7 +341,7 @@ func newModel(client caller, opts Options, done <-chan struct{}) model {
 		conn:    connInfo{client: client, opts: opts, done: done, clock: time.Now, resumeSlot: make(chan struct{}, 1)},
 		input:   inputState{composer: newEditor()},
 		prefs:   map[string]string{"approval": "auto"},
-		screen:  screenState{width: 80, focused: true, color: true, profile: colorprofile.ASCII, motion: true, spin: newSpinner(true), notifications: true},
+		screen:  screenState{width: 80, focused: true, color: true, profile: colorprofile.ASCII, motion: true, spin: newSpinner(motionTick, unicodeIcons.solid), notifications: true},
 		out:     outState{markdown: make(map[mdKey]goldmark.Markdown), printed: make(map[string]struct{})},
 		live:    liveState{deltas: new(deltaDecoder)},
 		thread:  threadInfo{state: stateIdle, title: "new thread", modelName: opts.Model, approvalMode: opts.Approval, sandbox: cmp.Or(opts.Sandbox, "workspace-write")},

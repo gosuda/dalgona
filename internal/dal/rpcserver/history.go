@@ -563,7 +563,7 @@ func (s *server) turnPage(snap *historySnapshot, at historyCursor, budget int, f
 	}
 	used := len(empty) + historyTurnOverhead
 	for index := at.item; index < len(items); index++ {
-		header, err := snap.header(at.turn, index, items[index])
+		header, err := s.snapshotHeader(snap, at.turn, index, items[index])
 		if err != nil {
 			return rpc.HistoryTurn{}, 0, err
 		}
@@ -621,13 +621,13 @@ func (s *server) turnItems(snap *historySnapshot, index int) (rpc.Turn, []pageIt
 	return turn, items
 }
 
-func (snap *historySnapshot) header(turn, index int, item pageItem) (rpc.ItemHeader, error) {
+func (s *server) snapshotHeader(snap *historySnapshot, turn, index int, item pageItem) (rpc.ItemHeader, error) {
 	source := rpc.ContentSource{Kind: sourceSnapshot, HistoryID: snap.id}
 	contentID := func(field string) string {
 		return strings.Join([]string{strconv.Itoa(turn), strconv.Itoa(index), field}, cursorSeparator)
 	}
 	frozenUsed := false
-	header, err := itemHeader(item.item, item.blobs, func(field itemField) (rpc.ContentReference, error) {
+	header, err := s.itemHeader(item.item, item.blobs, func(field itemField) (rpc.ContentReference, error) {
 		if item.frozen != nil && field.name == item.frozen.field {
 			frozenUsed = true
 			return item.frozen.reference(source, contentID(field.name))
@@ -727,8 +727,8 @@ func (s *server) snapshotItem(snap *historySnapshot, parsed parsedContentID) (pa
 	return items[parsed.index], nil
 }
 
-func snapshotItemField(item pageItem, name string) (itemField, error) {
-	field, found, err := fieldOfItem(item.item, item.blobs, name)
+func (s *server) snapshotItemField(item pageItem, name string) (itemField, error) {
+	field, found, err := s.fieldOfItem(item.item, item.blobs, name)
 	if err != nil || !found {
 		return itemField{}, rpc.NativeKind(rpc.ErrorInvalidParams)
 	}
@@ -752,7 +752,7 @@ func (s *server) snapshotContent(ctx context.Context, native *nativeSession, q c
 	if item.frozen != nil && item.frozen.field == parsed.name {
 		return frozenChunk(item.frozen, q.window)
 	}
-	field, err := snapshotItemField(item, parsed.name)
+	field, err := s.snapshotItemField(item, parsed.name)
 	if err != nil {
 		return rpc.ContentChunk{}, err
 	}

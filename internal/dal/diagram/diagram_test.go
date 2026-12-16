@@ -10,6 +10,8 @@ import (
 	"image/color"
 	"image/png"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -290,6 +292,75 @@ func TestWorkerKilledAndReapedOnDeadline(t *testing.T) {
 	}
 	if processAlive(pid) {
 		t.Fatalf("worker pid %d is still alive after deadline kill", pid)
+	}
+}
+
+func TestWorkerDeadlineClosesAReaderWithAnotherWriter(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, testHangWorkerArg)
+	configureWorkerCmd(cmd)
+	cmd.Stdout = writer
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	escape := time.AfterFunc(3*time.Second, func() { _ = writer.Close() })
+	_, err = awaitWorker(ctx, cmd, reader)
+	if !escape.Stop() {
+		t.Fatal("the renderer needed the other writer to close before it could reap the worker")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || cmd.ProcessState == nil || processAlive(cmd.Process.Pid) {
+		t.Fatalf("undrained reply: worker state %v, error %v", cmd.ProcessState, err)
+	}
+}
+
+func buildReplyWorker(t *testing.T) string {
+	t.Helper()
+	exe := filepath.Join(t.TempDir(), "replied.exe")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", exe, "./testdata/replied")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build reply worker: %v: %s", err, out)
+	}
+	return exe
+}
+
+func TestWorkerDeadlineCoversExitAfterReply(t *testing.T) {
+	t.Parallel()
+	sent := filepath.Join(t.TempDir(), "sent")
+	r := NewRenderer(Options{Executable: buildReplyWorker(t), Args: []string{sent}, Timeout: time.Second})
+	var pid int
+	r.onSpawn = func(spawnedPID int) { pid = spawnedPID }
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	_, err := r.Render(ctx, Request{Kind: KindD2, Source: "a -> b", MaxCols: 80})
+	elapsed := time.Since(start)
+
+	if marker, readErr := os.ReadFile(sent); readErr != nil || string(marker) != "sent" {
+		t.Fatalf("worker did not finish its reply: %q, %v", marker, readErr)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || elapsed >= 3*time.Second {
+		t.Fatalf("worker exit: render %v, parent %v, elapsed %s", err, ctx.Err(), elapsed)
+	}
+	if pid <= 0 || processAlive(pid) {
+		t.Fatalf("worker %d was not started and reaped", pid)
+	}
+	if n := r.CacheLen(); n != 0 {
+		t.Fatalf("cached %d results from a timed-out worker", n)
 	}
 }
 

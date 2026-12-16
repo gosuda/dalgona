@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"runtime"
 	"syscall"
@@ -69,10 +70,38 @@ func (daemonClient) Request(context.Context, string, jsontext.Value) (any, error
 	return nil, errors.New("the daemon identity probe answers no server requests")
 }
 
+type daemonSocketError struct{ cause error }
+
+func (daemonSocketError) Error() string {
+	return "cannot connect to the local daemon; check the socket path and permissions, then retry"
+}
+
+func (e daemonSocketError) Unwrap() error { return e.cause }
+
+func daemonDialFailure(sock string, err error) error {
+	op, ok := errors.AsType[*net.OpError](err)
+	if !ok || op.Op != "dial" {
+		return daemonSocketError{err}
+	}
+	refused := syscall.ECONNREFUSED
+	if runtime.GOOS == "windows" {
+		const wsaConnRefused syscall.Errno = 10061
+		refused = wsaConnRefused
+	}
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, refused) {
+		file, statErr := os.Lstat(sock)
+		if errors.Is(statErr, os.ErrNotExist) || statErr == nil && file.Mode()&os.ModeSocket != 0 {
+			return nil
+		}
+	}
+	return daemonSocketError{err}
+}
+
 func ProbeDaemon(ctx context.Context, home string) (Info, Probe, error) {
-	conn, err := dialPeer(SocketPath(home))
+	sock := SocketPath(home)
+	conn, err := dialPeer(sock)
 	if err != nil {
-		return Info{}, ProbeAbsent, nil
+		return Info{}, ProbeAbsent, daemonDialFailure(sock, err)
 	}
 	return ProbeConn(ctx, conn)
 }
@@ -95,9 +124,10 @@ func CheckBuild(ctx context.Context, home, own string) (Info, error) {
 }
 
 func Retire(ctx context.Context, home string, running Info) (bool, error) {
-	conn, err := dialPeer(SocketPath(home))
+	sock := SocketPath(home)
+	conn, err := dialPeer(sock)
 	if err != nil {
-		return false, nil
+		return false, daemonDialFailure(sock, err)
 	}
 	client := rpc.Dial(ctx, conn, daemonClient{})
 	err = retireIdentified(ctx, client, running)

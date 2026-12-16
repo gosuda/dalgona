@@ -129,7 +129,7 @@ func TestNativeModeIgnoresWheel(t *testing.T) {
 			m := sized()
 			m.thread.id = "t1"
 			m.openRevert("turn-9", "work")
-			return m
+			return armModel(m)
 		}, func(t *testing.T, m model) {
 			if m.confirm == nil || m.confirm.scroll != 0 {
 				t.Fatalf("confirm after the wheel = %#v, want it open at its first row", m.confirm)
@@ -138,6 +138,7 @@ func TestNativeModeIgnoresWheel(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assertWheelIgnored(t, tc.open(), tc.check)
 		})
 	}

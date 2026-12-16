@@ -64,7 +64,7 @@ func TestThreadMagicProfilePreservesCompleterAndModel(t *testing.T) {
 				}
 			})
 			h.write("a.txt", threeLines)
-			_, events := runSpecCalls(t, h, ThreadSpec{Profile: "magic"}, "edit a.txt",
+			events := runSpecCalls(t, h, ThreadSpec{Profile: "magic"}, "edit a.txt",
 				patchCall("p1", "# a.txt\n- replace two with TWO"),
 			)
 			got := completedOutputs(events)["p1"]

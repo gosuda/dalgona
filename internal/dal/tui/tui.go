@@ -121,6 +121,7 @@ func (h *programHandler) send(msg tea.Msg) {
 }
 
 func (h *programHandler) request(ctx context.Context, link Link, method string, params jsontext.Value) (any, error) {
+	receivedAt := rpc.ClientRequestTime(ctx)
 	select {
 	case <-h.ready:
 	case <-h.done:
@@ -133,7 +134,7 @@ func (h *programHandler) request(ctx context.Context, link Link, method string, 
 	if err != nil {
 		return nil, fmt.Errorf("approval request id: %w", err)
 	}
-	h.program.Send(machineMsg{link: link, body: serverRequestMsg{method: method, requestID: requestID, params: params.Clone(), answer: answer}})
+	h.program.Send(machineMsg{link: link, body: serverRequestMsg{receivedAt: receivedAt, method: method, requestID: requestID, params: params.Clone(), answer: answer}})
 	rpc.Delivered(ctx)
 	if method == "item/tool/requestUserInput" {
 		return h.answerQuestion(ctx, answer)

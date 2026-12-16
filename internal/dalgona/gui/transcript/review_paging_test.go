@@ -16,6 +16,121 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
+func TestFullTextFindAfterWindowRelease(t *testing.T) {
+	const tail = "한글 fragment\nvisible needle and more text\n"
+	const end = viewerWindow + 1
+	data := bytes.Repeat([]byte("x"), end)
+	copy(data[end-len(tail):], tail)
+	f := viewField{hasRef: true, total: end}
+	f.accept(state.ContentPage{Data: data, Next: end, Total: end})
+	if !strings.HasPrefix(f.text(), "visible ") {
+		t.Fatal("retained text did not start on the first complete line")
+	}
+	assertReviewMatchText(t, &f, uint64(end-len("needle and more text\n")), "needle")
+
+	const earlier = uint64(end - len(tail))
+	if !f.seekMatch(&matchSpot{offset: earlier, length: len("한글")}) {
+		t.Fatal("Find treated a released line fragment as visible")
+	}
+	f.accept(state.ContentPage{Data: data[f.next:], Next: end, Total: end})
+	assertReviewMatchText(t, &f, earlier, "한글")
+}
+
+func TestFullTextFindInsideEarlierPage(t *testing.T) {
+	const start = uint64(document.PageBytes)
+	const page = "\x95\x9c글 target\nunrelated text\n"
+	const offset = start + uint64(len("\x95\x9c글 "))
+	const end = start + uint64(len(page))
+	f := viewField{hasRef: true, base: end, next: end, total: end}
+	if !f.seekMatch(&matchSpot{offset: offset, length: len("target")}) || f.next != start {
+		t.Fatal("Find did not request the earlier page")
+	}
+	f.accept(state.ContentPage{Data: []byte(page), Next: end, Total: end})
+	if !strings.HasPrefix(f.text(), "글 target\n") {
+		t.Fatalf("Find lost the first line or split a scalar: %q", f.text())
+	}
+	assertReviewMatchText(t, &f, offset, "target")
+}
+
+func TestFullTextFindLoadsTheEndOfAnOffscreenMatch(t *testing.T) {
+	const query = "needle"
+	f := &viewField{
+		id: identity(prepareThread, "turn", "item"), hasRef: true,
+		ref: rpc.ContentReference{ContentID: "output"}, total: 10,
+	}
+	f.accept(state.ContentPage{Data: []byte("line" + query[:2]), Next: 6, Total: 10})
+	spot := &matchSpot{offset: 4, length: len(query)}
+	r := &reviewer{fields: []*viewField{f}, match: spot, pane: newPane(prepareThread)}
+	var reads []state.ReadContent
+	submit := func(intent state.Intent) {
+		if read, ok := intent.(state.ReadContent); ok {
+			reads = append(reads, read)
+		}
+	}
+	r.revealMatch(r.pane)
+	for epoch := uint64(1); epoch <= settleEpochs; epoch++ {
+		r.stepRecorded(&state.ThreadView{}, f, epoch, submit)
+		r.revealMatch(r.pane)
+	}
+	if len(reads) != 1 || reads[0].ContentID != "output" || reads[0].Offset != 6 {
+		t.Fatalf("offscreen continuation reads = %+v, want output at byte 6 once", reads)
+	}
+	for epoch := uint64(settleEpochs + 1); epoch <= settleEpochs+2; epoch++ {
+		r.stepRecorded(&state.ThreadView{}, f, epoch, submit)
+		r.revealMatch(r.pane)
+	}
+	if len(reads) != 2 || reads[1] != reads[0] {
+		t.Fatalf("reads after eviction = %+v, want the same continuation requested again", reads)
+	}
+	f.accept(state.ContentPage{Data: []byte(query[2:]), Next: 10, Total: 10})
+	assertReviewMatchText(t, f, spot.offset, query)
+}
+
+func TestOffscreenFindWaitsForPendingPageAndShowsReadFailure(t *testing.T) {
+	f := &viewField{hasRef: true, next: 6, total: 10, data: []byte("lineke")}
+	wakes := 0
+	r := &reviewer{
+		t: New(Deps{Wake: func() { wakes++ }}), fields: []*viewField{f},
+		match: &matchSpot{offset: 4, length: 6}, pane: newPane(prepareThread),
+	}
+	defer r.t.Close()
+	r.revealMatch(r.pane)
+	r.revealMatch(r.pane)
+	submit := func(state.Intent) {}
+	r.stepRecorded(&state.ThreadView{}, f, 1, submit)
+	f.receive(state.ContentKey{}, state.ContentPage{Loading: true}, submit)
+	r.revealMatch(r.pane)
+	f.receive(state.ContentKey{}, state.ContentPage{Err: errNoProgress}, submit)
+	r.revealMatch(r.pane)
+	if wakes != 1 || !strings.Contains(f.state(), errNoProgress.Error()) {
+		t.Fatalf("Find woke the window %d times and reported %q, want one wake and a read failure", wakes, f.state())
+	}
+}
+
+func assertReviewMatchText(t *testing.T, f *viewField, offset uint64, want string) {
+	t.Helper()
+	spot := &matchSpot{offset: offset, length: len(want)}
+	if f.seekMatch(spot) {
+		t.Fatalf("Find requested another page for loaded match %q", want)
+	}
+	id, err := document.Committed("local", "thread-1", "turn-1", "item-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := document.New(document.Header{Identity: id, Format: document.FormatCode}, f.text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel, ok := f.viewSelection(doc, spot)
+	if !ok {
+		t.Fatalf("Find could not select %q at field byte %d", want, offset)
+	}
+	got, err := doc.Text(sel.Anchor, sel.Focus)
+	if err != nil || got != want {
+		t.Fatalf("Find selected %q with error %v, want %q", got, err, want)
+	}
+}
+
 func TestSpillCopyReleasesConsumedAndAbandonedPages(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -38,6 +153,9 @@ func TestMixedSpillCopyPagesTruncatedAndColdRows(t *testing.T) {
 	want := strings.Join(mixedCopySources(), "\n\n")
 	withTranscript(t, mixedCopyTurn, func(t *testing.T, h *harness) {
 		defer h.tr.Close()
+		for _, id := range []string{"first", "ordinary", "last"} {
+			h.tr.panes[h.key].rows[identity(h.key, "u1", id)].toggle.Click()
+		}
 		h.settle()
 		h.router.Source().Execute(key.FocusCmd{Tag: h.tr.FocusTag()})
 		h.keyPress("A", key.ModShortcut)
@@ -134,6 +252,7 @@ func TestMultiRowSpillSelectionStreamsExactBytes(t *testing.T) {
 		t.Run(variant, func(t *testing.T) {
 			withTranscript(t, spillAndMessage, func(t *testing.T, h *harness) {
 				defer h.tr.Close()
+				h.click("Details")
 				h.settleUntil("Showing the last 10 of 30000 lines.")
 				h.tap(h.textPoint("row 30000"), 0)
 				p := h.tr.panes[h.key]
@@ -201,6 +320,7 @@ func (h *harness) copyMultiRowSpill(t *testing.T, b *body, unreadablePage bool, 
 
 func checkSpillPageRelease(t *testing.T, h *harness, cancel bool) {
 	t.Helper()
+	h.click("Details")
 	h.settleUntil("Showing the last 10 of 30000 lines.")
 	row := h.tr.panes[h.key].rows[identity(h.key, "u1", "c1")]
 	b := row.sheet.sources[0]

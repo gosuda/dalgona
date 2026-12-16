@@ -69,6 +69,10 @@ func TestStressDocumentsLayOutOneWindowAtTheEndMiddleAndTop(t *testing.T) {
 
 func checkStressCase(t *testing.T, h *harness, c stressCase) {
 	t.Helper()
+	if r := h.tr.panes[h.key].rows[identity(h.key, "u1", "f")]; r != nil {
+		h.click("Details")
+		r.diffActions.full = true
+	}
 	h.settleUntil(c.last)
 	p := h.tr.panes[h.key]
 	if p.vp.Rows() != c.rows || !p.vp.Following() {

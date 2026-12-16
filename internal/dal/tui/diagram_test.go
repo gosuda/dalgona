@@ -344,7 +344,7 @@ func TestReviewCyclesDiagramModesItermWithoutLayoutChurn(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		out := new(recordedOutput)
-		run := startRecorded(80, 24, out)
+		run := startRecorded(80, out)
 		defer run.stop()
 		seedItermReviewProgram(t, run, rendered)
 		verifyItermWireLifecycle(t, run, out)
@@ -486,7 +486,7 @@ func TestReviewItermRapidModeLeaveEmitsNothing(t *testing.T) {
 	rendered := diagramBlockMsg(t, "iterm", block{text: "x -> y\n", diagram: "d2"})
 	synctest.Test(t, func(t *testing.T) {
 		out := new(recordedOutput)
-		run := startRecorded(80, 24, out)
+		run := startRecorded(80, out)
 		defer run.stop()
 		seedItermReviewProgram(t, run, rendered)
 		run.send(press('m', 0, "m"))

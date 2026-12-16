@@ -431,6 +431,52 @@ func TestExecCloseWaitsForExpiringJobExit(t *testing.T) {
 	})
 }
 
+func backgroundState(t *testing.T, run runner.Runner, id string) runner.Output {
+	t.Helper()
+	out, err := run.Read(t.Context(), id, 0)
+	if err != nil {
+		t.Fatalf("read background job %s: %v", id, err)
+	}
+	return out
+}
+
+func TestExecCloseWaitsForSharedExpiryAndReportsFailureOnce(t *testing.T) {
+	synctest.Test(t, checkSharedExpiryClose)
+}
+
+func checkSharedExpiryClose(t *testing.T) {
+	jobs := NewJobTable()
+	first, second := NewWithJobs(jobs), NewWithJobs(jobs)
+	run := delayedTermFailure{newBGCloseTestRunner(false), 200 * time.Millisecond, fs.ErrPermission}
+	env := tool.Env{Runner: run, Cwd: "/", Sandbox: runner.Sandbox{Mode: runner.SandboxOff}}
+	mustExecCall(t, first, env, "expiring", `{"command":"sleep 30","background":true,"lease_ms":50}`)
+	<-time.After(200 * time.Millisecond)
+	synctest.Wait()
+	list := mustExecCall(t, first, env, "list", `{"action":"list"}`)
+	if !strings.Contains(string(list.Output), "status=expired") {
+		t.Errorf("before Close: expected expired job, got %q", list.Output)
+	}
+
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- first.Close() }()
+	synctest.Wait()
+	if out := backgroundState(t, run, "expiring"); !out.Alive {
+		t.Errorf("before second Close: expected live job, got %+v", out)
+	}
+	if err := second.Close(); err != nil {
+		t.Errorf("second Close replayed expiry failure: %v", err)
+	}
+	if out := backgroundState(t, run, "expiring"); out.Exit == nil {
+		t.Errorf("second Close returned before expiry exit: %+v", out)
+	}
+	if err := <-firstDone; !errors.Is(err, run.failure) || strings.Count(err.Error(), run.failure.Error()) != 1 {
+		t.Errorf("first Close = %v, want expiry TERM failure once", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Errorf("later Close replayed expiry failure: %v", err)
+	}
+}
+
 func TestExecCloseStopsBackgroundJobsConcurrentlyUnderSharedDeadline(t *testing.T) {
 	fake := newBGCloseTestRunner(false)
 	et := New()

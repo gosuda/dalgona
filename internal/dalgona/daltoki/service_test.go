@@ -5,6 +5,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/auth"
@@ -290,4 +291,73 @@ func TestRetirePreservesState(t *testing.T) {
 	if got := len(barrierRecords(t, home)); got != 1 {
 		t.Fatalf("second Close recorded again: %d", got)
 	}
+}
+
+type pausedGraphShutdown struct {
+	fakeGraphs
+	entered chan struct{}
+	resume  chan struct{}
+	outcome error
+}
+
+func (g *pausedGraphShutdown) CancelAll(ctx context.Context) error {
+	if err := g.fakeGraphs.CancelAll(ctx); err != nil {
+		return err
+	}
+	if g.cancelled() == 1 {
+		close(g.entered)
+		select {
+		case <-g.resume:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return g.outcome
+}
+
+func TestOverlappingCloseHasOneShutdownOwner(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	deps := fakeDeps(t, home)
+	graphs := &pausedGraphShutdown{outcome: errors.New("graph shutdown failed")}
+	trees := &fakeWorktrees{}
+	deps.Graphs, deps.Worktrees = graphs, trees
+	svc := newService(t, enabledConfig(), deps)
+
+	synctest.Test(t, func(t *testing.T) {
+		graphs.entered, graphs.resume = make(chan struct{}), make(chan struct{})
+
+		owner := make(chan error, 1)
+		go func() { owner <- svc.Close(t.Context()) }()
+		select {
+		case <-graphs.entered:
+		case err := <-owner:
+			t.Fatalf("shutdown ended before cancelling graphs: %v", err)
+		}
+
+		waiter := make(chan error, 1)
+		go func() { waiter <- svc.Close(t.Context()) }()
+		synctest.Wait()
+		if len(waiter) != 0 {
+			t.Error("waiting Close returned before the owner finished")
+		}
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		expired := svc.Close(ctx)
+		close(graphs.resume)
+		if !errors.Is(expired, context.DeadlineExceeded) {
+			t.Errorf("waiting Close = %v, want its deadline", expired)
+		}
+
+		for _, err := range [...]error{<-owner, <-waiter, svc.Close(ctx)} {
+			if !errors.Is(err, graphs.outcome) {
+				t.Errorf("Close = %v, want the original shutdown failure", err)
+			}
+		}
+	})
+	if graphs.cancelled() != 1 || trees.closedCount() != 1 {
+		t.Errorf("shutdown repeated: graph cancellations=%d worktree closes=%d", graphs.cancelled(), trees.closedCount())
+	}
+	assertShutdownBarrier(t, home)
 }

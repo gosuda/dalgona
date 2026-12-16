@@ -2,7 +2,6 @@ package agent
 
 import (
 	"testing"
-	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	model "github.com/gosuda/dalgona/llm"
@@ -13,6 +12,7 @@ func TestRestartDoesNotRepeatOrJudgeYieldReminder(t *testing.T) {
 	for _, shape := range []string{"unmarked", "verbatim"} {
 		for _, stop := range []string{"before-effort", "after-completion"} {
 			t.Run(shape+"/"+stop, func(t *testing.T) {
+				t.Parallel()
 				checkReminderRestart(t, shape, stop)
 			})
 		}
@@ -23,7 +23,7 @@ func checkReminderRestart(t *testing.T, shape, stop string) {
 	t.Helper()
 	judge := &effortJudge{answers: []string{"low"}}
 	h := newHarness(t, judge.configure, withCatalog(t))
-	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", CacheSafeEffort: true, Efforts: []string{"low", "high"}}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", CacheSafeEffort: true, Efforts: []string{"low", "high"}}})
 	parent := h.start()
 	seedSpawnCalls(t, h, parent, "work", 1)
 	spawn := event.ChildSpawned{CallID: "work-0", ChildID: "child", Runner: "local", Tools: []string{"yield"}}

@@ -50,7 +50,7 @@ func (f *lateCaller) Call(ctx context.Context, method string, params, result any
 
 func lateModel(t *testing.T) (model, *lateCaller) {
 	t.Helper()
-	caller := &lateCaller{shellCaller: shellCaller{result: rpc.CommandExecResponse{Stdout: "hi\n"}}}
+	caller := &lateCaller{result: rpc.CommandExecResponse{Stdout: "hi\n"}}
 	m := newTestModel(caller, Options{Cwd: "/work"})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 24})
 	m.thread.id = "t1"

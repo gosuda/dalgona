@@ -23,7 +23,7 @@ func (t *Transcript) captureOrdinaryRow(p *pane, r *row, span spillBounds) (logi
 		text, err := selectionText(r.doc, span)
 		return logicalField{inline: text}, err
 	}
-	if r.synth != synthNone || r.entry.Kind == KindGroup {
+	if r.synth != synthNone || toolKind(r.entry.Kind) && !rowExpanded(p, r) {
 		s := t.sheetFor(p, r)
 		text, err := projectSelection(r.id, s, span)
 		return logicalField{inline: text}, err
@@ -148,7 +148,7 @@ func (p selectionProjection) literal() (logicalField, bool) {
 		return f, f.bytes > document.MaxMarkdownBytes
 	case KindThinking:
 		return f, p.input.expanded
-	case KindTool, KindAdvisor, KindFileChange, KindCompaction, KindOther, KindGroup:
+	case KindTool, KindAdvisor, KindFileChange, KindCompaction, KindOther:
 	}
 	return logicalField{}, false
 }

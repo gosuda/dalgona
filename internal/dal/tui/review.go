@@ -63,6 +63,8 @@ type reviewState struct {
 	wrapWidth   int
 	wrapMethod  ansi.Method
 	live        *entry
+	decision    *approvalProof
+	calls       []entry
 }
 
 func (r *reviewState) markItermDirty() {
@@ -91,7 +93,25 @@ func (m *model) openReview() {
 		return
 	}
 	m.review = &reviewState{live: live}
+	if len(m.approvals) > 0 && m.approvals[0].card == nil {
+		m.review.decision = m.approvalProof(m.approvals[0])
+	}
+	m.openCallEntries(live)
 	m.setReviewEntry(len(m.reviewEntries()) - 1)
+}
+
+func (m *model) openCallEntries(live *entry) {
+	if live == nil || !strings.HasPrefix(live.key, "item:") {
+		return
+	}
+	m.review.live = nil
+	for i := range m.live.items {
+		item := &m.live.items[i]
+		if isToolItem(item.Item) && itemKey(m.thread.id, item.turnID, item.ID) != live.key {
+			m.review.calls = append(m.review.calls, m.liveToolEntry(item))
+		}
+	}
+	m.review.calls = append(m.review.calls, *live)
 }
 
 func (m *model) closeReview() {
@@ -121,18 +141,63 @@ func (m *model) liveEntry() *entry {
 			continue
 		}
 		live := &m.live.items[i]
+		if isToolItem(live.Item) {
+			snapshot := m.liveToolEntry(live)
+			return &snapshot
+		}
 		item := sanitizeItem(live.snapshot())
-		snapshot := newEntry("live:"+item.ID, withAttachments(item, m.renderSettled(item, live.children, verbosityFull)))
+		snapshot := newEntry("live:"+item.ID, m.withAttachments(item, m.renderSettled(item, live.children, verbosityFull)))
 		return &snapshot
 	}
 	return nil
 }
 
+func (m *model) liveToolEntry(live *liveItem) entry {
+	key := itemKey(m.thread.id, live.turnID, live.ID)
+	item := live.snapshot()
+	if isAskItem(item) {
+		return newEntry(key, m.renderRow(m.askRow(key, item)))
+	}
+	return newEntry(key, m.withAttachments(item, m.renderSettled(item, live.children, verbosityFull)))
+}
+
+func (m *model) refreshToolReview(live *liveItem) {
+	r := m.review
+	if r == nil || len(r.calls) == 0 {
+		return
+	}
+	key := itemKey(m.thread.id, live.turnID, live.ID)
+	for i := range r.calls {
+		if r.calls[i].key != key {
+			continue
+		}
+		r.calls[i] = m.liveToolEntry(live)
+		if r.entryKey == key {
+			m.fitReview()
+		}
+		return
+	}
+}
+
+func (m *model) settleReviewEntry(key string) {
+	r := m.review
+	r.calls = slices.DeleteFunc(r.calls, func(e entry) bool { return e.key == key })
+	if r.index >= len(m.out.entries)-1 || len(m.out.entries) == maxReviewEntries {
+		m.fitReview()
+	}
+}
+
 func (m *model) reviewEntries() []entry {
-	if m.review == nil || m.review.live == nil {
+	if m.review == nil {
 		return m.out.entries
 	}
-	return append(slices.Clone(m.out.entries), *m.review.live)
+	if m.review.live != nil {
+		return append(slices.Clone(m.out.entries), *m.review.live)
+	}
+	if len(m.review.calls) != 0 {
+		return slices.Concat(m.out.entries, m.review.calls)
+	}
+	return m.out.entries
 }
 
 func (m *model) setReviewEntry(index int) {
@@ -144,21 +209,26 @@ func (m *model) setReviewEntry(index int) {
 	r.index = next
 	r.entryKey = nextKey
 	r.top = reviewPos{}
-	m.fitReview()
+	if atEnd := m.fitReview(); atEnd {
+		m.finishApprovalReview()
+	}
 	if switched && r.rawImage && r.itermSeq != "" {
 		r.markItermDirty()
 	}
 }
 
-func (m *model) fitReview() {
+func (m *model) fitReview() bool {
 	r := m.review
 	entries := m.reviewEntries()
 	if r == nil || len(entries) == 0 {
-		return
+		return false
 	}
 	if r.entryKey != "" {
 		if idx := slices.IndexFunc(entries, func(e entry) bool { return e.key == r.entryKey }); idx >= 0 {
 			r.index = idx
+		} else if entries[0].key == droppedEntryKey {
+			r.index = 0
+			r.top = reviewPos{}
 		}
 	}
 	r.index = min(max(r.index, 0), len(entries)-1)
@@ -166,7 +236,7 @@ func (m *model) fitReview() {
 	m.syncReviewEntry(entries[r.index])
 	r.width, r.height = terminalWidth(m.screen.width), reviewBodyRows(m.screen.height)
 	r.top.line = min(r.top.line, max(0, len(r.lines)-1))
-	r.clampTop(&m.screen)
+	return r.clampTop(&m.screen)
 }
 
 func (m *model) syncReviewEntry(e entry) {
@@ -347,14 +417,16 @@ func (r *reviewState) bottom(s *screenState) reviewPos {
 	return p
 }
 
-func (r *reviewState) clampTop(s *screenState) {
+func (r *reviewState) clampTop(s *screenState) bool {
 	r.top.row = min(r.top.row, len(r.rowsAt(s, r.top.line))-1)
-	if bottom := r.bottom(s); r.top.after(bottom) {
+	bottom := r.bottom(s)
+	if r.top.after(bottom) {
 		r.top = bottom
 	}
+	return r.top == bottom
 }
 
-func (r *reviewState) scroll(s *screenState, n int) {
+func (r *reviewState) scroll(s *screenState, n int) bool {
 	step := r.next
 	if n < 0 {
 		step, n = r.prev, -n
@@ -362,7 +434,7 @@ func (r *reviewState) scroll(s *screenState, n int) {
 	for moved := true; moved && n > 0; n-- {
 		r.top, moved = step(s, r.top)
 	}
-	r.clampTop(s)
+	return r.clampTop(s)
 }
 
 func (r *reviewState) view(s *screenState) string {
@@ -412,19 +484,20 @@ func (m *model) reviewView() string {
 		if len(r.lines) > 0 {
 			pos = fmt.Sprintf("%d/%d", r.top.line+1, len(r.lines))
 		}
-		rows = append(rows, m.screen.emit(m.screen.theme.paint(roleDim, alignFooterMeta(&m.screen, footer, pos, width))))
+		rows = append(rows, m.screen.emit(m.screen.theme.paint(roleDim, alignFooterMeta(&m.screen, m.iconSet().hint(footer), pos, width))))
 	}
 	return strings.Join(rows, "\n")
 }
 
 func (m *model) reviewHeader(current entry, pos, total int) string {
 	title := cmp.Or(m.screen.fit(current.title, reviewTitleCells), "row")
-	head := fmt.Sprintf("Review · %s · %d/%d", title, pos, total)
+	sep := m.iconSet().separator
+	head := "Review" + sep + title + sep + fmt.Sprintf("%d/%d", pos, total)
 	if current.diagram != nil {
-		head += " · " + current.diagram.mode.label()
+		head += sep + current.diagram.mode.label()
 	}
 	if n := len(m.out.pending) + m.heldLines(); n > 0 {
-		head += fmt.Sprintf(" · %d waiting", n)
+		head += sep + fmt.Sprintf("%d waiting", n)
 	}
 	return head
 }
@@ -447,6 +520,20 @@ func (m *model) cycleReviewDiagramMode() {
 	}
 }
 
+func (m *model) finishApprovalReview() {
+	r := m.review
+	if r.decision == nil || len(m.approvals) == 0 || r.entryKey != r.live.key {
+		return
+	}
+	if !m.reviewVisible() || m.screen.width == 0 || m.screen.height == 0 {
+		return
+	}
+	open := &m.approvals[0]
+	if m.matchesApproval(r.decision, *open) {
+		open.reviewed = r.decision
+	}
+}
+
 func (m *model) reviewKey(msg tea.KeyPressMsg) {
 	switch msg.String() {
 	case "esc", "q", "ctrl+o":
@@ -461,6 +548,7 @@ func (m *model) reviewKey(msg tea.KeyPressMsg) {
 		m.review.top = reviewPos{}
 	case "end", "G":
 		m.review.top = m.review.bottom(&m.screen)
+		m.finishApprovalReview()
 	default:
 		m.scrollReview(msg)
 	}
@@ -471,11 +559,18 @@ func (m *model) scrollReview(msg tea.Msg) {
 	if r == nil {
 		return
 	}
+	var delta int
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
-		r.scroll(&m.screen, reviewKeyRows(msg.String(), r.height))
+		delta = reviewKeyRows(msg.String(), r.height)
 	case tea.MouseWheelMsg:
-		r.scroll(&m.screen, reviewWheelScroll(msg))
+		delta = reviewWheelScroll(msg)
+	}
+	if delta == 0 {
+		return
+	}
+	if atEnd := r.scroll(&m.screen, delta); atEnd && delta > 0 {
+		m.finishApprovalReview()
 	}
 }
 

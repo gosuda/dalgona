@@ -8,7 +8,7 @@
 - Code MUST NOT copy or allocate where a slice, a reused buffer, or a stream does the job.
 - A sandbox service SDK MAY use reflection internally. No reflection-free client exists for those services.
 
-Scope: every package in this module. Enforcement: the `fast` rule of depguard in `.golangci.yml` rejects `encoding/json` v1, the reflection protobuf packages, the provider SDKs, and the slower alternatives to each pick. The pre-commit hook in `lefthook.yml` runs `just verify-hook`, which runs every check of `just verify` on the staged tree, before every commit. `TestDependencyTableMatchesGoMod` in `internal/pingate` fails when a direct requirement of `go.mod` or a tool has no row in `## Grounded pins`. It also fails when a module has two rows, when a row holds another version, or when a row names no required module. It fails when the `Go toolchain` row differs from the `toolchain` line, or when a second pins table exists. A step that moves a module into the direct block of `go.mod` adds its row in the same commit.
+Scope: every package in this module. Enforcement: the `fast` rule of depguard in `.golangci.yml` rejects `encoding/json` v1, the reflection protobuf packages, the provider SDKs, and the slower alternatives to each pick. The pre-commit hook in `lefthook.yml` runs `just verify-hook`, which runs every check of `just verify` on the staged tree, before every commit. `TestDependencyTableMatchesGoMod` in `internal/pingate` fails when a direct requirement of `go.mod` or a tool has no row in `## Grounded pins`. It also fails when a module has two rows, when a row holds another version, or when a row names no required module. It fails when the `Go toolchain` row differs from the `go` directive or a second pins table exists. A step that moves a module into the direct block of `go.mod` adds its row in the same commit.
 
 ## Grounded pins
 
@@ -22,7 +22,7 @@ This section lists the modules that `go.mod` requires directly, and the four too
 
 |Module|Pin|Released|Use|OSV batch|
 |---|---|---|---|---|
-|Go toolchain|go1.27.5|2026-12-08|newest supported major. CI reads it from go.mod. Grounded on 2026-12-09 from `https://go.dev/dl/?mode=json` and the `stdlib` `1.27.5` OSV query.|none|
+|Go toolchain|go1.27.5|2026-12-08|Binaries, tests, and libraries MUST use the latest stable release. CI checks the module minimum against that release. Verified on 2026-12-14 against `https://go.dev/dl/?mode=json` and OSV for `stdlib` and `toolchain`.|none|
 |charm.land/bubbletea/v2|v2.3.0|2026-12-09|TUI|none|
 |charm.land/bubbles/v2|v2.2.2|2026-11-20|TUI spinner, key bindings and viewport|none|
 |charm.land/glamour/v2|v2.1.0|2026-12-01|TUI markdown|none|

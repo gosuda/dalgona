@@ -10,6 +10,31 @@ var ErrExitTimeout = errors.New("subprocess did not exit")
 
 const exitPoll = 20 * time.Millisecond
 
+func StopAndAwaitExit(ctx context.Context, r Runner, id string, grace time.Duration) error {
+	ctx = context.WithoutCancel(ctx)
+	term, cancel := context.WithTimeout(ctx, time.Second)
+	stop, release, resend := stopTarget(term, r, id)
+	cancel()
+	defer release()
+	if resend {
+		signalForExit(ctx, stop, id, SignalTerm)
+	}
+	exited := AwaitExit(ctx, stop, id, grace) == nil
+	if resend || !exited {
+		signalForExit(ctx, stop, id, SignalKill)
+	}
+	if exited {
+		return nil
+	}
+	return AwaitExit(ctx, stop, id, time.Second)
+}
+
+func signalForExit(ctx context.Context, r Runner, id string, signal Signal) {
+	op, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_ = r.Signal(op, id, signal)
+}
+
 func AwaitExit(ctx context.Context, r Runner, id string, grace time.Duration) error {
 	waitCtx, cancel := context.WithTimeoutCause(ctx, grace, ErrExitTimeout)
 	defer cancel()

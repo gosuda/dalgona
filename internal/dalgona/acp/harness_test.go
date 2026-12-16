@@ -138,6 +138,9 @@ func newEditor(t *testing.T, v *validator, in *io.PipeWriter, out *io.PipeReader
 		for scanner.Scan() {
 			e.lines <- bytes.Clone(scanner.Bytes())
 		}
+		if err := scanner.Err(); err != nil {
+			t.Errorf("read adapter output: %v", err)
+		}
 	}()
 	return e, pumped
 }

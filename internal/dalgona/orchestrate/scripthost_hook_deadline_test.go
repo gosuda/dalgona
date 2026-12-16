@@ -54,7 +54,7 @@ func TestHookDeadlineLetsTheCallProceedAfterATimeout(t *testing.T) {
 	t.Parallel()
 	logs := &lockedBuffer{}
 	h := newHostHarness(t, withHookPlugins(t, map[string]string{"hang.star": hangPlugin}, logs))
-	h.model.push(toolCallReply("x", "read", `{"path":"notes.txt"}`), textReply("done"))
+	h.model.push(toolCallReply("x", "read", `{"path":"notes.txt"}`), textReply())
 	events := h.idle(h.run("read it"))
 	if resolved := decisions(events)["x"]; resolved.Decision != "accept" || resolved.By != "mode:ask" {
 		t.Fatalf("decision after the hook timeout = %+v, want the mechanical mode:ask accept", resolved)
@@ -71,7 +71,7 @@ func TestHookDeadlineKeepsALaterDenial(t *testing.T) {
 	t.Parallel()
 	logs := &lockedBuffer{}
 	h := newHostHarness(t, withHookPlugins(t, map[string]string{"aa-hang.star": hangPlugin, "bb-deny.star": laterDenyPlugin}, logs))
-	h.model.push(toolCallReply("x", "read", `{"path":"notes.txt"}`), textReply("done"))
+	h.model.push(toolCallReply("x", "read", `{"path":"notes.txt"}`), textReply())
 	events := h.idle(h.run("read it"))
 	resolved := decisions(events)["x"]
 	if resolved.Decision != "decline" || resolved.By != "hook:bb-deny.star:guard" || resolved.Reason != "later hook denies" || countEvents(events, event.TypeToolStarted) != 0 {

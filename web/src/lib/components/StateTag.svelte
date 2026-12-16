@@ -2,7 +2,8 @@
 import { untrack } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import { formatDuration, formatRetryWait } from "#lib/format.ts";
-import { type StateKey, stateWords } from "#lib/labels.ts";
+import type { StateKey } from "#lib/labels.ts";
+import { stateWords } from "#lib/language.generated.ts";
 
 interface Props {
 	state: StateKey;

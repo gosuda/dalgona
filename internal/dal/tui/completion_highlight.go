@@ -33,9 +33,13 @@ func (t theme) popupText(item listItem, selected bool) string {
 	return out.String()
 }
 
-func (t theme) popupDetail(item listItem) string {
+func (t theme) popupDetail(item listItem, separator string) string {
+	prefix := ""
+	if item.lead != "" {
+		prefix = item.lead + separator
+	}
 	var out strings.Builder
-	for part, matched := range item.match.Runs(1, item.detail, utf8.RuneCountInString("model · ")) {
+	for part, matched := range item.match.Runs(1, prefix+item.detail, utf8.RuneCountInString(prefix)) {
 		if matched {
 			out.WriteString(t.mark(part))
 		} else {

@@ -14,6 +14,7 @@ func TestDockOutputStripsSplitMarkers(t *testing.T) {
 	payload := "frame" + dockWriteMarker(7) + "tail"
 	for split := range len(payload) + 1 {
 		t.Run(fmt.Sprint(split), func(t *testing.T) {
+			t.Parallel()
 			checkDockSplit(t, payload, split)
 		})
 	}

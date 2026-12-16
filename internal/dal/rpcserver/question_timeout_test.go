@@ -25,6 +25,8 @@ import (
 func waitThreadIdle(t *testing.T, thread *agent.Thread) {
 	t.Helper()
 	deadline := time.After(waitLimit)
+	poll := time.NewTimer(waitLimit)
+	defer poll.Stop()
 	for {
 		status, err := thread.Status()
 		if err != nil {
@@ -33,8 +35,9 @@ func waitThreadIdle(t *testing.T, thread *agent.Thread) {
 		if !status.Busy {
 			return
 		}
+		poll.Reset(10 * time.Millisecond)
 		select {
-		case <-time.After(10 * time.Millisecond):
+		case <-poll.C:
 		case <-deadline:
 			t.Fatal("thread did not become idle")
 		}

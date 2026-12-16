@@ -1,15 +1,10 @@
 package rpcserver
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -21,8 +16,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	model "github.com/gosuda/dalgona/llm"
 )
-
-const maxJournalScanBytes = 16 << 20
 
 func presetUsageMethods() map[string]method {
 	return map[string]method{
@@ -514,34 +507,21 @@ func globalRoleState(cfg config.Config, spec config.PresetSpec, hasPreset bool, 
 }
 
 func threadRoleStates(cfg config.Config, providers []string, globalActive string, overrides event.ThreadOverrides) map[string]rpc.RoleOverrideState {
-	baseRoles := globalRoleStates(cfg, providers, globalActive)
+	roles := globalRoleStates(cfg, providers, globalActive)
 	threadSpec, hasThreadPreset := cfg.LookupPreset(overrides.Preset, providers...)
-	roles := make(map[string]rpc.RoleOverrideState, 4)
-	for _, role := range config.PresetRoles() {
-		base := baseRoles[role]
+	for role, state := range roles {
+		var preset config.PresetRoleSpec
 		if hasThreadPreset {
-			if rs, ok := threadSpec.ResolveRole(role); ok {
-				base.Model = cmp.Or(rs.Model, base.Model)
-				base.Effort = cmp.Or(cleanWireEffort(rs.Effort), base.Effort)
-			}
+			preset, _ = threadSpec.ResolveRole(role)
 		}
-		if ov, ok := overrides.Roles[role]; ok {
-			roles[role] = rpc.RoleOverrideState{
-				Role:      role,
-				Model:     cmp.Or(ov.Model, base.Model),
-				Effort:    cmp.Or(cleanWireEffort(ov.Effort), base.Effort),
-				Inherited: false,
-				Scope:     rpc.PresetScopeThread,
-			}
-			continue
+		override, explicit := overrides.Roles[role]
+		state.Model = cmp.Or(override.Model, preset.Model, state.Model)
+		state.Effort = cmp.Or(cleanWireEffort(override.Effort), cleanWireEffort(preset.Effort), state.Effort)
+		state.Inherited = !explicit
+		if explicit {
+			state.Scope = rpc.PresetScopeThread
 		}
-		roles[role] = rpc.RoleOverrideState{
-			Role:      role,
-			Model:     base.Model,
-			Effort:    base.Effort,
-			Inherited: true,
-			Scope:     rpc.PresetScopeGlobal,
-		}
+		roles[role] = state
 	}
 	return roles
 }
@@ -686,20 +666,9 @@ func quotaWindowsRPC(windows []auth.QuotaWindow) []rpc.QuotaWindow {
 	if len(windows) == 0 {
 		return nil
 	}
-	out := make([]rpc.QuotaWindow, 0, len(windows))
-	for _, w := range windows {
-		out = append(out, rpc.QuotaWindow{
-			ID:         w.ID,
-			Label:      w.Label,
-			UsedPct:    w.UsedPct,
-			HasUsedPct: w.HasUsedPct,
-			Used:       w.Used,
-			Limit:      w.Limit,
-			Remaining:  w.Remaining,
-			Unit:       w.Unit,
-			ResetsAt:   w.ResetsAt,
-			Exhausted:  w.Exhausted,
-		})
+	out := make([]rpc.QuotaWindow, len(windows))
+	for i := range windows {
+		out[i] = rpc.QuotaWindow(windows[i])
 	}
 	return out
 }
@@ -708,15 +677,7 @@ func quotaBalanceRPC(bal *auth.QuotaBalance) *rpc.QuotaBalance {
 	if bal == nil {
 		return nil
 	}
-	return &rpc.QuotaBalance{
-		Amount:    bal.Amount,
-		Used:      bal.Used,
-		Limit:     bal.Limit,
-		HasLimit:  bal.HasLimit,
-		Currency:  bal.Currency,
-		Unit:      bal.Unit,
-		Formatted: bal.Formatted,
-	}
+	return new(rpc.QuotaBalance(*bal))
 }
 
 type spendSummary struct {
@@ -727,13 +688,9 @@ type spendSummary struct {
 
 func (s *server) aggregateSpend(cfg config.Config, threadID string) (spendSummary, error) {
 	threads := s.host.AllThreads()
-	cache := s.host.SpendCache()
 	sessions := make(map[string]*agent.CachedSessionSpend, len(threads))
 	for _, info := range threads {
-		path := filepath.Join(cfg.Home, "sessions", info.ID, "journal.jsonl")
-		entry, err := cache.GetOrLoad(info.ID, info.Head, func() ([]event.Seqd, error) {
-			return scanSessionEvents(path, info.ID)
-		})
+		entry, err := s.host.ThreadSpend(info)
 		if err != nil {
 			return spendSummary{}, err
 		}
@@ -756,57 +713,4 @@ func (s *server) aggregateSpend(cfg config.Config, threadID string) (spendSummar
 		threadMicros: ledger.ThreadMicros,
 		rows:         wire,
 	}, nil
-}
-
-func scanSessionEvents(path, sessionID string) ([]event.Seqd, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("usage: open %s: %w", sessionID, err)
-	}
-	defer func() { _ = file.Close() }()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxJournalScanBytes)
-	var records []event.Seqd
-	var fallbackSeq uint64
-	for scanner.Scan() {
-		fallbackSeq++
-		if rec, ok := scanSessionLine(scanner.Bytes(), fallbackSeq); ok {
-			records = append(records, rec)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("usage: scan %s: %w", sessionID, err)
-	}
-	return records, nil
-}
-
-func scanSessionLine(line []byte, fallbackSeq uint64) (event.Seqd, bool) {
-	seq, rawEv := extractJournalRecord(line)
-	if len(rawEv) == 0 {
-		return event.Seqd{}, false
-	}
-	ev, err := event.Decode(rawEv)
-	if err != nil {
-		return event.Seqd{}, false
-	}
-	if seq == 0 {
-		seq = fallbackSeq
-	}
-	return event.Seqd{Seq: seq, Event: ev}, true
-}
-
-type journalLineEnvelope struct {
-	Seq uint64         `json:"seq"`
-	Ev  jsontext.Value `json:"ev"`
-}
-
-func extractJournalRecord(line []byte) (uint64, jsontext.Value) {
-	var env journalLineEnvelope
-	if err := json.Unmarshal(line, &env); err != nil {
-		return 0, nil
-	}
-	return env.Seq, env.Ev
 }

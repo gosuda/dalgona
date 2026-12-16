@@ -461,6 +461,7 @@ func TestBuiltInSpeakersFollowRatchetRule(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			if got := ratchetSpeakers(row.r); !slices.Equal(got, row.want) {
 				t.Fatalf("speakers = %v, want %v", got, row.want)
 			}

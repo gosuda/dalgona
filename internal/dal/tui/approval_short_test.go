@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -37,7 +38,8 @@ func TestApprovalCommandUsesBodyRows(t *testing.T) {
 			m.approvals[0].reason = ""
 			frame := stripANSI(m.View().Content)
 			assertFrame(t, strings.Split(frame, "\n"), size.width, size.height)
-			if strings.Count(frame, "x") != 293 || !strings.Contains(frame, "&& end") {
+			command := strings.Join(visibleCommandRows(t, m), "\n")
+			if strings.Count(command, "x") != 293 || !strings.Contains(command, "&& end") {
 				t.Fatalf("command clipped before filling the body:\n%s", frame)
 			}
 			m.approvals[0].command += strings.Repeat("y", 200)
@@ -58,9 +60,29 @@ func TestApprovalCommandWrapsWideCells(t *testing.T) {
 			m.approvals[0].reason = ""
 			lines := strings.Split(stripANSI(m.View().Content), "\n")
 			assertFrame(t, lines, size.width, size.height)
-			checkWideCommandRows(t, lines, command, min(78, size.width-1))
+			checkWideCommandRows(t, visibleCommandRows(t, m), command, min(78, size.width-1))
 		})
 	}
+}
+
+func visibleCommandRows(t *testing.T, m model) []string {
+	t.Helper()
+	lines := strings.Split(stripANSI(m.View().Content), "\n")
+	var rows []string
+	for _, line := range lines {
+		if strings.HasPrefix(line, "│   $ ") || strings.HasPrefix(line, "│     ") {
+			rows = append(rows, line)
+		}
+	}
+	if len(rows) != 5 {
+		t.Fatalf("expected five command rows before the overflow cue: %q", lines)
+	}
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	next := approvalBodyRows(m)
+	if len(next) == 6 && strings.HasPrefix(next[4], "  ") {
+		rows = append(rows, "│   "+next[4])
+	}
+	return rows
 }
 
 func checkWideCommandRows(t *testing.T, lines []string, command string, cardWidth int) {
@@ -125,20 +147,59 @@ func TestApprovalCardKeepsActionsAtHeights(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []shortCard{
 		{height: 4, panel: 2},
-		{height: 5, panel: 3, accept: true},
-		{height: 6, panel: 3, accept: true, live: true},
-		{height: 7, panel: 3, accept: true, live: true, band: true},
+		{height: 5, panel: 3},
+		{height: 6, panel: 3, live: true},
+		{height: 7, panel: 3, live: true, band: true},
 		{height: 8, panel: 4, accept: true, command: true, live: true, band: true},
 	} {
 		for _, width := range []int{20, 40} {
 			t.Run(fmt.Sprintf("%dx%d", width, tc.height), func(t *testing.T) {
 				t.Parallel()
-				m := shortApprovalModel(t, width, tc.height, commandApprovalRequest)
+				m := armModel(shortApprovalModel(t, width, tc.height, commandApprovalRequest))
 				lines := strings.Split(stripANSI(m.View().Content), "\n")
 				assertFrame(t, lines, width, tc.height)
 				tc.check(t, lines)
 			})
 		}
+	}
+}
+
+func TestFourRowApprovalGuardAndDecline(t *testing.T) {
+	t.Parallel()
+	for width := 16; width <= 24; width++ {
+		t.Run(fmt.Sprintf("%dx4", width), func(t *testing.T) {
+			t.Parallel()
+			checkFourRowApproval(t, width)
+		})
+	}
+}
+
+func checkFourRowApproval(t *testing.T, width int) {
+	t.Helper()
+	m := shortApprovalModel(t, width, 4, commandApprovalRequest)
+	answer := m.approvals[0].answer
+	now := m.approvals[0].armedAt.Add(499 * time.Millisecond)
+	m.conn.clock = func() time.Time { return now }
+	guarded := stripANSI(m.View().Content)
+	assertFrame(t, strings.Split(guarded, "\n"), width, 4)
+	assertContains(t, guarded, "Ctrl+O")
+	assertDisarmedDecision(t, guarded)
+	m, _ = drive(t, m, press('n', 0, "n"))
+	if len(answer) != 0 || strings.Contains(guarded, "n decline") {
+		t.Fatalf("decline available at 499ms:\n%s", guarded)
+	}
+
+	now = now.Add(time.Millisecond)
+	armed := stripANSI(m.View().Content)
+	assertFrame(t, strings.Split(armed, "\n"), width, 4)
+	assertContains(t, armed, "Ctrl+O")
+	if strings.Contains(armed, "Please wait") || strings.Contains(armed, "n decline") != (width >= 17) {
+		t.Fatalf("wrong actions at 500ms:\n%s", armed)
+	}
+	m, _ = drive(t, m, press('y', 0, "y"))
+	m, _ = drive(t, m, press('a', 0, "a"))
+	if len(answer) != 0 || len(m.approvals) != 1 {
+		t.Fatal("a hidden acceptance key answered the approval")
 	}
 }
 
@@ -150,7 +211,7 @@ func TestShortApprovalReviewAccess(t *testing.T) {
 			m := armModel(shortApprovalModel(t, 40, height, longCommandApproval))
 			frame := stripANSI(m.View().Content)
 			assertFrame(t, strings.Split(frame, "\n"), 40, height)
-			assertContains(t, frame, "n decline", "Ctrl+O full view")
+			assertContains(t, frame, "n decline", "Ctrl+O view")
 			m, _ = drive(t, m, press('o', tea.ModCtrl, ""))
 			assertContains(t, stripANSI(m.View().Content), "$ go test")
 		})

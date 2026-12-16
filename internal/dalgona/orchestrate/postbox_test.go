@@ -6,9 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -191,7 +192,7 @@ func TestPostPairOrder(t *testing.T) {
 	for _, message := range snap.Pending {
 		seqs = append(seqs, message.PairSeq)
 	}
-	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+	slices.Sort(seqs)
 	for i, seq := range seqs {
 		if seq != uint64(i+1) {
 			t.Fatalf("pair seqs = %v, want 1,2,3 in order", seqs)
@@ -409,6 +410,45 @@ func TestPostToolValidatesArgsAtPublicSeam(t *testing.T) {
 	post := tools[0]
 	assertPostArgRejections(t, ctx, post)
 	assertPostArgAcceptances(t, ctx, post)
+}
+
+func TestPostToolClosedBoundThreadFailsWithoutDelivery(t *testing.T) {
+	t.Parallel()
+	fx := testFixture(t)
+	sender, err := fx.host.Start(t.Context(), agent.ThreadSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := PostboxTools(agent.ContextWithThread(t.Context(), sender), fx.svc)[0]
+	var turnCtx context.Context
+	err = sender.RunExternalTurn(t.Context(), "send mail", func(ctx context.Context) error {
+		turnCtx = ctx
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sender.Close(); err != nil {
+		t.Fatal(err)
+	}
+	bound := context.WithoutCancel(turnCtx)
+
+	call := tool.Call{ID: "closed", Name: "post", Args: jsontext.Value(`{"to":"` + fx.idB + `","text":"not sent"}`)}
+	interrupted, cancel := context.WithCancel(bound)
+	cancel()
+	for _, tc := range []struct {
+		ctx  context.Context
+		want tool.FailureKind
+	}{
+		{bound, tool.FailureInternal},
+		{interrupted, tool.FailureNone},
+	} {
+		result, runErr := post.Run(tc.ctx, call, tool.Env{})
+		if !errors.Is(runErr, agent.ErrClosed) || result.OK || result.Failure != tc.want || len(result.Output) != 0 {
+			t.Fatalf("post on closed sender: result=%+v err=%v, want ErrClosed with failure %q and no receipt or refusal", result, runErr, tc.want)
+		}
+	}
+	requirePostboxStatus(t, fx.svc, fx.idB, PostboxStatus{})
 }
 
 func assertPostArgRejections(t *testing.T, ctx context.Context, post tool.Tool) {
@@ -720,4 +760,36 @@ func (fx *postFixture) cycleRegistry(ctx context.Context, children []*agent.Thre
 		fx.svc.Unregister(child.ID())
 	}
 	return nil
+}
+
+func TestPostPreCancelledContextNotAdmitted(t *testing.T) {
+	t.Parallel()
+	fx := testFixture(t)
+	sender := bindSender(t, fx.svc, fx.idA)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for i := range 16 {
+		receipt, err := sender.Post(ctx, PostboxRequest{OperationID: fmt.Sprintf("pre-cancelled-%d", i), To: fx.idB, Text: fmt.Sprintf("not admitted %d", i)})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("pre-cancelled post %d err = %v, want context.Canceled", i, err)
+		}
+		if receipt.MessageID != "" {
+			t.Fatalf("pre-cancelled post %d receipt = %+v, want empty MessageID", i, receipt)
+		}
+	}
+	mustPost(t, sender, "pre-cancelled-barrier", fx.idC, "pre-cancelled-barrier")
+	snapC, err := fx.c.MailSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapC.Pending) != 1 || snapC.Pending[0].Text != "pre-cancelled-barrier" {
+		t.Fatalf("barrier recipient pending = %+v, want exactly the barrier message", snapC.Pending)
+	}
+	snapB, err := fx.b.MailSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapB.Pending) != 0 {
+		t.Fatalf("pre-cancelled posts delivered %d messages", len(snapB.Pending))
+	}
 }

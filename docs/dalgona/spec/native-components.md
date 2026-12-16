@@ -1,6 +1,6 @@
 # Native components
 
-Status: Required design. `internal/dalgona/gui/shell` implements C01, C02, and C04 through C08 against headless tests. C01 covers regions with one active thread per window, request and composer dock, and panel host. It covers `?` key list routing, follow-up discard decision, and close confirmation by endpoint. C02 covers endpoint lanes with per-lane paging, retry, and offline retention. `internal/dalgona/gui/decision` implements C15 and C16 against headless tests. Its answer field uses the platform composition editor with scripted composition tests. Native input-method checks remain open. Notification activation opens the named thread through `platform.Notifier`, which has Linux, Windows, and macOS implementations. A Linux host does not run the Windows and macOS system calls. `internal/dalgona/gui/manage` implements the C44 through C51 panels over an injected endpoint session and lifecycle. Headless tests cover C44 through C51. Each panel draws through the C20 `panel.Frame`. This document certifies no desktop client.
+Status: Required design. `internal/dalgona/gui/shell` implements C01, C02, and C04 through C08 against headless tests. C01 covers regions with one active thread per window, request and composer dock, and panel host. It covers `?` key list routing, follow-up discard decision, and close confirmation by endpoint. C02 covers endpoint lanes with per-lane paging, retry, and offline retention. `internal/dalgona/gui/decision` implements C15 and C16 against headless tests. Its answer field uses `editor.Editor` with a native input adapter. Scripted tests cover composition. Native input-method checks remain open. Notification activation opens the named thread through `platform.Notifier`, which has Linux, Windows, and macOS implementations. A Linux host does not run the Windows and macOS system calls. `internal/dalgona/gui/manage` implements the C44 through C51 panels over an injected endpoint session and lifecycle. Headless tests cover C44 through C51. Each panel draws through the C20 `panel.Frame`. This document certifies no desktop client.
 The source baseline is `2c036c60b379e7718255a23ebd2c5079d76ec50c`.
 
 The [native decision](../decisions/native-client.md) selects Gio.
@@ -103,7 +103,7 @@ Restoration MUST NOT submit input or repeat a mutation.
 The empty workspace MUST say `Pick a thread or start a new one`.
 When any endpoint is connected, it MUST explain that earlier threads appear in the list.
 When every endpoint lacks a live transport, it MUST offer endpoint recovery.
-Start thread MUST remain focusable while its operation runs and expose its busy state.
+New thread MUST remain focusable while its operation runs and expose its busy state.
 An accessibility action MUST move directly to the transcript without changing its scroll position.
 
 Each window MUST have a stable `windowId` and independent editing and navigation state.
@@ -141,9 +141,10 @@ The UI MUST preserve pending-request ownership when multiple windows or clients 
 
 The list MUST merge threads from every configured endpoint into one navigation surface.
 It MUST group threads by workspace directory under endpoint lane headers when multiple endpoints exist or an endpoint is not connected.
-The sidebar brand, Start thread action, Menu trigger, collapse button, thread filter input, and Waiting filter pill MUST remain pinned above the scrollable list.
+The sidebar brand, New thread action, Menu trigger, collapse button, thread filter input, and Waiting filter pill MUST remain pinned above the scrollable list.
 Threads needing approval or an answer, including root threads with waiting subagents, MUST never hide under search or Waiting filters.
-`Cmd/Ctrl+Shift+A` MUST jump to the next thread awaiting input across endpoints.
+Next request and `Cmd/Ctrl+Shift+A` MUST cycle through known waiting families across endpoints, selecting each family's oldest eligible request.
+Both MUST preserve navigation guards and MUST NOT present incomplete coverage as zero.
 Each lane header MUST show the endpoint label and phase word defined by [native design](native-design.md).
 The seven phases MUST remain independent, and `Idle` MUST NOT appear as a loss.
 
@@ -173,7 +174,7 @@ Its cached projections MUST remain read-only until that endpoint reconnects.
 An idle-evicted lane MUST retain its cached rows and `Idle` phase without a loss notice.
 Other lanes MUST remain live.
 A disconnected lane MUST NOT claim that no threads exist.
-An empty connected lane MUST offer Start thread.
+An empty connected lane MUST offer New thread.
 Opening a different thread MUST use the explicit queued-follow-up decision in C13.
 It MUST NOT disconnect or reconnect any endpoint.
 A disappearing focused row MUST return focus to the composer or transcript.
@@ -205,21 +206,18 @@ The transcript MUST apply these verbosity rules.
 
 | Level | Required presentation |
 |---|---|
-| `high` | Show every row fully, except failed tools retain their last ten lines. |
-| `medium` | Group two or more contiguous completed routine tools by consequence, show compact collapsible reasoning, command tails, and bounded inline diffs. |
-| `low` | Combine consecutive tool rows into one consequence-named summary group. |
-| Every level | A failed tool shows its last ten lines and ends its group. |
+| `high` | Keep every command and tool body collapsed behind explicit disclosure. |
+| `medium` | Use collapsible reasoning and explicit per-call tool disclosure. |
+| `low` | Keep every command and tool record collapsed without consequence grouping. |
+| Every level | Show one collapsed record for each command, file change, or dynamic tool call. |
 
-Only completed tools MAY join a summary group. Declined tools MUST remain separate and end the preceding group.
-Medium eval summaries MUST include the code-line count and state.
-At `medium`, other completed tool calls MUST show the first three output lines followed by `… N more lines` when at least two remain. When only the end is cached, the preview MUST show the last three lines instead and identify the partial output.
-Medium command tails MUST show ten lines and the total line count.
-Medium diffs MUST show at most 24 lines per file and the omitted count.
-Consequence summaries MUST order edit, run, tool, and explore counts and expand inline on activation.
-Consequence summaries MUST omit the total prefix and count exploration calls as steps.
-The desktop and web clients MUST classify the same tool aliases as edits, runs, or exploration.
-Clients MUST trim and lowercase tool names and strip namespaces ending in `__`, `/`, `:`, or `.` before classification.
-Open full text MUST recover the complete row or group through C19, and `Cmd/Ctrl+O` MUST open the latest finished row.
+Every tool record MUST retain its own identity and state at every verbosity.
+A failed record MUST retain its compact failure diagnostic and state without opening an output tail automatically.
+At `medium`, an `eval` summary MUST include its code-line count and state.
+Explicit Details MUST disclose only its own call's arguments and output at the selected presentation level.
+At `medium`, disclosed command output MUST retain ten lines and its total line count.
+Medium diffs MUST show at most 24 lines per file and the omitted count unless an explicit full diff view is active.
+Open full text MUST recover the complete selected row through C19, and `Cmd/Ctrl+O` MUST open the latest finished row.
 Multi-turn transcripts MUST offer a subtle left-edge turn rail with hover previews and click-to-jump navigation, staying hidden for single-turn threads.
 Scrollable transcripts MUST render an overlay scrollbar with a draggable thumb at zero idle frames.
 Incremental Find MUST update on edit with `Prev` and `Next` wraparound navigation (`Enter`, `Shift+Enter`, `Cmd/Ctrl+G`, `Cmd/Ctrl+Shift+G`) and a tabular `at/count` pill.
@@ -249,11 +247,11 @@ Rate-limit waiting, elapsed time, and reduced motion MUST follow the design cont
 ## C05: Status band
 
 The band MUST retain model, effort, approval, sandbox, folder, queue, context, and mark in that order.
-It MUST respect `statusHide`, except model MUST remain visible.
+It MUST respect `statusHide` except for model.
 Activating the model MUST open C24.
 Activating the folder item MUST open an anchored location popover showing the full working directory and a Copy path action.
-Activating another status value MUST open a compact details view containing its complete value.
-That view MUST make hidden-by-width values available without widening the shell.
+Activating another status value MUST open Status, a compact details view containing its complete value.
+Status MUST expose all width-hidden values without widening the shell, including model at minimum size with enlarged text.
 
 The band MUST omit effort when the selected model offers fewer than two choices.
 Without a turn report, effort MUST use the thread setting, then the endpoint setting, then the model default.
@@ -354,7 +352,6 @@ The [platform contract](native-platform.md) defines platform delivery and activa
 Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue, interrupt guard, recall, and `!` and `!!` shell entry. It also implements `Ctrl+G` external editing, `Shift+Tab` mode cycling, and `Ctrl+R` reverse history search. The state owner runs each command from a `RunShell` intent and reports it in `ShellRuns`.
 
 The composer MUST present a unified rounded surface card with visible placeholder text, an inline footer toolbar, and a compact help line.
-Its primary control MUST retain focus identity while its label changes.
 The inline footer MUST expose quick selectors for model, effort, approval, and sandbox.
 The effort selector and Shift+Tab MUST follow the order of the selected model's `supportedReasoningEfforts` and cycle from the setting, not the picked level.
 On an open thread, an effort change MUST set the `default` role through `dalgona/role/set` with `scope:"thread"` and the thread ID.
@@ -368,6 +365,7 @@ A start result MUST NOT replace a selection or an effective report that the thre
 Each `turn/start` MUST send the selected `sandboxPolicy` without changing global `settings.toml`.
 Without an explicit selection, the client MUST omit `sandboxPolicy`.
 While a turn runs with an empty draft, the primary button MUST become destructive Interrupt and switch to Steer once input is entered.
+The primary control MUST preserve focus identity through this switch and every other label change.
 Slash command and file completion popups MUST float above the composer card without shifting the editor vertically.
 Dragging files over the composer MUST highlight its border with the accent color.
 Every editor MUST follow the IME and accessibility rules in [native design](native-design.md).
@@ -694,7 +692,7 @@ This native wording intentionally replaces the browser's session terminology.
 
 While a command or file approval owns focus, `y`, `a`, and `n` MUST invoke its corresponding decision.
 Approval cards MUST approve on `Cmd/Ctrl+Enter` when no modal or editor claims Enter.
-Approval cards MUST animate arrival over `motionEnter`, show a details scrollbar, and offer an optional inline decline note.
+Approval cards MUST animate only eligible pointer entry over `motionEnter`, show a details scrollbar and offer an optional inline decline note.
 Submitting a decline note MUST send the wire `decline` decision and steer the thread with the entered note.
 Escape in those cards MUST cancel and interrupt immediately.
 The composer interrupt guard MUST NOT apply to a focused request.
@@ -706,10 +704,14 @@ The composer MUST yield height down to its label and one field row before shrink
 When necessary, the dock MUST scroll without losing any action.
 At 900 by 600 or larger, long approval commands MUST leave all decision actions visible before scrolling. The composer MAY scroll below the viewport to preserve those actions.
 The details region MUST NOT create its own Tab stop.
+At minimum size the primary action and More actions MUST precede the retained scrollable draft, with all secondary actions reachable on the same decision surface.
 Title or action focus MUST route arrows, PageUp, PageDown, Home, and End to details scrolling.
-The arrow step MUST be 48 dp.
+The arrow step MUST be 48 dp (`requestScrollStep`).
 The page step MUST equal details height minus 48 dp, with a 48-dp minimum.
-The card MUST take title focus on arrival and restore focus when resolved.
+Even when the card and dock fit the window, overflowing details MUST remain scrollable.
+Under [V11](native-design.md#v11-focus-and-keyboard-ownership), the foreground card MUST take title focus on arrival unless an editor, modal, or other control owns input.
+In that case, the foreground card MUST take title focus when that owner releases input.
+The active card MUST retain its draft through local submission and restore focus after resolution.
 
 Sandbox choice MUST remain a separate request type.
 It MUST show the missing-sandbox cause and distinct Accept and Dangerously accept choices matched by option identity rather than hardcoded English copy.
@@ -717,8 +719,16 @@ It MUST explain their thread-level execution consequences from [approvals](../..
 It MUST NOT substitute an ordinary approval or silently choose unconfined execution.
 The sandbox card title MUST be `Run commands without a sandbox?`.
 Its actions MUST be Accept, Dangerously accept, and Cancel.
-Accept and Dangerously accept MUST send their original option labels.
+Basic sandbox answers MUST use the exact original option labels.
+Structured answers to a sandbox offer MUST use its offered option identities.
 Cancel and Escape MUST send `{"answers": {}}`.
+
+A typed `sandbox_root_grant` host question MUST remain distinct from an ordinary approval and a sandbox choice.
+Its card MUST ask `Allow access to this directory?` and explain one-time, thread-root, and denial outcomes by offered option identity.
+Structured root-grant answers MUST use the offered option identities.
+Basic root-grant answers MUST use the exact original option labels.
+Cancel and Escape MUST send `{"answers": {}}`.
+A host-question timeout MUST NOT turn a recommendation or option position into permission.
 
 Workspace MCP trust MUST show the workspace path, commands, arguments, and environment key names supplied by the host.
 It MUST NOT reveal environment secret values.
@@ -748,42 +758,67 @@ The UI MUST NOT invent replay after the last subscriber's departure resolves a r
 
 ## C16: Question card
 
-The card MUST show `Question required`, queue position, each header, and each question.
-The first option MUST carry Recommended.
+The card MUST show `Question required`, endpoint, and queue position.
+Each structured question page MUST show its header, question, optional context, and remaining countdown.
 Single-selection questions MUST permit one choice.
 `multiSelect` questions MUST permit multiple choices.
 `isOther` MUST add a text field.
-A question without options MUST show only its text field.
-Selected option previews MUST appear in monospace below the options.
+A question without options MUST show only its editor and optional notes.
+Structured input kinds MUST use their dedicated editor presentations.
+Only a host-marked default pick MUST carry Recommended or initial selection.
+Only a nonempty default text value MUST supply an editor recommendation.
+Option order MUST NOT create a recommendation in basic, legacy host, or structured offers.
+Focused option previews MUST appear in monospace without selecting that option or changing the answer.
 
-Submit MUST send original option labels in their declared order, followed by accepted typed text without trimming or normalization.
-Display escaping MUST NOT change a selected label or identifier.
-Typed text MUST fit the shared 2000 Unicode-scalar budget.
-The complete candidate MUST pass validation. No edit, paste, composition commit, or submit MAY silently truncate it.
+Basic submission MUST use exact offered labels in declared order, followed by typed text without trimming or normalization.
+Structured submission MUST use distinct option IDs in offer order and preserve text, Other, and notes as separate fields.
+Typed Other MUST remain distinct from an option label.
+Structured answers MUST include every offered question ID exactly once.
+Each local Skip MUST leave only that question's empty answer object while preserving its optional note.
+Every structured answer batch MUST pass through Review before Submit, including a single-question batch.
+Back, Next, Review, and Skip navigation MUST NOT submit a draft.
+A submitted batch MUST NOT replace a pending response without a matching correction warning.
+
+Typed text MUST fit the shared 2000 Unicode-scalar budget per answer, Other, or note field.
+Each accepted candidate MUST preserve its complete accepted scalar sequence without silent truncation.
 Rejection MUST retain the previous committed value and keep the complete candidate recoverable with a field error.
-Skip MUST send every question with an empty answer list.
-Dismiss and Escape MUST send `{"answers": {}}`.
-The card MUST preserve entered answers until `serverRequest/resolved` confirms resolution.
-Local submission MUST NOT count as daemon acceptance.
-A correlated validation warning MUST restore editing and identify the invalid field when supplied.
-The original request ID and deadline MUST remain unchanged.
-Correction and retry MUST reuse that pending request. They MUST NOT create another question or consume a successful-answer slot.
-
+Structured numbers and ranges MUST preserve finite JSON number spelling and enforce the offered bounds.
+Dates MUST use calendar dates in `YYYY-MM-DD` form.
 An answer field MUST keep preedit text out of the answer until the input method commits it.
 A refused candidate MUST stay available through Copy rejected text, except in a secret field.
-Enter in an answer field MUST submit the card when no composition is active.
-Shift+Enter MUST add a line break.
-Escape in an answer field MUST dismiss the card when no composition is active.
+Enter or Shift+Enter in a textarea MUST insert a line break.
+Enter in a single-line structured editor MUST NOT directly submit the response or insert a newline.
+An active IME composition MUST retain its candidate-selection keys.
+
+A structured countdown MUST display the remaining time under [native protocol](native-protocol.md#r06-detachment-and-decisions).
+Only the host MUST decide expiry.
+At zero, the card MUST say `Waiting for dalgona`, disable actions, and retain the draft without sending it.
+Timeout MUST NOT submit defaults or drafts or recall a response already dispatched before expiry.
+A recommendation or timeout MUST NOT grant permission or select an action.
+Dismissing with typed text, including notes, MUST require confirmation.
+Esc on a clean structured page MAY dismiss immediately with `{"answers": {}}`.
+Review MUST show recommendations, edited answers, Other text, and notes without exposing secret values.
+
+The card MUST preserve entered answers and its response sender until `serverRequest/resolved` confirms resolution.
+Local submission MUST hide private values and report `Answer sent` without claiming daemon acceptance.
+A matching correction warning MUST identify its field and reopen editing on that page or Review.
+Correction MUST reuse the original request ID and remaining deadline.
+A new warning MUST NOT submit a second correction without another explicit Submit action.
+Focus movement MUST reveal its structured control in the scrollable details region.
+
 A window MUST keep unsent answers for at most 64 requests.
 At that limit, a new question card MUST block new answers.
 Its notice MUST name the oldest held request, its thread, and its endpoint.
 The window MUST NOT discard an unsent answer to make space.
 
-The shared request layout, focus, scrolling, and IME rules from C15 MUST apply.
-Submit MUST be the card's sole point-filled action.
-`serverRequest/resolved` MUST remove the matching card and announce its resolution.
+A legacy host prompt without a model offer MUST retain its basic reply form and untimed behavior.
+Host sandbox choices and other authority prompts MUST retain their existing contracts.
+Generic state replacement MUST NOT discard a structured draft after a refresh while the request remains pending.
+A new transport generation MUST NOT inherit private drafts or corrections from an older connection.
+Resolution MUST remove the matching card and announce its outcome without naming a winning client.
 A timeout MUST announce `Question timed out` and label its transcript item Timed out.
-Late replies MUST NOT reactivate the request or create another answer.
+Late replies or warnings MUST NOT reactivate the request or create another answer.
+The forward action on the current structured page MUST be its sole point-filled action.
 
 ## C17: Rich documents
 
@@ -836,12 +871,14 @@ When a thread has no file changes, `/changes` MUST display `No changed files in 
 
 ## C19: Full output review
 
-Open full text MUST open the complete selected row or tool group.
-Ctrl+O from the composer or transcript MUST open the latest finished row.
+Open full text MUST open the complete selected non-private row.
+Ctrl+O from the composer or transcript MUST open the latest finished non-private row.
+A private `ask` record MUST NOT enter this viewer.
 The viewer MUST retain its opener and restore focus on Escape or Close.
 An open review viewer MUST NOT steal keyboard focus from unrelated controls on subsequent frames.
 It MUST provide text selection, copy, search, and export for its full logical document.
 Large content MUST remain demand-paged and bounded in memory.
+Clipped content MUST remain reachable through explicit scrolling, panning, and complete-source access.
 
 Spilled output MUST load through snapshot-bound `dalgona/history/content/read` references one page at a time.
 Those references MUST identify the exact turn and complete masked spill under the native protocol contract.
@@ -849,21 +886,24 @@ The viewer MUST NOT fetch every page before showing the first content.
 Copy all and Export MUST stream through the bounded document path.
 They MUST report completion or failure without silently exporting a truncated tail.
 Paging failures MUST retain already loaded content and retry the same cursor.
-Thread, item, or connection changes MUST cancel obsolete reads.
+A thread change MUST close the viewer and cancel obsolete reads.
+An item revision change MUST NOT splice new source into an active view.
+A connection change MUST cancel obsolete transfer jobs before further paging.
 The viewer MUST distinguish missing content from empty output.
 
 ## C20: Common panel
 
-Status: `internal/dalgona/gui/panel` exports `Frame`, `Content`, `Button`, `Choice`, `Check`, `ThreadContext`, and `EndpointContext`. The package implements the elevated card, pinned title, context line, `Esc` keycap, body-only scrolling, Tab trap, and unified dismiss routing. It implements the permanent Close or Cancel action and busy progress against headless tests. The shell panel host restores focus. Text fields use `platform.Editor`. The V12 composition gate stays with its hardware checks.
+Status: `internal/dalgona/gui/panel` exports `Frame`, `Content`, `Button`, `Choice`, `Check`, `ThreadContext`, and `EndpointContext`. The package implements the elevated card, pinned title, context line, `Esc` keycap, body-only scrolling, Tab trap, and unified dismiss routing. It implements the permanent Close or Cancel action and busy progress against headless tests. The shell panel host restores focus. The V12 composition gate stays with its hardware checks.
 
-Every modal panel MUST use one pinned header with title, context line, and `Esc` hint, a scrollable body, and a reachable footer.
+Text fields use `editor.Editor`.
+Every modal panel MUST use one pinned header with title and `Esc` hint, a scrollable body, context per V07 and a reachable footer.
 Standard form and picker modals MUST cap width at `statusCompactWidth` while wide review, changes, code, terminal, and management modals keep `modalMaxWidth`.
-Modal entry MUST scale from `enterScale` over `motionEnter` (instant under reduced motion) and MUST attach a visible scrollbar on body overflow.
+Modal entry and overflow MUST follow V07, including instant keyboard and reduced-motion entry.
 When embedded in the docked right inspection drawer, `panel.Frame` MUST render full-bleed without a scrim, outer modal margin, or enter-scale animation.
 Docked `panel.Frame` controls MUST NOT steal focus from the composer or claim the single solid point fill.
 Clicking the scrim backdrop outside a clean or read-only modal MUST route through the unified dismiss callback without affecting protected auth or terminal dialogs.
 Only the body MUST scroll when the panel exceeds the client area.
-Tab and Shift+Tab MUST remain inside the active panel.
+Only a modal panel MUST trap Tab and Shift+Tab.
 Escape MUST route through the panel dismiss callback unless an active composition or terminal viewport owns it.
 Every state MUST retain an explicit Close or Cancel action.
 Busy controls MUST expose progress and reject duplicate activation.
@@ -934,14 +974,21 @@ The documented control shortcuts below MUST remain available on every supported 
 | Command or file approval | `y`, `a`, `n`, Escape | Accept, thread grant, decline, cancel and interrupt. |
 | Workspace permission | Escape | Decline the requested workspace access. |
 | Question | Escape | Dismiss with an empty answers object. |
+| Question page | Next, Review | Advance without sending. |
+| Question review | Edit, Submit | Return to a question, or send after review. |
+| Question option | Space | Toggle the focused choice without submitting. |
+| Question page or review | Tab, Shift+Tab | Move focus and reveal the focused control. |
+| Question dismissal | Escape | Dismiss immediately when clean, or confirm when text is dirty. |
 | Request title or actions | Arrows, PageUp, PageDown, Home, End | Scroll request details. |
 | Transcript or composer | Ctrl+O | Open the latest finished row. |
 | Transcript | Ctrl+F | Open the find field. |
 | Transcript find field | Enter, Escape | Go to the next match, or close the field. |
 | Modal or full viewer | Escape | Close and restore focus. |
 | Inspection drawer | Shift+Ctrl+D | Toggle the inspection drawer. |
-| All dialogs | Tab, Shift+Tab | Traverse contained controls. |
+| Modal panels | Tab, Shift+Tab | Traverse contained controls. |
 
+The C23 key list MUST explain that navigation does not submit an answer.
+The C23 key list MUST direct users to C16 for per-question Skip and dirty-dismissal confirmation.
 The list MUST explain that IME composition owns its candidate-selection keys.
 It MUST explain that terminal focus sends terminal input instead of composer shortcuts.
 Shortcut labels MUST remain accurate when platform modifiers differ for ordinary editing.
@@ -962,7 +1009,7 @@ Selecting a different authenticated candidate MUST call `dalgona/decider/set`, t
 Activating the current decider MUST check it again without saving.
 The row MUST read `<selection> · <state>`.
 `<selection>` MUST be `Automatic · <label>` when nothing is saved, and `<label>` when a decider is saved.
-`<state>` MUST be `Not checked`, `Checking`, `Ready`, `Unavailable`, or `Sign in with /login <provider>`.
+`<state>` MUST be `Not checked`, `Checking`, `Ready`, `Unavailable`, or `Log in with /login <provider>`.
 `Ready` MUST follow a successful check of that exact value in this panel visit.
 For Automatic, the panel MUST wait for the paired list response to confirm the selection and resolved model before announcing `Ready`.
 `Unavailable` MUST show the check error below the row label and include it in the accessible description.
@@ -1217,21 +1264,25 @@ Unsupported optional fields MUST NOT corrupt adjacent known items.
 
 Each command row MUST show `$ <command>`, state, reported exit code, and reported duration.
 It MUST NOT invent an exit code or completion timestamp.
-The row MUST show the verbosity-selected output and total count.
-Failed output MUST retain its last ten lines and the full-view action.
-Spilled output MUST remain accessible through C19.
+Its collapsed record MUST retain output facts without showing the output body.
+A failed row's collapsed summary MUST retain its first useful diagnostic.
+Explicit Details MUST disclose only that command's selected output and total count.
+Spilled output MUST remain accessible through C19 after disclosure.
 Terminal control sequences MUST follow the safe text rules of [native documents](native-documents.md).
 Command output MUST NOT execute clipboard or hyperlink control sequences.
 
 ## C39: Tool row
 
-The row MUST show the tool name, state, duration when reported, and output.
-Full presentation MUST expose structured arguments as readable text.
-Collapsed and grouped presentations MUST retain Open full text.
-Dynamic tools MUST display text from `contentItems`.
+The row MUST show the tool name, state, duration when reported, and an optional projected target.
+Its collapsed record MUST hide structured arguments and result bodies at every verbosity.
+Explicit Details MUST disclose only that call's arguments and output at the selected presentation level.
+Dynamic tools MUST display text from `contentItems` during disclosure and full review.
 Hashline and snapshot marker-only lines MUST be removed under the existing output-presentation rules.
 Their source MUST remain available where the document contract requires exact copying.
 Advisor items MUST route to C41 through their parsed item kind.
+The generic `ask` record MUST report observed question count and resolution state without exposing question content.
+Private `ask` inputs, drafts, answers, options, outputs, and attachments MUST stay out of generic documents, Find, and C19.
+The private question card MUST own every corresponding question interaction.
 Question timeouts MUST remain distinct from tool failures.
 
 ## C40: File-change row
@@ -1562,7 +1613,7 @@ Failures MUST remain in the panel.
 
 ## Wave 2D and 2E surface parity
 
-- `/login` MUST group rows under `Signed in`, `Providers`, and `Runners`.
+- `/login` MUST group rows under `Logged in`, `Providers`, and `Runners`.
 - `/model` MUST select a single model and effort without duplicating Presets.
 - `/preset` MUST support `global` and `thread` scopes, with `Reset` restoring `Inherited` global values.
 - `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.

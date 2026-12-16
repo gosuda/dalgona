@@ -53,6 +53,9 @@ func (m *model) setPresetWithScope(name, scope string, reset bool) tea.Cmd {
 	if reset {
 		label = "inherited (" + presetScopeLabel(scope) + ")"
 	}
+	if !reset && m.conn.startup == startupModel {
+		return m.call("presetSet", rpc.MethodPresetSet, params, new(rpc.PresetListResult), label)
+	}
 	return m.call("presetSet", rpc.MethodPresetSet, params, nil, label)
 }
 
@@ -92,8 +95,8 @@ func presetScopeLabel(scope string) string {
 	return "This thread"
 }
 
-func presetTitle(scope string) string {
-	return "Choose a preset · " + presetScopeLabel(scope)
+func (icons *iconSet) presetTitle(scope string) string {
+	return "Choose a preset" + icons.separator + presetScopeLabel(scope)
 }
 
 func (m *model) togglePresetScope() {
@@ -102,7 +105,7 @@ func (m *model) togglePresetScope() {
 		next = rpc.PresetScopeThread
 	}
 	m.list.pendingEffort = next
-	m.list.title = presetTitle(next)
+	m.list.title = m.iconSet().presetTitle(next)
 }
 
 func (m *model) applyPresets(msg resultMsg) tea.Cmd {
@@ -120,8 +123,8 @@ func (m *model) applyPresets(msg resultMsg) tea.Cmd {
 	scope := initialPresetScope(result.Scope, m.thread.id)
 	panel := &listPanel{
 		kind:          presetKind,
-		title:         presetTitle(scope),
-		items:         presetListItems(result),
+		title:         m.iconSet().presetTitle(scope),
+		items:         m.iconSet().presetListItems(result),
 		efforts:       map[string]effortPick{},
 		pendingEffort: scope,
 	}
@@ -142,13 +145,13 @@ func initialPresetScope(serverScope, threadID string) string {
 	return rpc.PresetScopeThread
 }
 
-func presetListItems(result *rpc.PresetListResult) []listItem {
+func (icons *iconSet) presetListItems(result *rpc.PresetListResult) []listItem {
 	items := make([]listItem, 0, len(result.Presets)+len(presetRoleOrder)+1)
 	for _, p := range result.Presets {
 		items = append(items, listItem{
 			id:     sanitizeText(p.Name),
 			label:  sanitizeText(p.Name),
-			detail: presetDetail(p),
+			detail: icons.presetDetail(p),
 			active: p.Active || (result.Active != "" && p.Name == result.Active),
 		})
 	}
@@ -157,31 +160,31 @@ func presetListItems(result *rpc.PresetListResult) []listItem {
 		items = append(items, listItem{
 			id:     presetRolePrefix + role,
 			label:  "role " + role,
-			detail: roleOverrideDetail(state, ok),
+			detail: icons.roleOverrideDetail(state, ok),
 			active: ok && !state.Inherited && state.Model != "",
 		})
 	}
 	return append(items, presetDeciderItem())
 }
 
-func roleOverrideDetail(state rpc.RoleOverrideState, ok bool) string {
+func (icons *iconSet) roleOverrideDetail(state rpc.RoleOverrideState, ok bool) string {
 	if ok && !state.Inherited && state.Model != "" {
 		text := sanitizeText(state.Model)
 		if state.Effort != "" {
 			text += " (" + sanitizeText(state.Effort) + ")"
 		}
 		if state.Scope != "" {
-			text += " · " + presetScopeLabel(state.Scope)
+			text += icons.separator + presetScopeLabel(state.Scope)
 		}
-		return text + " · Reset"
+		return text + icons.separator + "Reset"
 	}
 	if ok && state.Model != "" {
-		return "Inherited · " + sanitizeText(state.Model)
+		return "Inherited" + icons.separator + sanitizeText(state.Model)
 	}
 	return "Inherited"
 }
 
-func presetDetail(p rpc.PresetItem) string {
+func (icons *iconSet) presetDetail(p rpc.PresetItem) string {
 	var parts []string
 	if p.Default != "" {
 		parts = append(parts, "default "+sanitizeText(p.Default))
@@ -195,7 +198,7 @@ func presetDetail(p rpc.PresetItem) string {
 	if p.Advisor != "" {
 		parts = append(parts, "advisor "+sanitizeText(p.Advisor))
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, icons.separator)
 }
 
 func (m *model) savePreset(item listItem) tea.Cmd {
@@ -239,19 +242,20 @@ func (m *model) submitRoleOverride() tea.Cmd {
 }
 
 func (m *model) applyPresetSet(msg resultMsg) tea.Cmd {
+	showingPresets := m.list != nil && m.list.kind == presetKind
 	if msg.err != nil {
 		text := fmt.Sprintf("Preset failed: %s.", failureCause(msg.err))
 		if data, _ := rpc.ErrorDataOf(msg.err); data.Stage != "signin" {
 			text += " Run /preset to list presets."
 		}
-		if m.list != nil && m.list.kind == presetKind {
+		if showingPresets {
 			m.list.err = sanitizeText(text)
 			return nil
 		}
 		m.errorf("%s", text)
 		return nil
 	}
-	if m.list != nil && m.list.kind == presetKind {
+	if showingPresets {
 		m.closeList()
 	}
 	if roleRes, ok := msg.value.(*rpc.RoleSetResult); ok {
@@ -263,6 +267,9 @@ func (m *model) applyPresetSet(msg resultMsg) tea.Cmd {
 		return m.loadLevels()
 	}
 	m.noticef("preset set to %s", msg.text)
+	if result, ok := msg.value.(*rpc.PresetListResult); ok {
+		return tea.Batch(m.loadLevels(), m.startConfiguredThread(result.Roles[rpc.PresetRoleDefault].Model))
+	}
 	return m.loadLevels()
 }
 
@@ -299,9 +306,10 @@ func (m *model) applyUsageRead(msg resultMsg) {
 
 func (m *model) renderUsageBody(r *rpc.UsageReadResult) []string {
 	th := m.screen.dockTheme()
+	sep := m.iconSet().separator
 	body := []string{
-		th.paintBold(roleText, fmt.Sprintf("Thread $%s · Total $%s · Reserve %d%%",
-			formatUSD(r.ThreadCostUSD), formatUSD(r.TotalCostUSD), r.ReservePct)),
+		th.paintBold(roleText, fmt.Sprintf("Thread $%s%sTotal $%s%sReserve %d%%",
+			formatUSD(r.ThreadCostUSD), sep, formatUSD(r.TotalCostUSD), sep, r.ReservePct)),
 		"",
 		th.paint(roleDim, "Spend ledger"),
 	}
@@ -352,13 +360,13 @@ func quotaSnapshotKind(q rpc.ProviderQuotaSnapshot) string {
 	return rpc.QuotaKindWindows
 }
 
-func providerQuotaTitle(q rpc.ProviderQuotaSnapshot) string {
+func (icons *iconSet) providerQuotaTitle(q rpc.ProviderQuotaSnapshot) string {
 	name := sanitizeText(q.Provider)
 	if q.Account != "" {
 		name += " (" + sanitizeText(q.Account) + ")"
 	}
 	if q.Plan != "" {
-		name += " · " + sanitizeText(q.Plan)
+		name += icons.separator + sanitizeText(q.Plan)
 	}
 	return name
 }
@@ -383,7 +391,7 @@ func (m *model) renderWindowsQuota(q rpc.ProviderQuotaSnapshot) []string {
 		return []string{m.renderScalarWindowRow(q)}
 	}
 	rows := make([]string, 0, len(q.Windows)+1)
-	rows = append(rows, "  "+th.paintBold(roleText, providerQuotaTitle(q)))
+	rows = append(rows, "  "+th.paintBold(roleText, m.iconSet().providerQuotaTitle(q)))
 	now := m.now()
 	for _, w := range q.Windows {
 		rows = append(rows, m.renderQuotaWindowRow(w, now))
@@ -398,28 +406,28 @@ func (m *model) renderQuotaWindowRow(w rpc.QuotaWindow, now time.Time) string {
 	pct := windowUsedPct(w)
 	tail := fmt.Sprintf("%3.0f%%", pct)
 	if w.ResetsAt != "" {
-		tail += " · resets " + relativeReset(w.ResetsAt, now)
+		tail += m.iconSet().separator + "resets " + relativeReset(w.ResetsAt, now)
 	}
-	return "    " + th.paint(roleText, label) + " " + th.paint(quotaRole(pct), quotaBar(pct)) + " " + th.paint(roleDim, tail)
+	return "    " + th.paint(roleText, label) + " " + th.paintSymbol(quotaRole(pct), m.iconSet().quotaBar(pct)) + " " + th.paint(roleDim, tail)
 }
 
 func (m *model) renderScalarWindowRow(q rpc.ProviderQuotaSnapshot) string {
 	th := m.screen.dockTheme()
-	label := m.screen.pad(m.screen.fit(providerQuotaTitle(q), 18), 18)
+	label := m.screen.pad(m.screen.fit(m.iconSet().providerQuotaTitle(q), 18), 18)
 	pct := clampPct(q.UsedPct)
 	tail := fmt.Sprintf("%3.0f%%", pct)
 	if q.Remaining != "" {
-		tail += " · " + sanitizeText(q.Remaining)
+		tail += m.iconSet().separator + sanitizeText(q.Remaining)
 	}
 	if q.ResetsAt != "" {
-		tail += " · resets " + relativeReset(q.ResetsAt, m.now())
+		tail += m.iconSet().separator + "resets " + relativeReset(q.ResetsAt, m.now())
 	}
-	return "  " + th.paint(roleText, label) + " " + th.paint(quotaRole(pct), quotaBar(pct)) + " " + th.paint(roleDim, tail)
+	return "  " + th.paint(roleText, label) + " " + th.paintSymbol(quotaRole(pct), m.iconSet().quotaBar(pct)) + " " + th.paint(roleDim, tail)
 }
 
 func (m *model) renderBalanceQuota(q rpc.ProviderQuotaSnapshot) string {
 	th := m.screen.dockTheme()
-	label := m.screen.pad(m.screen.fit(providerQuotaTitle(q), 18), 18)
+	label := m.screen.pad(m.screen.fit(m.iconSet().providerQuotaTitle(q), 18), 18)
 	if q.Balance == nil {
 		return m.renderStatusQuota(q, cmp.Or(sanitizeText(q.Remaining), "balance"))
 	}
@@ -427,17 +435,17 @@ func (m *model) renderBalanceQuota(q rpc.ProviderQuotaSnapshot) string {
 	text := formatBalance(b)
 	if b.HasLimit && b.Limit > 0 {
 		pct := clampPct(b.Used / b.Limit * 100)
-		return "  " + th.paint(roleText, label) + " " + th.paint(quotaRole(pct), quotaBar(pct)) + " " + th.paint(roleDim, text)
+		return "  " + th.paint(roleText, label) + " " + th.paintSymbol(quotaRole(pct), m.iconSet().quotaBar(pct)) + " " + th.paint(roleDim, text)
 	}
 	return "  " + th.paint(roleText, label) + " " + th.paint(roleAddedText, text)
 }
 
 func (m *model) renderStatusQuota(q rpc.ProviderQuotaSnapshot, word string) string {
 	th := m.screen.dockTheme()
-	label := m.screen.pad(m.screen.fit(providerQuotaTitle(q), 18), 18)
+	label := m.screen.pad(m.screen.fit(m.iconSet().providerQuotaTitle(q), 18), 18)
 	detail := word
 	if q.Remaining != "" {
-		detail += " · " + sanitizeText(q.Remaining)
+		detail += m.iconSet().separator + sanitizeText(q.Remaining)
 	}
 	return "  " + th.paint(roleText, label) + " " + th.paint(roleDim, detail)
 }
@@ -507,10 +515,10 @@ func quotaUnavailable(q rpc.ProviderQuotaSnapshot) bool {
 	return math.IsNaN(q.UsedPct) || math.IsInf(q.UsedPct, 0)
 }
 
-func quotaBar(pct float64) string {
+func (icons *iconSet) quotaBar(pct float64) string {
 	filled := int(math.Round(pct / 100 * quotaBarLen))
 	filled = min(quotaBarLen, max(0, filled))
-	return strings.Repeat("▪", filled) + strings.Repeat("▫", quotaBarLen-filled)
+	return strings.Repeat(icons.solid, filled) + strings.Repeat(icons.hollow, quotaBarLen-filled)
 }
 
 func quotaRole(pct float64) role {

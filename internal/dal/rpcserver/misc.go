@@ -149,7 +149,7 @@ func settingKey(keyPath string, value any) (string, any, error) {
 		return stringListSettingKey("status_hide", keyPath, value)
 	case "editReview", "edit_review.enabled":
 		return flagSettingKey("edit_review.enabled", keyPath, value)
-	case "memory.enabled", "lsp.enabled", "notifications":
+	case "memory.enabled", "lsp.enabled", "notifications", "reduce_motion":
 		return flagSettingKey(keyPath, keyPath, value)
 	default:
 		return sandboxSettingKey(keyPath, value)

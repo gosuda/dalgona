@@ -76,7 +76,7 @@ func (h *harness) env() shell.Env {
 	}
 }
 
-func (h *harness) frame(sc scene) layout.Dimensions {
+func (h *harness) frame(sc scene, activateBeforePublish ...platform.SemanticNode) layout.Dimensions {
 	h.t.Helper()
 	h.now = h.now.Add(16 * time.Millisecond)
 	ops := new(op.Ops)
@@ -87,6 +87,9 @@ func (h *harness) frame(sc scene) layout.Dimensions {
 	gtx = h.ax.Begin(gtx)
 	dims := h.dock.layoutScene(gtx, h.env(), sc)
 	h.router.Frame(ops)
+	for _, n := range activateBeforePublish {
+		h.ax.Request(h.t, n, platform.ActionActivate)
+	}
 	h.ax.End(h.t, gtx)
 	h.ime.state = h.router.EditorState()
 	h.nodes = h.router.AppendSemantics(h.nodes[:0])

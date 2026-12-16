@@ -3,22 +3,18 @@ package tui
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
-	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
 const (
@@ -48,7 +44,14 @@ func boundedContext(done <-chan struct{}, timeout time.Duration) (context.Contex
 }
 
 func (m *model) call(op, method string, params, result any, text string) tea.Cmd {
-	return m.callRPC(method, params, resultMsg{op: op, value: result, text: text})
+	reply := resultMsg{op: op, value: result, text: text}
+	if m.conn.startup == startupModel && m.pendingState().target == "" {
+		switch op {
+		case "modelSet", "modelEffort", "presetSet":
+			reply.seq = m.resetPendingResume("")
+		}
+	}
+	return m.callRPC(method, params, reply)
 }
 
 func (m *model) callTurnStart(op string, params rpc.TurnStartParams, prompt followup) tea.Cmd {
@@ -138,7 +141,9 @@ func (m *model) applySettings(value any) tea.Cmd {
 	default:
 		return m.unexpectedResult("settings")
 	}
+	m.screen.iconsSetting = cmp.Or(m.screen.iconsSetting, "auto")
 	m.screen.setTheme()
+	m.syncMotion()
 	return m.requestKittyFont()
 }
 
@@ -148,13 +153,13 @@ func (m *model) applySetting(setting settingValue) {
 		if text, ok := setting.Value.(string); ok {
 			m.screen.themeSetting = text
 		}
-	case "icons":
+	case "icons", "verbosity":
 		if text, ok := setting.Value.(string); ok {
-			m.screen.iconsSetting = text
+			m.showSetting(setting.Key, text)
 		}
-	case "verbosity":
-		if text, ok := setting.Value.(string); ok {
-			m.screen.verbosity = text
+	case "reduce_motion":
+		if reduced, ok := setting.Value.(bool); ok {
+			m.screen.reduceMotion = reduced
 		}
 	case "statusHide":
 		m.setStatusHide(setting.Value)
@@ -176,6 +181,35 @@ func (m *model) loadLevels() tea.Cmd {
 	return m.call("levels", "model/list", rpc.ModelListParams{}, new(rpc.ModelListResponse), "")
 }
 
+type startupPhase uint8
+
+const (
+	startupNone startupPhase = iota
+	startupInitial
+	startupSignIn
+	startupModel
+	startupOpening
+	startupFailed
+)
+
+func (m *model) startupWord() string {
+	switch m.conn.startup {
+	case startupInitial, startupOpening:
+		return "Starting"
+	case startupSignIn:
+		return "Sign in"
+	case startupModel:
+		return "Setup"
+	case startupFailed:
+		return "Failed"
+	case startupNone:
+		if m.conn.machinePhase == "connected" {
+			return "Setup"
+		}
+	}
+	return ""
+}
+
 func (m *model) startThread() tea.Cmd {
 	if m.conn.opts.Latest {
 		return m.callSeq(m.resetPendingResume(""), "latest", "thread/list", rpc.ThreadListParams{Limit: 1}, new(rpc.ThreadListResponse))
@@ -183,10 +217,15 @@ func (m *model) startThread() tea.Cmd {
 	if m.conn.opts.ThreadID != "" {
 		return m.resumeThread(m.conn.opts.ThreadID)
 	}
-	return m.newThread()
+	command := m.newThread()
+	m.conn.startup = startupInitial
+	return command
 }
 
 func (m *model) newThread() tea.Cmd {
+	if m.thread.id == "" {
+		m.conn.startup = startupOpening
+	}
 	sandbox := cmp.Or(m.conn.opts.Sandbox, m.prefs["sandbox.mode"], "workspace-write")
 	params := rpc.ThreadStartParams{
 		Model:          m.thread.modelName,
@@ -229,252 +268,6 @@ func sandboxPolicy(mode string) string {
 	return mode
 }
 
-func (m *model) submitPrompt() tea.Cmd {
-	composer := m.input.composer
-	text := composer.Expanded()
-	if textinput.Blank(text) {
-		text = ""
-	}
-	images := composer.images()
-	if command, done := m.submitEmpty(text, images); done {
-		return command
-	}
-	text, command, done := m.slashSubmit(composer, text)
-	if done {
-		return command
-	}
-	if m.machineOffline() {
-		return nil
-	}
-	if !m.threadReady() {
-		return nil
-	}
-	items := promptInput(text, images)
-	if m.thread.state == stateRunning || m.thread.state == stateAwaitingApproval {
-		return m.sendSteer(text, items)
-	}
-	return m.sendPrompt(text, items)
-}
-
-func (m *model) submitEmpty(text string, images []chip) (tea.Cmd, bool) {
-	if text != "" || len(images) != 0 {
-		return nil, false
-	}
-	if len(m.input.composer.chips) != 0 {
-		return nil, true
-	}
-	return m.startQueuedFollowup(), true
-}
-
-func (m *model) slashSubmit(composer editor, text string) (string, tea.Cmd, bool) {
-	if !composer.readsSlash() {
-		return text, nil, false
-	}
-	name, arg, kind := composer.slashParts()
-	switch kind {
-	case slashCommand:
-		if exactCommands[name] && (arg != "" || len(composer.chips) > 0) {
-			m.noticef("usage: /%s", name)
-			return "", nil, true
-		}
-		m.input.composer.SetValue("")
-		return "", m.executeSlash(name, arg), true
-	case slashUnknown:
-		m.noticef("unknown command /%s; start with // to send it as a prompt", name)
-		return "", nil, true
-	case slashPrompt:
-		return arg, nil, false
-	}
-	return text, nil, false
-}
-
-func (m *model) sendPrompt(text string, items []rpc.InputItem) tea.Cmd {
-	params := m.promptStart(items)
-	if !m.promptFits("turn/start", params, items) {
-		return nil
-	}
-	m.acceptComposer()
-	m.input.history.add(text, "")
-	m.resetCandyTurn()
-	m.setState(stateRunning)
-	m.thread.turnStartedAt = m.now()
-	m.thread.turnSent = true
-	return m.callTurnStart("send", params, followup{text: text})
-}
-
-func (m *model) sendSteer(text string, items []rpc.InputItem) tea.Cmd {
-	params := rpc.TurnSteerParams{ThreadID: m.thread.id, ExpectedTurnID: m.thread.turnID, Input: items}
-	if !m.promptFits("turn/steer", params, items) {
-		return nil
-	}
-	m.acceptComposer()
-	m.input.history.add(text, m.thread.turnID)
-	return m.call("steer", "turn/steer", params, new(rpc.TurnSteerResponse), text)
-}
-
-func (m *model) acceptComposer() {
-	m.input.composer.SetValue("")
-	m.input.history.rewind()
-	m.clearWorkspaceDraft()
-}
-
-func turnSandboxPolicy(mode string) *rpc.SandboxPolicy {
-	switch mode {
-	case "off":
-		return &rpc.SandboxPolicy{Type: "dangerFullAccess"}
-	case "read-only":
-		return &rpc.SandboxPolicy{Type: "readOnly"}
-	case "workspace-write":
-		return &rpc.SandboxPolicy{Type: "workspaceWrite"}
-	}
-	return nil
-}
-
-func turnEffort(effort string) string {
-	if effort == "default" {
-		return ""
-	}
-	return effort
-}
-
-func (m *model) promptStart(items []rpc.InputItem) rpc.TurnStartParams {
-	return rpc.TurnStartParams{
-		ThreadID:       m.thread.id,
-		Input:          items,
-		Model:          m.thread.modelName,
-		Effort:         turnEffort(m.thread.effort),
-		ApprovalPolicy: approvalPolicy(m.thread.approvalMode),
-		SandboxPolicy:  turnSandboxPolicy(m.thread.sandbox),
-	}
-}
-
-func (m *model) promptFits(method string, params any, items []rpc.InputItem) bool {
-	data, err := json.Marshal(items)
-	if err != nil {
-		m.errorf("Prompt encoding failed: %s. Reduce the draft or remove an attachment.", failureCause(err))
-		return false
-	}
-	if len(data) > promptInputLimit {
-		m.errorf("Send failed: prompt input exceeds 15 MiB of encoded JSON. Reduce the draft or remove an attachment.")
-		return false
-	}
-	if err := rpc.ValidateCallFrame(method, params); err != nil {
-		m.errorf("Send failed: %s. Reduce the draft or remove an attachment.", failureCause(err))
-		return false
-	}
-	return true
-}
-
-func textInput(text string) []rpc.InputItem {
-	return []rpc.InputItem{{Type: "text", Text: text}}
-}
-
-func promptInput(text string, images []chip) []rpc.InputItem {
-	var items []rpc.InputItem
-	if text != "" {
-		items = append(items, rpc.InputItem{Type: "text", Text: text})
-	}
-	for _, ch := range images {
-		items = append(items, rpc.InputItem{Type: "image", URL: ch.image})
-	}
-	return items
-}
-
-func (m *model) queueFollowup() tea.Cmd {
-	if m.slashTakesPriority() {
-		return m.slashEnter()
-	}
-	composer := m.input.composer
-	text := composer.Expanded()
-	held := len(composer.images()) != 0
-	if textinput.Blank(text) && !held {
-		return nil
-	}
-	if held {
-		m.noticef("a follow-up cannot hold an image; press Enter to send the draft or remove the image")
-		return nil
-	}
-	if len(m.queue) >= maxFollowups {
-		m.noticef("follow-up queue is full (%d); wait for the active turn or press Esc", maxFollowups)
-		return nil
-	}
-	items := textInput(text)
-	if !m.promptFits("turn/start", m.promptStart(items), items) {
-		return nil
-	}
-	m.queue = append(m.queue, followup{text: text, verbatim: m.input.composer.sendsPastedSlash(text)})
-	m.syncQueue()
-	m.input.composer.SetValue("")
-	m.noticef("queued follow-up %d of %d", len(m.queue), maxFollowups)
-	if m.thread.state == stateIdle {
-		return m.startQueuedFollowup()
-	}
-	return nil
-}
-
-func (m *model) slashTakesPriority() bool {
-	c := m.input.composer
-	if !c.readsSlash() {
-		return false
-	}
-	if busyWord(m.thread.state) == "" {
-		return true
-	}
-	start := c.slashStart() + 1
-	return exactCommands[string(c.text[start:slashTokenEnd(c, start)])]
-}
-
-func (m *model) slashEnter() tea.Cmd {
-	if m.popupShown() {
-		if command, handled := m.popupEnter(m.input.popup); handled {
-			return command
-		}
-	}
-	return m.enterPrompt()
-}
-
-func (m *model) enterPrompt() tea.Cmd {
-	if m.input.composer.continueLine() {
-		return nil
-	}
-	return m.submitPrompt()
-}
-
-func (m *model) dequeueFollowup() {
-	last := len(m.queue) - 1
-	next := m.queue[last]
-	m.queue = m.queue[:last]
-	m.syncQueue()
-	m.input.composer.recall(next.text, next.verbatim)
-}
-
-func (m *model) startQueuedFollowup() tea.Cmd {
-	if m.machineOffline() {
-		return nil
-	}
-	if len(m.queue) == 0 || m.turnLive() {
-		return nil
-	}
-	if !m.threadReady() {
-		return nil
-	}
-	next := m.queue[0]
-	items := textInput(next.text)
-	params := m.promptStart(items)
-	if err := rpc.ValidateCallFrame("turn/start", params); err != nil {
-		m.errorf("Follow-up failed: %s. Use Alt+Up or the queue to edit the draft.", failureCause(err))
-		return nil
-	}
-	m.queue = m.queue[1:]
-	m.input.history.add(next.text, "")
-	m.syncQueue()
-	m.resetCandyTurn()
-	m.setState(stateRunning)
-	m.thread.turnStartedAt = m.now()
-	m.thread.turnSent = true
-	return m.callTurnStart("followup", params, next)
-}
-
 func (m *model) interrupt() tea.Cmd {
 	if busyWord(m.thread.state) == "" {
 		m.quietNotice(quietWord(m.thread.state))
@@ -498,10 +291,13 @@ func (m *model) quietNotice(word string) {
 }
 
 func quietWord(state string) string {
+	if state == stateUnknown {
+		return "outcome unknown"
+	}
 	if state == stateIdle {
 		return "idle"
 	}
-	return strings.ToLower(stateWord(state, 0))
+	return strings.ToLower(stateWord(state, ""))
 }
 
 func (m *model) applyResult(msg resultMsg) tea.Cmd {
@@ -553,7 +349,7 @@ func (m *model) stalePreludeThread(msg resultMsg) bool {
 	switch msg.op {
 	case confirmClear:
 		return msg.text != m.thread.id || msg.value != m.thread.turnRevision
-	case "new", "fork", "latest", "sandboxStatus":
+	case "new", "fork", "latest", "sandboxStatus", "modelSet", "modelEffort", "presetSet":
 		return msg.seq != 0 && msg.seq != m.pendingState().seq
 	default:
 		return false
@@ -579,7 +375,7 @@ func (m *model) applySuccessResult(msg resultMsg) tea.Cmd {
 		return m.applyInitialize(msg.value)
 	case "latest":
 		return m.applyLatestResult(msg)
-	case "settings", "settingsSave":
+	case "settings", "settingsSave", "modelSet", "modelEffort":
 		return m.applyConfigResult(msg)
 	case "rewind":
 		m.applyRewind(msg.text)
@@ -609,6 +405,12 @@ func (m *model) applyLatestResult(msg resultMsg) tea.Cmd {
 func (m *model) applyConfigResult(msg resultMsg) tea.Cmd {
 	if msg.op == "settings" {
 		return m.applySettings(msg.value)
+	}
+	if msg.op == "modelSet" || msg.op == "modelEffort" {
+		if next := m.applyModelResult(msg); next != nil {
+			return next
+		}
+		return m.startConfiguredThread(m.thread.modelName)
 	}
 	return m.applySettingsSaved(msg)
 }
@@ -641,16 +443,16 @@ func (m *model) welcomeLines(modelName string) []string {
 	if cwd != "" {
 		limit = max(0, room-min(directoryReserve, s.cells(cwd)+4))
 	}
-	details := s.fit(strings.Join(nonEmpty(singleLine(m.conn.version), singleLine(modelName)), " · "), limit)
+	details := s.fit(strings.Join(nonEmpty(singleLine(m.conn.version), singleLine(modelName)), s.iconSet().separator), limit)
 	sep := " "
 	if details != "" {
 		details = " " + details
-		sep = " · "
+		sep = s.iconSet().separator
 	}
 	if tail := s.welcomeDirectory(cwd, room-s.cells(details+sep)); tail != "" {
 		details += sep + tail
 	}
-	return []string{lipgloss.NewStyle().Bold(true).Render(name) + lipgloss.NewStyle().Faint(true).Render(details)}
+	return []string{s.theme.paintBold(roleText, name) + s.theme.paint(roleDim, details)}
 }
 
 func (s *screenState) welcomeDirectory(path string, room int) string {
@@ -737,80 +539,6 @@ func (m *model) applyDataResult(msg resultMsg) tea.Cmd {
 	}
 }
 
-func (m *model) applyAdvisorResult(msg resultMsg) tea.Cmd {
-	if msg.err != nil {
-		m.advisorFailed(msg.err)
-		return nil
-	}
-	states, _ := msg.value.(*[]rpc.AdvisorState)
-	switch msg.op {
-	case "advisorPanel":
-		return m.applyAdvisorPanel(msg, states)
-	case "advisorStatus":
-		if states == nil {
-			return m.unexpectedResult("advisor status")
-		}
-		m.noticef("%s", advisorStatusText(*states))
-	case "advisorSet":
-		m.advisorToggled(msg.text == "true")
-	case "advisorReset":
-		m.finishAdvisorList()
-		m.noticef("advisor reset; it reviews the current branch at the next turn")
-	}
-	return nil
-}
-
-func (m *model) applyAdvisorPanel(msg resultMsg, states *[]rpc.AdvisorState) tea.Cmd {
-	if m.staleListReply(msg) {
-		return nil
-	}
-	if states == nil {
-		return m.unexpectedResult("advisor status")
-	}
-	if len(*states) == 0 {
-		m.noticef("%s", advisorStatusText(*states))
-		return nil
-	}
-	m.openAdvisorList(*states)
-	return nil
-}
-
-func (m *model) advisorFailed(err error) {
-	if m.list != nil && m.list.kind == "advisor" {
-		m.list.err = advisorFailure(err)
-		return
-	}
-	m.errorf("%s", advisorFailure(err))
-}
-
-func (m *model) advisorToggled(enabled bool) {
-	m.finishAdvisorList()
-	if enabled {
-		m.noticef("advisor on; it reviews after each turn")
-		return
-	}
-	m.noticef("advisor off; run /advisor to turn it back on")
-}
-
-func advisorFailure(err error) string {
-	if rpcErr, ok := errors.AsType[*rpc.RPCError](err); ok && rpcErr.Code == -32001 {
-		return sanitizeText(fmt.Sprintf("advisor unavailable: %s; set [advisor] enabled = true in config.toml, then restart dalgona", rpcErr.Message))
-	}
-	return sanitizeText(fmt.Sprintf("Advisor request failed: %s. Retry the /advisor command.", failureCause(err)))
-}
-
-func advisorStatusText(states []rpc.AdvisorState) string {
-	if len(states) == 0 {
-		return "no advisors configured; add [advisor] to config.toml"
-	}
-	lines := make([]string, 0, len(states))
-	for _, state := range states {
-		lines = append(lines, fmt.Sprintf("advisor %s · %s · %s · %d notes",
-			state.Name, state.Status, cmp.Or(state.Model, "default model"), state.Notes))
-	}
-	return strings.Join(lines, "\n")
-}
-
 func (m *model) applyConfirmation(msg resultMsg) tea.Cmd {
 	switch msg.op {
 	case "interrupt":
@@ -823,14 +551,20 @@ func (m *model) applyConfirmation(msg resultMsg) tea.Cmd {
 		m.noticef("files changed by later turns are not reverted")
 	case "leaf":
 		m.noticef("active branch changed; files changed by later turns are not reverted")
-	case "modelSet", "modelEffort":
-		return m.applyModelResult(msg)
 	case "steer":
 		m.noticef("New instruction accepted.")
 	case "rename":
 		m.noticef("thread renamed to %s", msg.text)
 	}
 	return nil
+}
+
+func (m *model) startConfiguredThread(modelName string) tea.Cmd {
+	if m.conn.startup != startupModel || modelName == "" || m.thread.id != "" || m.pendingState().target != "" {
+		return nil
+	}
+	m.thread.modelName = modelName
+	return m.newThread()
 }
 
 func (m *model) applyInterrupt(msg resultMsg) tea.Cmd {
@@ -872,39 +606,62 @@ func (m *model) applyResultError(msg resultMsg) tea.Cmd {
 
 func (m *model) promptFailure(msg resultMsg) tea.Cmd {
 	m.restorePrompt(msg)
-	cause := failureCause(msg.err)
-	if msg.op == "new" && cause == "agent: no model is configured; pick one with /model" {
-		m.errorf("New thread failed: no model is configured. Choose one with /model or select a preset with /preset.")
-		return nil
+	if msg.op == "new" {
+		return m.threadStartFailure(msg.err)
 	}
+	cause := failureCause(msg.err)
 	switch msg.op {
 	case "keywords":
 		m.errorf("Keyword highlighting failed: %s. You can send prompts. Restart to retry.", cause)
 	case "resumed":
 		m.errorf("Resume failed: %s. Run /resume to pick a thread, or /new.", cause)
+	case "send", "steer", "followup":
+		data, _ := rpc.ErrorDataOf(msg.err)
+		m.showRecovery(m.promptRecovery(operationLabels[msg.op], cause, data.Stage))
 	default:
 		m.errorf("%s failed: %s. Retry, use %s, or start a thread with /new.", cmp.Or(operationLabels[msg.op], "Request"), cause, m.resumeHint())
 	}
 	return nil
 }
 
-func (m *model) uncertainPrompt(msg resultMsg) bool {
-	if m.conn.link.Endpoint == "" || (msg.op != "send" && msg.op != "steer" && msg.op != "followup") {
-		return false
+func (m *model) threadStartFailure(err error) tea.Cmd {
+	cause := failureCause(err)
+	initial := m.conn.startup == startupInitial
+	if m.thread.id == "" {
+		m.conn.startup = startupFailed
+		m.resetPendingResume("")
 	}
-	if _, rejected := errors.AsType[*rpc.RPCError](msg.err); rejected {
-		return false
+	if cause != "agent: no model is configured; pick one with /model" {
+		data, _ := rpc.ErrorDataOf(err)
+		r := m.providerRecovery(cause, data.Stage)
+		if r.action == "" {
+			r = recovery{detail: "Use /new to try again.", action: "/new to try again"}
+		}
+		r.detail = "New thread failed: " + singleLine(cause) + ". " + r.detail
+		m.showRecovery(r)
+		return nil
 	}
-	m.setState(stateFailed)
-	m.thread.turnStartedAt = time.Time{}
-	m.errorf("%s outcome unknown; inspect the thread before sending again. The text is in history.", msg.op)
-	return true
+	if !initial {
+		m.errorf("New thread failed: no model is configured. Choose one with /model or select a preset with /preset.")
+		return nil
+	}
+	m.conn.startup = startupSignIn
+	if m.startupLoginPending() {
+		if command := m.offerStartupLogin(); command != nil {
+			return command
+		}
+	}
+	m.noticef("/login to sign in")
+	return nil
 }
 
 func (m *model) restorePrompt(msg resultMsg) {
 	switch msg.op {
 	case "send", "steer":
 		m.restoreComposer(msg.text)
+		if card := m.currentTurnAsk(); card != nil && card.canRestoreSteer(msg, m.now()) {
+			m.approvals[0].steer = true
+		}
 	case "followup":
 		m.queue = append([]followup{{text: msg.text, verbatim: msg.verbatim}}, m.queue...)
 		m.syncQueue()
@@ -962,289 +719,6 @@ func (m *model) applyKeywords(value any) tea.Cmd {
 	return nil
 }
 
-type turnItem struct {
-	turn string
-	item rpc.Item
-}
-
-func (m *model) applyResumed(value any) tea.Cmd {
-	response, ok := value.(*resumedThread)
-	if !ok {
-		return m.unexpectedResult("resumed thread")
-	}
-	held, proceed := m.claimPendingResume(response)
-	if !proceed {
-		return nil
-	}
-	if response.turnRevision != nil && m.thread.id == response.Thread.ID && *response.turnRevision != m.thread.turnRevision {
-		return nil
-	}
-	m.adoptResumed(response)
-	cmd := m.replayResumed(response, held)
-	return tea.Batch(cmd, m.loadParentMeta(m.thread.parentID), m.refreshThreadMentions())
-}
-
-func (m *model) claimPendingResume(response *resumedThread) ([]notificationMsg, bool) {
-	p := m.pending
-	if p == nil {
-		return nil, true
-	}
-	if response.resumeSeq != 0 && response.resumeSeq != p.seq {
-		return nil, false
-	}
-	var held []notificationMsg
-	if p.target == response.Thread.ID {
-		if p.failed {
-			m.clearPendingResume()
-			return nil, false
-		}
-		held = p.held
-	}
-	m.clearPendingResume()
-	return held, true
-}
-
-func (m *model) adoptResumed(response *resumedThread) {
-	reconnecting := !m.conn.threadOpen && m.thread.id == response.Thread.ID && m.conn.link.Endpoint != ""
-	m.setThread(response.Thread.ID)
-	m.conn.threadOpen = true
-	m.thread.cwd = response.cwd
-	m.thread.approvalMode = approvalFromPolicy(response.approval)
-	m.adoptSandbox("", response.sandbox, response.EffectiveSandbox, response.sandboxFallback)
-	m.thread.effort = response.effort
-	m.thread.modelName = response.model
-	m.thread.title = threadTitle(response.Thread)
-	m.rememberThreadTitle(response.Thread.ID, m.thread.title)
-	m.setThreadParent(response.Thread.ParentThreadID)
-	m.noticeMoved(m.thread.title)
-	state := threadState(response.Thread.Status)
-	if turns := response.Thread.Turns; reconnecting && state == stateIdle && len(turns) != 0 {
-		state = turnState(turns[len(turns)-1].Status)
-	}
-	m.setState(state)
-	m.live.items = nil
-	m.live.byID = nil
-	m.restoreWorkspaceDraft()
-}
-
-func (m *model) replayResumed(response *resumedThread, held []notificationMsg) tea.Cmd {
-	items := snapshotItems(response.Thread.Turns)
-	m.out.loads++
-	m.commit(threadKey(m.thread.id, m.out.loads), []string{m.threadSeparator()})
-	if len(items) > maxSettledItems {
-		m.commit(fmt.Sprintf("earlier:%s:%d", m.thread.id, m.out.loads), []string{rowGutter + pluralText(len(items)-maxSettledItems, "earlier item") + " not shown; the replay keeps the newest " + strconv.Itoa(maxSettledItems)})
-		items = items[len(items)-maxSettledItems:]
-	}
-	m.settleResumedItems(items)
-	m.restoreActiveTurn(response)
-	command := m.replayHeld(held)
-	m.emitStatus()
-	return command
-}
-
-func snapshotItems(turns []rpc.Turn) []turnItem {
-	var items []turnItem
-	for _, turn := range turns {
-		for _, item := range turn.Items {
-			items = append(items, turnItem{turn: turn.ID, item: item})
-		}
-	}
-	return items
-}
-
-func (m *model) settleResumedItems(items []turnItem) {
-	var turn string
-	for _, entry := range items {
-		if entry.item.Type == "userMessage" {
-			m.input.history.add(entry.item.Text, entry.turn)
-		}
-		if entry.turn != turn {
-			m.flushGroup()
-			turn = entry.turn
-			m.thread.turnID = turn
-		}
-		if entry.item.Status == rpc.StatusInProgress {
-			m.resumeLiveItem(entry.turn, entry.item)
-			continue
-		}
-		if entry.item.Type == "agentMessage" {
-			m.settleAnswer(entry.item)
-			continue
-		}
-		m.settleItem(itemKey(m.thread.id, entry.turn, entry.item.ID), entry.item, nil)
-	}
-	m.flushGroup()
-	m.thread.turnID = ""
-	m.thread.turnEffort = nil
-}
-
-func (m *model) resumeLiveItem(turnID string, item rpc.Item) {
-	live := m.liveItem(m.thread.id, turnID, item.ID)
-	if live == nil {
-		return
-	}
-	live.Item = mergeItem(sanitizeItem(item), live.Item)
-}
-
-func (m *model) restoreActiveTurn(response *resumedThread) {
-	m.live.caughtUp = ""
-	for _, turn := range response.Thread.Turns {
-		if turn.Status != "inProgress" {
-			m.markTurnEnded(turn.ID)
-			continue
-		}
-		m.thread.turnID = turn.ID
-		m.thread.turnEffort = response.turnEffort
-		m.thread.turnEffortAuto = response.turnEffortAuto
-		m.live.caughtUp = turn.ID
-	}
-	if m.thread.turnID == "" || m.turnEnded(m.live.planTurn) {
-		m.live.plan = nil
-	}
-	if m.thread.turnID == "" {
-		m.live.retryUntil = time.Time{}
-		m.endTurnNotice()
-	}
-}
-
-func (m *model) replayHeld(held []notificationMsg) tea.Cmd {
-	var cmds []tea.Cmd
-	for _, note := range held {
-		command, err := m.applyDecodedNotification(note)
-		if err != nil {
-			m.protocolError(note.method, err)
-			continue
-		}
-		cmds = append(cmds, command)
-	}
-	return tea.Sequence(cmds...)
-}
-
-func (m *model) applyNewThread(msg resultMsg) tea.Cmd {
-	response, ok := msg.value.(*rpc.ThreadStartResponse)
-	if !ok {
-		return m.unexpectedResult("new thread")
-	}
-	m.resetPendingResume("")
-	m.setThread(response.Thread.ID)
-	m.conn.threadOpen = true
-	m.thread.cwd = response.Cwd
-	m.thread.approvalMode = approvalFromPolicy(response.ApprovalPolicy)
-	m.thread.turnEffort = nil
-	m.thread.effort = response.ReasoningEffort
-	m.thread.modelName = response.Model
-	m.thread.title = threadTitle(response.Thread)
-	m.rememberThreadTitle(response.Thread.ID, m.thread.title)
-	m.setThreadParent(response.Thread.ParentThreadID)
-	m.noticeMoved(m.thread.title)
-	requested := cmp.Or(msg.sandbox, m.conn.opts.Sandbox, "workspace-write")
-	m.adoptSandbox(requested, response.Sandbox.Type, response.EffectiveSandbox, response.SandboxFallback)
-	m.live.items = nil
-	m.live.byID = nil
-	m.setState(stateIdle)
-	m.out.loads++
-	m.commit(threadKey(m.thread.id, m.out.loads), []string{"started " + m.thread.title})
-	m.restoreWorkspaceDraft()
-	return tea.Batch(m.loadParentMeta(m.thread.parentID), m.refreshThreadMentions())
-}
-
-func (m *model) applyRecipeRun(msg resultMsg) tea.Cmd {
-	result, ok := msg.value.(*rpc.RecipeRunResult)
-	if !ok {
-		return m.unexpectedResult("run")
-	}
-	target := sanitizeText(cmp.Or(result.Target, msg.text))
-	status := sanitizeText(cmp.Or(result.Status, rpc.RecipeRunStatusStarted))
-	if result.RunID != "" {
-		m.noticef("run %s %s (%s)", target, status, sanitizeText(result.RunID))
-		return nil
-	}
-	m.noticef("run %s %s", target, status)
-	return nil
-}
-
-func (m *model) rememberThreadTitle(id, title string) {
-	if id == "" || title == "" {
-		return
-	}
-	if m.thread.titles == nil {
-		m.thread.titles = make(map[string]string)
-	}
-	m.thread.titles[id] = title
-	if id == m.thread.parentID {
-		m.thread.parentTitle = title
-	}
-}
-
-func (m *model) setThreadParent(parentID string) {
-	id := sanitizeText(strings.TrimSpace(parentID))
-	m.thread.parentID = id
-	if id == "" {
-		m.thread.parentTitle = ""
-		return
-	}
-	m.thread.parentTitle = cmp.Or(m.thread.titles[id], id)
-}
-
-func (m *model) loadParentMeta(parentID string) tea.Cmd {
-	if parentID == "" || m.conn.client == nil {
-		return nil
-	}
-	if title := m.thread.titles[parentID]; title != "" && title != parentID {
-		return nil
-	}
-	params := rpc.ThreadReadParams{ThreadID: parentID}
-	return m.call("parentMeta", "thread/read", params, new(rpc.ThreadReadResponse), parentID)
-}
-
-func (m *model) applyParentMeta(msg resultMsg) {
-	if msg.err != nil {
-		return
-	}
-	result, ok := msg.value.(*rpc.ThreadReadResponse)
-	if !ok || result.Thread.ID == "" {
-		return
-	}
-	m.rememberThreadTitle(result.Thread.ID, threadTitle(result.Thread))
-}
-
-func (m *model) backToParent() tea.Cmd {
-	if m.thread.parentID == "" {
-		return nil
-	}
-	return m.resumeCommand(m.thread.parentID)
-}
-
-func threadKey(threadID string, load int) string {
-	return fmt.Sprintf("thread:%s:%d", threadID, load)
-}
-
-func (m *model) threadSeparator() string {
-	return m.screen.fit("── "+m.thread.title+" ──", terminalWidth(m.screen.width))
-}
-
-func serverSandbox(serverType, fallback string) string {
-	switch serverType {
-	case "dangerFullAccess":
-		return "off"
-	case "workspaceWrite":
-		return "workspace-write"
-	case "readOnly":
-		return "read-only"
-	default:
-		return fallback
-	}
-}
-
-func (m *model) applyForked(value any) tea.Cmd {
-	response, ok := value.(*rpc.ThreadForkResponse)
-	if !ok {
-		return m.unexpectedResult("forked thread")
-	}
-	m.noticeMoved(threadTitle(response.Thread))
-	return m.resumeThread(response.Thread.ID)
-}
-
 func (m *model) applyTurnAccepted(msg resultMsg) tea.Cmd {
 	response, ok := msg.value.(*rpc.TurnStartResponse)
 	if !ok {
@@ -1286,147 +760,4 @@ func (m *model) applyLogin(value any) tea.Cmd {
 func (m *model) unexpectedResult(name string) tea.Cmd {
 	m.errorf("Request failed: unexpected %s response. Reconnect and retry.", name)
 	return nil
-}
-
-type shellParams struct {
-	Command        []string `json:"command"`
-	Cwd            string   `json:"cwd"`
-	TimeoutMS      int64    `json:"timeoutMs"`
-	OutputBytesCap int64    `json:"outputBytesCap"`
-}
-
-const (
-	shellTimeoutMS = 120000
-	shellOutputCap = 65536
-	shellMargin    = 10 * time.Second
-)
-
-func (m *model) runShell() tea.Cmd {
-	command := m.input.composer.shellLine()
-	if textinput.Blank(command) {
-		return nil
-	}
-	if m.machineOffline() {
-		return nil
-	}
-	if m.conn.link.Endpoint != "" && m.thread.id != "" && !m.threadReady() {
-		return nil
-	}
-	excluded := m.input.shellExcluded
-	m.input.composer.keepShellChips()
-	m.input.shells++
-	return m.shellCommand(m.input.shells, command, excluded)
-}
-
-func (c editor) shellLine() string {
-	return c.joined(0, len(c.text), func(ch chip) string {
-		if ch.shell {
-			return ""
-		}
-		return ch.text
-	})
-}
-
-func (c *editor) keepShellChips() {
-	kept := slices.DeleteFunc(c.chips, func(ch chip) bool { return !ch.shell })
-	c.SetValue("")
-	c.chips, c.lead = kept, len(kept)
-	c.prune()
-}
-
-func (m *model) shellCommand(n int, command string, excluded bool) tea.Cmd {
-	argv := []string{"sh", "-c", command}
-	if m.conn.platformFamily == "windows" {
-		argv = []string{"cmd", "/C", command}
-	}
-	params := shellParams{Command: argv, Cwd: m.workDir(), TimeoutMS: shellTimeoutMS, OutputBytesCap: shellOutputCap}
-	client, done, clock := m.conn.client, m.conn.done, m.conn.clock
-	return m.conn.link.scope(func() tea.Msg {
-		if client == nil {
-			return shellResultMsg{n: n, command: command, excluded: excluded, err: errors.New("rpc client is not connected")}
-		}
-		ctx, cancel := boundedContext(done, shellTimeoutMS*time.Millisecond+shellMargin)
-		defer cancel()
-		started := clock()
-		var result rpc.CommandExecResponse
-		err := client.Call(ctx, "command/exec", params, &result)
-		return shellResultMsg{n: n, command: command, excluded: excluded, result: result, err: err, elapsed: clock().Sub(started)}
-	})
-}
-
-func (m *model) applyShell(msg shellResultMsg) {
-	key := "shell:" + strconv.Itoa(msg.n)
-	ms := msg.elapsed.Milliseconds()
-	command := textinput.DisplayLine(msg.command)
-	rowMark := "!"
-	if msg.excluded {
-		rowMark = "!!"
-	}
-	detail := textLines(sanitizeText(textinput.DisplayBlock(msg.command)))
-	if msg.err != nil {
-		r := row{label: rowMark, subject: command, state: "Failed", duration: durationText(&ms), body: textLines(sanitizeText(msg.err.Error())), dimBody: true}
-		full := r
-		full.detail = detail
-		m.commitFull(key, m.renderRow(r), m.renderRow(full))
-		return
-	}
-	output := shellOutput(msg.result)
-	exit := msg.result.ExitCode
-	status := "completed"
-	if exit != 0 {
-		status = "failed"
-	} else {
-		m.thread.candyFails = 0
-	}
-	item := rpc.Item{Type: "commandExecution", Command: command, Status: status, Output: output, ExitCode: &exit, DurationMs: &ms}
-	r := m.commandRow(item, m.screen.level())
-	r.mark, r.label = "", rowMark
-	full := m.commandRow(item, verbosityFull)
-	full.mark, full.label, full.detail = "", rowMark, detail
-	m.commitFull(key, m.renderRow(r), m.renderRow(full))
-	if msg.excluded || !m.draftHoldsOnlyShellOutput() {
-		return
-	}
-	label := fmt.Sprintf("[Shell #%d exit %d, %s]", msg.n, exit, pluralText(len(textLines(output)), "line"))
-	m.input.composer.addChip(chip{label: label, text: shellExpansion(command, exit, output), shell: true})
-}
-
-func (m *model) draftHoldsOnlyShellOutput() bool {
-	composer := &m.input.composer
-	if len(composer.text) > 0 {
-		return false
-	}
-	return !slices.ContainsFunc(composer.chips, func(ch chip) bool { return !ch.shell })
-}
-
-func shellOutput(result rpc.CommandExecResponse) string {
-	var parts []string
-	for _, text := range []string{result.Stdout, result.Stderr} {
-		if text != "" {
-			parts = append(parts, strings.TrimSuffix(text, "\n"))
-		}
-	}
-	return sanitizeText(strings.Join(parts, "\n"))
-}
-
-func shellExpansion(command string, exit int, output string) string {
-	fence := strings.Repeat("`", max(3, longestBacktickRun(output)+1))
-	span := "`"
-	if strings.Contains(command, "`") {
-		span, command = "``", " "+command+" "
-	}
-	return fmt.Sprintf("Output of %s%s%s (exit %d):\n%s\n%s\n%s", span, command, span, exit, fence, output, fence)
-}
-
-func longestBacktickRun(text string) int {
-	longest, run := 0, 0
-	for _, r := range text {
-		if r != '`' {
-			run = 0
-			continue
-		}
-		run++
-		longest = max(longest, run)
-	}
-	return longest
 }

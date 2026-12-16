@@ -23,5 +23,5 @@ func TestDeciderSmolCheckContinuesPastUnavailableTierModel(t *testing.T) {
 	if err != nil || result.Model != "zai/"+flash {
 		t.Fatalf("Smol check missed available tier model: %+v, %v", result, err)
 	}
-	catalog.requireRequests(t, false, "gemini-3.5-flash-lite", flash)
+	catalog.requireRequests(t, "gemini-3.5-flash-lite", flash)
 }

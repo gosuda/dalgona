@@ -226,19 +226,30 @@ func (p *fakePort) deliverEvent(link client.Link, ordinal uint64, thread, method
 
 func requestHeader(p *fakePort, link client.Link, ordinal uint64, thread, id string) jsontext.Value {
 	data := mustJSON(p.t, map[string]string{"threadId": thread, "command": "make test"})
+	return deliveryHeader(p, link, ordinal, thread, p.pending(id, "item/commandExecution/requestApproval", data))
+}
+
+func (p *fakePort) pending(id, method string, data []byte) rpc.PendingRequest {
 	p.mu.Lock()
 	p.details[id] = data
 	p.mu.Unlock()
 	sum := sha256.Sum256(data)
+	return rpc.PendingRequest{RequestID: id, Method: method, Details: rpc.ContentSummary{Total: rpc.FormatDecimal(uint64(len(data))), Digest: hex.EncodeToString(sum[:])}}
+}
+
+func deliveryHeader(p *fakePort, link client.Link, ordinal uint64, thread string, pending rpc.PendingRequest) jsontext.Value {
 	return mustJSON(p.t, rpc.RequestParams{
-		Method:       "item/commandExecution/requestApproval",
-		Details:      rpc.RequestDetails{RequestID: id, Total: rpc.FormatDecimal(uint64(len(data))), Digest: hex.EncodeToString(sum[:])},
+		Method:       pending.Method,
+		Details:      rpc.RequestDetails{RequestID: pending.RequestID, Total: pending.Details.Total, Digest: pending.Details.Digest},
 		DalgonaEvent: rpc.EventPosition{StreamID: streamOf(link), Ordinal: rpc.FormatDecimal(ordinal), ThreadID: thread},
 	})
 }
 
 func (p *fakePort) request(link client.Link, ordinal uint64, thread, id string) <-chan answer {
-	params := requestHeader(p, link, ordinal, thread, id)
+	return p.deliverRequest(link, requestHeader(p, link, ordinal, thread, id))
+}
+
+func (p *fakePort) deliverRequest(link client.Link, params jsontext.Value) <-chan answer {
 	p.mu.Lock()
 	ctx := p.contexts[link]
 	p.mu.Unlock()
@@ -492,8 +503,9 @@ func TestClosingViewsFollowsLastSubscriberRules(t *testing.T) {
 		if v := settled(p); len(p.calls(methodOpen)) != 1 || len(v.PendingDecisions()) != 2 {
 			t.Fatalf("two windows opened %d snapshots and list %d decisions", len(p.calls(methodOpen)), len(v.PendingDecisions()))
 		}
-		p.owner.Submit(Answer{Request: RequestKey{Thread: localThread, Request: "req-answered"}, Result: jsontext.Value(`{"decision":"accept"}`)})
-		p.owner.Submit(Answer{Request: RequestKey{Thread: localThread, Request: "req-answered"}, Result: jsontext.Value(`{"decision":"decline"}`)})
+		rq := threadView(t, p, localThread).Requests[0]
+		p.owner.Submit(Answer{Link: link, Request: rq.Key, Arrival: rq.Arrival, Result: jsontext.Value(`{"decision":"accept"}`)})
+		p.owner.Submit(Answer{Link: link, Request: rq.Key, Arrival: rq.Arrival, Result: jsontext.Value(`{"decision":"decline"}`)})
 		synctest.Wait()
 		expectAnswer(t, answered, `{"decision":"accept"}`)
 		p.owner.Submit(CloseView{Window: "w1", Thread: localThread})
@@ -501,9 +513,10 @@ func TestClosingViewsFollowsLastSubscriberRules(t *testing.T) {
 		if len(p.calls(methodUnsubscribe)) != 0 || len(tv.Requests) != 2 || !tv.Requests[1].Actionable || !tv.Requests[0].Answered {
 			t.Fatalf("closing one of two views unsubscribed %d times and left %+v", len(p.calls(methodUnsubscribe)), tv.Requests)
 		}
+		expectUnanswered(t, pending)
 		p.owner.Submit(CloseView{Window: "w2", Thread: localThread})
 		expectReleased(t, p, settled(p))
-		expectUnanswered(t, pending)
+		expectWithdrawn(t, pending)
 	})
 }
 

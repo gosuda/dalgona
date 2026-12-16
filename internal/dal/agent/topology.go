@@ -316,7 +316,7 @@ func buildSpawnedChildNode(parentID string, spawned event.ChildSpawned, in topol
 		DurationMs: threadDurationMs(info),
 	}
 	if done, finished := in.completed[spawned.CallID]; finished {
-		node.Summary = singleLinePreview(done.Output, stubFirstLineLimit)
+		node.Summary = singleLinePreview(done.Output)
 	}
 	return node
 }

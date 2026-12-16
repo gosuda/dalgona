@@ -11,6 +11,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
@@ -29,19 +30,20 @@ type action struct {
 	variant variant
 	reply   func(*card) jsontext.Value
 	gate    gate
-	trigger platform.EditorEventKind
+	trigger editor.EventKind
 	reason  string
 }
 
 type card struct {
 	key           state.RequestKey
+	link          client.Link
+	arrival       uint64
 	params        jsontext.Value
 	details       details
 	base          []action
 	acts          []action
 	sent          bool
 	sentWarning   *state.AnswerWarning
-	sentLink      client.Link
 	announced     bool
 	title         int
 	clicks        [4]widget.Clickable
@@ -49,13 +51,15 @@ type card struct {
 	declineToggle widget.Clickable
 	declineSend   widget.Clickable
 	declineOpen   bool
-	declineEd     *platform.Editor
+	declineEd     *editor.Editor
+	declineInput  *platform.EditorInput
+	ask           *askPages
 	answers       []answer
 	changes       []rpc.FileChange
 	diffs         []fileDiff
 	loaded        bool
 	asked         []rpc.ToolRequestUserInputQuestion
-	triggers      []platform.EditorEventKind
+	triggers      []editor.EventKind
 	locked        string
 	endpoint      string
 	serial        uint64
@@ -63,17 +67,28 @@ type card struct {
 
 func (c *card) refresh(p pending) {
 	c.endpoint = p.endpoint
-	if c.base == nil || !sameBytes(c.params, p.view.Params) {
-		c.params = p.view.Params
-		c.details = detailsOf(p.view.Method, p.view.Params)
-		c.base = template(c.details)
-		c.prepareAnswers()
-	}
-	if c.sent && (p.link != c.sentLink || p.view.Warning != nil && p.view.Warning != c.sentWarning) {
+	c.loadRequest(p)
+	if c.sent && p.view.Warning != nil && p.view.Warning != c.sentWarning {
 		c.sent = false
 	}
 	if c.details.kind == kindFile {
 		c.loadChanges(p.owner)
+	}
+}
+
+func (c *card) loadRequest(p pending) {
+	if c.ask != nil && p.view.Params == nil {
+		return
+	}
+	if c.base == nil || !sameBytes(c.params, p.view.Params) {
+		c.params = p.view.Params
+		if p.offer != nil {
+			c.details = *p.offer
+		} else {
+			c.details = detailsOf(p.view.Method, p.view.Params)
+		}
+		c.base = template(c.details)
+		c.prepareAnswers()
 	}
 }
 
@@ -108,10 +123,13 @@ func (c *card) open(p pending) bool {
 }
 
 func (c *card) editable(p pending) bool {
-	return c.open(p) && c.locked == ""
+	return c.open(p) && c.locked == "" && (c.ask == nil || !c.ask.waiting)
 }
 
 func (c *card) dirty() bool {
+	if c.ask != nil {
+		return c.ask.dirty || c.sent
+	}
 	if c.details.kind != kindQuestion || c.sent {
 		return false
 	}
@@ -134,6 +152,9 @@ func (c *card) status(p pending) string {
 	case !p.view.Actionable:
 		return "This request is not waiting for an answer from this window."
 	case c.details.malformed != nil:
+		if c.details.kind == kindQuestion {
+			return "The question could not be read. Dismiss it without answering."
+		}
 		return fmt.Sprintf("The request details could not be read: %v. Only choices that approve nothing remain available.", c.details.malformed)
 	}
 	return ""
@@ -188,6 +209,9 @@ func decide(decision string) func(*card) jsontext.Value {
 }
 
 func template(d details) []action {
+	if d.questions.Structured() {
+		return []action{}
+	}
 	escape := action{key: shortcutEscape, variant: variantQuiet}
 	switch d.kind {
 	case kindCommand, kindFile:
@@ -231,9 +255,9 @@ func template(d details) []action {
 	case kindQuestion:
 	}
 	dismiss := with(escape, "Dismiss", (*card).dismissal)
-	dismiss.trigger = platform.EditorCancel
+	dismiss.trigger = editor.Cancel
 	return []action{
-		{label: "Submit", variant: variantPoint, reply: (*card).submission, gate: gateDetails, trigger: platform.EditorSubmit},
+		{label: "Submit", variant: variantPoint, reply: (*card).submission, gate: gateDetails, trigger: editor.Submit},
 		{label: "Skip", variant: variantQuiet, reply: (*card).skipping, gate: gateDetails},
 		dismiss,
 	}

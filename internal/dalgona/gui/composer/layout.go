@@ -19,6 +19,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -459,7 +460,7 @@ func (d *Dock) editorView(gtx layout.Context, env frame, look dockLook) layout.D
 	gtx.Constraints.Min.Y = chrome.Dp(gtx, theme.TagHeight)
 	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, chrome.Dp(gtx, theme.FieldHeight)*fieldGrowth)
 	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-		return d.editor.Layout(gtx, platform.EditorStyle{
+		return d.editor.Layout(gtx, editor.Style{
 			Shaper:          env.Shaper,
 			Font:            giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
 			Size:            unit.Sp(theme.InputTextSize),

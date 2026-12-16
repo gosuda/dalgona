@@ -52,8 +52,8 @@ func newCloudFixture(t *testing.T, specs map[string]config.RemoteSpec) *cloudFix
 	return f
 }
 
-func (f *cloudFixture) request(endpoint EndpointID) CloudRequest {
-	return CloudRequest{Endpoint: endpoint, OperationID: "op-1", Progress: func(p Progress) {
+func (f *cloudFixture) request() CloudRequest {
+	return CloudRequest{Endpoint: "work", OperationID: "op-1", Progress: func(p Progress) {
 		f.mu.Lock()
 		f.progress = append(f.progress, p)
 		f.mu.Unlock()
@@ -69,14 +69,14 @@ func (f *cloudFixture) requireProgress(t *testing.T, want ...Progress) {
 	}
 }
 
-func (f *cloudFixture) recorded(t *testing.T, name string) config.RemoteSpec {
+func (f *cloudFixture) recorded(t *testing.T) config.RemoteSpec {
 	t.Helper()
 	t.Setenv("DALGONA_HOME", f.home)
 	cfg, err := config.Load(config.ProductDalgona, t.TempDir(), config.Flags{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cfg.Remotes[name]
+	return cfg.Remotes["work"]
 }
 
 func step(phase ProgressPhase, done, total uint64) Progress {
@@ -85,14 +85,14 @@ func step(phase ProgressPhase, done, total uint64) Progress {
 
 func TestCloudUpCreatesRecordsAndSeedsTheBox(t *testing.T) {
 	f := newCloudFixture(t, map[string]config.RemoteSpec{"work": {Service: "fake"}})
-	box, err := f.remotes.CloudUp(t.Context(), CloudUpRequest{CloudRequest: f.request("work"), Workspace: t.TempDir()})
+	box, err := f.remotes.CloudUp(t.Context(), CloudUpRequest{CloudRequest: f.request(), Workspace: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if box != (CloudBox{Service: "fake", BoxID: "dalgona-remote-work"}) || f.svc.CreateCount() != 1 || f.uploads != 1 {
 		t.Fatalf("box %+v after %d creates and %d uploads, want dalgona-remote-work, 1 and 1", box, f.svc.CreateCount(), f.uploads)
 	}
-	if got := f.recorded(t, "work"); got != (config.RemoteSpec{Service: "fake", BoxID: "dalgona-remote-work"}) {
+	if got := f.recorded(t); got != (config.RemoteSpec{Service: "fake", BoxID: "dalgona-remote-work"}) {
 		t.Fatalf("recorded remote %+v", got)
 	}
 	f.requireProgress(t, step(ProgressConnecting, 0, 2), step(ProgressPublishing, 1, 2), step(ProgressFinished, 2, 2))
@@ -129,7 +129,7 @@ func TestCloudUpWaitsForPrivateAuthPublication(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.home, "auth.json"), []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	req := CloudUpRequest{CloudRequest: f.request("work"), Workspace: t.TempDir(), CopyAuth: true}
+	req := CloudUpRequest{CloudRequest: f.request(), Workspace: t.TempDir(), CopyAuth: true}
 	if _, err := f.remotes.CloudUp(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -160,15 +160,15 @@ func TestCloudDownDestroysOnlyTheConfirmedBox(t *testing.T) {
 	if err := f.remotes.SaveRemote("work", config.RemoteSpec{Service: "fake", BoxID: id}); err != nil {
 		t.Fatal(err)
 	}
-	stale := CloudDownRequest{CloudRequest: CloudRequest{Endpoint: "work"}, Box: "box-0"}
+	stale := CloudDownRequest{Endpoint: "work", Box: "box-0"}
 	if err := f.remotes.CloudDown(t.Context(), stale); !errors.Is(err, ErrBoxChanged) || f.svc.DestroyCount() != 0 {
 		t.Fatalf("down with a stale confirmation = %v after %d destroys, want ErrBoxChanged and none", err, f.svc.DestroyCount())
 	}
-	if err := f.remotes.CloudDown(t.Context(), CloudDownRequest{CloudRequest: f.request("work"), Box: id}); err != nil {
+	if err := f.remotes.CloudDown(t.Context(), CloudDownRequest{CloudRequest: f.request(), Box: id}); err != nil {
 		t.Fatal(err)
 	}
-	if f.svc.DestroyCount() != 1 || f.recorded(t, "work").BoxID != "" {
-		t.Fatalf("destroyed %d boxes, recorded %+v; want one destroy and no box", f.svc.DestroyCount(), f.recorded(t, "work"))
+	if f.svc.DestroyCount() != 1 || f.recorded(t).BoxID != "" {
+		t.Fatalf("destroyed %d boxes, recorded %+v; want one destroy and no box", f.svc.DestroyCount(), f.recorded(t))
 	}
 	f.requireProgress(t, step(ProgressConnecting, 0, 2), step(ProgressPublishing, 1, 2), step(ProgressFinished, 2, 2))
 }
@@ -193,7 +193,7 @@ func TestCloudDownKeepsReplacementRecordedDuringDestroy(t *testing.T) {
 	if err := f.remotes.CloudDown(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.recorded(t, "work").BoxID; got != "box-new" || f.svc.DestroyCount() != 1 {
+	if got := f.recorded(t).BoxID; got != "box-new" || f.svc.DestroyCount() != 1 {
 		t.Fatalf("recorded box %q, destroyed %d boxes; want replacement box-new and one destruction", got, f.svc.DestroyCount())
 	}
 }
@@ -222,7 +222,7 @@ func confirmedCloudDown(t *testing.T) (*cloudFixture, *Remotes, CloudDownRequest
 		t.Fatal(err)
 	}
 	other := NewRemotes(config.Config{Home: f.home, Remotes: map[string]config.RemoteSpec{"work": spec}}, nil)
-	return f, other, CloudDownRequest{CloudRequest: f.request("work"), Box: id}
+	return f, other, CloudDownRequest{CloudRequest: f.request(), Box: id}
 }
 
 func TestCloudPullReadsTheBaselineOfTheRecordedBox(t *testing.T) {
@@ -234,7 +234,7 @@ func TestCloudPullReadsTheBaselineOfTheRecordedBox(t *testing.T) {
 	if saveErr := f.remotes.SaveRemote("work", config.RemoteSpec{Service: "fake", BoxID: id}); saveErr != nil {
 		t.Fatal(saveErr)
 	}
-	_, err = f.remotes.CloudPull(t.Context(), CloudPullRequest{CloudRequest: f.request("work"), Workspace: t.TempDir()})
+	_, err = f.remotes.CloudPull(t.Context(), CloudPullRequest{CloudRequest: f.request(), Workspace: t.TempDir()})
 	if err == nil || !strings.HasPrefix(err.Error(), "remote: box box-1 baseline: ") {
 		t.Fatalf("pull without a baseline = %v, want the baseline error", err)
 	}
@@ -245,15 +245,15 @@ func TestCloudOperationsRefuseDaemonAndCloudflareRemotes(t *testing.T) {
 	f := newCloudFixture(t, map[string]config.RemoteSpec{"work": {Kind: config.RemoteDaemon, URL: "https://work.example", TokenFile: "/unused"}})
 	daemon := "remote: work is a daemon remote and has no box; connect to it from the desktop client"
 	for name, err := range map[string]error{
-		"up":   second(f.remotes.CloudUp(t.Context(), CloudUpRequest{CloudRequest: CloudRequest{Endpoint: "work"}})),
-		"down": f.remotes.CloudDown(t.Context(), CloudDownRequest{CloudRequest: CloudRequest{Endpoint: "work"}}),
-		"pull": second(f.remotes.CloudPull(t.Context(), CloudPullRequest{CloudRequest: CloudRequest{Endpoint: "work"}})),
+		"up":   second(f.remotes.CloudUp(t.Context(), CloudUpRequest{Endpoint: "work"})),
+		"down": f.remotes.CloudDown(t.Context(), CloudDownRequest{Endpoint: "work"}),
+		"pull": second(f.remotes.CloudPull(t.Context(), CloudPullRequest{Endpoint: "work"})),
 	} {
 		if err == nil || err.Error() != daemon {
 			t.Fatalf("cloud %s on a daemon remote = %v, want %q", name, err, daemon)
 		}
 	}
-	_, err := f.remotes.CloudUp(t.Context(), CloudUpRequest{CloudRequest: CloudRequest{Endpoint: "edge"}})
+	_, err := f.remotes.CloudUp(t.Context(), CloudUpRequest{Endpoint: "edge"})
 	if err == nil || err.Error() != cloudflareRefusal || f.built != 0 {
 		t.Fatalf("cloud up on cloudflare = %v after %d service builds, want the refusal and none", err, f.built)
 	}
@@ -335,7 +335,7 @@ func TestSaveRemoteAddsThenEditsAnEndpoint(t *testing.T) {
 		t.Fatalf("read daemon configuration for edit: got %+v, %v; want %+v", got, err, daemon)
 	}
 	f := &cloudFixture{home: home}
-	if got := f.recorded(t, "work"); got != daemon {
+	if got := f.recorded(t); got != daemon {
 		t.Fatalf("recorded %+v, want %+v", got, daemon)
 	}
 	if err := set.SaveRemote("work", config.RemoteSpec{Service: "docker"}); err != nil || set.Endpoints()[1].Kind != EndpointBox {

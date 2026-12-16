@@ -2,6 +2,7 @@ package svgrender
 
 import (
 	"math"
+	"slices"
 )
 
 type strokeStyle struct {
@@ -175,7 +176,7 @@ const dashStepLimit = 4 * OperationLimit
 
 func dashPolylines(pts []vec, closed bool, pattern []float64, offset float64) ([][]vec, bool) {
 	if closed && len(pts) > 1 {
-		pts = append(pts[:len(pts):len(pts)], pts[0])
+		pts = append(slices.Clip(pts), pts[0])
 	}
 	total := 0.0
 	for _, d := range pattern {

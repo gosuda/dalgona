@@ -307,11 +307,14 @@ func TestPortalClosesTheRequestWhenTheWindowGenerationEnds(t *testing.T) {
 		done <- err
 	}()
 	deadline := time.After(10 * time.Second)
+	poll := time.NewTimer(10 * time.Millisecond)
+	defer poll.Stop()
 	for chooser.lastRequest() == "" {
+		poll.Reset(10 * time.Millisecond)
 		select {
 		case <-deadline:
 			t.Fatal("the portal never received the request")
-		case <-time.After(10 * time.Millisecond):
+		case <-poll.C:
 		}
 	}
 	lifetime.End()

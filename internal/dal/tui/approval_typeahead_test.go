@@ -11,6 +11,7 @@ func TestApprovalTypeaheadCannotAuthorizeAfterArming(t *testing.T) {
 	t.Parallel()
 	for _, elapsed := range []time.Duration{500 * time.Millisecond, 501 * time.Millisecond} {
 		t.Run(elapsed.String(), func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				run := startEmulated(80, 24, nil)
 				defer run.stop()
@@ -22,10 +23,10 @@ func TestApprovalTypeaheadCannotAuthorizeAfterArming(t *testing.T) {
 				run.waitFor(t, "command approval", func(_, screen string) bool {
 					return strings.Contains(screen, "go test ./...")
 				})
-				<-time.After(time.Until(opened.Add(499 * time.Millisecond)))
+				time.Sleep(time.Until(opened.Add(499 * time.Millisecond)))
 				run.send(press('y', 0, "y"))
 				synctest.Wait()
-				<-time.After(time.Until(opened.Add(elapsed)))
+				time.Sleep(time.Until(opened.Add(elapsed)))
 				synctest.Wait()
 				select {
 				case got := <-answers:

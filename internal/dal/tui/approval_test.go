@@ -3,6 +3,7 @@ package tui
 import (
 	json "encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -177,7 +178,7 @@ func tenLineApproval() serverRequestMsg {
 
 func approvalBodyRows(m model) []string {
 	var rows []string
-	for _, line := range strings.Split(stripANSI(m.View().Content), "\n") {
+	for line := range strings.SplitSeq(stripANSI(m.View().Content), "\n") {
 		if body, ok := strings.CutPrefix(line, "│   "); ok {
 			rows = append(rows, strings.TrimRight(body, " "))
 		}
@@ -195,33 +196,25 @@ func pressTimes(t *testing.T, m model, code rune, times int) model {
 
 func TestApprovalScrollClampsAtEnd(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		height   int
-		atEnd    string
-		afterUp  string
-		bodyRows int
-	}{
-		{height: 24, atEnd: "row4", afterUp: "row3", bodyRows: 6},
-		{height: 12, atEnd: "row5", afterUp: "row4", bodyRows: 5},
-	} {
+	for _, tc := range []struct{ height, bodyRows int }{{24, 6}, {12, 5}} {
 		t.Run(fmt.Sprintf("height%d", tc.height), func(t *testing.T) {
 			t.Parallel()
 			m := newTestModel(nil, Options{})
 			m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: tc.height})
 			m, _ = drive(t, m, tenLineApproval())
 			m = pressTimes(t, m, tea.KeyDown, 50)
-			rows := approvalBodyRows(m)
-			if len(rows) != tc.bodyRows || rows[0] != tc.atEnd || rows[len(rows)-1] != "row9" {
-				t.Fatalf("after 50 downs the body rows are %q, want %d rows from %s to row9", rows, tc.bodyRows, tc.atEnd)
+			end := approvalBodyRows(m)
+			if len(end) != tc.bodyRows || end[len(end)-1] != "Timeout never grants approval." {
+				t.Fatalf("scroll did not reach final evidence: %q", end)
 			}
 			m = pressTimes(t, m, tea.KeyUp, 1)
-			rows = approvalBodyRows(m)
-			if len(rows) != tc.bodyRows || rows[0] != tc.afterUp || rows[len(rows)-1] != "↓ 2 more lines · Ctrl+O full view · ↑/↓ scroll" {
-				t.Fatalf("after one up the body rows are %q, want %d rows from %s ending with the 2 more lines row", rows, tc.bodyRows, tc.afterUp)
+			up := approvalBodyRows(m)
+			if len(up) != tc.bodyRows || up[1] != end[0] || !strings.HasPrefix(up[len(up)-1], "↓ 2 more lines") {
+				t.Fatalf("one row up lost its anchor or hidden count: %q, end %q", up, end)
 			}
 			m = pressTimes(t, m, tea.KeyDown, 1)
-			if rows = approvalBodyRows(m); rows[0] != tc.atEnd {
-				t.Fatalf("down after up shows %q first, want %s", rows[0], tc.atEnd)
+			if rows := approvalBodyRows(m); !slices.Equal(rows, end) {
+				t.Fatalf("down after up shows %q, want %q", rows, end)
 			}
 		})
 	}
@@ -248,13 +241,15 @@ func TestApprovalScrollClampsAfterResize(t *testing.T) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
 	m, _ = drive(t, m, tenLineApproval())
 	m = pressTimes(t, m, tea.KeyDown, 50)
+	before := approvalBodyRows(m)
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	if rows := approvalBodyRows(m); rows[0] != "row4" {
-		t.Fatalf("after the window grows the body starts at %q, want row4", rows[0])
+	grown := approvalBodyRows(m)
+	if len(grown) != len(before)+1 || !slices.Equal(grown[1:], before) {
+		t.Fatalf("larger window lost the evidence tail: %q to %q", before, grown)
 	}
 	m = pressTimes(t, m, tea.KeyUp, 1)
-	if rows := approvalBodyRows(m); rows[0] != "row3" {
-		t.Fatalf("after one up the body starts at %q, want row3", rows[0])
+	if rows := approvalBodyRows(m); rows[1] != grown[0] {
+		t.Fatalf("up after resize skipped the previous row: %q to %q", grown, rows)
 	}
 }
 

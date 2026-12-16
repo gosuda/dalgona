@@ -140,7 +140,7 @@ func newProjectionWorker(t *testing.T, raw string, patterns ...string) (*worker,
 		t.Fatal(err)
 	}
 	w.t.host.cfg.Auth = store
-	backing := &projectionCaptureRunner{pemExitRunner: pemExitRunner{output: raw}}
+	backing := &projectionCaptureRunner{output: raw}
 	w.t.runner = backing
 	return w, backing, home
 }

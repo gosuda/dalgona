@@ -2,6 +2,7 @@ package document
 
 import (
 	"bytes"
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -599,8 +600,7 @@ func listMarkerTokenEnd(line []byte, start int) int {
 func thematicSuffix(line []byte) int {
 	marker := byte(0)
 	start, count := len(line), 0
-	for i := len(line) - 1; i >= 0; i-- {
-		b := line[i]
+	for i, b := range slices.Backward(line) {
 		if util.IsSpace(b) {
 			continue
 		}

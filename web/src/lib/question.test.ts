@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import batch from "../../../internal/dal/tool/ask/testdata/transitions/client-batch.json";
+import correction from "../../../internal/dal/tool/ask/testdata/transitions/correction.json";
 import {
 	answerError,
 	correctedQuestion,
@@ -229,6 +231,162 @@ describe("question request", () => {
 		expect(resolutionNotice("answered", true)).toBe("Question answered");
 		expect(resolutionNotice("cancelled", true)).toBe("Question dismissed");
 		expect(resolutionNotice("timedOut", true)).toBe("Question timed out");
+	});
+});
+
+describe("structured question offers", () => {
+	test.each(["option labels", "question text"])(
+		"compares %s as whole literals under Unicode simple folding",
+		(target) => {
+			const [choice, number] = batch.questions;
+			if (!choice || !number) throw new Error("missing fixture questions");
+			function parse(first: string, second: string) {
+				const questions =
+					target === "option labels"
+						? [
+								{
+									...choice,
+									options: [
+										{ id: "o1", label: first, description: "First." },
+										{ id: "o2", label: second, description: "Second." },
+									],
+								},
+							]
+						: [
+								{ ...choice, question: first },
+								{ ...number, question: second },
+							];
+				return parseQuestionRequest("r", { ...batch, questions });
+			}
+			expect(parse("Σ", "ς")).toBeNull();
+			expect(parse("K", "K")).toBeNull();
+			expect(parse("I", "ı")).not.toBeNull();
+			expect(parse("İ", "i\u0307")).not.toBeNull();
+			expect(parse("a.[Σ](x)+\\", "A.[ς](x)+\\")).toBeNull();
+			expect(parse("AxB", "a.b")).not.toBeNull();
+			expect(parse("prefixA", "A")).not.toBeNull();
+			if (target === "option labels") expect(parse("oThEr", "A")).toBeNull();
+		},
+	);
+
+	test("retains explicit defaults and serializes IDs, Other, notes and skip without basic lists", () => {
+		const request = requestOf(batch);
+		const [choice] = request.questions;
+		if (!choice) throw new Error("no choice");
+		expect(
+			choice.options.map((option, index) =>
+				isRecommendedQuestionOption(choice, option, index),
+			),
+		).toEqual([false, true]);
+		expect(request).toMatchObject({
+			serverTime: batch.serverTime,
+			expiresAt: batch.expiresAt,
+			questions: [
+				{
+					default: { picks: ["o2"] },
+					context: "Choose where to keep this draft.",
+				},
+				{ default: { text: "7" }, input: "number", min: 1, max: 30 },
+				{ default: { picks: [] } },
+			],
+		});
+		expect(
+			questionResponse(request, [
+				{ picked: [], other: "", skipped: true, note: "Not yet" },
+				{ picked: [], other: "", text: "7.00" },
+				{
+					picked: ["o2", "o1"],
+					other: "Local",
+					optionNotes: { o2: "A", o1: "B" },
+				},
+			]),
+		).toEqual({
+			answers: {
+				q1: { note: "Not yet" },
+				q2: { text: "7.00" },
+				q3: {
+					picks: ["o1", "o2"],
+					other: "Local",
+					optionNotes: { o1: "B", o2: "A" },
+				},
+			},
+		});
+	});
+
+	test("rejects malformed structured metadata, mismatched IDs and invalid recommendations rather than downgrading", () => {
+		const [choice, number] = batch.questions;
+		if (!choice || !number) throw new Error("missing fixture questions");
+		const first = { ...choice, id: "q1" };
+		const second = { ...number, id: "q1" };
+		for (const question of [
+			{ ...first, default: undefined },
+			{ ...first, default: null },
+			{ ...first, default: { picks: ["o1", "o2"] } },
+			{ ...first, default: { picks: ["o9"] } },
+			{ ...first, default: { text: "Disk" } },
+			{ ...first, id: "q2" },
+			{ ...first, kind: "sandbox_choice" },
+			{ ...first, isSecret: true },
+			{
+				...first,
+				options: first.options?.map((option) => ({ ...option, id: "o1" })),
+			},
+			{ ...first, input: "boolean" },
+			{ ...first, context: "\u0000" },
+			{ ...second, default: { text: "0" } },
+			{ ...second, default: { text: "1e999" } },
+			{ ...second, default: { text: "01" } },
+			{ ...second, input: "unknown" },
+			{ ...second, input: "range", min: 30 },
+			{
+				...second,
+				input: "date",
+				min: undefined,
+				max: undefined,
+				default: { text: "2025-02-29" },
+			},
+		])
+			expect(
+				parseQuestionRequest("r", { ...batch, questions: [question] }),
+			).toBeNull();
+		for (const timing of [
+			{ expiresAt: undefined },
+			{ serverTime: undefined },
+			{ serverTime: NaN },
+			{ expiresAt: "123" },
+			{ isBlocking: false },
+			{ expiresAt: undefined, serverTime: undefined },
+		])
+			expect(parseQuestionRequest("r", { ...batch, ...timing })).toBeNull();
+		expect(
+			parseQuestionRequest("r", {
+				...batch,
+				questions: [{ ...choice, input: "boolean", isOther: false }, number],
+			}),
+		).toBeNull();
+	});
+
+	test("keeps an explicit skip distinct from dismiss in the shared correction transition", () => {
+		const request = requestOf({
+			...batch,
+			questions: batch.questions
+				.slice(0, 2)
+				.reverse()
+				.map((entry, index) => ({ ...entry, id: `q${index + 1}` })),
+		});
+		expect(
+			questionResponse(request, [
+				{
+					picked: [],
+					other: "",
+					text: correction.correction.answers.q1.text,
+					note: correction.correction.answers.q1.note,
+				},
+				{ picked: [], other: "", skipped: true },
+			]),
+		).toEqual({
+			answers: { q1: { text: "3.0", note: "private-correction" }, q2: {} },
+		});
 	});
 });
 

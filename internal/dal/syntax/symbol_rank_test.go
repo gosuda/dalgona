@@ -12,6 +12,7 @@ func TestSearchSymbolsRanksLateTrigramAndExactHitsBeforeLimit(t *testing.T) {
 	})
 	for query, want := range map[string]string{"abcdefg": "AbcdefX", "abcdefX": "AbcdefX", "archive": "Export"} {
 		t.Run(query, func(t *testing.T) {
+			t.Parallel()
 			matches, err := SearchSymbols(t.Context(), SymbolQuery{Root: root, Query: query, Limit: 1})
 			if err != nil {
 				t.Fatal(err)

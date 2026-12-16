@@ -52,12 +52,12 @@ func (s *deciderState) labelOf(spec string) string {
 	return sanitizeText(spec)
 }
 
-func (s *deciderState) selection() string {
+func (s *deciderState) selection(sep string) string {
 	if s.list.Selected != "" {
 		return s.labelOf(s.list.Selected)
 	}
 	if s.list.Resolved != "" {
-		return "Automatic · " + s.labelOf(s.list.Resolved)
+		return "Automatic" + sep + s.labelOf(s.list.Resolved)
 	}
 	return "Automatic"
 }
@@ -92,7 +92,7 @@ func (s *deciderState) state() string {
 	return "Unavailable"
 }
 
-func (s *deciderState) detail() string {
+func (s *deciderState) detail(sep string) string {
 	switch {
 	case s.setReply != nil:
 		return "Saving"
@@ -101,25 +101,25 @@ func (s *deciderState) detail() string {
 	case !s.loaded:
 		return "Loading"
 	}
-	return s.selection() + " · " + s.state()
+	return s.selection(sep) + sep + s.state()
 }
 
-func (s *deciderState) refresh() {
+func (s *deciderState) refresh(icons *iconSet) {
 	i := slices.IndexFunc(s.home.items, func(item listItem) bool { return item.id == presetDeciderID })
 	if i >= 0 {
-		s.home.items[i].detail = s.detail()
+		s.home.items[i].detail = s.detail(icons.separator)
 	}
 }
 
-func candidateDetail(c rpc.DeciderCandidate) string {
+func (icons *iconSet) candidateDetail(c rpc.DeciderCandidate) string {
 	text := sanitizeText(c.Spec)
 	if !c.Authenticated && c.Provider != "" {
-		return text + " · Sign in with /login " + sanitizeText(c.Provider)
+		return text + icons.separator + "Sign in with /login " + sanitizeText(c.Provider)
 	}
-	return text + " · Signed in"
+	return text + icons.separator + "Signed in"
 }
 
-func (s *deciderState) pickerItems() []listItem {
+func (s *deciderState) pickerItems(icons *iconSet) []listItem {
 	automatic := listItem{id: "", label: "Automatic", active: s.list.Selected == ""}
 	if automatic.active && s.list.Resolved != "" {
 		automatic.detail = s.labelOf(s.list.Resolved)
@@ -130,7 +130,7 @@ func (s *deciderState) pickerItems() []listItem {
 		items = append(items, listItem{
 			id:     c.Spec,
 			label:  sanitizeText(c.Label),
-			detail: candidateDetail(c),
+			detail: icons.candidateDetail(c),
 			active: c.Spec == s.list.Selected,
 		})
 	}
@@ -141,7 +141,7 @@ func (m *model) loadDecider(s *deciderState) tea.Cmd {
 	reply := new(rpc.DeciderListResponse)
 	s.listReply = reply
 	s.loadFailed = false
-	s.refresh()
+	s.refresh(m.iconSet())
 	return m.call(deciderListOp, rpc.MethodDeciderList, struct{}{}, reply, "")
 }
 
@@ -156,7 +156,7 @@ func (m *model) openDeciderPicker() tea.Cmd {
 	if !s.loaded {
 		return nil
 	}
-	items := s.pickerItems()
+	items := s.pickerItems(m.iconSet())
 	m.list = &listPanel{
 		kind:    deciderKind,
 		title:   "Choose a decider",
@@ -205,7 +205,7 @@ func (m *model) saveDecider(s *deciderState, spec string) tea.Cmd {
 	s.pendingSpec = spec
 	s.checkReply = nil
 	s.home.err = ""
-	s.refresh()
+	s.refresh(m.iconSet())
 	return m.call(deciderSetOp, rpc.MethodDeciderSet, rpc.DeciderSetParams{Spec: spec}, reply, "")
 }
 
@@ -213,7 +213,7 @@ func (m *model) checkDecider(s *deciderState, spec string) tea.Cmd {
 	reply := new(rpc.DeciderCheckResponse)
 	s.checkReply = reply
 	s.checkSpec = spec
-	s.refresh()
+	s.refresh(m.iconSet())
 	return m.call(deciderCheckOp, rpc.MethodDeciderCheck, rpc.DeciderCheckParams{Spec: spec}, reply, "")
 }
 
@@ -231,7 +231,7 @@ func (m *model) applyDecider(msg resultMsg) tea.Cmd {
 	case deciderCheckOp:
 		s.applyCheck(msg)
 	}
-	s.refresh()
+	s.refresh(m.iconSet())
 	return nil
 }
 
@@ -269,7 +269,7 @@ func (m *model) applyDeciderSet(msg resultMsg) tea.Cmd {
 			return nil
 		}
 		s.home.err = sanitizeText(fmt.Sprintf("Could not save the decider: %s. Retry in /preset.", cause))
-		s.refresh()
+		s.refresh(m.iconSet())
 		return nil
 	}
 	s.list = *reply

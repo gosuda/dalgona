@@ -3,7 +3,6 @@
 package patch
 
 import (
-	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -124,26 +123,6 @@ func requirePinnedRead(t *testing.T, kind leafReaderKind, test leafCase) {
 	}
 }
 
-type occupyOnStageContext struct {
-	context.Context
-	dir    string
-	occupy func(dir string) error
-	fired  bool
-	err    error
-}
-
-func (c *occupyOnStageContext) Err() error {
-	if c.fired {
-		return nil
-	}
-	temps, err := filepath.Glob(filepath.Join(c.dir, "*.dalgona-tmp-*"))
-	if err == nil && len(temps) > 0 {
-		c.fired = true
-		c.err = c.occupy(c.dir)
-	}
-	return nil
-}
-
 const occupiedCreateInput = "[a.txt#NEW]\nPUT >$:\n+a\n[build/events#NEW]\nPUT >$:\n+x\n"
 
 type occupant struct {
@@ -188,12 +167,15 @@ func requireOccupiedCommit(t *testing.T, style Style, test occupant) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	build := filepath.Join(f.cwd, "build")
-	ctx := &occupyOnStageContext{Context: t.Context(), dir: build, occupy: func(dir string) error {
-		return test.occupy(filepath.Join(dir, "events"))
-	}}
+	path := filepath.Join(f.cwd, "build", "events")
+	ctx := &changeOnStageContext{
+		Context:         t.Context(),
+		target:          path,
+		allowMissingDir: true,
+		change:          test.occupy,
+	}
 	var applyErr error
-	returnsWithin(t, filepath.Join(build, "events"), "Apply", func() { _, applyErr = plan.Apply(ctx) })
+	returnsWithin(t, path, "Apply", func() { _, applyErr = plan.Apply(ctx) })
 	if !ctx.fired || ctx.err != nil {
 		t.Fatalf("the target was not occupied during staging: fired=%v err=%v", ctx.fired, ctx.err)
 	}
@@ -201,9 +183,9 @@ func requireOccupiedCommit(t *testing.T, style Style, test occupant) {
 		t.Fatal("the batch succeeded over an occupied path")
 	}
 	requireWrappedOutcome(t, applyErr, style, test.want)
-	requireOccupant(t, filepath.Join(build, "events"), test)
+	requireOccupant(t, path, test)
 	requireMissing(t, filepath.Join(f.cwd, "a.txt"))
-	requireNoStagingResidue(t, build)
+	requireNoResidue(t, f.cwd)
 }
 
 func requireOccupant(t *testing.T, path string, test occupant) {
@@ -217,13 +199,5 @@ func requireOccupant(t *testing.T, path string, test occupant) {
 	}
 	if test.body != "" {
 		requireFile(t, path, test.body)
-	}
-}
-
-func requireNoStagingResidue(t *testing.T, dir string) {
-	t.Helper()
-	residue, err := filepath.Glob(filepath.Join(dir, "*.dalgona-*"))
-	if err != nil || len(residue) != 0 {
-		t.Fatalf("patch residue remains: %v, %v", residue, err)
 	}
 }

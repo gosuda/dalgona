@@ -35,12 +35,10 @@ func TestReadOutputPageBoundaries(t *testing.T) {
 	thread := h.start()
 	for i, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ref, err := thread.PutBlob(tc.chunk)
-			if err != nil {
-				t.Fatal(err)
-			}
+			ref := putPageBlob(t, thread, tc.chunk)
 			callID := "page-" + strconv.Itoa(i)
 			recordOutputSpill(t, thread, callID, &event.Spill{Path: "blobs/" + ref.Blob, Bytes: ref.Bytes, SHA256: ref.Blob})
+			t.Parallel()
 			page, err := thread.ReadOutput(t.Context(), callID, 0)
 			if err != nil {
 				t.Fatalf("ReadOutput: %v", err)
@@ -50,6 +48,15 @@ func TestReadOutputPageBoundaries(t *testing.T) {
 			}
 		})
 	}
+}
+
+func putPageBlob(t *testing.T, thread *Thread, chunk []byte) event.BlobRef {
+	t.Helper()
+	ref, err := thread.PutBlob(chunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ref
 }
 
 func lineAt(index, size int) []byte {
@@ -146,14 +153,8 @@ func requireWindowPageCanceled(t *testing.T, thread *Thread, callID string, offs
 func TestReadOutputRejectsChangedBlob(t *testing.T) {
 	h := newHarness(t)
 	thread := h.start()
-	first, err := thread.PutBlob([]byte("first"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := thread.PutBlob([]byte("other"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := putPageBlob(t, thread, []byte("first"))
+	second := putPageBlob(t, thread, []byte("other"))
 	for _, tc := range []struct {
 		name string
 		sha  string

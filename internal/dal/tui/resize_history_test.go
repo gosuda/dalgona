@@ -88,7 +88,7 @@ func TestLiveWidthChangeDoesNotCommitDockReserveBeforeAnswer(t *testing.T) {
 		run.send(turnStartedMsg())
 		run.send(promptEcho("take your time"))
 		run.waitFor(t, "prompt", func(_, s string) bool { return strings.Contains(s, "take your time") })
-		run.send(answerDelta("a1", "Starting."))
+		run.send(answerDelta("Starting."))
 		time.Sleep(time.Second)
 		synctest.Wait()
 		dockRows := len(run.dock())

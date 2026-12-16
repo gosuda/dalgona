@@ -4,9 +4,9 @@
 
 Anchor: Richard Feynman, David Parnas
 
-- [auth.go](../../../internal/dal/auth/auth.go) lines 31 to 170 store one `Credential` entry per provider in `auth.json` protected by `LockHome` (`auth.lock`), lacking multi-slot rotation or `adoptExternalChanges` polling before credential use.
-- [providers.md](../../dal/spec/providers.md) lines 52, 97, and 182 to 194 classify `429` quota codes (`insufficient_quota`, `credit_balance_exhausted`, `usage_limit_reached`, and organization spend limits) and `402`, `401`, and `403` responses as terminal errors without sibling slot or model fallback.
-- [oauth.md](../../dal/spec/oauth.md) currently specifies `chatgpt`, `anthropic`, `antigravity`, `devin`, `cursor`, and `copilot`, leaving `muse-code`, `xai`, `zai`, and declarative `[[providers]]` endpoints unimplemented.
+- [auth.go](../../../internal/dal/auth/auth.go) supports ordered provider slots. See [credential rotation](../../dal/spec/oauth.md#multi-slot-credentials-and-rotation-pool) for storage and reload rules.
+- [Provider retries](../../dal/spec/providers.md#retry-and-timeouts) classify each response. [Two-tier fallback](../../dal/spec/providers.md#two-tier-fallback-and-wire-projection) governs when a turn can switch slots or models.
+- [OAuth flows](../../dal/spec/oauth.md) cover the built-in providers, including `muse-code`, `xai` and `zai`. [Provider configuration](../../dal/spec/config.md#declarative-providers-and-model-overrides) covers custom `[[providers]]` endpoints.
 - Reference donor implementations verified during research hold exact flow contracts:
   - `anthropic` PKCE in [oauth.md](../../dal/spec/oauth.md) lines 18 to 48 and paste helpers in `.references/senpi/packages/ai/src/oauth.ts`.
   - `muse-code` RFC 8628 device flow in `.references/oh-my-pi/packages/catalog/src/compat/rules/auth/muse-code.kdl`, `.references/oh-my-pi/packages/ai/src/registry/oauth/muse-code.ts`, and `.references/oh-my-pi/packages/catalog/src/compat/rules/providers/muse-code.kdl`.

@@ -231,17 +231,17 @@ func (h *harness) startProcessUntil(id, command string, ready func(runner.Output
 	h.t.Fatal("process did not reach the expected state")
 }
 
-func execPrefix(id, command string) []event.Event {
+func execPrefix(command string) []event.Event {
 	args := `{"command":` + string(jsonString(command)) + `}`
-	return prefix(openTurn("run"), []event.Event{assistantCall(id, "exec", args)}, approved(id, "exec"),
-		[]event.Event{startedCall(id, "exec", "exec", args)})
+	return prefix(openTurn("run"), []event.Event{assistantCall("c1", "exec", args)}, approved("c1", "exec"),
+		[]event.Event{startedCall("c1", "exec", "exec", args)})
 }
 
 func TestRecoverExecThatExited(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.startExitedProcess("c1", "echo finished")
-	h.seed(execPrefix("c1", "echo finished")...)
+	h.seed(execPrefix("echo finished")...)
 	got := completedOutputs(h.recoverSession())["c1"]
 	if !got.OK || !strings.Contains(got.Output, "finished") || got.ExitCode == nil || *got.ExitCode != 0 {
 		t.Fatalf("completion = %+v", got)
@@ -257,7 +257,7 @@ func TestRecoverExecStillRunning(t *testing.T) {
 	}
 	command := holdCommand(1) + separator + " echo late"
 	h.startRunningProcess("c1", command)
-	h.seed(execPrefix("c1", command)...)
+	h.seed(execPrefix(command)...)
 	events := h.recoverSession()
 	got := completedOutputs(events)["c1"]
 	if !got.OK || !strings.Contains(got.Output, "late") {
@@ -268,7 +268,7 @@ func TestRecoverExecStillRunning(t *testing.T) {
 func TestRecoverExecNeverSpawnedIsNotRerun(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	h.seed(execPrefix("c1", "touch ran-marker")...)
+	h.seed(execPrefix("touch ran-marker")...)
 	got := completedOutputs(h.recoverSession())["c1"]
 	if got.OK || got.Recovered != "interrupted" || got.Output != execInterrupted {
 		t.Fatalf("completion = %+v", got)
@@ -337,7 +337,7 @@ func TestRecoverExecGoneWithoutExit(t *testing.T) {
 		return out.Alive && strings.Contains(string(out.Data), "partial")
 	})
 	h.killShim("c1")
-	h.seed(execPrefix("c1", command)...)
+	h.seed(execPrefix(command)...)
 	got := completedOutputs(h.recoverSession())["c1"]
 	if got.OK || got.Recovered != "interrupted" || got.ExitCode != nil {
 		t.Fatalf("completion = %+v", got)

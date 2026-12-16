@@ -361,10 +361,7 @@ func countMailPending(mail *event.MailState) int {
 func admitMailBucket(mail *event.MailState, senderKey string, clock int64) (uint8, int64, error) {
 	tokens, refill := mailBucketState(mail, senderKey, clock)
 	if elapsed := clock - refill; elapsed >= mailBucketRefillMS {
-		refillTokens := uint64(tokens) + uint64(elapsed/mailBucketRefillMS)
-		if refillTokens > mailBucketBurst {
-			refillTokens = mailBucketBurst
-		}
+		refillTokens := min(uint64(tokens)+uint64(elapsed/mailBucketRefillMS), mailBucketBurst)
 		tokens = uint8(refillTokens)
 		refill = clock
 	}

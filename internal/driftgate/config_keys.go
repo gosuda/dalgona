@@ -276,7 +276,8 @@ func parseConfigDocKeys(text string) []docKeyRef {
 		lineNo := i + 1
 		trimmed := strings.TrimSpace(raw)
 		if strings.HasPrefix(trimmed, "```") {
-			inTOMLFence, fenceSection = stepTOMLFence(trimmed, inTOMLFence)
+			inTOMLFence = stepTOMLFence(trimmed, inTOMLFence)
+			fenceSection = ""
 			inKeyTable, tableSection = false, ""
 			continue
 		}
@@ -298,12 +299,12 @@ func parseConfigDocKeys(text string) []docKeyRef {
 	return refs
 }
 
-func stepTOMLFence(trimmed string, inFence bool) (bool, string) {
+func stepTOMLFence(trimmed string, inFence bool) bool {
 	if inFence {
-		return false, ""
+		return false
 	}
 	lang := strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
-	return lang == "toml", ""
+	return lang == "toml"
 }
 
 func parseTOMLFenceLine(lineNo int, trimmed, section string, refs []docKeyRef) (string, []docKeyRef) {

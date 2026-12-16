@@ -433,7 +433,7 @@ func runLoginCLI(ctx context.Context, opts LoginOptions) error {
 type loginPipes struct {
 	stdin  io.WriteCloser
 	stdout io.ReadCloser
-	stderr io.ReadCloser
+	stderr *diagnosticPrefix
 }
 
 func openPipes(cmd *exec.Cmd) (loginPipes, error) {
@@ -445,10 +445,9 @@ func openPipes(cmd *exec.Cmd) (loginPipes, error) {
 	if err != nil {
 		return loginPipes{}, fmt.Errorf("claudesub: login stdout: %w", err)
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return loginPipes{}, fmt.Errorf("claudesub: login stderr: %w", err)
-	}
+	stderr := new(diagnosticPrefix)
+	cmd.Stderr = stderr
+	cmd.WaitDelay = killGraceTimeout
 	return loginPipes{stdin: stdin, stdout: stdout, stderr: stderr}, nil
 }
 
@@ -458,18 +457,15 @@ func waitLoginProcess(ctx context.Context, cmd *exec.Cmd, pipes loginPipes, capt
 
 	go feedLoginCodes(ctx, done, pipes.stdin, opts.CodeInput)
 	outCh := readLoginStdout(pipes.stdout, capture, opts.OnManual)
-	errCh := readAllAsync(pipes.stderr)
 
 	type loginWait struct {
 		stdout string
-		stderr string
 		err    error
 	}
 	waitCh := make(chan loginWait, 1)
 	go func() {
 		stdout := <-outCh
-		stderr := <-errCh
-		waitCh <- loginWait{stdout: stdout, stderr: stderr, err: cmd.Wait()}
+		waitCh <- loginWait{stdout: stdout, err: cmd.Wait()}
 	}()
 
 	timer := time.NewTimer(loginIdleTimeout)
@@ -478,7 +474,7 @@ func waitLoginProcess(ctx context.Context, cmd *exec.Cmd, pipes loginPipes, capt
 	select {
 	case res := <-waitCh:
 		capture.flush()
-		return finishLoginWait(res.err, res.stdout, res.stderr)
+		return finishLoginWait(res.err, res.stdout, pipes.stderr.text.String())
 	case <-ctx.Done():
 		stopProcess(cmd)
 		<-waitCh
@@ -554,18 +550,23 @@ func maybeEmitManualURL(output string, alreadySent bool, onManual func(string)) 
 	return true
 }
 
-func readAllAsync(r io.Reader) <-chan string {
-	ch := make(chan string, 1)
-	go func() {
-		data, _ := io.ReadAll(io.LimitReader(r, 1<<20))
-		ch <- string(data)
-	}()
-	return ch
+type diagnosticPrefix struct {
+	text strings.Builder
+}
+
+func (d *diagnosticPrefix) Write(p []byte) (int, error) {
+	n := min(len(p), (1<<20)-d.text.Len())
+	_, _ = d.text.Write(p[:n])
+	return len(p), nil
+}
+
+func successfulCLIExit(waitErr error) bool {
+	return waitErr == nil || errors.Is(waitErr, exec.ErrWaitDelay)
 }
 
 func finishLoginWait(waitErr error, stdout, stderr string) error {
 	visible := terminalEscapePattern.ReplaceAllString(stdout, "")
-	if waitErr == nil && loginSuccessPattern.MatchString(visible) {
+	if successfulCLIExit(waitErr) && loginSuccessPattern.MatchString(visible) {
 		return nil
 	}
 	if msg := classifyLoginFailure(stderr); msg != "" {
@@ -610,14 +611,14 @@ func isAllowedSignInURL(raw string) bool {
 }
 
 type browserCapture struct {
-	dir    string
-	sink   string
-	helper string
-	onURL  func(string)
-	mu     sync.Mutex
-	seen   int
-	ticker *time.Ticker
-	stop   chan struct{}
+	dir      string
+	sink     string
+	helper   string
+	onURL    func(string)
+	mu       sync.Mutex
+	consumed int
+	ticker   *time.Ticker
+	stop     chan struct{}
 }
 
 func newBrowserCapture(method LoginMethod, onURL func(string)) (*browserCapture, error) {
@@ -677,20 +678,18 @@ func (c *browserCapture) flush() {
 	if err != nil {
 		return
 	}
-	text := string(data)
-	idx := strings.LastIndexByte(text, '\n')
-	if idx < 0 {
-		return
-	}
-	lines := strings.Split(text[:idx], "\n")
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, line := range lines[c.seen:] {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			c.onURL(trimmed)
+	for c.consumed < len(data) {
+		line, _, ok := bytes.Cut(data[c.consumed:], []byte{'\n'})
+		if !ok {
+			return
+		}
+		c.consumed += len(line) + 1
+		if trimmed := bytes.TrimSpace(line); len(trimmed) != 0 {
+			c.onURL(string(trimmed))
 		}
 	}
-	c.seen = len(lines)
 }
 
 func (c *browserCapture) close() {

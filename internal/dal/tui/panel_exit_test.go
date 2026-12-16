@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"strings"
 	"testing"
+	"testing/synctest"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -47,8 +49,88 @@ func TestPanelExitLeavesDecisionsUnanswered(t *testing.T) {
 	t.Parallel()
 	for _, panel := range []string{"approval", "question", "confirmation", "review"} {
 		t.Run(panel, func(t *testing.T) {
+			t.Parallel()
 			checkDecisionExit(t, panel)
 		})
+	}
+}
+
+func TestReviewCommandDoesNotActOnUnderlyingDecision(t *testing.T) {
+	t.Parallel()
+	for _, panel := range []string{"approval", "confirmation"} {
+		t.Run(panel, func(t *testing.T) {
+			t.Parallel()
+			answer := make(chan requestAnswer, 1)
+			m, pending := exitDecisionModel(t, panel, answer)
+			m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+			m = askKeys(t, armModel(m), "review")
+			if !m.View().AltScreen {
+				t.Fatal("Review did not open over the decision")
+			}
+			m = typeKeys(t, m, "/exi")
+			m, _ = drive(t, m, tea.PasteMsg{Content: "t"})
+			m = typeKeys(t, m, "y")
+			m = askKeys(t, m, "enter", "esc")
+			if m.quitting || len(m.approvals) != pending || (panel == "confirmation" && m.confirm == nil) {
+				t.Fatal("editing or abandoning the command acted on the decision")
+			}
+			assertComposerValue(t, m.input.composer, "")
+			assertQuestionUnsent(t, answer)
+			if panel == "approval" {
+				askKeys(t, armModel(m), "y")
+				assertAccepted(t, answer)
+			}
+		})
+	}
+}
+
+func TestReviewCommandNeverRunsInShell(t *testing.T) {
+	t.Parallel()
+	for _, prefix := range []string{"!", "!!"} {
+		t.Run(prefix+" Enter", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				checkReviewShellCommand(t, prefix, "/exit", tea.KeyEnter)
+			})
+		})
+		t.Run(prefix+" Esc", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				checkReviewShellCommand(t, prefix, "/ex", tea.KeyEscape)
+			})
+		})
+	}
+}
+
+func checkReviewShellCommand(t *testing.T, prefix, draft string, key rune) {
+	t.Helper()
+	caller := new(shellCaller)
+	m, _ := drive(t, runningModel(caller), tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = shellType(t, m, prefix)
+	answer := make(chan requestAnswer, 1)
+	m, _ = drive(t, m, queuedApproval("req-1", "cmd1", answer))
+	m = askKeys(t, armModel(m), "review")
+	if !m.View().AltScreen {
+		t.Fatal("Review did not open over the approval")
+	}
+	m = typeKeys(t, m, draft)
+	askScreen(t, m, "› "+draft)
+	m, cmd := updateWithCommand(t, m, press(key, 0, ""))
+	if key == tea.KeyEnter {
+		assertContains(t, strings.Join(pendingText(m.out.pending), "\n"), "--resume t1")
+	}
+	m = rawUpdate(t, m, dockQueryTimeoutMsg{query: m.anchorState().query})
+	m, quit := finishRows(t, m, cmd, quitReturned)
+	assertQuestionUnsent(t, answer)
+	if quit != (key == tea.KeyEnter) || len(caller.calls) != 0 || len(m.approvals) != 1 {
+		t.Fatalf("quit=%t RPCs=%v pending approvals=%d", quit, caller.calls, len(m.approvals))
+	}
+	if key == tea.KeyEscape {
+		m, _ = drive(t, m, requestResolved("t1", "req-1", "cancelled"))
+		assertComposerValue(t, m.input.composer, "")
+		if got := strings.TrimSpace(m.promptGlyph()); got != prefix {
+			t.Fatalf("after Esc and approval resolution, got %q prompt, want %q", got, prefix)
+		}
 	}
 }
 

@@ -110,8 +110,8 @@ const (
 	WindowDefaultHeight   Dp = 800
 	WindowMinWidth        Dp = 320
 	WindowMinHeight       Dp = 320
-	SidebarMinWidth       Dp = 256
-	SidebarMaxWidth       Dp = 304
+	RailMin               Dp = 200
+	RailMax               Dp = 420
 	TranscriptMaxWidth    Dp = 896
 	ShellStackWidth       Dp = 832
 	ThreadListStackCap    Dp = 288

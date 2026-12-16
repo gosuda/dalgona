@@ -61,17 +61,13 @@ func makeLevels(byVariant bool, values ...string) map[string]levelSpec {
 	return out
 }
 
-func claudeCap(window, maxWindow int, defaultContext string, levels ...string) modelCapability {
-	reqCtx := defaultContext
-	if window >= context1MWindow {
-		reqCtx = "1m"
-	}
+func claudeCap(defaultContext string, levels ...string) modelCapability {
 	return modelCapability{
-		window:         window,
-		maxWindow:      maxWindow,
+		window:         context1MWindow,
+		maxWindow:      context1MWindow,
 		parameterOrder: []string{"thinking", "context", "effort"},
 		defaultContext: defaultContext,
-		requestContext: reqCtx,
+		requestContext: "1m",
 		levels:         makeLevels(false, levels...),
 	}
 }
@@ -123,13 +119,13 @@ func buildCapabilityTable() map[string]modelCapability {
 	minToMax := []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 
 	table := map[string]modelCapability{
-		"claude-fable-5":    claudeCap(1000000, 1000000, "300k", lowToMax...),
-		"claude-sonnet-5":   claudeCap(1000000, 1000000, "300k", lowToMax...),
-		"claude-opus-4-7":   claudeCap(1000000, 1000000, "300k", lowToMax...),
-		"claude-opus-4-8":   claudeCap(1000000, 1000000, "300k", lowToMax...),
-		"claude-opus-5":     claudeCap(1000000, 1000000, "300k", lowToMax...),
-		"claude-4.6-opus":   claudeCap(1000000, 1000000, "200k", "high", "max"),
-		"claude-4.6-sonnet": claudeCap(1000000, 1000000, "200k", "medium"),
+		"claude-fable-5":    claudeCap("300k", lowToMax...),
+		"claude-sonnet-5":   claudeCap("300k", lowToMax...),
+		"claude-opus-4-7":   claudeCap("300k", lowToMax...),
+		"claude-opus-4-8":   claudeCap("300k", lowToMax...),
+		"claude-opus-5":     claudeCap("300k", lowToMax...),
+		"claude-4.6-opus":   claudeCap("200k", "high", "max"),
+		"claude-4.6-sonnet": claudeCap("200k", "medium"),
 		"claude-4.5-opus": {
 			window:         200000,
 			parameterOrder: []string{"thinking"},

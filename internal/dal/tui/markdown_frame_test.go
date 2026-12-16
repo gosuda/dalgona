@@ -13,9 +13,9 @@ func TestLargeMarkdownBlockRendersOutsideUpdate(t *testing.T) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 24})
 	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
 	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
-	m, _ = drive(t, m, agentStarted("a1"))
+	m, _ = drive(t, m, agentStarted())
 	table := "| heading | value |\n|-----|-------|\n" + strings.Repeat("| cell | 漢字 |\n", markdownFrameBytes/16+1)
-	m, render := drive(t, m, agentDelta("a1", table+"\nAfter the table.\n\n"))
+	m, render := drive(t, m, agentDelta(table+"\nAfter the table.\n\n"))
 	if len(m.out.held) != 2 || !m.out.held[0].waiting {
 		t.Fatalf("a %d-byte table rendered inside Update: held = %+v", len(table), m.out.held)
 	}
@@ -24,7 +24,7 @@ func TestLargeMarkdownBlockRendersOutsideUpdate(t *testing.T) {
 	}
 	rendered := make(chan tea.Msg)
 	go func() { rendered <- render() }()
-	m, _ = drive(t, m, agentDelta("a1", "Rendered while the table renders.\n\n"))
+	m, _ = drive(t, m, agentDelta("Rendered while the table renders.\n\n"))
 	m, _ = drive(t, m, <-rendered)
 	m = settleFrames(m)
 	if len(m.out.held) != 0 {
@@ -47,9 +47,9 @@ func TestLargeLiveAnswerReviewShowsSource(t *testing.T) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 24})
 	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
 	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
-	m, _ = drive(t, m, agentStarted("a1"))
+	m, _ = drive(t, m, agentStarted())
 	table := "| key | value |\n|-----|-------|\n" + strings.Repeat("| cell | 漢字 |\n", markdownFrameBytes/16+1)
-	m, _ = drive(t, m, agentDelta("a1", table))
+	m, _ = drive(t, m, agentDelta(table))
 	m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
 	if m.review == nil || m.review.live == nil {
 		t.Fatal("ctrl+o did not open the live answer")

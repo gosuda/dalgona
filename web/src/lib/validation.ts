@@ -888,6 +888,7 @@ function keywordMatches(value: unknown): readonly KeywordMatch[] {
 export interface SettingValue {
 	readonly key: string;
 	readonly value: JsonValue;
+	readonly options?: readonly string[];
 }
 
 function optionalStringList(
@@ -967,6 +968,31 @@ export function parseCapabilitiesReadResponse(
 	return { sandbox: parseSandboxCapabilities(sandbox) };
 }
 
+function parseSettingValue(
+	entry: unknown,
+	version: string | undefined,
+): SettingValue {
+	const row = object(entry, "setting");
+	if (!hasMembers(row, ["key", "value", "defaultValue"])) fail("setting");
+	if (
+		(version !== undefined || row["options"] !== undefined) &&
+		!Array.isArray(row["options"])
+	)
+		fail("setting");
+	const key = requiredString(row, "key", "setting");
+	const parsed = parseJsonValue(row["value"]);
+	if (
+		parsed === undefined ||
+		(key === "reduce_motion" && typeof parsed !== "boolean")
+	)
+		fail("setting");
+	const options =
+		key === "icons" ? optionalStringList(row, "options", "setting") : undefined;
+	return options?.length
+		? { key, value: parsed, options }
+		: { key, value: parsed };
+}
+
 export function parseSettingsReadResponse(value: unknown): {
 	readonly settings: readonly SettingValue[];
 	readonly version: string;
@@ -982,15 +1008,7 @@ export function parseSettingsReadResponse(value: unknown): {
 	}
 	const entries = body["settings"];
 	if (!Array.isArray(entries)) fail(label);
-	const settings = entries.map((entry) => {
-		const row = object(entry, "setting");
-		if (!hasMembers(row, ["key", "value", "defaultValue", "options"])) {
-			fail("setting");
-		}
-		const parsed = parseJsonValue(row["value"]);
-		if (parsed === undefined) fail("setting");
-		return { key: requiredString(row, "key", "setting"), value: parsed };
-	});
+	const settings = entries.map((entry) => parseSettingValue(entry, version));
 	return { settings, version: version ?? "" };
 }
 
@@ -1490,13 +1508,16 @@ function advisorNoteNotice(params: Members): AppNotification | null {
 }
 
 function requestResolvedNotice(params: Members): AppNotification | null {
-	const requestId = params["requestId"];
-	if (typeof requestId !== "string" && typeof requestId !== "number") {
+	const { threadId, requestId, resolution } = params;
+	if (
+		typeof threadId !== "string" ||
+		(typeof requestId !== "string" && typeof requestId !== "number")
+	) {
 		return null;
 	}
-	const resolution = params["resolution"];
 	return {
 		type: "requestResolved",
+		threadId,
 		requestId,
 		resolution: typeof resolution === "string" ? resolution : null,
 	};

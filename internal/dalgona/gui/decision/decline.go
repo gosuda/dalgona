@@ -15,6 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -46,9 +47,10 @@ func (c *card) ensureDeclineEditor() {
 	if c.declineEd != nil {
 		return
 	}
-	ed, err := platform.NewEditor(textinput.Answer, textinput.Draft{})
+	source := platform.NewEditorInput()
+	ed, err := editor.New(textinput.Answer, textinput.Draft{}, source)
 	if err == nil {
-		c.declineEd = ed
+		c.declineEd, c.declineInput = ed, source
 	}
 }
 
@@ -62,7 +64,7 @@ func (d *Dock) updateDecline(gtx layout.Context, env shell.Env, p pending, c *ca
 	if !c.declineOpen || c.declineEd == nil {
 		return
 	}
-	c.declineEd.Clipboard, c.declineEd.Wake = env.Clipboard, env.Wake
+	c.declineInput.Clipboard, c.declineInput.Wake = env.Clipboard, env.Wake
 	if !c.open(p) {
 		return
 	}
@@ -91,14 +93,14 @@ func (d *Dock) drainDeclineEditor(gtx layout.Context, env shell.Env, p pending, 
 			return
 		}
 		switch ev.Kind {
-		case platform.EditorSubmit:
+		case editor.Submit:
 			d.submitDecline(env, p, c)
 			return
-		case platform.EditorCancel:
+		case editor.Cancel:
 			c.declineOpen = false
 			gtx.Execute(key.FocusCmd{Tag: &c.title})
 			return
-		case platform.EditorChange, platform.EditorKey, platform.EditorRejected:
+		case editor.Change, editor.Key, editor.Rejected:
 		}
 	}
 }
@@ -154,7 +156,7 @@ func (d *Dock) declineField(gtx layout.Context, ps paints, c *card) layout.Dimen
 	inner.Constraints.Min.X = max(0, width-2*padX)
 	inner.Constraints.Max.X = inner.Constraints.Min.X
 	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
-		return c.declineEd.Layout(gtx, platform.EditorStyle{
+		return c.declineEd.Layout(gtx, editor.Style{
 			Shaper:          ps.shaper,
 			Font:            giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
 			Size:            unit.Sp(theme.InputTextSize),

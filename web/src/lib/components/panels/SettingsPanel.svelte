@@ -145,7 +145,7 @@ async function save(): Promise<void> {
 												}}
 											>
 												{#if !spec.validValues.includes(draft[spec.key])}
-													<option value={draft[spec.key]}>
+													<option value={draft[spec.key]} disabled={spec.key === "icons"}>
 														{draft[spec.key] === "" ? "Select…" : draft[spec.key]}
 													</option>
 												{/if}

@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -190,8 +191,7 @@ func isUserLikePromptMessage(msg model.Message) bool {
 }
 
 func buildRouterPrompt(messages []model.Message) *wire.ChatMessagePrompt {
-	for i := len(messages) - 1; i >= 0; i-- {
-		msg := messages[i]
+	for _, msg := range slices.Backward(messages) {
 		if !isUserLikePromptMessage(msg) {
 			continue
 		}

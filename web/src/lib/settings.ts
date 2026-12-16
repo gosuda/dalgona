@@ -17,7 +17,8 @@ export type SettingGroupId =
 	| "execution"
 	| "appearance"
 	| "features"
-	| "notifications";
+	| "notifications"
+	| "terminal";
 
 export type SettingKey = keyof SettingsDraft;
 
@@ -37,7 +38,8 @@ export type BooleanSettingKey =
 	| "editReview"
 	| "memory.enabled"
 	| "lsp.enabled"
-	| "notifications";
+	| "notifications"
+	| "reduce_motion";
 
 export interface SettingsDraft {
 	readonly approval: string;
@@ -57,6 +59,7 @@ export interface SettingsDraft {
 	readonly "memory.enabled": boolean;
 	readonly "lsp.enabled": boolean;
 	readonly notifications: boolean;
+	readonly reduce_motion: boolean;
 }
 
 export interface SettingEdit {
@@ -206,6 +209,7 @@ export const iconsOptions: readonly ChoiceOption[] = [
 	{ value: "auto", label: "Auto" },
 	{ value: "unicode", label: "Unicode" },
 	{ value: "nerd", label: "Nerd" },
+	{ value: "ascii", label: "ASCII" },
 ];
 
 export const hideableItemOptions: readonly ChoiceOption[] = [
@@ -331,8 +335,9 @@ export const settingSpecs: readonly SettingSpec[] = [
 		kind: "enum",
 		group: "appearance",
 		title: "Icons",
-		description: "Glyph set for status and indicator icons.",
-		emptyLabel: "icon style",
+		description:
+			"Choose the symbols for prompts and status in the terminal only.",
+		emptyLabel: "terminal icon style",
 		options: iconsOptions,
 		validValues: iconsOptions.map((option) => option.value),
 	},
@@ -372,6 +377,14 @@ export const settingSpecs: readonly SettingSpec[] = [
 		title: "Notifications",
 		description: "Notify when a turn finishes or awaits approval.",
 	},
+	{
+		key: "reduce_motion",
+		kind: "boolean",
+		group: "terminal",
+		title: "Reduce motion",
+		description:
+			"Terminal only. Keep the Working dot still while elapsed time updates.",
+	},
 ];
 
 const groupOrder: readonly {
@@ -382,11 +395,32 @@ const groupOrder: readonly {
 	{ id: "appearance", title: "Appearance" },
 	{ id: "features", title: "Features" },
 	{ id: "notifications", title: "Notifications" },
+	{ id: "terminal", title: "Terminal" },
 ];
 
 const specByKey: ReadonlyMap<string, SettingSpec> = new Map(
 	settingSpecs.map((spec) => [spec.key, spec]),
 );
+
+function withServerOptions(
+	spec: SettingSpec,
+	entry: SettingValue,
+): SettingSpec {
+	if (spec.key !== "icons") return spec;
+	const values = entry.options?.length
+		? entry.options
+		: ["auto", "unicode", "nerd"];
+	const options: ChoiceOption[] = [];
+	for (const value of values) {
+		const choice = spec.options.find((option) => option.value === value);
+		if (choice !== undefined && !options.includes(choice)) options.push(choice);
+	}
+	return {
+		...spec,
+		options,
+		validValues: options.map((option) => option.value),
+	};
+}
 
 export function visibleSettingGroups(
 	values: readonly SettingValue[],
@@ -396,11 +430,10 @@ export function visibleSettingGroups(
 		const spec = specByKey.get(entry.key);
 		if (spec === undefined) continue;
 		const bucket = grouped.get(spec.group);
-		if (bucket === undefined) {
-			grouped.set(spec.group, [spec]);
-		} else if (!bucket.includes(spec)) {
-			bucket.push(spec);
-		}
+		if (bucket?.some((item) => item.key === spec.key)) continue;
+		const available = withServerOptions(spec, entry);
+		if (bucket === undefined) grouped.set(spec.group, [available]);
+		else bucket.push(available);
 	}
 	const result: SettingGroup[] = [];
 	for (const group of groupOrder) {
@@ -462,6 +495,7 @@ export function draftFromSettings(
 		"memory.enabled": booleanSetting(values, "memory.enabled"),
 		"lsp.enabled": booleanSetting(values, "lsp.enabled"),
 		notifications: booleanSetting(values, "notifications"),
+		reduce_motion: booleanSetting(values, "reduce_motion"),
 	};
 }
 
@@ -552,9 +586,12 @@ export function prepareSettingsSave(
 	| { readonly problem: SettingProblem } {
 	const saved = draftFromSettings(opened);
 	const latest = current === opened ? saved : draftFromSettings(current);
-	function editStatus(spec: SettingSpec): "write" | "current" | "conflict" {
+	function editStatus(
+		spec: SettingSpec,
+		active: SettingValue | undefined,
+	): "write" | "current" | "conflict" {
 		if (latest === saved) return "write";
-		if (!current.some((entry) => entry.key === spec.key)) return "conflict";
+		if (active === undefined) return "conflict";
 		if (changedValue(spec, latest, draft) === undefined) return "current";
 		return changedValue(spec, saved, latest) === undefined
 			? "write"
@@ -564,12 +601,21 @@ export function prepareSettingsSave(
 	const edits: SettingEdit[] = [];
 	for (const spec of settingSpecs) {
 		const { key } = spec;
-		if (!opened.some((entry) => entry.key === key)) continue;
-		const message = draftProblem(spec, draft, saved);
+		const original = opened.find((entry) => entry.key === key);
+		if (original === undefined) continue;
+		const active =
+			current === opened
+				? original
+				: current.find((entry) => entry.key === key);
+		const message = draftProblem(
+			withServerOptions(spec, active ?? original),
+			draft,
+			saved,
+		);
 		if (message !== null) return { problem: { key, message } };
 		const value = changedValue(spec, saved, draft);
 		if (value === undefined) continue;
-		const status = editStatus(spec);
+		const status = editStatus(spec, active);
 		if (status === "current") continue;
 		if (status === "conflict") {
 			return {

@@ -69,7 +69,7 @@ type (
 	TopologyReadParams struct {
 		ThreadID string `json:"threadId"`
 	}
-	TopologyReadResult struct {
+	TopologyPayload struct {
 		Recipe      string         `json:"recipe,omitzero"`
 		ActiveCount int            `json:"activeCount"`
 		DoneCount   int            `json:"doneCount"`
@@ -78,15 +78,10 @@ type (
 		Nodes       []TopologyNode `json:"nodes"`
 		Edges       []TopologyEdge `json:"edges"`
 	}
+	TopologyReadResult          TopologyPayload
 	TopologyUpdatedNotification struct {
-		ThreadID    string         `json:"threadId"`
-		Recipe      string         `json:"recipe,omitzero"`
-		ActiveCount int            `json:"activeCount"`
-		DoneCount   int            `json:"doneCount"`
-		FailedCount int            `json:"failedCount"`
-		D2Source    string         `json:"d2Source"`
-		Nodes       []TopologyNode `json:"nodes"`
-		Edges       []TopologyEdge `json:"edges"`
+		ThreadID string `json:"threadId"`
+		TopologyPayload
 	}
 	RecipeRunParams struct {
 		ThreadID    string         `json:"threadId,omitzero"`
@@ -245,6 +240,11 @@ func (r TopologyReadResult) MarshalJSONTo(enc *jsontext.Encoder) error { return 
 
 func (r TopologyReadResult) Encode(o *Writer) {
 	o.Open()
+	TopologyPayload(r).encodeFields(o)
+	o.Close()
+}
+
+func (r TopologyPayload) encodeFields(o *Writer) {
 	o.OptStr("recipe", r.Recipe)
 	o.Int("activeCount", int64(r.ActiveCount))
 	o.Int("doneCount", int64(r.DoneCount))
@@ -252,7 +252,6 @@ func (r TopologyReadResult) Encode(o *Writer) {
 	o.Str("d2Source", r.D2Source)
 	encodeSlice(o, "nodes", r.Nodes)
 	encodeSlice(o, "edges", r.Edges)
-	o.Close()
 }
 
 func (p RecipeRunParams) MarshalJSONTo(enc *jsontext.Encoder) error { return marshalTo(enc, p) }

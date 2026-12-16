@@ -74,7 +74,7 @@ func TestSettingsRowsInOrder(t *testing.T) {
 	wantKeys := []string{
 		"approval", "sandbox.mode", "sandbox.writable_roots", "sandbox.network", "sandbox.on_unavailable",
 		"tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
-		"verbosity", "theme", "icons", "statusHide", "editReview", "memory.enabled", "lsp.enabled", "notifications",
+		"verbosity", "theme", "icons", "statusHide", "editReview", "memory.enabled", "lsp.enabled", "notifications", "reduce_motion",
 	}
 	if len(m.settings.rows) != len(wantKeys) {
 		t.Fatalf("settings row count = %d, want %d", len(m.settings.rows), len(wantKeys))
@@ -239,7 +239,7 @@ func TestDalSettingsSkipsReviewAndSavesNotifications(t *testing.T) {
 	m := newTestModel(caller, Options{})
 	m.conn.product = "dal"
 	m = openSettingsPanel(t, m, "auto")
-	if want := len(settingRows) - 3; len(m.settings.rows) != want {
+	if want := 15; len(m.settings.rows) != want {
 		t.Fatalf("DAL settings row count = %d, want %d", len(m.settings.rows), want)
 	}
 	if strings.Contains(dockText(m), "Edit review") || strings.Contains(dockText(m), "Memory") || strings.Contains(dockText(m), "LSP") {
@@ -270,8 +270,8 @@ func TestDalgonaSettingsKeepsReviewAndNotifications(t *testing.T) {
 	m := newTestModel(caller, Options{})
 	m.conn.product = "dalgona"
 	m = openSettingsPanel(t, m, "auto")
-	if len(m.settings.rows) != len(settingRows) {
-		t.Fatalf("dalgona settings row count = %d, want %d", len(m.settings.rows), len(settingRows))
+	if len(m.settings.rows) != 18 {
+		t.Fatalf("dalgona settings row count = %d, want %d", len(m.settings.rows), 18)
 	}
 	m = focusSettingRow(t, m, "editReview")
 	if m.focusedRow().key != "editReview" {
@@ -386,10 +386,10 @@ func TestSettingsPanelMarksCursorRow(t *testing.T) {
 	if !strings.HasPrefix(stripANSI(approval), "┃ ● Approval") {
 		t.Fatalf("focused Approval row = %q, want the rail and marker", approval)
 	}
-	if !strings.Contains(approval, "\x1b[1;") {
+	if !strings.Contains(approval, "\x1b[1m") {
 		t.Fatalf("focused Approval row is not bold: %q", approval)
 	}
-	if strings.HasPrefix(stripANSI(sandbox), "┃") || strings.Contains(sandbox, "\x1b[1;") {
+	if strings.HasPrefix(stripANSI(sandbox), "┃") || strings.Contains(sandbox, "\x1b[1m") {
 		t.Fatalf("unfocused Sandbox row carries focus marks: %q", sandbox)
 	}
 }
@@ -453,7 +453,7 @@ func requireWholeErrorRow(t *testing.T, m model, width int, want string) {
 	if len(m.out.entries) != 1 || strings.Join(strings.Fields(plainRows(m.out.entries[0].text)), " ") != want {
 		t.Fatalf("committed rows = %+v, want one row with %q", m.out.entries, want)
 	}
-	for _, line := range strings.Split(m.out.entries[0].text, "\n") {
+	for line := range strings.SplitSeq(m.out.entries[0].text, "\n") {
 		if cells := cellCount(m, line); cells >= width {
 			t.Fatalf("committed line %q takes %d cells in a %d column window", line, cells, width)
 		}
@@ -550,7 +550,7 @@ func TestSettingsDetailShowsTheIconLegendOnlyOnIcons(t *testing.T) {
 		}
 	}
 	legend := strings.Join(m.settingsDetail(), "\n")
-	assertContains(t, legend, "Unicode", "Nerd", "⣀ ⣤ ⣶ ⣿", "? ✓ !", "⊡ ⊘", "▸", "+N", "\ue391 25%")
+	assertContains(t, legend, "Unicode", "Nerd", "⣀ ⣤ ⣶ ⣿", "? ✓ !", "⊡ ⊘", "▸", "+N", "\ue391 25%", "ASCII", "1 2 3 4", "? A !", "R W X")
 	assertContains(t, dockText(m), "⣀ ⣤ ⣶ ⣿")
 	m = focusSettingRow(t, m, "notifications")
 	if m.focusedRow().key != "notifications" || strings.TrimSpace(strings.Join(m.settingsDetail(), "")) != "" {
@@ -605,6 +605,7 @@ func TestSettingsReadsAllKeysAndPreservesValues(t *testing.T) {
 		{Key: "memory.enabled", Value: false},
 		{Key: "lsp.enabled", Value: true},
 		{Key: "notifications", Value: false},
+		{Key: "reduce_motion", Value: true},
 	}}})
 	m.input.composer.SetValue("/settings")
 	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -628,6 +629,7 @@ func TestSettingsReadsAllKeysAndPreservesValues(t *testing.T) {
 		"memory.enabled":    "off",
 		"lsp.enabled":       "on",
 		"notifications":     "off",
+		"reduce_motion":     "on",
 	}
 	for key, wantVal := range want {
 		if got := m.settings.saved[key]; got != wantVal {

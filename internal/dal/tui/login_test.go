@@ -142,6 +142,48 @@ func openLoginPanel(t *testing.T, client caller, argument string) model {
 	return m
 }
 
+func TestNarrowLoginEscapeClearsFilterBeforeClosing(t *testing.T) {
+	t.Parallel()
+	for _, loading := range []bool{true, false} {
+		m := newTestModel(new(fakeCaller), Options{})
+		m.screen.width, m.screen.height = 40, 12
+		m.openLogin("")
+		if !loading {
+			m.applyProviders(resultMsg{op: "providers", value: providerList()})
+		}
+		m, _ = drive(t, m, press('z', 0, "z"))
+		assertContains(t, strings.Join(m.loginPanelView().actions, " "), "Esc clear filter")
+		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+		if m.login == nil || m.login.filter != "" {
+			t.Fatalf("loading=%v: first Esc closed the filtered list or left its filter", loading)
+		}
+		assertContains(t, strings.Join(m.loginPanelView().actions, " "), "Esc close")
+		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+		if m.login != nil {
+			t.Fatalf("loading=%v: Esc did not close the unfiltered list", loading)
+		}
+	}
+}
+
+func TestFilteredProviderHintMatchesEscape(t *testing.T) {
+	t.Parallel()
+	for _, size := range []tea.WindowSizeMsg{{Width: 61, Height: 6}, {Width: 80, Height: 6}, {Width: 120, Height: 12}} {
+		m := openLoginPanel(t, new(fakeCaller), "")
+		m, _ = drive(t, m, size)
+		m, _ = drive(t, m, press('o', 0, "o"))
+		assertContains(t, dockText(m), "Esc clear filter")
+		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+		if m.login == nil || m.login.filter != "" {
+			t.Fatalf("%dx%d: Esc did not clear the provider filter", size.Width, size.Height)
+		}
+		assertContains(t, dockText(m), "Esc close")
+		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+		if m.login != nil {
+			t.Fatalf("%dx%d: Esc did not close the provider list", size.Width, size.Height)
+		}
+	}
+}
+
 func assertOperationID(t *testing.T, id string) {
 	t.Helper()
 	if _, err := rpc.OperationTime(id); err != nil {
@@ -272,6 +314,50 @@ func TestLoginPanelManualCodeSubmitsPastedRedirectAndCode(t *testing.T) {
 			}
 			assertOperationID(t, params.OperationID)
 		})
+	}
+}
+
+func TestReviewCommandKeepsActiveLoginField(t *testing.T) {
+	t.Parallel()
+	const link = "https://auth.example.test/start"
+	caller := new(fakeCaller)
+	m := openLoginPanel(t, caller, "chatgpt")
+	enter := press(tea.KeyEnter, 0, "")
+	m = pressKeys(t, m, press(tea.KeyDown, 0, ""), enter)
+	status := authChallengeStatus("tx-review", rpc.AuthFlowManualCode, link, "", "")
+	m, _ = drive(t, m, resultMsg{op: "login", value: status})
+
+	send := func(key tea.KeyPressMsg) {
+		t.Helper()
+		next, command := drive(t, m, key)
+		m = runPickCommand(t, next, command)
+	}
+	send(press('4', 0, "4"))
+	send(press('2', 0, "2"))
+	send(press('o', tea.ModCtrl, ""))
+	assertContains(t, stripANSI(m.View().Content), "Review ·", link)
+	for _, r := range "/ex" {
+		send(press(r, 0, string(r)))
+	}
+	assertContains(t, stripANSI(m.View().Content), "› /ex")
+	send(press(tea.KeyEscape, 0, ""))
+	if view := stripANSI(m.View().Content); !strings.Contains(view, "Code or URL: **") {
+		t.Fatalf("Esc did not restore the partly typed manual code:\n%s", view)
+	}
+	send(press('7', 0, "7"))
+	if len(caller.calls) != 0 {
+		t.Fatalf("requests before Enter = %#v, want none", caller.calls)
+	}
+
+	send(enter)
+	if len(caller.calls) != 1 {
+		t.Fatalf("requests after Enter = %#v, want one manual code submission", caller.calls)
+	}
+	call := caller.calls[0]
+	params, ok := call.params.(rpc.AuthSubmitParams)
+	want := rpc.AuthResponse{Kind: rpc.AuthResponseAuthorizationCode, Value: "427"}
+	if call.method != rpc.MethodAuthSubmit || !ok || params.TransactionID != "tx-review" || params.Response != want {
+		t.Fatalf("request = %#v, want dalgona/auth/submit for tx-review with %#v", call, want)
 	}
 }
 

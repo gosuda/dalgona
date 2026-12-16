@@ -74,7 +74,10 @@ For each effect the engine MUST call `Lookup` first:
 - `Denied`: the run MUST stop with status `denied`. Any other `Error`: the effect MUST fail with that text.
 - Otherwise the effect MUST return the recorded result and MUST NOT run again.
 
-`sleep` MUST record the absolute wake deadline in Unix nanoseconds before it waits. A replayed sleep MUST wait only until that deadline.
+`sleep` MUST record the absolute wake deadline in Unix nanoseconds before it waits.
+The duration and any new deadline MUST each fit in a signed 64-bit count of nanoseconds.
+On overflow, the call MUST raise a run error without recording a sleep or waiting.
+A replayed sleep MUST use the recorded deadline without computing a new one.
 
 ## The ctx object
 
@@ -92,7 +95,7 @@ Workflows and `eval` cells have `ctx` and `tools` (the same as `ctx.tools`). Plu
   Any other value MUST fail with a typed error that names the value and says to run `<product> models`.
   When the catalog cannot be loaded, the call MUST fail.
 - `ctx.wait(ids)` MUST return a list of final texts.
-- `ctx.sleep(seconds)` MUST accept a non-negative finite number.
+- `ctx.sleep(seconds)` MUST accept non-negative finite seconds within the [sleep limits](#effects-and-replay).
 - `ctx.log(msg)` MUST pass the message to `Log`.
 - `ctx.judge(state, questions, model = None)` MUST return `struct(answers, model, fallback)`. `answers` maps each question name to its answer. The state MUST be a string, dict, or list. Each question MUST be a dict with `type` `choice`, `noul`, `bool`, or `score`. `bool` MUST be sent as `noul`. A `choice` answer is `struct(choice, probabilities, confidence)`. A `noul` answer is `struct(noul)`. A `score` answer is `struct(score, probabilities, confidence)`. A missing field MUST be `None`. `model` MUST be the answering model. `fallback` MUST be the primary model and its failure, or an empty string.
 - `ctx.judge_batch(states, questions, concurrency = 8, model = None)` MUST return one `struct(answers, model, fallback, error)` per state, in input order. `concurrency` MUST be from 1 to 64. An item failure MUST set `error` to a string and `answers`, `model` and `fallback` to `None`. Invalid questions, an invalid concurrency, and each stop condition listed for `ctx.try_call` MUST raise. A batch MUST hold at most 4096 states.
@@ -135,6 +138,7 @@ The reply MUST be:
 | `error` | `failed` | `run` |
 | `result` | `failed` | `result` |
 
+The status, error code and stage MUST describe the same outcome, even if an interrupt arrives while formatting the error.
 `tool.Result.OK` MUST be `true` only for `completed`.
 
 ## JavaScript cells
@@ -152,6 +156,8 @@ The `ctx` surface MUST be `ctx.log(msg)`, `ctx.sleep(seconds)`, `ctx.spawn(promp
 A syntax error MUST fail with code `syntax` and stage `parse`. A source that cannot compile MUST fail the same way. The same statuses, codes, limits, `uses` checks, and `waitsForUser` denials MUST apply as for Starlark cells.
 
 A JavaScript cell MUST run with at most 5000 stack slots and 256 MiB of memory. A cell past its limits MUST fail. A JavaScript run MUST stop with status `limit_exceeded` and code `limit_exceeded` after 30 seconds of eval time.
+
+JavaScript `ctx.sleep` MUST accept both integer and fractional seconds. The eval time limit MUST apply during sleep and host calls. An earlier caller interrupt MUST retain status `cancelled`.
 
 `Math.random` MUST draw from a generator seeded with the pinned run seed. `Date.now` and a no-argument `Date` constructor MUST read the journaled `time` effect.
 
@@ -212,6 +218,10 @@ Child spawning MUST enforce `maxChildren = 4` with FIFO slot parking when all sl
 Persisted `script.started` and `script.completed` events and their blobs MUST mask registered secrets before writing to storage. Empty-writes DAG nodes MUST run with read-only child authority. Cancelled supervision MUST interrupt and drain the child thread before returning. External turn recovery MUST return the recorded failure error when `script.completed` has `OK == false`. Writing DAG nodes in `internal/dal/scripthost` MUST run inside isolated git worktrees and MUST verify every touched path against declared `writes` claims before atomic patch application. Non-git workspaces MUST fail closed when a recipe declares writing nodes.
 
 The built-in `boost` verifier MUST run checks in an isolated worktree and claim only `.dalgona-verify/**`. The runner MUST discard verifier scratch changes after checking the claims. Planning and critique nodes MUST remain read-only. A failed or interrupted child turn MUST fail its node before the runner accepts output, applies changes, or schedules dependants. A failed child turn's node error MUST carry the same `child turn failed: <model>: <error>` text as the `task` result.
+
+Each dependency MUST contribute at most 16384 bytes to a worker prompt. The runner MUST cut valid UTF-8 only between characters. The worker's dependency map MUST keep the full output.
+
+After interruption, the runner MUST stop dispatching queued nodes and wait for active workers. An interrupted or failed wave MUST NOT publish its outputs. Earlier completed waves MUST keep their outputs. An interruption MUST NOT count toward the worker's repeated failure limit. The final topology MUST mark unfinished nodes as stopped and retain completed and failed states.
 
 Before spawning a writer, the standalone runner MUST record its worktree path, creation identity and base commit. Recovery of an unapplied wave MUST collect the patch from that same worktree against the recorded base and check the original write claims. Missing or mismatched worktrees MUST fail the run. A replacement at the same path and commit MUST NOT qualify as the original worktree. Recovery MUST NOT pair an earlier yield with a fresh worktree. The runner MUST record successful wave application before removing its worktrees so later recovery can reuse outputs without applying those patches again. If recording fails, the runner MUST retain the original worktrees.
 

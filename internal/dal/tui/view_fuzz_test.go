@@ -119,7 +119,7 @@ func printedChunks(command tea.Cmd) []string {
 		commands := reflect.ValueOf(command())
 		var chunks []string
 		for i := range commands.Len() {
-			inner, _ := commands.Index(i).Interface().(tea.Cmd)
+			inner, _ := reflect.TypeAssert[tea.Cmd](commands.Index(i))
 			chunks = append(chunks, printedChunks(inner)...)
 		}
 		return chunks
@@ -261,7 +261,7 @@ func (s *viewSession) assertRows(msg tea.Msg, content string, limit int) {
 func (s *viewSession) assertWidths(msg tea.Msg, content string, reviewing bool) {
 	s.t.Helper()
 	limit := terminalWidth(s.m.screen.width)
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		if s.m.screen.cells(line) > limit && (!reviewing || !s.wrapFits(line, limit)) {
 			s.t.Fatalf("after %T at %dx%d printing %t review %t: line has %d cells, want at most %d: %q\n%s", msg, s.width, s.height, s.m.out.printing, reviewing, s.m.screen.cells(line), limit, line, content)
 		}
@@ -306,16 +306,12 @@ func (s *viewSession) composerRows(panelLen int) int {
 
 func (s *viewSession) expectedDockTail(panel []string, composer int) (int, []string) {
 	m := &s.m
-	agentRow := m.subagentDockRow()
-	plan := planDockBands(composer, len(panel), agentRow != "", m.screen.height-1)
+	plan := planDockBands(composer, len(panel), m.screen.height-1)
 	hairline := 0
 	if plan.hairline {
 		hairline = 1
 	}
 	want := slices.Clone(panel)
-	if plan.agents {
-		want = append(want, agentRow)
-	}
 	if plan.live {
 		want = append(want, m.liveRow())
 	}

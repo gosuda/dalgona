@@ -13,6 +13,8 @@ import (
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
+
+	"github.com/gosuda/dalgona/internal/dal/script/stdlib"
 )
 
 const (
@@ -356,10 +358,11 @@ func (r *Runtime) sleep(thread *starlark.Thread, b *starlark.Builtin, args starl
 	if !ok {
 		return nil, fmt.Errorf("%s: for parameter seconds: got %s, want number", b.Name(), value.Type())
 	}
-	if seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
-		return nil, fmt.Errorf("%s: seconds must be non-negative and finite", b.Name())
+	d, err := stdlib.SleepDuration(seconds, "ctx.sleep: seconds must be non-negative and finite")
+	if err != nil {
+		return nil, err
 	}
-	if err := r.sleepFor(runContext(thread), time.Duration(seconds*float64(time.Second))); err != nil {
+	if err := r.sleepFor(runContext(thread), d); err != nil {
 		return nil, err
 	}
 	return starlark.None, nil
@@ -370,9 +373,14 @@ func (r *Runtime) sleepFor(ctx context.Context, d time.Duration) error {
 	if err != nil {
 		return err
 	}
-	value, err := r.resolve(ctx, slot, r.recordLive(slot, func() jsontext.Value {
-		return strconv.AppendInt(nil, time.Now().Add(d).UnixNano(), 10)
-	}))
+	value, err := r.resolve(ctx, slot, func(context.Context) (jsontext.Value, error) {
+		wake := time.Now().Add(d)
+		if wake.After(time.Unix(0, math.MaxInt64)) || wake.Before(time.Unix(0, math.MinInt64)) {
+			return nil, errors.New("sleep deadline exceeds the signed Unix nanosecond range")
+		}
+		result := strconv.AppendInt(nil, wake.UnixNano(), 10)
+		return result, r.record(slot, result)
+	})
 	if err != nil {
 		return err
 	}
@@ -395,11 +403,12 @@ func (r *Runtime) now(ctx context.Context) float64 {
 	if err != nil {
 		return 0
 	}
-	value, err := r.resolve(ctx, slot, r.recordLive(slot, func() jsontext.Value {
+	value, err := r.resolve(ctx, slot, func(context.Context) (jsontext.Value, error) {
 		now := time.Now()
 		seconds := float64(now.Unix()) + float64(now.Nanosecond())/1e9
-		return strconv.AppendFloat(nil, seconds, 'g', -1, 64)
-	}))
+		result := strconv.AppendFloat(nil, seconds, 'g', -1, 64)
+		return result, r.record(slot, result)
+	})
 	if err != nil {
 		_ = r.halt(err)
 		return 0
@@ -409,16 +418,6 @@ func (r *Runtime) now(ctx context.Context) float64 {
 		_ = r.halt(fmt.Errorf("effect %d: recorded time %s is not a number", slot.N, value))
 	}
 	return seconds
-}
-
-func (r *Runtime) recordLive(slot Slot, produce func() jsontext.Value) effectFunc {
-	return func(context.Context) (jsontext.Value, error) {
-		value := produce()
-		if err := r.record(slot, value); err != nil {
-			return nil, err
-		}
-		return value, nil
-	}
 }
 
 func (r *Runtime) log(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {

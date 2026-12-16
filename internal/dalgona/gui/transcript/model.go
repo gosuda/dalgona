@@ -25,7 +25,6 @@ const (
 	KindPlanItem
 	KindCompaction
 	KindOther
-	KindGroup
 )
 
 type Level uint8
@@ -50,81 +49,12 @@ const (
 	itemPlan           = "plan"
 	itemFunctionOutput = "functionCallOutput"
 	toolAdvisor        = "advisor"
-	toolEval           = "eval"
+	toolAsk            = "ask"
 	statusAwaiting     = "awaitingApproval"
 	statusTimedOut     = "timedOut"
 	tailLines          = 10
 	diffLimit          = 24
 )
-
-type toolConsequence uint8
-
-const (
-	consequenceExplore toolConsequence = iota + 1
-	consequenceTool
-	consequenceRun
-	consequenceEdit
-)
-
-var consequenceByTool = map[string]toolConsequence{
-	"edit":                       consequenceEdit,
-	"rewrite":                    consequenceEdit,
-	"replace":                    consequenceEdit,
-	"edit_file":                  consequenceEdit,
-	"write":                      consequenceEdit,
-	"write_file":                 consequenceEdit,
-	"write_to_file":              consequenceEdit,
-	"apply_patch":                consequenceEdit,
-	"patch":                      consequenceEdit,
-	"str_replace":                consequenceEdit,
-	"replace_file_content":       consequenceEdit,
-	"multi_replace_file_content": consequenceEdit,
-	"multi_edit":                 consequenceEdit,
-	"delete_file":                consequenceEdit,
-	"create_file":                consequenceEdit,
-	"rename_file":                consequenceEdit,
-	"move_file":                  consequenceEdit,
-	"notebook_edit":              consequenceEdit,
-	"exec":                       consequenceRun,
-	"command_exec":               consequenceRun,
-	"shell":                      consequenceRun,
-	"bash":                       consequenceRun,
-	"sh":                         consequenceRun,
-	"zsh":                        consequenceRun,
-	"run":                        consequenceRun,
-	"run_command":                consequenceRun,
-	"terminal":                   consequenceRun,
-	"command":                    consequenceRun,
-	"read":                       consequenceExplore,
-	"read_file":                  consequenceExplore,
-	"list":                       consequenceExplore,
-	"list_files":                 consequenceExplore,
-	"list_dir":                   consequenceExplore,
-	"ls":                         consequenceExplore,
-	"find":                       consequenceExplore,
-	"find_files":                 consequenceExplore,
-	"find_by_name":               consequenceExplore,
-	"glob":                       consequenceExplore,
-	"grep":                       consequenceExplore,
-	"grep_search":                consequenceExplore,
-	"search":                     consequenceExplore,
-	"ripgrep":                    consequenceExplore,
-	"rg":                         consequenceExplore,
-	"view":                       consequenceExplore,
-	"view_file":                  consequenceExplore,
-	"view_file_outline":          consequenceExplore,
-	"view_code_item":             consequenceExplore,
-	"inspect":                    consequenceExplore,
-	"cat":                        consequenceExplore,
-	"head":                       consequenceExplore,
-	"tail":                       consequenceExplore,
-	"stat":                       consequenceExplore,
-	"tree":                       consequenceExplore,
-	"web_search":                 consequenceExplore,
-	"fetch":                      consequenceExplore,
-	"web_fetch":                  consequenceExplore,
-	"read_url":                   consequenceExplore,
-}
 
 var itemKinds = map[string]Kind{
 	rpc.KindUser:       KindUser,
@@ -140,20 +70,26 @@ var itemKinds = map[string]Kind{
 }
 
 type facts struct {
-	kind     Kind
-	status   string
-	exit     *int64
-	duration *int64
-	tool     string
-	errText  string
-	summary  string
-	keywords []rpc.KeywordMatch
+	kind       Kind
+	status     string
+	exit       *int64
+	duration   *int64
+	tool       string
+	privateAsk bool
+	errText    string
+	summary    string
+	keywords   []rpc.KeywordMatch
 }
 
 func readFacts(h rpc.ItemHeader) facts {
 	f := facts{status: metaText(h, "status"), tool: metaText(h, "tool"), exit: metaInt(h, "exitCode"), duration: metaInt(h, "durationMs")}
 	if f.tool == "" {
 		f.tool = metaText(h, "name")
+	}
+	f.kind = kindOf(h.Type, f.tool)
+	if h.Type == rpc.KindDynamic && strings.EqualFold(strings.TrimSpace(f.tool), toolAsk) {
+		f.tool, f.privateAsk = toolAsk, true
+		return f
 	}
 	var failure struct {
 		Message string `json:"message"`
@@ -166,7 +102,6 @@ func readFacts(h rpc.ItemHeader) facts {
 		f.summary = strings.Join(summary, "\n")
 	}
 	f.keywords = metaKeywords(h)
-	f.kind = kindOf(h.Type, f.tool)
 	return f
 }
 
@@ -219,17 +154,20 @@ func metaKeywords(h rpc.ItemHeader) []rpc.KeywordMatch {
 }
 
 type Entry struct {
-	Thread  state.ThreadKey
-	Turn    string
-	Item    state.ItemView
-	Facts   facts
-	Kind    Kind
-	Nested  bool
-	Members []Entry
+	Thread state.ThreadKey
+	Turn   string
+	Item   state.ItemView
+	Facts  facts
+	Kind   Kind
+	Nested bool
 }
 
 func toolKind(k Kind) bool {
 	return k == KindCommand || k == KindFileChange || k == KindTool
+}
+
+func (e Entry) privateAsk() bool {
+	return e.Facts.privateAsk
 }
 
 func (e Entry) status() string {
@@ -246,12 +184,6 @@ func (e Entry) Live() bool {
 		return e.Item.Provisional
 	case KindCommand, KindFileChange, KindTool, KindAdvisor:
 		return e.Facts.status == rpc.StatusInProgress
-	case KindGroup:
-		for _, m := range e.Members {
-			if m.Live() {
-				return true
-			}
-		}
 	case KindUser, KindPlanItem, KindCompaction, KindOther:
 	}
 	return false
@@ -298,100 +230,12 @@ func nestedOwner(id string) (string, bool) {
 	return id[:at], true
 }
 
-func groupTools(entries []Entry) []Entry {
-	return groupMatchingTools(entries, 1, func(e Entry) bool { return toolKind(e.Kind) && e.status() == rpc.StatusCompleted })
-}
-
-func groupRoutineTools(entries []Entry, routine func(Entry) bool) []Entry {
-	return groupMatchingTools(entries, 2, routine)
-}
-
-func groupMatchingTools(entries []Entry, minSize int, match func(Entry) bool) []Entry {
-	out := entries[:0]
-	var group []Entry
-	flush := func() {
-		if len(group) >= minSize {
-			first := group[0]
-			out = append(out, Entry{Thread: first.Thread, Turn: first.Turn, Item: first.Item, Kind: KindGroup, Members: group})
-		} else {
-			out = append(out, group...)
-		}
-		group = nil
-	}
-	for _, e := range entries {
-		if len(group) > 0 && group[0].Turn != e.Turn {
-			flush()
-		}
-		if match(e) {
-			group = append(group, e)
-			continue
-		}
-		flush()
-		out = append(out, e)
-	}
-	flush()
-	return out
-}
-
-func baseToolName(raw string) string {
-	name := strings.ToLower(strings.TrimSpace(raw))
-	for _, sep := range []string{"__", "/", ":", "."} {
-		if i := strings.LastIndex(name, sep); i >= 0 {
-			name = name[i+len(sep):]
-		}
-	}
-	return name
-}
-
-func entryConsequence(e Entry) toolConsequence {
-	switch e.Kind {
-	case KindFileChange:
-		return consequenceEdit
-	case KindCommand:
-		return consequenceRun
-	case KindTool:
-		if c, ok := consequenceByTool[baseToolName(e.Facts.tool)]; ok {
-			return c
-		}
-		return consequenceTool
-	case KindUser, KindAssistant, KindThinking, KindAdvisor, KindPlanItem, KindCompaction, KindOther, KindGroup:
-	}
-	return consequenceTool
-}
-
-func groupConsequence(members []Entry) toolConsequence {
-	highest := consequenceExplore
-	for _, m := range members {
-		if c := entryConsequence(m); c > highest {
-			highest = c
-		}
-	}
-	return highest
-}
-
-func groupDuration(members []Entry) *int64 {
-	var total int64
-	known := false
-	for _, m := range members {
-		if m.Facts.duration != nil {
-			total += *m.Facts.duration
-			known = true
-		}
-	}
-	if !known {
-		return nil
-	}
-	return &total
-}
-
 type Mode uint8
 
 const (
 	ModeFull Mode = iota + 1
 	ModeLine
 	ModeTail
-	ModeHead
-	ModeHidden
 )
 
 type Presentation struct {
@@ -400,33 +244,20 @@ type Presentation struct {
 }
 
 func present(e Entry, level Level) Presentation {
-	switch {
-	case e.Failed():
+	switch e.Kind {
+	case KindCommand:
 		return Presentation{Mode: ModeTail, Tail: tailLines}
-	case level == LevelHigh:
-		return Presentation{Mode: ModeFull}
-	case e.Kind == KindThinking && e.Live():
-		return Presentation{Mode: ModeTail, Tail: 1}
-	case e.Kind == KindThinking:
-		return Presentation{Mode: ModeLine}
-	case !toolKind(e.Kind):
-		return Presentation{Mode: ModeFull}
-	case level == LevelLow && e.status() == rpc.StatusCompleted:
-		return Presentation{Mode: ModeHidden}
-	}
-	return mediumTool(e)
-}
-
-func mediumTool(e Entry) Presentation {
-	switch {
-	case e.Kind == KindCommand:
-		return Presentation{Mode: ModeTail, Tail: tailLines}
-	case e.Kind == KindFileChange:
+	case KindFileChange:
 		return Presentation{Mode: ModeTail, Tail: diffLimit}
-	case e.Facts.tool == toolEval:
+	case KindThinking:
+		if level == LevelHigh {
+			return Presentation{Mode: ModeFull}
+		}
+		if e.Live() {
+			return Presentation{Mode: ModeTail, Tail: 1}
+		}
 		return Presentation{Mode: ModeLine}
-	case e.status() == rpc.StatusCompleted:
-		return Presentation{Mode: ModeHead}
+	case KindUser, KindAssistant, KindTool, KindAdvisor, KindPlanItem, KindCompaction, KindOther:
 	}
 	return Presentation{Mode: ModeFull}
 }
@@ -482,6 +313,10 @@ func countLabel(n int, one, many string) string {
 	return strconv.Itoa(n) + " " + many
 }
 
+func singleLine(s string) string {
+	return strings.ReplaceAll(s, "\n", " ")
+}
+
 func lineCount(text string) int {
 	trimmed := strings.TrimRight(text, "\n")
 	if trimmed == "" {
@@ -534,65 +369,4 @@ func kindLabel(kind string) string {
 	first := []rune(words)
 	first[0] = unicode.ToUpper(first[0])
 	return string(first)
-}
-
-type consequenceCounts struct {
-	edits, runs, tools, explores int
-}
-
-func groupSummary(members []Entry, changes func(Entry) int) string {
-	counts := countConsequences(members, changes)
-	parts := counts.parts()
-	if len(parts) == 0 {
-		return countLabel(len(members), "step", "steps")
-	}
-	parts[0] = capitalizeWord(parts[0])
-	return strings.Join(parts, " · ")
-}
-
-func countConsequences(members []Entry, changes func(Entry) int) consequenceCounts {
-	var c consequenceCounts
-	for _, m := range members {
-		switch entryConsequence(m) {
-		case consequenceEdit:
-			if m.Kind == KindFileChange {
-				c.edits += max(changes(m), 1)
-			} else {
-				c.edits++
-			}
-		case consequenceRun:
-			c.runs++
-		case consequenceTool:
-			c.tools++
-		case consequenceExplore:
-			c.explores++
-		}
-	}
-	return c
-}
-
-func (c consequenceCounts) parts() []string {
-	var parts []string
-	if c.edits > 0 {
-		parts = append(parts, "edited "+countLabel(c.edits, "file", "files"))
-	}
-	if c.runs > 0 {
-		parts = append(parts, "ran "+countLabel(c.runs, "command", "commands"))
-	}
-	if c.tools > 0 {
-		parts = append(parts, "called "+countLabel(c.tools, "tool", "tools"))
-	}
-	if c.explores > 0 {
-		parts = append(parts, "explored "+countLabel(c.explores, "step", "steps"))
-	}
-	return parts
-}
-
-func capitalizeWord(s string) string {
-	if s == "" {
-		return ""
-	}
-	r := []rune(s)
-	r[0] = unicode.ToUpper(r[0])
-	return string(r)
 }

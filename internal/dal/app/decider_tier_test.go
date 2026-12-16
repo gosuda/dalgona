@@ -19,7 +19,7 @@ func TestJudgeUsesSignedInFlashAfterPrimaryAndConfiguredSmolFail(t *testing.T) {
 	if err != nil || result.Model != "google/"+flash || !strings.HasPrefix(result.Fallback, "llm:local/primary:") {
 		t.Fatalf("missing Google smol fallback: %+v, %v", result, err)
 	}
-	catalog.requireRequests(t, false, "primary", "chosen", flash)
+	catalog.requireRequests(t, "primary", "chosen", flash)
 }
 
 func reviewTier(cfg *config.Config) {
@@ -36,7 +36,7 @@ func TestJudgePreservesUserSmolOrderWithoutRetriesOrRequestsAfterSuccess(t *test
 	if err != nil || result.Model != "local/first" {
 		t.Fatalf("wrong user preset fallback: %+v, %v", result, err)
 	}
-	catalog.requireRequests(t, false, "primary", "chosen", "second", "first")
+	catalog.requireRequests(t, "primary", "chosen", "second", "first")
 }
 
 func TestSelectedSmolKeepsPrimaryCooldownAcrossDecisions(t *testing.T) {
@@ -48,7 +48,7 @@ func TestSelectedSmolKeepsPrimaryCooldownAcrossDecisions(t *testing.T) {
 			t.Fatalf("smol selection = %+v, %v", result, err)
 		}
 	}
-	catalog.requireRequests(t, false, "chosen", "PRIMARY", "second", "PRIMARY", "second")
+	catalog.requireRequests(t, "chosen", "PRIMARY", "second", "PRIMARY", "second")
 }
 
 func TestDeciderPickerListsOnlyUsableSmolModelsInTierOrder(t *testing.T) {

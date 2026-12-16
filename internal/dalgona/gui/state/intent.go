@@ -60,7 +60,9 @@ type (
 		Turn   string
 	}
 	Answer struct {
+		Link    client.Link
 		Request RequestKey
+		Arrival uint64
 		Result  jsontext.Value
 	}
 	RetryDetails     struct{ Request RequestKey }
@@ -313,17 +315,17 @@ func (m *machine) pendingRequest(key RequestKey) (*endpointState, *threadState, 
 
 func (i Answer) apply(m *machine) {
 	ep, ts, rq := m.pendingRequest(i.Request)
-	if rq == nil || !ep.live {
+	if rq == nil || !ep.connectedOn(i.Link) || rq.arrival != i.Arrival {
 		m.notify(Notice{Endpoint: i.Request.Thread.Endpoint, Thread: i.Request.Thread.Thread, Text: "This request can no longer be answered from here"})
 		return
 	}
-	to, waiting := ep.responders[rq.id]
+	to := ep.recipient(i.Request.Thread.Thread, rq)
 	switch {
-	case rq.params == nil || !waiting || to.answered && rq.warning == nil:
+	case rq.params == nil || to == nil || rq.answeredBy(to):
 		m.notify(Notice{Endpoint: ep.id, Thread: i.Request.Thread.Thread, Text: "This request is no longer waiting for an answer"})
 		return
 	case to.answered:
-		m.emit(respondEffect{link: ep.link, thread: ts.key, request: rq.id, result: i.Result})
+		m.emit(respondEffect{link: ep.link, thread: i.Request.Thread, request: rq.id, arrival: i.Arrival, result: i.Result})
 	default:
 		m.answer(to, reply{result: i.Result})
 	}
@@ -333,15 +335,20 @@ func (i Answer) apply(m *machine) {
 }
 
 func (m *machine) responded(msg respondedMsg) {
-	_, ts := m.thread(msg.thread)
-	if ts == nil || ts.proj == nil {
+	ep, ts, rq := m.pendingRequest(RequestKey{Thread: msg.thread, Request: msg.request})
+	if rq == nil || !ep.connectedOn(msg.link) || rq.arrival != msg.arrival {
 		return
 	}
-	if rq := ts.proj.request(msg.request); rq != nil {
+	if !rq.answered || rq.warning != nil || ep.recipient(msg.thread.Thread, rq) == nil {
+		return
+	}
+	text := "Could not send the corrected answer"
+	if !rq.structured {
 		rq.answered, rq.warning = false, &AnswerWarning{Message: msg.err.Error()}
 		m.touch(ts)
+		text += ": " + msg.err.Error()
 	}
-	m.notify(Notice{Endpoint: msg.thread.Endpoint, Thread: msg.thread.Thread, Text: fmt.Sprintf("Could not send the corrected answer: %v", msg.err)})
+	m.notify(Notice{Endpoint: msg.thread.Endpoint, Thread: msg.thread.Thread, Text: text})
 }
 
 func (i RetryDetails) apply(m *machine) {

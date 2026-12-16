@@ -773,7 +773,7 @@ function fileApproval(id: string, itemId: string): ApprovalRequest {
 	};
 }
 
-function sandboxQuestion(id: string, itemId: string): QuestionRequest {
+function sandboxQuestion(id: string, itemId: string) {
 	return {
 		id,
 		method: "item/tool/requestUserInput",
@@ -801,7 +801,7 @@ function sandboxQuestion(id: string, itemId: string): QuestionRequest {
 				],
 			},
 		],
-	};
+	} satisfies QuestionRequest;
 }
 
 describe("request queue", () => {
@@ -1562,6 +1562,79 @@ describe("page live regions", () => {
 		expect(page.every((node) => node.classList.contains("notices"))).toBe(true);
 		return page;
 	}
+
+	test("expanded commands and Full text announce copy results only on the active surface", async () => {
+		const { session } = connectedSession();
+		session.transcript = {
+			...session.transcript,
+			threadId: "thread-1",
+			items: ["pwd", "date"].map((command) => ({
+				id: command,
+				turnId: "turn",
+				kind: "commandExecution" as const,
+				command,
+				status: "completed",
+				output: "",
+				exitCode: 0,
+				durationMs: null,
+			})),
+		};
+		const copy = vi
+			.spyOn(navigator.clipboard, "writeText")
+			.mockResolvedValueOnce(undefined)
+			.mockRejectedValue(new Error("blocked"));
+		try {
+			render(App, { props: { session } });
+			const status = requireNoticeRegionsOnly()[1];
+			const transcript = screen.getByRole("region", { name: "Transcript" });
+			const rows = within(transcript).getAllByRole("listitem");
+			for (const row of rows) {
+				await fireEvent.click(
+					within(row).getByRole("button", { expanded: false }),
+				);
+			}
+			expect(requireNoticeRegionsOnly()[1]).toBe(status);
+			const [first, second] = rows;
+			if (!first || !second) throw new Error("Missing command rows");
+			const copyButton = { name: "Copy command" };
+			await fireEvent.click(within(first).getByRole("button", copyButton));
+			expect(first.textContent).toContain("Command copied");
+			expect(status?.textContent).toContain("Command copied");
+			await fireEvent.click(
+				within(second).getByRole("button", { name: "Open full text" }),
+			);
+			const review = screen.getByRole("dialog", { name: "Full text" });
+			const reviewStatus = within(review).getByRole("status");
+			expect(reviewStatus.textContent).toBe("");
+			const pageText = status?.textContent;
+			await fireEvent.click(within(review).getByRole("button", copyButton));
+			expect(copy.mock.calls).toEqual([["pwd"], ["date"]]);
+			expect(review.textContent).toContain(
+				"Select the command to copy it manually.",
+			);
+			expect(reviewStatus.textContent).toBe(
+				"Unable to copy. Select the command to copy it manually.",
+			);
+			expect(review.querySelectorAll(liveSelector)).toHaveLength(1);
+			expect(status?.textContent).toBe(pageText);
+			await fireEvent.click(
+				within(review).getByRole("button", { name: "Close" }),
+			);
+			await fireEvent.click(within(second).getByRole("button", copyButton));
+			expect(copy.mock.calls).toEqual([["pwd"], ["date"], ["date"]]);
+			expect(second.textContent).toContain(
+				"Select the command to copy it manually.",
+			);
+			expect(status?.textContent).toContain(
+				"Select the command to copy it manually.",
+			);
+			expect(review.querySelector(liveSelector)).toBeNull();
+			expect(requireNoticeRegionsOnly()[1]).toBe(status);
+		} finally {
+			copy.mockRestore();
+			session.stop();
+		}
+	});
 
 	test("the page has one status region and one alert region while a panel and the composer show their own errors", async () => {
 		const { session } = connectedSession();

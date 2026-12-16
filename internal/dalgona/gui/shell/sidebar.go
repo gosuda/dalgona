@@ -23,6 +23,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -30,10 +31,7 @@ import (
 
 const (
 	sidebarDefaultWidth theme.Dp = 272
-	sidebarMinResize    theme.Dp = 200
-	sidebarMaxResize    theme.Dp = 420
 	sidebarResizeEdge   theme.Dp = 4
-	narrowDrawerCap     theme.Dp = 304
 
 	sidebarToggleLabel   = "Show sidebar"
 	sidebarCollapseLabel = "Hide sidebar"
@@ -62,7 +60,8 @@ type sidebarState struct {
 	collapseTip chrome.Tooltip
 	waitingBtn  widget.Clickable
 	waitingOnly bool
-	filter      *platform.Editor
+	filter      *editor.Editor
+	filterInput *platform.EditorInput
 	onChange    func(width int, collapsed bool)
 }
 
@@ -86,19 +85,20 @@ func clampSidebarWidth(w int) int {
 	if w <= 0 {
 		return int(sidebarDefaultWidth)
 	}
-	return min(max(w, int(sidebarMinResize)), int(sidebarMaxResize))
+	return min(max(w, int(theme.RailMin)), int(theme.RailMax))
 }
 
-func (st *sidebarState) ensureFilter() *platform.Editor {
+func (st *sidebarState) ensureFilter() *editor.Editor {
 	if st.filter != nil {
 		return st.filter
 	}
-	ed, err := platform.NewEditor(textinput.Policy{
+	source := platform.NewEditorInput()
+	ed, err := editor.New(textinput.Policy{
 		Lines: textinput.SingleLine,
 		Limit: textinput.Limit{Unit: textinput.Bytes, Max: filterByteLimit},
-	}, textinput.Draft{})
+	}, textinput.Draft{}, source)
 	if err == nil {
-		st.filter = ed
+		st.filter, st.filterInput = ed, source
 	}
 	return st.filter
 }
@@ -159,13 +159,13 @@ func (s *Shell) updateFilterEditor(gtx layout.Context) {
 	if ed == nil {
 		return
 	}
-	ed.Clipboard, ed.Wake = s.clipboard, s.wake
+	s.sidebar.filterInput.Clipboard, s.sidebar.filterInput.Wake = s.clipboard, s.wake
 	for {
 		ev, ok := ed.Update(gtx)
 		if !ok {
 			return
 		}
-		if ev.Kind == platform.EditorCancel {
+		if ev.Kind == editor.Cancel {
 			_ = ed.SetDraft(textinput.Draft{})
 			s.focus.request(s.restoreTarget())
 		}
@@ -187,14 +187,14 @@ func (s *Shell) updateDrawerScrim(gtx layout.Context) {
 
 func (s *Shell) sidebarLimit(gtx layout.Context) int {
 	if !s.drawerDocked() {
-		return int(sidebarMaxResize)
+		return int(theme.RailMax)
 	}
 	room := gtx.Constraints.Max.X - chrome.Dp(gtx, theme.WorkspaceMinWidth) - chrome.Dp(gtx, theme.DrawerMinWidth)
-	return min(int(sidebarMaxResize), int(float32(room)/max(gtx.Metric.PxPerDp, 0.01)))
+	return min(int(theme.RailMax), int(float32(room)/max(gtx.Metric.PxPerDp, 0.01)))
 }
 
 func (s *Shell) updateSidebarResize(gtx layout.Context) {
-	limits := dividerRange{int(sidebarMinResize), s.sidebarLimit(gtx), 1}
+	limits := dividerRange{int(theme.RailMin), s.sidebarLimit(gtx), 1}
 	current := min(s.sidebar.width, limits.upper)
 	if next := limits.width(gtx, &s.sidebar.resize, current); next != current {
 		s.setSidebarWidth(gtx, next)
@@ -363,7 +363,7 @@ func (s *Shell) filterField(gtx layout.Context, p theme.Palette) layout.Dimensio
 		Max: image.Pt(max(0, gtx.Constraints.Max.X-2*padX), gtx.Constraints.Max.Y),
 	}
 	call, edDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
-		return ed.Layout(gtx, platform.EditorStyle{
+		return ed.Layout(gtx, editor.Style{
 			Shaper:          s.shaper,
 			Font:            font(platform.ProseFace, theme.WeightText),
 			Size:            unit.Sp(theme.SizeSmall),
@@ -498,7 +498,7 @@ func (s *Shell) layoutNarrowDrawer(gtx layout.Context, f frame) {
 	scrimStack := clip.Rect(scrim).Push(gtx.Ops)
 	s.sidebar.scrim.Add(gtx.Ops)
 	scrimStack.Pop()
-	drawerW := min(chrome.Dp(gtx, narrowDrawerCap), max(chrome.Dp(gtx, theme.SidebarMinWidth), size.X-chrome.Dp(gtx, theme.Space8)))
+	drawerW := min(chrome.Dp(gtx, theme.ThreadListStackCap), max(chrome.Dp(gtx, theme.RailMin), size.X-chrome.Dp(gtx, theme.Space8)))
 	drawerW = min(drawerW, size.X)
 	shownW := int(math.Round(float64(drawerW) * float64(progress)))
 	if shownW <= 0 {

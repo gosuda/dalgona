@@ -1,12 +1,66 @@
 package agent
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 )
+
+func TestGateCommandBoundsUnacknowledgedStop(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		stallReads bool
+		cause      error
+	}{
+		{name: "interrupt between reads", cause: errInterrupted},
+		{name: "timeout during read", cause: errGateTimeout, stallReads: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				stop, release := context.WithTimeout(t.Context(), 20*time.Second)
+				defer release()
+				run := &stalledExecRunner{stop: stop, stallReads: test.stallReads}
+				w := worker{t: &Thread{runner: run}}
+				ctx, cancel := context.WithTimeoutCause(t.Context(), time.Millisecond, test.cause)
+				defer cancel()
+				started := time.Now()
+				_, _, err := w.collectGateOutput(ctx, "gate-1")
+				requireUnconfirmedGateStop(t, err, test.cause, run.signals)
+				if elapsed := time.Since(started); elapsed > 9*time.Second || elapsed <= time.Millisecond {
+					t.Fatalf("gate cleanup took %v, want a fresh bounded stop window", elapsed)
+				}
+			})
+		})
+	}
+}
+
+func TestGateCommandPreservesReadFailureWhileStopping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		readErr := errors.New("gate output unavailable")
+		run := &readFailingRunner{readErr: readErr}
+		w := worker{t: &Thread{runner: run}}
+		_, _, err := w.collectGateOutput(t.Context(), "gate-2")
+		requireUnconfirmedGateStop(t, err, readErr, run.signals)
+	})
+}
+
+func requireUnconfirmedGateStop(t *testing.T, err, cause error, signals []runner.Signal) {
+	t.Helper()
+	if !errors.Is(err, cause) || !errors.Is(err, runner.ErrExitTimeout) {
+		t.Fatalf("gate error = %v, want %v and an unconfirmed exit", err, cause)
+	}
+	if !slices.Equal(signals, []runner.Signal{runner.SignalTerm, runner.SignalKill}) {
+		t.Fatalf("gate signals = %v, want TERM then KILL", signals)
+	}
+}
 
 func TestReadOnlyThreadRefusesAndSkipsGateCommand(t *testing.T) {
 	t.Parallel()

@@ -6,6 +6,38 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
+func TestTerminalSettingsKeepFileFallbacksOnReload(t *testing.T) {
+	for _, product := range []config.Product{config.ProductDal, config.ProductDalgona} {
+		t.Run(string(product), func(t *testing.T) {
+			cfg, err := loadConfig(t, product, "icons = \"ascii\"\nreduce_motion = true", "icons = \"unicode\"\nreduce_motion = false", config.Flags{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireConfigValue(t, cfg.Icons, config.IconsUnicode)
+			requireConfigValue(t, cfg.Setting("reduce_motion"), false)
+
+			writeConfigFile(t, cfg.Home, "settings.toml", "notifications = false")
+			fresh, err := cfg.ReloadSettings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireConfigValue(t, fresh.Icons, "ascii")
+			requireConfigValue(t, fresh.Setting("reduce_motion"), true)
+
+			if _, err = fresh.CommitSettings("", nil, config.SettingEdit{Key: "theme", Value: "night"}); err != nil {
+				t.Fatal(err)
+			}
+			writeConfigFile(t, cfg.Home, "config.toml", "icons = \"nerd\"\nreduce_motion = false")
+			restarted, err := config.LoadWithHome(product, cfg.Home, cfg.Cwd, config.Flags{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireConfigValue(t, restarted.Icons, config.IconsNerd)
+			requireConfigValue(t, restarted.Setting("reduce_motion"), false)
+		})
+	}
+}
+
 func TestFileOnlyEditStyleDoesNotBlockSettingsReloadOrWrite(t *testing.T) {
 	home := t.TempDir()
 	writeConfigFile(t, home, "config.toml", "edit_style = \"replace\"\n")

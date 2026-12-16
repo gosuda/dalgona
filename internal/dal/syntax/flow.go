@@ -63,9 +63,9 @@ func QueryFlow(ctx context.Context, q FlowQuery) (FlowResult, error) {
 	if err != nil {
 		return FlowResult{}, err
 	}
-	symbols, err := resolveFlowTargets(ctx, absRoot, q)
+	symbols, targetCut, err := resolveFlowTargets(ctx, absRoot, q)
 	if err != nil || len(symbols) == 0 {
-		return FlowResult{}, err
+		return FlowResult{Truncated: targetCut}, err
 	}
 	return runFlowScan(ctx, absRoot, symbols, q)
 }
@@ -89,8 +89,8 @@ func runFlowScan(ctx context.Context, absRoot string, symbols []string, q FlowQu
 		return FlowResult{}, err
 	}
 	modified := normalizeModifiedPaths(absRoot, q.ModifiedPaths)
-	updated, untouched := collectFlowCallers(jobs, graphs, needles, modified)
-	return finishFlowResult(symbols, updated, untouched, scanCut, flowCallerLimit(q.MaxCallers)), nil
+	updated, untouched, graphCut := collectFlowCallers(jobs, graphs, needles, modified)
+	return finishFlowResult(symbols, updated, untouched, scanCut || graphCut, flowCallerLimit(q.MaxCallers)), nil
 }
 
 func flowCallerLimit(limit int) int {
@@ -111,9 +111,9 @@ func finishFlowResult(symbols []string, updated, untouched []FlowCaller, scanCut
 	}
 }
 
-func resolveFlowTargets(ctx context.Context, absRoot string, q FlowQuery) ([]string, error) {
+func resolveFlowTargets(ctx context.Context, absRoot string, q FlowQuery) ([]string, bool, error) {
 	if auth.ContainsSecretPlaceholder(q.TargetPath) {
-		return nil, nil
+		return nil, false, nil
 	}
 	var out []string
 	for _, raw := range q.Symbols {
@@ -122,42 +122,42 @@ func resolveFlowTargets(ctx context.Context, absRoot string, q FlowQuery) ([]str
 		}
 	}
 	if len(out) == 0 && strings.TrimSpace(q.TargetPath) != "" {
-		found, err := symbolsFromTargetPath(ctx, absRoot, q.TargetPath)
-		if err != nil {
-			return nil, err
+		found, stopped, err := symbolsFromTargetPath(ctx, absRoot, q.TargetPath)
+		if err != nil || stopped {
+			return nil, stopped, err
 		}
 		out = found
 	}
 	slices.Sort(out)
-	return slices.Compact(out), nil
+	return slices.Compact(out), false, nil
 }
 
-func symbolsFromTargetPath(ctx context.Context, absRoot, targetPath string) ([]string, error) {
+func symbolsFromTargetPath(ctx context.Context, absRoot, targetPath string) ([]string, bool, error) {
 	rel, err := cleanWorkspaceRel(absRoot, targetPath)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	lang, ok := ForPath(rel)
 	if !ok || !lang.HasDefinitions() {
-		return nil, nil
+		return nil, false, nil
 	}
 	absPath := filepath.Join(absRoot, filepath.FromSlash(rel))
 	if pathErr := checkPathWithinRoot(absRoot, absPath); pathErr != nil {
-		return nil, pathErr
+		return nil, false, pathErr
 	}
 	data, ok := readBoundedWithinRoot(absRoot, absPath, defaultWorkspaceMaxFileBytes)
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	symbols, report, err := lang.NewParser().Symbols(ctx, data)
 	if err != nil || report.Stopped {
-		return nil, err
+		return nil, report.Stopped, err
 	}
 	out := make([]string, 0, len(symbols))
 	for _, sym := range symbols {
 		out = append(out, sym.Qualified())
 	}
-	return out, nil
+	return out, false, nil
 }
 
 func checkPathWithinRoot(absRoot, absPath string) error {
@@ -229,10 +229,12 @@ func normalizeModifiedPaths(absRoot string, paths []string) map[string]bool {
 	return set
 }
 
-func collectFlowCallers(jobs []workspaceJob, graphs []flowFileGraph, needles map[string]bool, modified map[string]bool) ([]FlowCaller, []FlowCaller) {
+func collectFlowCallers(jobs []workspaceJob, graphs []flowFileGraph, needles map[string]bool, modified map[string]bool) ([]FlowCaller, []FlowCaller, bool) {
 	var updated, untouched []FlowCaller
+	stopped := false
 	for i, job := range jobs {
 		if graphs[i].report.Stopped {
+			stopped = true
 			continue
 		}
 		isUpdated := modified[job.rel]
@@ -245,7 +247,7 @@ func collectFlowCallers(jobs []workspaceJob, graphs []flowFileGraph, needles map
 	}
 	slices.SortFunc(updated, compareFlowCaller)
 	slices.SortFunc(untouched, compareFlowCaller)
-	return updated, untouched
+	return updated, untouched, stopped
 }
 
 func extractFileCallers(job workspaceJob, graph Graph, needles map[string]bool, isUpdated bool) []FlowCaller {

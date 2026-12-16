@@ -223,8 +223,8 @@ var commitUnknown = tool.Outcome{
 	Status: tool.StatusIndeterminate, Commit: tool.CommitUnknown, Reason: tool.ReasonCommitUnknown, Class: tool.ErrClassIO,
 }
 
-func editCase(name, input string, want tool.Outcome, steps ...fixtureStep) outcomeCase {
-	return outcomeCase{name: name, input: input, want: want, steps: steps}
+func editCase(name, input string, want tool.Outcome) outcomeCase {
+	return outcomeCase{name: name, input: input, want: want}
 }
 
 func (c outcomeCase) execute(t *testing.T, style Style) error {
@@ -631,8 +631,8 @@ func proofCases() []outcomeCase {
 		{name: "C15/REM with an unknown reference", input: "[f.txt@{foreign}]\nREM\n", contains: "snapshot: unknown reference", want: withRecovery(unknownReference, readUnknown("f.txt"))},
 		{name: "C15/MV with an unknown reference", input: "[f.txt@{foreign}]\nMV g.txt\n", contains: "snapshot: unknown reference", want: withRecovery(unknownReference, readUnknown("f.txt"))},
 		{name: "C15/expired reference", input: "[f.txt@{ref}]\nPUT 1:\n+x\n", steps: []fixtureStep{expireReferences}, contains: "snapshot: expired reference", want: withRecovery(expiredReference, readUnknown("f.txt"))},
-		{name: "C15/unobserved range", styles: enhancedOnly, input: "[f.txt@{ref}]\nPUT 2:\n+x\n", steps: []fixtureStep{partial}, suffix: needsRead, want: withRecovery(unobserved, knownRead("f.txt", lineRanges(2, 2), nil))},
-		{name: "C15/unobserved final row", styles: enhancedOnly, input: "[f.txt@{ref}]\nPUT >3:\n+x\n", steps: []fixtureStep{unterminated}, suffix: needsRead, want: withRecovery(unobserved, knownRead("f.txt", lineRanges(3, 3), nil))},
+		{name: "C15/unobserved range", styles: enhancedOnly, input: "[f.txt@{ref}]\nPUT 2:\n+x\n", steps: []fixtureStep{partial}, suffix: needsRead, want: withRecovery(unobserved, knownRead(lineRanges(2, 2), nil))},
+		{name: "C15/unobserved final row", styles: enhancedOnly, input: "[f.txt@{ref}]\nPUT >3:\n+x\n", steps: []fixtureStep{unterminated}, suffix: needsRead, want: withRecovery(unobserved, knownRead(lineRanges(3, 3), nil))},
 		{name: "C15/removed path", input: "[f.txt@{ref}]\nPUT 1:\n+x\n", steps: []fixtureStep{forgetPath}, suffix: "is stale: snapshot: path changed. Read again", want: withRecovery(removedPath, readUnknown("f.txt"))},
 	}
 }
@@ -693,8 +693,7 @@ func requireNoOutcome(t *testing.T, err error) {
 	if err == nil {
 		t.Fatal("the call succeeded")
 	}
-	var failure *tool.OutcomeError
-	if errors.As(err, &failure) {
+	if failure, ok := errors.AsType[*tool.OutcomeError](err); ok {
 		t.Fatalf("legacy error %q carries the outcome %+v", err, failure.Outcome)
 	}
 }

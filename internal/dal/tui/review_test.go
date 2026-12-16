@@ -416,7 +416,7 @@ func TestReviewRowsFitTheScreenWidthMethod(t *testing.T) {
 			if got := lineCount(content); got > 7 {
 				t.Fatalf("method %v: review has %d rows, want at most 7:\n%s", method, got, content)
 			}
-			for _, line := range strings.Split(content, "\n") {
+			for line := range strings.SplitSeq(content, "\n") {
 				if cells := m.screen.cells(line); cells > 39 {
 					t.Fatalf("method %v: review row has %d cells, want at most 39: %q", method, cells, line)
 				}

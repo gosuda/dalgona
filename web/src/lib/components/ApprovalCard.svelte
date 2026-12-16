@@ -1,5 +1,6 @@
 <script lang="ts">
 import DiffCard from "#lib/components/DiffCard.svelte";
+import { scrollDetails } from "#lib/decisionScroll.ts";
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import { approvalText } from "#lib/text/display.ts";
@@ -31,21 +32,6 @@ const shortcuts: Readonly<Record<string, ApprovalDecision>> = {
 	Escape: "cancel",
 };
 
-const lineStep = 48;
-
-function pageStep(body: HTMLElement): number {
-	return Math.max(lineStep, body.clientHeight - lineStep);
-}
-
-const scrolls: Readonly<Record<string, (body: HTMLElement) => void>> = {
-	ArrowUp: (body) => body.scrollBy({ top: -lineStep, behavior: "auto" }),
-	ArrowDown: (body) => body.scrollBy({ top: lineStep, behavior: "auto" }),
-	PageUp: (body) => body.scrollBy({ top: -pageStep(body), behavior: "auto" }),
-	PageDown: (body) => body.scrollBy({ top: pageStep(body), behavior: "auto" }),
-	Home: (body) => body.scrollTo({ top: 0, behavior: "auto" }),
-	End: (body) => body.scrollTo({ top: body.scrollHeight, behavior: "auto" }),
-};
-
 const title = $derived(
 	request.method === "item/fileChange/requestApproval"
 		? "Apply these changes?"
@@ -68,15 +54,6 @@ function isEditable(target: EventTarget | null): boolean {
 	);
 }
 
-function scrollDetails(event: KeyboardEvent, target: Node): void {
-	const scroll = scrolls[event.key];
-	if (scroll === undefined || details === undefined) return;
-	if (details.contains(target)) return;
-	if (details.scrollHeight <= details.clientHeight) return;
-	event.preventDefault();
-	scroll(details);
-}
-
 function onKeydown(event: KeyboardEvent): void {
 	if (isImeKey(event)) return;
 	if (!(event.target instanceof Node) || !card?.contains(event.target)) return;
@@ -84,7 +61,7 @@ function onKeydown(event: KeyboardEvent): void {
 	if (isEditable(event.target)) return;
 	const decision = shortcuts[event.key];
 	if (decision === undefined) {
-		scrollDetails(event, event.target);
+		scrollDetails(event, event.target, details);
 		return;
 	}
 	event.preventDefault();

@@ -179,7 +179,7 @@ func TestAskCancelDuringQueuedOfferResolvesInterrupted(t *testing.T) {
 		thread := newHarness(t).start()
 		updates := thread.Subscribe()
 		release := make(chan struct{})
-		if err := thread.do(t.Context(), func(*actor) { <-release }); err != nil {
+		if err := thread.do(func(*actor) { <-release }); err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())

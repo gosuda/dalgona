@@ -635,7 +635,7 @@ func enqueueFingerprints(t *testing.T, r *Reporter, ctx context.Context, fps []s
 func drainToPause(t *testing.T, r *Reporter, ctx context.Context, clock *manualClock) {
 	t.Helper()
 	wantPaused := "failure reporting paused: local limit reached"
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		clock.Advance(61 * time.Second)
 		if err := r.Drain(ctx); err != nil && err.Error() == wantPaused {
 			break
@@ -774,7 +774,7 @@ func TestReporterQueueFullAndMissingClient(t *testing.T) {
 
 func fillQueueEntries(t *testing.T, r *Reporter, ctx context.Context) {
 	t.Helper()
-	for i := 0; i < maxQueueEntries; i++ {
+	for i := range maxQueueEntries {
 		fp := strings.Repeat("abcdef0123456789", 4)[:62] + pad2(i)
 		if err := r.Enqueue(ctx, testRecord(fp)); err != nil {
 			t.Fatalf("Enqueue %d: %v", i, err)

@@ -108,7 +108,7 @@ func (w *worker) handleGateFailure(ctx context.Context, cmd string, exitCode int
 		return false, err
 	}
 	if w.gateAttempts >= maxGateAttempts {
-		msg, maskErr := w.t.host.mask(fmt.Sprintf("gate command %q failed after %d attempts (exit %d): %s", maskedCmd, w.gateAttempts, exitCode, singleLinePreview(maskedOutput, stubFirstLineLimit)))
+		msg, maskErr := w.t.host.mask(fmt.Sprintf("gate command %q failed after %d attempts (exit %d): %s", maskedCmd, w.gateAttempts, exitCode, singleLinePreview(maskedOutput)))
 		if maskErr != nil {
 			return false, maskErr
 		}
@@ -164,11 +164,13 @@ func (w *worker) collectGateOutput(ctx context.Context, id string) (int, string,
 	for {
 		out, err := w.t.runner.Read(ctx, id, offset)
 		if err != nil {
-			_ = w.t.runner.Signal(context.Background(), id, runner.SignalKill)
-			return 0, "", fmt.Errorf("gate command read: %w", err)
+			if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+				err = context.Cause(ctx)
+			}
+			return 0, "", w.stopGateCommand(ctx, id, fmt.Errorf("gate command read: %w", err))
 		}
-		if len(out.Data) > 0 && buf.Len() < gateOutputLimit {
-			buf.Write(out.Data[:min(len(out.Data), gateOutputLimit-buf.Len())])
+		if n := min(len(out.Data), gateOutputLimit-buf.Len()); n > 0 {
+			buf.Write(out.Data[:n])
 		}
 		offset = max(out.Next, offset+int64(len(out.Data)))
 		if out.Exit != nil {
@@ -176,11 +178,21 @@ func (w *worker) collectGateOutput(ctx context.Context, id string) (int, string,
 		}
 		select {
 		case <-ctx.Done():
-			_ = w.t.runner.Signal(context.Background(), id, runner.SignalKill)
-			return 1, buf.String(), context.Cause(ctx)
+			return 1, buf.String(), w.stopGateCommand(ctx, id, context.Cause(ctx))
 		case <-ticker.C:
 		}
 	}
+}
+
+func (w *worker) stopGateCommand(ctx context.Context, id string, cause error) error {
+	grace := 500 * time.Millisecond
+	if errors.Is(cause, errGateTimeout) {
+		grace = 5 * time.Second
+	}
+	if err := runner.StopAndAwaitExit(ctx, w.t.runner, id, grace); err != nil {
+		return errors.Join(cause, runner.ErrExitTimeout)
+	}
+	return cause
 }
 
 func gateShellArgv(cmd string) []string {

@@ -461,7 +461,7 @@ func (inv schemaInventory) hasMethod(name string) bool {
 func parseProtocolTextTable(docText string) map[string]bool {
 	out := map[string]bool{}
 	inTable := false
-	for _, line := range strings.Split(docText, "\n") {
+	for line := range strings.SplitSeq(docText, "\n") {
 		if strings.HasPrefix(line, "|Method|Checked locations|") {
 			inTable = true
 			continue
@@ -476,7 +476,7 @@ func parseProtocolTextTable(docText string) map[string]bool {
 		if isSeparatorRow(cells) {
 			continue
 		}
-		for _, part := range strings.Split(cells[0], ",") {
+		for part := range strings.SplitSeq(cells[0], ",") {
 			if name := stripBackticks(strings.TrimSpace(part)); name != "" {
 				out[name] = true
 			}

@@ -9,24 +9,35 @@ import (
 )
 
 const (
-	liveOnGlyph   = "\u25aa"
-	liveOffGlyph  = "\u25ab"
 	liveFrameRate = 500 * time.Millisecond
 	motionTick    = time.Second
 	hintWindow    = 2000 * time.Millisecond
 )
 
-func newSpinner(motion bool) spinner.Model {
-	if !motion {
-		return spinner.New(spinner.WithSpinner(spinner.Spinner{Frames: []string{liveOnGlyph}, FPS: motionTick}))
-	}
-	return spinner.New(spinner.WithSpinner(spinner.Spinner{Frames: []string{liveOnGlyph, liveOffGlyph}, FPS: liveFrameRate}))
+func newSpinner(interval time.Duration, frames ...string) spinner.Model {
+	return spinner.New(spinner.WithSpinner(spinner.Spinner{Frames: frames, FPS: interval}))
 }
 
 func (m *model) applyMotion(msg tea.EnvMsg) {
-	m.screen.motion = msg.Getenv("DAL_NO_MOTION") == ""
-	m.screen.spin = newSpinner(m.screen.motion)
-	m.screen.ticking = false
+	m.screen.envNoMotion = msg.Getenv("DAL_NO_MOTION") != "" || msg.Getenv("NO_MOTION") != ""
+	m.syncMotion()
+}
+
+func (m *model) syncMotion() {
+	s := &m.screen
+	s.motion = !s.envNoMotion && !s.reduceMotion
+	animate := s.motion && m.thread.state == stateRunning && len(m.approvals) == 0 && !m.leaving
+	icons := s.iconSet()
+	frames := s.spin.Spinner.Frames
+	if len(frames) > 0 && frames[0] == icons.solid && (len(frames) > 1) == animate {
+		return
+	}
+	s.ticking = false
+	if animate {
+		s.spin = newSpinner(liveFrameRate, icons.solid, icons.hollow)
+	} else {
+		s.spin = newSpinner(motionTick, icons.solid)
+	}
 }
 
 func (m *model) now() time.Time {
@@ -51,24 +62,64 @@ func (m *model) turnLive() bool {
 	return m.turnActiveState()
 }
 
+func (m *model) needsTick() bool {
+	if m.turnLive() {
+		return true
+	}
+	if m.leaving || len(m.approvals) == 0 {
+		return false
+	}
+	now := m.now()
+	for i := range m.approvals {
+		if m.approvals[i].deadline.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *screenState) stopTick() {
+	if s.ticking {
+		s.spin, s.ticking = newSpinner(motionTick, s.iconSet().solid), false
+	}
+}
+
 func (m *model) scheduleTick() tea.Cmd {
-	if m.screen.ticking || !m.turnLive() {
+	m.syncMotion()
+	if !m.needsTick() {
+		m.screen.stopTick()
+		return nil
+	}
+	if m.screen.ticking {
 		return nil
 	}
 	m.screen.ticking = true
-	return m.conn.link.scope(m.screen.spin.Tick)
+	tick := m.screen.spin.Tick().(spinner.TickMsg)
+	return m.conn.link.scope(tea.Tick(m.screen.spin.Spinner.FPS, func(at time.Time) tea.Msg {
+		tick.Time = at
+		return tick
+	}))
+}
+
+func (s *screenState) currentTick(msg spinner.TickMsg) bool {
+	if !s.ticking {
+		return false
+	}
+	expected := s.spin.Tick().(spinner.TickMsg)
+	expected.Time = msg.Time
+	return msg == expected
 }
 
 func (m *model) updateTick(msg spinner.TickMsg) tea.Cmd {
-	if msg.ID != 0 && msg.ID != m.screen.spin.ID() {
+	if !m.screen.currentTick(msg) {
+		return nil
+	}
+	if !m.needsTick() {
+		m.screen.stopTick()
 		return nil
 	}
 	spin, command := m.screen.spin.Update(msg)
 	m.screen.spin = spin
-	if command == nil || !m.turnLive() {
-		m.screen.ticking = false
-		return nil
-	}
 	return m.conn.link.scope(command)
 }
 
@@ -77,8 +128,8 @@ func (m *model) clearActiveTimers() {
 	m.thread.turnStartedAt = time.Time{}
 	m.thread.turnSent = false
 	m.thread.interruptPending = false
-	if !m.turnLive() {
-		m.screen.ticking = false
+	if !m.needsTick() {
+		m.screen.stopTick()
 	}
 }
 
@@ -86,10 +137,7 @@ func (m *model) retryRemaining() (time.Duration, bool) {
 	if m.live.retryUntil.IsZero() || m.leaving || !m.turnActiveState() {
 		return 0, false
 	}
-	left := m.live.retryUntil.Sub(m.now())
-	if left < 0 {
-		left = 0
-	}
+	left := max(m.live.retryUntil.Sub(m.now()), 0)
 	return left, true
 }
 

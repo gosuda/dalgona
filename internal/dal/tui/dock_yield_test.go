@@ -193,7 +193,7 @@ func acceptedExecApproval(t *testing.T, think time.Duration) {
 		time.Sleep(time.Second)
 		synctest.Wait()
 		run.send(commandOutput("seq 1 40", numberedOutput(40)))
-		run.waitFor(t, "exec row printed", func(h, s string) bool { return rowCount(h, s, "out-40") == 1 })
+		run.waitFor(t, "exec row printed", func(h, s string) bool { return rowCount(h, s, "seq 1 40") == 1 && rowCount(h, s, "out-40") == 0 })
 		between := rowsBetween(t, transcriptRows(run), "run the counter", "seq 1 40")
 		if len(between) != 1 || between[0] != "" {
 			t.Fatalf("rows between the prompt echo and the exec row = %q, want one blank separator row", between)

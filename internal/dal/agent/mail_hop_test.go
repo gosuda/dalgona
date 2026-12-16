@@ -33,7 +33,7 @@ func requireTurnHops(t *testing.T, h *harness, thread *Thread, want ...uint8) {
 
 func mailAtHopThree(t *testing.T, sender, recipient *Thread, operation string) event.MailMessage {
 	t.Helper()
-	mustMailAdvance(t, sender, "turn-1", 2)
+	mustMailAdvance(t, sender, 2)
 	message := mustMailOut(t, sender, MailOutRequest{
 		OriginTurnID: "turn-1", OperationID: operation, Text: "ping " + operation, To: recipientAddress(t, recipient),
 	})

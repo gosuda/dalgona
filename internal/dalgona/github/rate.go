@@ -83,7 +83,7 @@ func parseRetryAfter(raw string, now time.Time) time.Time {
 
 func nextLink(links []string) string {
 	for _, header := range links {
-		for _, part := range strings.Split(header, ",") {
+		for part := range strings.SplitSeq(header, ",") {
 			part = strings.TrimSpace(part)
 			if !strings.Contains(part, `rel="next"`) {
 				continue

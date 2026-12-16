@@ -1,3 +1,4 @@
+import { type stateWords, waitingReasons } from "./language.generated";
 import type {
 	AdvisorStatus,
 	AdvisorSummary,
@@ -46,28 +47,7 @@ export function threadTitle(
 	return thread.title || thread.preview || "Untitled thread";
 }
 
-export type StateKey =
-	| "inProgress"
-	| "awaitingApproval"
-	| "completed"
-	| "failed"
-	| "declined"
-	| "interrupted"
-	| "timedOut"
-	| "idle"
-	| "disconnected";
-
-export const stateWords: Readonly<Record<StateKey, string>> = {
-	inProgress: "Working",
-	awaitingApproval: "Waiting",
-	completed: "Done",
-	failed: "Failed",
-	declined: "Declined",
-	interrupted: "Stopped",
-	timedOut: "Timed out",
-	idle: "Ready",
-	disconnected: "Offline",
-};
+export type StateKey = keyof typeof stateWords;
 
 const stateKeys: Readonly<Record<string, StateKey>> = {
 	active: "inProgress",
@@ -84,19 +64,19 @@ const stateKeys: Readonly<Record<string, StateKey>> = {
 	disconnected: "disconnected",
 };
 
-const waitingFlags: readonly string[] = [
-	"waitingOnApproval",
-	"waitingOnUserInput",
-];
+export function waitingReason(flags: readonly string[] = []): string | null {
+	for (const flag of flags) {
+		if (flag === "waitingOnApproval") return waitingReasons.approval;
+		if (flag === "waitingOnUserInput") return waitingReasons.answer;
+	}
+	return null;
+}
 
 export function stateKey(
 	status: string,
 	activeFlags: readonly string[] = [],
 ): StateKey | null {
-	if (
-		status === "active" &&
-		activeFlags.some((flag) => waitingFlags.includes(flag))
-	) {
+	if (status === "active" && waitingReason(activeFlags) !== null) {
 		return "awaitingApproval";
 	}
 	return Object.hasOwn(stateKeys, status) ? (stateKeys[status] ?? null) : null;

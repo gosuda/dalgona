@@ -14,11 +14,11 @@ func TestRecoveredAnswerNeverPrintsOnlyTheObservedSuffix(t *testing.T) {
 		m := playTerminal(newModel(nil, Options{}, nil))
 		m.screen.width = 100
 		m = loadThread(t, m)
-		m, _ = drive(t, m, agentStarted("a1"))
-		m, _ = drive(t, m, agentDelta("a1", answer[:cut]))
+		m, _ = drive(t, m, agentStarted())
+		m, _ = drive(t, m, agentDelta(answer[:cut]))
 		m, _ = drive(t, m, resultMsg{op: "resumed", value: resumedTurn()})
-		m, _ = drive(t, m, agentStarted("a1"))
-		m, _ = drive(t, m, agentDelta("a1", answer[cut:]))
+		m, _ = drive(t, m, agentStarted())
+		m, _ = drive(t, m, agentDelta(answer[cut:]))
 		m, _ = drive(t, m, agentCompleted("a1", answer))
 		var rows []string
 		for _, row := range m.out.entries {

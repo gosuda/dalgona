@@ -2,9 +2,11 @@ package daltoki
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,12 +20,13 @@ import (
 )
 
 type fakePollStore struct {
-	mu       sync.Mutex
-	cursor   PollCursor
-	has      bool
-	saves    []PollCursor
-	admitted []Observation
-	seen     map[string]bool
+	mu                sync.Mutex
+	cursor            PollCursor
+	has               bool
+	saves             []PollCursor
+	admitted          []Observation
+	seen              map[string]bool
+	admitErr, saveErr error
 }
 
 func newFakePollStore() *fakePollStore {
@@ -39,6 +42,9 @@ func (f *fakePollStore) LoadCursor(ctx context.Context) (PollCursor, bool, error
 func (f *fakePollStore) SaveCursor(ctx context.Context, cursor PollCursor) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.saveErr != nil {
+		return f.saveErr
+	}
 	f.cursor = cursor
 	f.has = true
 	f.saves = append(f.saves, cursor)
@@ -48,6 +54,9 @@ func (f *fakePollStore) SaveCursor(ctx context.Context, cursor PollCursor) error
 func (f *fakePollStore) Admit(ctx context.Context, obs Observation) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.admitErr != nil && obs.Kind == "event" {
+		return false, f.admitErr
+	}
 	key := obs.DedupKey()
 	if f.seen[key] {
 		return false, nil
@@ -76,16 +85,17 @@ type routeRequest struct {
 }
 
 type routeHarness struct {
-	server         *httptest.Server
-	mu             sync.Mutex
-	requests       []routeRequest
-	failComments   bool
-	pageCap        int
-	pagesServed    int
-	etagEventsSeen []string
-	xPollInterval  string
-	rateReset      time.Time
-	labelled304    bool
+	server               *httptest.Server
+	mu                   sync.Mutex
+	requests             []routeRequest
+	failComments         bool
+	pageCap              int
+	pagesServed          int
+	etagEventsSeen       []string
+	xPollInterval        string
+	commentsPollInterval string
+	rateReset            time.Time
+	labelled304          bool
 }
 
 func (h *routeHarness) record(r *http.Request) {
@@ -194,6 +204,9 @@ func (h *routeHarness) serveIssues(w http.ResponseWriter, r *http.Request, t *te
 
 func (h *routeHarness) serveComments(w http.ResponseWriter, t *testing.T) {
 	t.Helper()
+	if h.commentsPollInterval != "" {
+		w.Header().Set("X-Poll-Interval", h.commentsPollInterval)
+	}
 	if h.failComments {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -236,7 +249,7 @@ func (h *routeHarness) serveEvents(w http.ResponseWriter, r *http.Request, t *te
 }
 
 func queryHas(query, key, value string) bool {
-	for _, part := range strings.Split(query, "&") {
+	for part := range strings.SplitSeq(query, "&") {
 		if part == key+"="+value {
 			return true
 		}
@@ -607,5 +620,67 @@ func TestEventsPhaseStaysIncompleteWhenBudgetBlocksLabelledRefetch(t *testing.T)
 	}
 	if !result.Cursor.Since.Equal(start) || result.Cursor.NextURL != "daltoki://events/octo/repo" {
 		t.Fatalf("cursor = %+v, want unchanged Since and events continuation", result.Cursor)
+	}
+}
+
+func seededPollCursor() PollCursor {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	return PollCursor{
+		Since:         start,
+		ScanStartedAt: start,
+		BoundaryIDs:   []int64{101, 999, 201, 888, 301, 302},
+		ETags:         []EndpointETag{{URL: "https://example.invalid/seeded", ETag: `"seed"`}},
+		Labelled:      map[string][]int64{"octo/repo": {3}, "octo/other": {9}},
+	}
+}
+
+func TestFailedPollCommentsWait(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, failed string
+		wait         time.Duration
+	}{
+		{"prior wait retained", "", 300 * time.Second},
+		{"longer wait on failed response", "420", 420 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			harness := newRouteHarness(t)
+			harness.xPollInterval, harness.commentsPollInterval, harness.failComments = "300", tc.failed, true
+			result, err := testPoller(t, harness, newFakePollStore()).Pass(t.Context())
+			if err == nil || result.Complete || result.Wait != tc.wait {
+				t.Fatalf("Pass err=%v result=%+v; want comments failure with wait %v", err, result, tc.wait)
+			}
+		})
+	}
+}
+
+func TestFailedPollPreservesLoadedCursor(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("poll store failure")
+	for _, tc := range []struct {
+		name string
+		fail func(*fakePollStore)
+	}{
+		{"failed event admission", func(store *fakePollStore) { store.admitErr = failure }},
+		{"failed save", func(store *fakePollStore) { store.saveErr = failure }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			harness := newRouteHarness(t)
+			harness.xPollInterval = "300"
+			store := newFakePollStore()
+			store.cursor, store.has = seededPollCursor(), true
+			want := seededPollCursor()
+			tc.fail(store)
+			result, err := testPoller(t, harness, store).Pass(t.Context())
+			if !errors.Is(err, failure) || result.Complete || result.Wait != 300*time.Second {
+				t.Errorf("Pass err=%v result=%+v; want injected failure with wait 300s", err, result)
+			}
+			loaded, found, err := store.LoadCursor(t.Context())
+			if err != nil || !found || len(store.saved()) != 0 || !reflect.DeepEqual(loaded, want) {
+				t.Errorf("LoadCursor=%+v found=%v err=%v saves=%v; want %+v", loaded, found, err, store.saved(), want)
+			}
+		})
 	}
 }

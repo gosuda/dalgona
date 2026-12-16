@@ -88,6 +88,9 @@ func (w *effortWire) serve() {
 	for scanner.Scan() {
 		w.dispatch(scanner.Bytes())
 	}
+	if err := scanner.Err(); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
+		w.t.Errorf("read effort requests: %v", err)
+	}
 	if err := w.side.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		w.t.Errorf("close wire peer side: %v", err)
 	}

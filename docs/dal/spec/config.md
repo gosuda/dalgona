@@ -139,7 +139,7 @@ patterns = ["token-[a-z0-9]{8,}"]
 builtin = false
 ```
 
-The table lists 17 interactive settings for `dalgona` and 14 for `dal`. Each product MUST use the keys listed for it.
+The table lists 18 interactive settings for `dalgona` and 15 for `dal`. Each product MUST use the keys listed for it.
 
 | Key | Values | Default | Wire name | Products |
 |---|---|---|---|---|
@@ -154,12 +154,13 @@ The table lists 17 interactive settings for `dalgona` and 14 for `dal`. Each pro
 | `usage_reserve_pct` | `0`, `5`, `10`, `15`, `20`, `25`, `30`, `50` (`0` to `100` on write) | `10` | `usage_reserve_pct` | `dal`, `dalgona` |
 | `verbosity` | `low`, `medium`, `high` | `medium` | `verbosity` | `dal`, `dalgona` |
 | `theme` | `auto`, `auto-soft`, `night`, `soft-night`, `day`, `soft-day` | `auto` | `theme` | `dal`, `dalgona` |
-| `icons` | `auto`, `unicode`, `nerd` | `auto` | `icons` | `dal`, `dalgona` |
+| `icons` | `auto`, `unicode`, `nerd`, `ascii` | `auto` | `icons` | `dal`, `dalgona` |
 | `status_hide` | `effort`, `approval`, `sandbox`, `folder`, `queue`, `cost`, `context`, `mark` | `[]` | `statusHide` | `dal`, `dalgona` |
 | `edit_review.enabled` | `true`, `false` | `false` | `editReview` | `dalgona` |
 | `memory.enabled` | `true`, `false` | `true` | `memory.enabled` | `dalgona` |
 | `lsp.enabled` | `true`, `false` | `false` | `lsp.enabled` | `dalgona` |
 | `notifications` | `true`, `false` | `true` | `notifications` | `dal`, `dalgona` |
+| `reduce_motion` | `true`, `false` | `false` | `reduce_motion` | `dal`, `dalgona` |
 
 The desktop MUST offer only the `usage_reserve_pct` options returned by `dalgona/settings/read`, in reply order.
 
@@ -193,6 +194,7 @@ Reloading MUST preserve file-only edit styles that the loader accepts. Deleted k
 | `memory.enabled` | New threads and subsequent project memory reads MUST honor the live memory setting. |
 | `lsp.enabled` | The next daemon language server query MUST honor the current setting. |
 | `notifications` | Clients MUST apply the saved notification preference when processing settings. |
+| `reduce_motion` | Clients MUST preserve this setting on save. Only the terminal MUST apply it to motion. |
 | `reasoning` | The next turn MUST use the current reasoning default (`model_reasoning_effort`) unless overridden. |
 
 New threads MUST use the current `memory.enabled` value before reading project memory. Each disk read MUST take `memory.enabled` and `memory.max_bytes` from the same live settings snapshot.

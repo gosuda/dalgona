@@ -8,9 +8,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -177,6 +180,68 @@ func TestQuestionCardFitsWidthAndHeight(t *testing.T) {
 			t.Fatalf("line wider than 40 cells: %q", line)
 		}
 	}
+}
+
+func TestStructuredAskValidationKeepsFocusedChoice(t *testing.T) {
+	t.Parallel()
+	for _, height := range []int{5, 6, 7, 8} {
+		t.Run(fmt.Sprintf("40x%d", height), func(t *testing.T) {
+			t.Parallel()
+			now := time.Unix(2_000_000_000, 0)
+			m := timedAskModel(t, &now)
+			m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: height})
+			answer := make(chan requestAnswer, 1)
+			m, _ = drive(t, m, questionRequest(answer, askVerdicts))
+			now = now.Add(time.Second)
+			m = askKeys(t, m, "enter")
+			view := askScreen(t, m, "● 1 ( ) Remove", "Answer or Skip", "Enter Next", "4:58 left")
+			if height > 5 {
+				assertContains(t, view, "Recommendations apply at timeout")
+			}
+			m = askKeys(t, m, "down")
+			askScreen(t, m, "● 2 ( ) Keep", "Answer or Skip", "Enter Next", "4:58 left")
+			assertQuestionUnsent(t, answer)
+			m = askKeys(t, m, "space")
+			view = askScreen(t, m, "● 2 (x) Keep", "Enter Next", "4:58 left")
+			if strings.Contains(view, "Answer or Skip") {
+				t.Fatalf("valid choice retained the error:\n%s", view)
+			}
+			m = askKeys(t, m, "enter", "enter")
+			askScreen(t, m, "Enter Submit")
+			assertQuestionUnsent(t, answer)
+			askKeys(t, m, "enter")
+			requireAskReply(t, answer, `{"answers":{"q1":{"picks":["o2"]},"q2":{"picks":["o2"]}}}`)
+		})
+	}
+}
+
+func TestStructuredAskCorrectionKeepsSelectionAcrossResize(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(2_000_000_000, 0)
+	m := timedAskModel(t, &now)
+	answer := make(chan requestAnswer, 1)
+	m, _ = drive(t, m, questionRequest(answer, askBatchInput(t)))
+	now = now.Add(time.Second)
+	m = askKeys(t, m, "enter", "enter", "down", "space", "enter", "enter")
+	requireAskReply(t, answer, `{"answers":{"q1":{"picks":["o2"]},"q2":{"text":"7"},"q3":{"picks":["o2"]}}}`)
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: 5})
+	m, _ = drive(t, m, correctionWarning("t1", "req-1", "answers.q3.picks"))
+	askScreen(t, m, "● 2 [x] Archive", "disallowed_control", "arming…", "4:11 left")
+	now = now.Add(time.Second)
+	for _, height := range []int{5, 6, 7, 8, 9, 10, 12, 8} {
+		m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: height})
+		view := askScreen(t, m, "● 2 [x] Archive", "disallowed_control", "Enter Review", "4:10 left")
+		if height >= 9 {
+			assertContains(t, view, "1-3 pick")
+		}
+	}
+	m = askKeys(t, m, "up")
+	askScreen(t, m, "● 1 [ ] Local", "disallowed_control", "Enter Review")
+	m = askKeys(t, m, "space")
+	askScreen(t, m, "● 1 [x] Local")
+	assertQuestionUnsent(t, answer)
+	askKeys(t, m, "enter", "enter")
+	requireAskReply(t, answer, `{"answers":{"q1":{"picks":["o2"]},"q2":{"text":"7"},"q3":{"picks":["o1","o2"]}}}`)
 }
 
 func TestQuestionCardShrinkOrder(t *testing.T) {
@@ -455,6 +520,47 @@ func TestQuestionReviewShowsFullPreview(t *testing.T) {
 	}
 }
 
+func TestReviewCommandCannotReplaceBasicAnswerWithQueue(t *testing.T) {
+	t.Parallel()
+	for _, shortcut := range []tea.KeyPressMsg{press('q', tea.ModAlt, ""), press('r', tea.ModCtrl, "")} {
+		t.Run(shortcut.String(), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				caller := new(fakeCaller)
+				m, _ := drive(t, runningModel(caller), tea.WindowSizeMsg{Width: 80, Height: 24})
+				m.queue = queued("later")
+				answer := make(chan requestAnswer, 1)
+				m, _ = drive(t, m, questionRequest(answer, freeTextQuestion("basic")))
+				m = typeKeys(t, armModel(m), "red")
+				m = askKeys(t, m, "left", "review")
+				m = typeKeys(t, m, "/ex")
+				assertComposerValue(t, m.input.composer, "/ex")
+
+				send := func(key tea.KeyPressMsg) {
+					next, cmd := drive(t, m, key)
+					m = runResults(t, next, cmd)
+				}
+				send(shortcut)
+				send(press(tea.KeyEscape, 0, ""))
+				m = armModel(m)
+				send(press('a', 0, "a"))
+				send(press(tea.KeyEnter, 0, ""))
+				assertQuestionUnsent(t, answer)
+				send(press(tea.KeyEnter, 0, ""))
+				if got := sentAnswer(t, answer); got != `{"answers":{"q1":{"answers":["read"]}}}` {
+					t.Errorf("edited answer = %s, want read", got)
+				}
+				if len(caller.calls) != 0 || !slices.Equal(m.queue, queued("later")) {
+					t.Errorf("answer sent RPCs %v or changed the queue to %v", caller.calls, m.queue)
+				}
+				m, _ = drive(t, m, requestResolved("t1", "req-1", "answered"))
+				send(press(tea.KeyUp, tea.ModAlt, ""))
+				assertComposerValue(t, m.input.composer, "later")
+			})
+		})
+	}
+}
+
 func TestQuestionCardStripsEscapes(t *testing.T) {
 	t.Parallel()
 	data := `{"threadId":"t1","turnId":"turn-1","itemId":"call-q","isBlocking":true,"questions":[` +
@@ -472,7 +578,7 @@ func TestWaitingOnUserInputState(t *testing.T) {
 	if m.thread.state != stateAwaitingInput {
 		t.Fatalf("state = %q", m.thread.state)
 	}
-	if got := stateWord(m.thread.state, 0); got != "Waiting" {
+	if got := stateWord(m.thread.state, ""); got != "Waiting" {
 		t.Fatalf("word = %q", got)
 	}
 }
@@ -609,7 +715,7 @@ func TestQuestionReviewNavigationAndEditing(t *testing.T) {
 
 func TestQuestionReviewScrollStaysBounded(t *testing.T) {
 	t.Parallel()
-	params, err := decodeQuestion(jsontext.Value(questionParamsJSON))
+	params, err := rpc.DecodeInputOffer(jsontext.Value(questionParamsJSON))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -772,42 +878,54 @@ func TestQuestionPreviewRowKeepsReviewEndingForWideText(t *testing.T) {
 
 func TestQuestionCardPaintsPanelRows(t *testing.T) {
 	t.Parallel()
-	const (
-		faint      = "\x1b[38;2;111;110;105m"
-		textBold   = "\x1b[1;38;2;206;205;195m"
-		accentBold = "\x1b[1;38;2;218;112;44m"
-		dim        = "\x1b[38;2;159;157;150m"
-		end        = "\x1b[0m"
-	)
 	m, _ := openQuestion(t, questionParamsJSON)
 	m.screen.theme = newTheme(themeNight, true)
-	lines := m.questionLines(80, 12)
-	find := func(text string) string {
-		t.Helper()
-		for _, line := range lines {
-			if strings.Contains(ansi.Strip(line), text) {
-				return line
-			}
-		}
-		t.Fatalf("no row holds %q:\n%q", text, lines)
-		return ""
-	}
-	for _, want := range []struct{ text, prefix, what string }{
-		{"Question 1 of 2", faint + "╭─ " + end + textBold + "Question 1 of 2 · Database", "a faint rail and a bold title"},
-		{"Which database?", faint + "│ " + end, "a faint rail"},
-		{"SQLite", textBold + "┃ " + end + accentBold + "● " + end, "a bold ┃ and a bold accent ●"},
-		{"Postgres", faint + "│ " + end, "a faint rail"},
-		{"One file.", faint + "│ " + end + "  " + dim + "One file.", "a faint rail, the marker column and dim text"},
+	em := colourCells(t, strings.Join(m.questionLines(80, 12), "\n"))
+	for _, want := range []struct {
+		text string
+		x    int
+		ink  uint32
+		bold bool
+	}{
+		{"╭─ Question 1 of 2 · Database", 0, 0x6F6E69, false},
+		{"Question 1 of 2 · Database", 3, 0xCECDC3, true},
+		{"│   Which database?", 0, 0x6F6E69, false},
+		{"┃ ● ", 0, 0xCECDC3, true},
+		{"● ", 2, 0xDA702C, true},
+		{"│   ( ) 2. Postgres", 0, 0x6F6E69, false},
+		{"│   One file.", 0, 0x6F6E69, false},
+		{"One file.", 4, 0x9F9D96, false},
 	} {
-		if row := find(want.text); !strings.HasPrefix(row, want.prefix) {
-			t.Fatalf("row %q, want %s", row, want.what)
+		y, x := markerPosition(t, em, want.text)
+		style := renderedStyleAt(em, x, y)
+		if x != want.x || style.bold != want.bold || cellRGB(t, style.fg) != want.ink {
+			t.Errorf("%q at column %d has style %+v, want column %d, ink %06x, bold %t", want.text, x, style, want.x, want.ink, want.bold)
 		}
 	}
-	if selected := find("SQLite"); !strings.Contains(selected, accentBold+"Recommended"+end) {
-		t.Fatalf("selected row %q has no bold accent Recommended label", selected)
+	checkQuestionFocus(t, em)
+	m, _ = openQuestion(t, askBatchInput(t))
+	m.screen.theme = newTheme(themeNight, true)
+	em = colourCells(t, strings.Join(m.questionLines(80, 12), "\n"))
+	disk, _ := markerPosition(t, em, "Disk")
+	y, x := markerPosition(t, em, "Recommended")
+	style := renderedStyleAt(em, x, y)
+	if y != disk || !style.bold || cellRGB(t, style.fg) != 0xDA702C {
+		t.Fatalf("recommendation must appear in bold accent beside Disk: %s", em.String())
 	}
-	if plain := ansi.Strip(strings.Join(lines, "\n")); strings.Contains(plain, "›") {
-		t.Fatalf("question card still marks the cursor with ›:\n%s", plain)
+}
+
+func checkQuestionFocus(t *testing.T, em *cvt.Emulator) {
+	t.Helper()
+	focus, _ := markerPosition(t, em, "┃ ● ")
+	selected, _ := markerPosition(t, em, "SQLite")
+	if focus != selected {
+		t.Fatalf("focus marker not on the SQLite row: %s", em.String())
+	}
+	if strings.Contains(em.String(), "Recommended") {
+		t.Fatal("an offer without defaults implied a recommendation")
+	}
+	if strings.Contains(em.String(), "›") {
+		t.Fatalf("question card still marks the cursor with ›:\n%s", em.String())
 	}
 }
 

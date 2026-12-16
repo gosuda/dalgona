@@ -1,6 +1,8 @@
 <script lang="ts">
 import { untrack } from "svelte";
 import EscapedText from "#lib/components/EscapedText.svelte";
+import QuestionPages from "#lib/components/QuestionPages.svelte";
+import { scrollDetails } from "#lib/decisionScroll.ts";
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import { oneLine } from "#lib/oneLine.ts";
@@ -14,6 +16,7 @@ import {
 	sandboxOptionId,
 	sandboxQuestionKind,
 } from "#lib/question.ts";
+import type { QuestionDraft } from "#lib/questionDraft.svelte.ts";
 import { distinctLines, projectBlock, projectLine } from "#lib/text/display.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import type {
@@ -25,6 +28,8 @@ import type {
 
 interface Props {
 	request: QuestionRequest;
+	draft?: QuestionDraft | undefined;
+	holdFocus?: boolean;
 	position: number;
 	total: number;
 	subagent: string | null;
@@ -39,6 +44,8 @@ interface Props {
 
 let {
 	request,
+	draft,
+	holdFocus = false,
 	position,
 	total,
 	subagent,
@@ -78,26 +85,13 @@ const cardError = $derived(
 		: null,
 );
 
-const lineStep = 48;
-
-function pageStep(body: HTMLElement): number {
-	return Math.max(lineStep, body.clientHeight - lineStep);
-}
-
-const scrolls: Readonly<Record<string, (body: HTMLElement) => void>> = {
-	ArrowUp: (body) => body.scrollBy({ top: -lineStep, behavior: "auto" }),
-	ArrowDown: (body) => body.scrollBy({ top: lineStep, behavior: "auto" }),
-	PageUp: (body) => body.scrollBy({ top: -pageStep(body), behavior: "auto" }),
-	PageDown: (body) => body.scrollBy({ top: pageStep(body), behavior: "auto" }),
-	Home: (body) => body.scrollTo({ top: 0, behavior: "auto" }),
-	End: (body) => body.scrollTo({ top: body.scrollHeight, behavior: "auto" }),
-};
-
 $effect(() => {
+	if (request.expiresAt !== undefined) return;
 	if (awaiting) untrack(() => onAnnounce?.(sentText));
 });
 
 $effect(() => {
+	if (request.expiresAt !== undefined) return;
 	void request.id;
 	selections = untrack(() => submission?.selections ?? []);
 	heading?.focus();
@@ -190,21 +184,11 @@ function dismiss(): void {
 	onDismiss(request);
 }
 
-function scrollDetails(event: KeyboardEvent, target: Node): void {
-	const scroll = scrolls[event.key];
-	if (scroll === undefined || details === undefined) return;
-	if (event.ctrlKey || event.metaKey || event.altKey) return;
-	if (details.contains(target)) return;
-	if (details.scrollHeight <= details.clientHeight) return;
-	event.preventDefault();
-	scroll(details);
-}
-
 function onKeydown(event: KeyboardEvent): void {
 	if (isImeKey(event)) return;
 	if (!(event.target instanceof Node) || !card?.contains(event.target)) return;
 	if (event.key !== "Escape") {
-		scrollDetails(event, event.target);
+		scrollDetails(event, event.target, details);
 		return;
 	}
 	event.preventDefault();
@@ -214,6 +198,11 @@ function onKeydown(event: KeyboardEvent): void {
 
 <svelte:window onkeydown={onKeydown} />
 
+{#if request.expiresAt !== undefined}
+	{#key request}
+		<QuestionPages {request} {draft} {submission} {position} {total} {subagent} {holdFocus} {onSubmit} {onDismiss} {onAnnounce} />
+	{/key}
+{:else}
 <section
 	class="question-card"
 	aria-labelledby="question-title"
@@ -308,6 +297,7 @@ function onKeydown(event: KeyboardEvent): void {
 		<button class="quiet" aria-disabled={awaiting ? "true" : undefined} onclick={dismiss}>Dismiss</button>
 	</div>
 </section>
+{/if}
 
 <style>
 	.question-card {

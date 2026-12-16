@@ -28,10 +28,10 @@ type deciderCaller struct {
 
 func newDeciderCaller() *deciderCaller {
 	return &deciderCaller{
-		humaneCaller: humaneCaller{presets: rpc.PresetListResult{
+		presets: rpc.PresetListResult{
 			Active:  "Balanced",
 			Presets: []rpc.PresetItem{{Name: "Balanced", Default: "sonnet", Active: true, Builtin: true}},
-		}},
+		},
 		list: rpc.DeciderListResponse{
 			Resolved: typesafeSpec,
 			Candidates: []rpc.DeciderCandidate{
@@ -166,6 +166,53 @@ func TestDeciderUnauthenticatedCandidateOpensLoginInsteadOfSaving(t *testing.T) 
 			t.Fatalf("an unauthenticated candidate was saved: %#v", call)
 		}
 	}
+}
+
+func TestFirstRunDeciderSignInWaitsForModelSelection(t *testing.T) {
+	t.Parallel()
+	m, caller, _ := firstRunPicker(t)
+	enter := press(tea.KeyEnter, 0, "")
+	m, _ = drive(t, m, enter)
+	m = typeKeys(t, m, "/preset")
+	m, load := drive(t, m, enter)
+	presets := firstRunResult(t, load, "presets")
+	presets.value.(*rpc.PresetListResult).Presets = []rpc.PresetItem{{Name: "Balanced"}}
+	m, load = drive(t, m, presets)
+	deciders := firstRunResult(t, load, deciderListOp)
+	deciders.value.(*rpc.DeciderListResponse).Candidates = []rpc.DeciderCandidate{{Spec: smolSpec, Label: "Smol", Provider: "chatgpt"}}
+	m, _ = drive(t, m, deciders)
+	m, _ = drive(t, m, press(tea.KeyUp, 0, ""))
+
+	before := len(caller.calls)
+	m, providers := pickDecider(t, m, 1)
+	m = showFirstRunProviders(t, m, providers)
+	m, login := drive(t, m, enter)
+	started := firstRunResult(t, login, "login")
+	started.value.(*rpc.AuthStatus).Challenge = &rpc.AuthChallenge{Kind: rpc.AuthFlowBrowserCallback, AuthorizationURL: "https://example.test/start"}
+	m, _ = drive(t, m, started)
+	completed := func(id string) notificationMsg {
+		return newNotification(rpc.MethodAuthCompleted, []byte(`{"transactionId":"`+id+`","target":{"kind":"provider","id":"chatgpt"},"provider":"chatgpt","state":"succeeded","success":true}`))
+	}
+	m, foreign := drive(t, m, completed("tx-2"))
+	commandMsgs(foreign)
+	assertContains(t, m.View().WindowTitle, "Sign in")
+	assertContains(t, dockText(m), "https://example.test/start")
+
+	m, refresh := drive(t, m, completed("tx-1"))
+	m, _ = drive(t, m, firstRunResult(t, refresh, "levels"))
+	assertContains(t, m.View().WindowTitle, "Setup")
+	assertContains(t, liveRowText(m), "Setup")
+	assertShown(t, m, "/preset")
+	assertShown(t, m, "Decider")
+	assertShown(t, m, "choose chatgpt")
+	if m.login != nil || m.input.composer.Value() != "keep this draft" {
+		t.Fatal("Decider sign-in did not return to the unsent draft")
+	}
+	if got := callMethods(caller.calls[before:]); !slices.Equal(got, []string{rpc.MethodAuthProviders, rpc.MethodAuthStart, "model/list"}) {
+		t.Fatalf("Decider sign-in must only authenticate and refresh models, got %q", got)
+	}
+	selected := firstRunResult(t, m.executeSlash("model", "openai/demo"), "modelSet")
+	verifyFirstStart(t, &m, caller, selected)
 }
 
 func TestDeciderReopeningPresetsCannotBypassPendingSave(t *testing.T) {

@@ -40,8 +40,8 @@ func checkAbsentCase(t *testing.T, thread state.ThreadKey, c absentCase) {
 func TestReaderLoadAbsentMarksMissing(t *testing.T) {
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
 	cases := []absentCase{
-		{name: "missing", item: loaderItem("u1", "i1", "output", 10), field: "error", wantText: "", wantAbsent: true},
-		{name: "tail", item: tailItem("u1", "i1", "output", "live", nil), field: "output", wantText: "live", wantAbsent: false},
+		{name: "missing", item: loaderItem("i1", "output", 10), field: "error", wantText: "", wantAbsent: true},
+		{name: "tail", item: tailItem("output", "live", nil), field: "output", wantText: "live", wantAbsent: false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { checkAbsentCase(t, thread, c) })
@@ -60,7 +60,7 @@ func checkReadyCase(t *testing.T, c readyCase) {
 	t.Helper()
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
-	item := loaderItem("u1", "i1", "output", c.total)
+	item := loaderItem("i1", "output", c.total)
 	r := reader{loader: l, thread: thread, item: item}
 	b, ok := l.want(thread, item, "output", false)
 	if !ok {
@@ -105,7 +105,7 @@ func TestReaderLoadServesCompleteBody(t *testing.T) {
 func TestReaderLoadFailsOnMismatch(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
-	item := loaderItem("u1", "i1", "output", 10)
+	item := loaderItem("i1", "output", 10)
 	r := reader{loader: l, thread: thread, item: item}
 	b, ok := l.want(thread, item, "output", false)
 	if !ok {
@@ -130,7 +130,7 @@ func TestReaderLoadFailsOnMismatch(t *testing.T) {
 func TestReaderTextFullTextPromotesLargeTail(t *testing.T) {
 	l := newLoader()
 	thread := state.ThreadKey{Endpoint: "local", Thread: "t1"}
-	item := loaderItem("u1", "i1", "output", 300000)
+	item := loaderItem("i1", "output", 300000)
 	r := reader{loader: l, thread: thread, item: item}
 	small := r.text("output")
 	if small.content == nil {

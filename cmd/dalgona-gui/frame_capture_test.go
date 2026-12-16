@@ -3,8 +3,6 @@
 package main
 
 import (
-	"context"
-	json "encoding/json/v2"
 	"fmt"
 	"image"
 	"image/color"
@@ -12,30 +10,22 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"gioui.org/io/input"
 	"gioui.org/io/semantic"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
-	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/composer"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/decision"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/guitest"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/transcript"
 )
 
 func TestWindowTextFitsAndContrasts(t *testing.T) {
-	configureHeadlessEnv()
-	assets, err := loadRenderAssets()
+	assets, err := guitest.LoadAssets()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,97 +37,62 @@ func TestWindowTextFitsAndContrasts(t *testing.T) {
 	}
 	for name, palette := range map[string]theme.Name{"light": theme.Day, "dark": theme.Night} {
 		for _, size := range []image.Point{image.Pt(1280, 800), image.Pt(900, 600)} {
-			captureWindowSize(t, assets, dir, name, renderScene{width: size.X, height: size.Y, theme: palette})
+			captureWindowSize(t, assets, dir, name, guitest.Scene{Size: size, Theme: palette, SidebarWidth: 360})
 		}
 	}
 }
 
-func captureWindowSize(t *testing.T, assets renderAssets, dir, name string, base renderScene) {
-	for _, scene := range []renderScene{{name: "empty"}, {name: "thread"}, {name: "approval", decision: true}, {name: "settings", panel: "settings", panelLabel: "Verbosity"}, {name: "preset", panel: "preset", panelLabel: "Smol"}} {
-		scene.width, scene.height, scene.theme = base.width, base.height, base.theme
-		t.Run(fmt.Sprintf("%s-%s-%dx%d", scene.name, name, scene.width, scene.height), func(t *testing.T) {
-			rig := windowFixture(t, assets, scene)
-			defer rig.close()
-			if scene.name == "empty" {
-				rig.settleIdle()
-			} else if err := rig.prepare(scene); err != nil {
+func captureWindowSize(t *testing.T, assets guitest.Assets, dir, name string, base guitest.Scene) {
+	for _, sample := range []galleryScene{
+		{name: "empty"},
+		{name: "thread"},
+		{name: "approval", decision: true},
+		{name: "settings", panel: "settings", panelLabel: "Verbosity"},
+		{name: "preset", panel: "preset", panelLabel: "Smol"},
+	} {
+		t.Run(fmt.Sprintf("%s-%s-%dx%d", sample.name, name, base.Size.X, base.Size.Y), func(t *testing.T) {
+			sc := base
+			sc.Empty = sample.name == "empty"
+			sc.Setup = func(f *guitest.Fixture) error {
+				return windowData(f, sample.name)
+			}
+			if !sc.Empty && !sample.decision {
+				sc.Draft = galleryDraft
+			}
+			rig := galleryWindow(t, assets, sc)
+			if err := sample.drive(rig); err != nil {
 				t.Fatal(err)
 			}
-			ops := rig.layoutFrame()
-			checkWindowContrast(t, rig.theme.Palette())
+			if sc.Empty && (!rig.HasLabel("No threads yet") || !rig.HasLabel("Select a thread in the list to continue.")) {
+				t.Fatal("connected empty window did not show both the empty lane and the connected workspace prompt")
+			}
+			checkWindowContrast(t, sc.Theme.Palette())
 			checkWindowRuns(t, assets, rig)
-			img, err := captureHeadless(scene.width, scene.height, ops)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if dir == "" {
-				return
-			}
-			if err := writePNG(filepath.Join(dir, filepath.Base(t.Name())+".png"), img); err != nil {
-				t.Fatal(err)
-			}
+			capturePNG(t, rig, dir, filepath.Base(t.Name())+".png")
 		})
 	}
 }
 
-type windowPort struct{ *renderPort }
-
-func (p windowPort) Call(ctx context.Context, link client.Link, method string, params, result any) error {
-	switch method {
-	case "dalgona/settings/read":
-		return json.Unmarshal([]byte(`{"version":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","settings":[{"key":"approval","value":"ask","options":["auto","yolo","ask"]},{"key":"verbosity","value":"medium","options":["low","medium","high"]},{"key":"icons","value":"auto","options":["auto","unicode","nerd"]}]}`), result)
-	case rpc.MethodDeciderList:
-		return json.Unmarshal([]byte(`{"selected":"","resolved":"local/smol","candidates":[{"spec":"local/smol","label":"Smol","provider":"local","authenticated":true}]}`), result)
-	default:
-		return p.renderPort.Call(ctx, link, method, params, result)
+func windowData(f *guitest.Fixture, name string) error {
+	if name == "empty" {
+		return nil
 	}
-}
-
-func windowFixture(t *testing.T, assets renderAssets, sc renderScene) *renderRig {
-	port, err := newRenderPort(sc.decision)
+	f.Threads = f.Threads[:1]
+	f.Threads[0].UpdatedAt = 0
+	f.Threads[0].Name = "Ink"
+	if name == "approval" {
+		return waitingThread(f)
+	}
+	if name != "thread" {
+		return nil
+	}
+	item, err := f.Item("frame-answer", rpc.KindAgent, nil, guitest.Field{Name: "text", Data: "## Offscreen chrome verification\n\nThe frame uses the selected palette.\n\n```go\nink := palette.Text\n```\n\n```diff\n-ink := palette.Dim\n+ink := palette.Text\n```\n"})
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	port.threads = port.threads[:1]
-	port.threads[0].UpdatedAt = 0
-	port.threads[0].Name = "Ink"
-	if sc.name == "empty" {
-		port.threads = nil
-	}
-	if sc.name == "thread" {
-		item, itemErr := port.makeItem("frame-answer", rpc.KindAgent, nil, renderField{name: "text", data: "## Offscreen chrome verification\n\nThe frame uses the selected palette.\n\n```go\nink := palette.Text\n```\n\n```diff\n-ink := palette.Dim\n+ink := palette.Text\n```\n"})
-		if itemErr != nil {
-			t.Fatal(itemErr)
-		}
-		items := port.turns[0].Items
-		items[len(items)-1] = item
-	}
-	wake := make(chan struct{}, 1)
-	signal := func() {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-	}
-	stateDir := t.TempDir()
-	owner := state.New(signal, stateDir)
-	port.owner = owner
-	dock, err := composer.New(composer.Host{Wake: signal})
-	if err != nil {
-		t.Fatal(err)
-	}
-	views := transcript.New(transcript.Deps{Math: assets.mathFont, MathText: assets.mathText, FigureText: assets.figureText, Wake: signal})
-	panels := panel.New(nil, nil)
-	frame := shell.New(shell.Config{Shaper: assets.shaper, Window: renderWindowID, Submit: owner.Submit, Wake: signal, SidebarWidth: 360, Parts: shell.Parts{Transcript: views, Composer: dock, Request: decision.NewDock(), Panels: renderPanelRoutes(panels), Settlers: []shell.Settler{panels}}})
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if runErr := owner.Run(ctx, windowPort{port}); runErr != nil {
-			t.Error(runErr)
-		}
-	}()
-	return &renderRig{ctx: ctx, cancel: cancel, done: done, stateDir: stateDir, port: port, owner: owner, frame: frame, views: views, dock: dock, panels: panels, router: new(input.Router), wake: wake, now: time.Unix(renderBaseUnix, 0).UTC(), size: image.Pt(sc.width, sc.height), theme: sc.theme}
+	items := f.Turns[0].Items
+	items[len(items)-1] = item
+	return nil
 }
 
 func nonTextNode(node input.SemanticNode) bool {
@@ -145,12 +100,12 @@ func nonTextNode(node input.SemanticNode) bool {
 	return d.Class != semantic.Unknown || d.Label == "" || len(node.Children) != 0 || d.Bounds.Dy() <= 1 || d.Bounds.Dx() == d.Bounds.Dy()
 }
 
-func checkWindowRuns(t *testing.T, assets renderAssets, rig *renderRig) {
+func checkWindowRuns(t *testing.T, assets guitest.Assets, rig *guitest.Rig) {
 	var measure op.Ops
-	gtx := layout.Context{Ops: &measure, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	gtx := layout.Context{Ops: &measure, Metric: rig.Metric, Locale: system.Locale{Language: "en"}}
 	style := chrome.TextStyle{Face: platform.ProseFace, Size: theme.SizeCaption, Weight: theme.WeightText, Leading: theme.LeadingTight}
 	measured := 0
-	for _, node := range rig.nodes {
+	for _, node := range rig.Nodes {
 		d := node.Desc
 		if nonTextNode(node) {
 			continue
@@ -158,12 +113,12 @@ func checkWindowRuns(t *testing.T, assets renderAssets, rig *renderRig) {
 		measured++
 		measure.Reset()
 		gtx.Constraints.Max = image.Pt(1<<16, 1<<16)
-		dims := chrome.PaintText(gtx, assets.shaper, style, d.Label)
+		dims := chrome.PaintText(gtx, assets.Shaper, style, d.Label)
 		if dims.Size.X <= d.Bounds.Dx() {
 			continue
 		}
 		gtx.Constraints.Max.X = d.Bounds.Dx()
-		wrapped := chrome.PaintText(gtx, assets.shaper, style, d.Label)
+		wrapped := chrome.PaintText(gtx, assets.Shaper, style, d.Label)
 		if wrapped.Size.Y > d.Bounds.Dy() {
 			t.Errorf("%q needs %dpx in %dpx, wrapped height %d exceeds %d", d.Label, dims.Size.X, d.Bounds.Dx(), wrapped.Size.Y, d.Bounds.Dy())
 		}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -12,6 +13,7 @@ func TestNarrowPanelValues(t *testing.T) {
 	t.Parallel()
 	for _, size := range []tea.WindowSizeMsg{{Width: 36, Height: 11}, {Width: 40, Height: 12}, {Width: 44, Height: 13}} {
 		t.Run(fmt.Sprintf("%dx%d", size.Width, size.Height), func(t *testing.T) {
+			t.Parallel()
 			m := reviewModel(t, size.Width, 3)
 			m, _ = drive(t, m, size)
 			m.openList(&listPanel{
@@ -25,6 +27,7 @@ func TestNarrowPanelValues(t *testing.T) {
 			assertContains(t, dockText(m), "< high >", "Enter select", "Esc close")
 		})
 		t.Run(fmt.Sprintf("settings-%dx%d", size.Width, size.Height), func(t *testing.T) {
+			t.Parallel()
 			m := reviewModel(t, size.Width, 3)
 			m, _ = drive(t, m, size)
 			m.openSettings()
@@ -42,6 +45,7 @@ func TestPanelValuesSurviveWidthCap(t *testing.T) {
 	t.Parallel()
 	for _, width := range []int{60, 100, 150} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			t.Parallel()
 			m := newTestModel(nil, Options{})
 			m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: 30})
 			detail := "default " + strings.Repeat("provider/model · ", 6) + "advisor last-model"
@@ -79,12 +83,20 @@ func TestApprovalCardPreservesPathTailAndReviewKey(t *testing.T) {
 	t.Parallel()
 	for _, width := range []int{60, 100, 150} {
 		m := shortApprovalModel(t, width, 30, commandApprovalRequest)
+		start := m.approvals[0].armedAt
+		m.conn.clock = func() time.Time { return start }
 		cwd := "/" + strings.Repeat("workspace/", 10) + "project-tail"
 		m.approvals[0].cwd = cwd
 		m.approvals[0].reason = strings.Repeat("detail ", 18) + "reason-tail"
 		p := m.approvalPanel()
 		view := stripANSI(strings.Join(framePanel(&m.screen, p, 9), "\n"))
-		assertContains(t, view, "cwd ...", "project-tail", "Ctrl+O full view", "a accept for thread", "n decline · Esc cancel · Tab steer")
+		assertContains(t, view, "cwd ...", "project-tail", "Ctrl+O full view", "Please wait")
+		if strings.Contains(view, "accept") || strings.Contains(view, "n decline") {
+			t.Fatalf("%d columns: approval advertised a disarmed choice: %q", width, view)
+		}
+		m = armModel(m)
+		armed := stripANSI(strings.Join(framePanel(&m.screen, m.approvalPanel(), 9), "\n"))
+		assertContains(t, armed, "y accept · a accept for thread", "n decline · Esc cancel · Tab steer", "Ctrl+O full view")
 		if strings.Contains(stripANSI(p.title), "Waiting") {
 			t.Error("approval title repeats Waiting")
 		}

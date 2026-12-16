@@ -4,15 +4,14 @@ import (
 	"context"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	model "github.com/gosuda/dalgona/llm"
 )
 
-func (h *Host) cacheModels(provider string, models []model.Model, expires time.Time) {
+func (h *Host) cacheModels(provider string, models []model.Model) {
 	identity := h.catalogIdentity(context.Background(), provider)
 	h.hostStateMu.Lock()
-	h.models[provider] = modelCache{identity: identity, models: models, expires: expires}
+	h.models[provider] = modelCache{identity: identity, models: models}
 	h.hostStateMu.Unlock()
 }
 

@@ -2,6 +2,7 @@ package svgrender
 
 import (
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -383,10 +384,8 @@ func (d *decoder) gradientChain(n *svgNode) ([]*svgNode, error) {
 		if !found || (next.name != "linearGradient" && next.name != "radialGradient") {
 			return nil, failAt(FailureInvalid, n.span, "gradient refers to %s, which is not a gradient", quoted(raw))
 		}
-		for _, seen := range chain {
-			if seen == next {
-				return nil, failAt(FailureInvalid, n.span, "gradient references form a cycle; break the cycle")
-			}
+		if slices.Contains(chain, next) {
+			return nil, failAt(FailureInvalid, n.span, "gradient references form a cycle; break the cycle")
 		}
 		chain = append(chain, next)
 	}

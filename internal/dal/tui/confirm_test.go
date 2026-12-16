@@ -41,6 +41,8 @@ func TestConfirmPanelBodyKeepsFourRows(t *testing.T) {
 	t.Parallel()
 	m := revertPicker(t, new(fakeCaller), "work")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	assertDisarmedDecision(t, m.View().Content)
+	m = armModel(m)
 	lines := strings.Split(m.View().Content, "\n")
 	title := -1
 	for i, line := range lines {
@@ -119,6 +121,7 @@ func checkConfirmBody(t *testing.T, tc confirmCase, width, height int) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: height})
 	m.thread.id = "t1"
 	tc.open(&m)
+	m = armModel(m)
 	var seen []string
 	var frames [][]string
 	for range 20 {
@@ -134,10 +137,10 @@ func checkConfirmBody(t *testing.T, tc confirmCase, width, height int) {
 			break
 		}
 	}
-	for i := len(frames) - 1; i >= 0; i-- {
+	for i, frame := range slices.Backward(frames) {
 		shown, _ := confirmFrameRows(t, m, tc, width, height)
-		if !slices.Equal(shown, frames[i]) {
-			t.Fatalf("%s at %dx%d: body after scrolling back reads %q, want the row before it %q", tc.name, width, height, shown, frames[i])
+		if !slices.Equal(shown, frame) {
+			t.Fatalf("%s at %dx%d: body after scrolling back reads %q, want the row before it %q", tc.name, width, height, shown, frame)
 		}
 		if i > 0 {
 			m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyUp})
@@ -187,6 +190,7 @@ func TestConfirmPanelCountsTheRowsBelow(t *testing.T) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 24, Height: 30})
 	m.thread.id = "t1"
 	m.openRewind("turn-9")
+	m = armModel(m)
 	tc := confirmCase{name: "rewind", title: "Rewind to before this turn?"}
 	body, content := confirmBodyRows(t, m, tc)
 	const want = "↓ 3 more lines"

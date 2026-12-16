@@ -69,6 +69,55 @@ func assertSlept(t *testing.T, got sleepRun, wait time.Duration) {
 	}
 }
 
+func TestEvalSleepRejectsUnrepresentableDurationOrDeadline(t *testing.T) {
+	for _, tc := range []struct{ name, args string }{
+		{"js/ctx/duration", `{"lang":"js","code":"ctx.sleep(1e20)"}`},
+		{"js/ctx/deadline", `{"lang":"js","code":"ctx.sleep(9e9)"}`},
+		{"starlark/ctx/duration", `{"code":"ctx.sleep(1e20)"}`},
+		{"starlark/ctx/deadline", `{"code":"ctx.sleep(9e9)"}`},
+		{"starlark/time/duration", `{"code":"time.sleep(1e20)"}`},
+		{"starlark/time/deadline", `{"code":"time.sleep(9e9)"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				j := newJournal(echoTool)
+				started := time.Now()
+				got := runEval(t.Context(), t, jsEval(t, j), "sleep", tc.args)
+				if got.Status != "failed" || errorCode(got) != "error" || got.Error.Stage != "run" {
+					t.Errorf("status = %s, error = %+v, want failed error at run", got.Status, got.Error)
+				}
+				if elapsed := time.Since(started); elapsed != 0 {
+					t.Errorf("refused sleep waited %v of fake time, want none", elapsed)
+				}
+				if rec, ok := j.Lookup("sleep", 1); ok {
+					t.Errorf("refused sleep journaled effect %+v, want none", rec)
+				}
+			})
+		})
+	}
+}
+
+func TestEvalSleepReplaysWhenFreshDeadlineWouldOverflow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const src = "ctx.sleep(5e9)"
+		first := runSleepScript(t, src)
+		assertSlept(t, first, 5e9*time.Second)
+		original, _ := first.journal.Lookup("sleep", 1)
+
+		started := time.Now()
+		got := runSharedCell(t.Context(), t, first.journal, "sleep", src)
+		if got.Status != "completed" {
+			t.Fatalf("replay status = %s, error = %+v, want completed", got.Status, got.Error)
+		}
+		if elapsed := time.Since(started); elapsed != 0 {
+			t.Fatalf("replay waited %v of fake time, want none", elapsed)
+		}
+		if rec, ok := first.journal.Lookup("sleep", 1); !ok || string(rec.Result) != string(original.Result) {
+			t.Fatalf("replayed deadline = %s, want original %s", rec.Result, original.Result)
+		}
+	})
+}
+
 func TestCtxSleepRefusesWhatIsNotANonNegativeFiniteNumber(t *testing.T) {
 	cases := []struct {
 		name string

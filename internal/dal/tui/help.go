@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -47,7 +48,7 @@ var keyTable = []keyHelp{
 	{"Turn", "Esc", "on an empty idle prompt: the first press shows Esc again to rewind; the second opens the rewind list"},
 	{"Turn", "Ctrl+C", "clears a draft into history; otherwise the first press shows Ctrl+C again to exit and the second quits"},
 	{"Turn", "Ctrl+Z", "suspends the client"},
-	{"Turn", "DAL_NO_MOTION=1", "stops the live dot"},
+	{"Turn", "DAL_NO_MOTION=1", "stops the live dot, not the clock. Use Reduce motion or set DAL_NO_MOTION or NO_MOTION to any nonempty value"},
 	{"Turn", "Ctrl+O", "opens full output and diffs in review"},
 	{"Turn", "Alt+Q", "opens the queued follow-ups panel"},
 	{"Panels", "Up, Ctrl+P, Down, Ctrl+N", "move the list cursor"},
@@ -106,7 +107,7 @@ func (m *model) helpKey(key string) {
 }
 
 func (m *model) helpView() panelView {
-	return panelView{kind: "help", layout: panelHelp, title: "Keys", body: m.helpBody(), actions: []string{helpHint}, cursor: -1, scroll: m.help.scroll}
+	return panelView{kind: "help", layout: panelHelp, title: "Keys", body: m.helpBody(), actions: []string{m.iconSet().hint(helpHint)}, cursor: -1, scroll: m.help.scroll}
 }
 
 func (m *model) helpBody() []string {
@@ -165,6 +166,9 @@ func (m *model) statusLegend() []string {
 	left, right := m.bandSegments()
 	lines := make([]string, 0, len(left)+len(right))
 	for _, seg := range slices.Concat(left, right) {
+		if seg.text == "" {
+			continue
+		}
 		lines = append(lines, m.screen.dockTheme().paint(roleDim, m.legendLine(seg)))
 	}
 	return lines
@@ -181,7 +185,8 @@ func (m *model) legendIconValue(seg segment) (string, string) {
 	case "machine", "model", "mark", "cost":
 		return "", strings.TrimSpace(seg.text)
 	case "effort":
-		return seg.text, m.thread.effort
+		effort, _ := m.effectiveEffort()
+		return seg.text, cmp.Or(effort, seg.text)
 	case "approval":
 		return seg.text, m.thread.approvalMode
 	case "sandbox":

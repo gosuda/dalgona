@@ -12,6 +12,7 @@ import (
 	"testing/iotest"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 )
 
 const exactSample = "line\r\nlone\rcr\n\u2028sep e\u0301 한글 \U0001F469\u200D\U0001F469\u200D\U0001F467 \uFEFF\U000E0001 \tend\n"
@@ -113,7 +114,7 @@ func TestPastedLineEndingsFollowTheFieldPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	multi, err := NewComposer(textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Scalars, Max: 100}}, textinput.Draft{})
+	multi, err := editor.NewComposer(textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Scalars, Max: 100}}, textinput.Draft{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +125,7 @@ func TestPastedLineEndingsFollowTheFieldPolicy(t *testing.T) {
 		t.Fatalf("multiline paste stored %q, want %q", got, want)
 	}
 	previous := textinput.Draft{Text: "keep", Selection: textinput.Range{Start: 1, End: 3}}
-	single, err := NewComposer(textinput.Policy{Lines: textinput.SingleLine, Limit: textinput.Limit{Unit: textinput.Scalars, Max: 100}}, previous)
+	single, err := editor.NewComposer(textinput.Policy{Lines: textinput.SingleLine, Limit: textinput.Limit{Unit: textinput.Scalars, Max: 100}}, previous)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +168,8 @@ func testPNG(t *testing.T, width, height int) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
 	var shade byte
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
+	for y := range height {
+		for x := range width {
 			img.SetNRGBA(x, y, color.NRGBA{R: shade, G: 0x80, B: shade ^ 0x55, A: 0xFF})
 			shade++
 		}

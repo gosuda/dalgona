@@ -28,7 +28,10 @@ func TestGraphMatchesGeneratedPrograms(t *testing.T) {
 		{"java", "import lib.X;\n", "class Host {\n", "void caller%d(Widget%d x) { peer%d(); }\n", "}\n", "Host.", "lib.X"},
 	}
 	for _, program := range programs {
-		t.Run(program.lang, func(t *testing.T) { checkGeneratedGraph(t, program) })
+		t.Run(program.lang, func(t *testing.T) {
+			t.Parallel()
+			checkGeneratedGraph(t, program)
+		})
 	}
 }
 

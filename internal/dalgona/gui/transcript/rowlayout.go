@@ -157,21 +157,12 @@ func (t *Transcript) card(gtx layout.Context, env shell.Env, r *row, area image.
 		edge := area
 		edge.Max.X = edge.Min.X + chrome.Dp(gtx, theme.SelectionBarWidth)
 		chrome.FillRect(gtx, advisorEdge(t.palette, r.sheet.severity), edge)
-	case KindCommand, KindTool, KindFileChange, KindGroup, KindThinking:
+	case KindCommand, KindTool, KindFileChange, KindThinking:
 		edge := area
 		edge.Max.X = edge.Min.X + chrome.Dp(gtx, theme.BorderWidth)
-		chrome.FillRect(gtx, groupEdge(t.palette, r.entry), edge)
+		chrome.FillRect(gtx, t.palette.Line, edge)
 	case KindAssistant, KindPlanItem, KindCompaction, KindOther:
 	}
-}
-
-func groupEdge(p theme.Palette, e Entry) color.NRGBA {
-	if e.Kind == KindGroup {
-		if c := groupConsequence(e.Members); c == consequenceEdit || c == consequenceRun {
-			return p.Strong
-		}
-	}
-	return p.Line
 }
 
 func advisorEdge(p theme.Palette, severity string) color.NRGBA {
@@ -546,37 +537,25 @@ func (t *Transcript) tag(env shell.Env, status string) layout.FlexChild {
 }
 
 func (t *Transcript) header(gtx layout.Context, env shell.Env, p *pane, r *row) layout.Dimensions {
-	if r.synth == synthNone && (r.entry.Kind == KindThinking || r.entry.Kind == KindGroup) {
+	if r.synth == synthNone && toolKind(r.entry.Kind) {
+		return t.toolHeader(gtx, env, p, r)
+	}
+	if r.synth == synthNone && r.entry.Kind == KindThinking {
 		return t.collapsibleHeader(gtx, env, p, r)
 	}
 	title := headerTitle(r)
 	if isMessageRow(r) {
 		return t.messageHeader(gtx, env, r, title)
 	}
-	children := t.headerLead(env, r, title)
-	children = t.headerExtras(gtx, env, p, r, children)
-	if len(children) == 0 {
+	if r.synth == synthNone && r.entry.Kind == KindOther {
+		return layout.Flex{}.Layout(gtx, t.tag(env, r.entry.status()))
+	}
+	if title == "" {
 		return layout.Dimensions{}
 	}
 	return layout.Inset{Bottom: unit.Dp(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
-	})
-}
-
-func (t *Transcript) headerLead(env shell.Env, r *row, title string) []layout.FlexChild {
-	if r.synth == synthNone && r.entry.Kind == KindCommand {
-		e := r.entry
-		command := reader{loader: t.loader, thread: e.Thread, item: e.Item}.text("command")
-		return []layout.FlexChild{layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return chrome.DrawText(gtx, env.Shaper, mono(t.palette.Text), "$ "+textinput.ApprovalText(command.text))
-		})}
-	}
-	if title == "" {
-		return nil
-	}
-	return []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return chrome.DrawText(gtx, env.Shaper, caption(t.palette.Dim), title)
-	})}
+	})
 }
 
 func (t *Transcript) collapsibleHeader(gtx layout.Context, env shell.Env, p *pane, r *row) layout.Dimensions {
@@ -599,33 +578,16 @@ func (t *Transcript) collapsibleHeader(gtx layout.Context, env shell.Env, p *pan
 }
 
 func (t *Transcript) collapsibleLeft(gtx layout.Context, env shell.Env, p *pane, r *row) []layout.FlexChild {
-	e := r.entry
-	label := "Thinking"
-	if e.Kind == KindGroup {
-		label = r.sheet.groupSummary
-	}
-	left := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return t.toggleButton(gtx, p, r, label)
-		}),
-	}
-	if e.Kind == KindThinking && r.sheet.thinkingLines > 0 {
+	left := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return t.toggleButton(gtx, p, r, "Thinking")
+	})}
+	if r.sheet.thinkingLines > 0 {
 		left = append(left, t.meta(gtx, env, countLabel(r.sheet.thinkingLines, "line", "lines")))
 	}
-	if dur := collapsibleDuration(r); dur != "" {
+	if dur := durationWord(r.entry); dur != "" {
 		left = append(left, t.tabularMeta(env, dur))
 	}
 	return left
-}
-
-func collapsibleDuration(r *row) string {
-	if r.entry.Kind == KindGroup {
-		if r.sheet.groupDuration == nil {
-			return ""
-		}
-		return formatDuration(*r.sheet.groupDuration)
-	}
-	return durationWord(r.entry)
 }
 
 func (t *Transcript) tabularMeta(env shell.Env, text string) layout.FlexChild {
@@ -654,27 +616,6 @@ func (t *Transcript) headerOpenAction(gtx layout.Context, r *row) layout.FlexChi
 	})
 }
 
-func (t *Transcript) headerExtras(gtx layout.Context, env shell.Env, p *pane, r *row, children []layout.FlexChild) []layout.FlexChild {
-	if r.synth != synthNone {
-		return children
-	}
-	e := r.entry
-	if e.Kind == KindOther {
-		return append(children, t.tag(env, t.displayStatus(e)))
-	}
-	if toolKind(e.Kind) {
-		children = append(children, t.tag(env, t.displayStatus(e)), t.meta(gtx, env, exitWord(e), durationWord(e)))
-	}
-	if e.Kind == KindTool && r.sheet.args {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return t.toggleButton(gtx, p, r, "Arguments")
-			})
-		}))
-	}
-	return children
-}
-
 func headerTitle(r *row) string {
 	switch r.synth {
 	case synthPlan:
@@ -691,23 +632,24 @@ func headerTitle(r *row) string {
 	return ""
 }
 
+var entryTitles = map[Kind]string{
+	KindUser:       "You",
+	KindAssistant:  "dalgona",
+	KindCommand:    "Shell",
+	KindFileChange: "Edit",
+	KindPlanItem:   "Plan",
+}
+
 func entryHeaderTitle(r *row) string {
-	switch r.entry.Kind {
-	case KindUser:
-		return "You"
-	case KindAssistant:
-		return "dalgona"
-	case KindThinking, KindCommand, KindCompaction, KindOther, KindGroup:
-	case KindTool:
-		return cmp.Or(r.entry.Facts.tool, kindLabel(r.entry.Item.Header.Type))
-	case KindFileChange:
-		return "File changes"
-	case KindAdvisor:
+	switch {
+	case r.entry.privateAsk():
+		return "Ask"
+	case r.entry.Kind == KindTool:
+		return summaryText(cmp.Or(r.entry.Facts.tool, kindLabel(r.entry.Item.Header.Type)))
+	case r.entry.Kind == KindAdvisor:
 		return advisorLabel(r.sheet.advisor, r.sheet.severity)
-	case KindPlanItem:
-		return "Plan"
 	}
-	return ""
+	return entryTitles[r.entry.Kind]
 }
 
 func exitWord(e Entry) string {
@@ -718,20 +660,37 @@ func exitWord(e Entry) string {
 }
 
 func durationWord(e Entry) string {
-	if e.Facts.duration == nil {
+	if e.Facts.duration == nil || *e.Facts.duration < 0 || e.privateAsk() {
 		return ""
+	}
+	if ms := *e.Facts.duration; toolKind(e.Kind) && ms < 60_000 && ms%1000 != 0 {
+		return strconv.FormatInt(ms, 10) + " ms"
 	}
 	return formatDuration(*e.Facts.duration)
 }
 
 func (t *Transcript) displayStatus(e Entry) string {
-	switch {
-	case t.awaiting(e):
+	id := identity(e.Thread, e.Turn, e.Item.Key.Item)
+	if t.waiting[id] {
 		return statusAwaiting
-	case t.expired(e):
+	}
+	resolution := t.observed[id].resolution
+	if resolution == statusTimedOut {
 		return statusTimedOut
 	}
-	return e.status()
+	if e.privateAsk() {
+		switch resolution {
+		case "answered":
+			return "Answered"
+		case "cancelled":
+			return "Dismissed"
+		case "interrupted", "declined":
+			return resolution
+		default:
+			return stateWords[e.status()]
+		}
+	}
+	return summaryText(e.status())
 }
 
 func (t *Transcript) toggleButton(gtx layout.Context, p *pane, r *row, name string) layout.Dimensions {
@@ -761,7 +720,11 @@ func (t *Transcript) toggleButton(gtx layout.Context, p *pane, r *row, name stri
 		}
 		call.Add(gtx.Ops)
 		chrome.Cursor(gtx, image.Rectangle{Max: dims.Size}, pointer.CursorPointer)
-		access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{Role: platform.RoleButton, Name: name, Selected: expanded, Action: "toggle"}, access.Actions{Click: &r.toggle})
+		n := platform.SemanticNode{Role: platform.RoleButton, Name: name, Selected: expanded, Expandable: true, Expanded: expanded, Action: "toggle"}
+		if toolKind(r.entry.Kind) {
+			n.Description = strings.Join(nonEmpty([]string{entryHeaderTitle(r), r.sheet.target, stateWord(t.displayStatus(r.entry))}), " · ")
+		}
+		access.Add(gtx, image.Rectangle{Max: dims.Size}, n, access.Actions{Click: &r.toggle})
 		return dims
 	})
 }

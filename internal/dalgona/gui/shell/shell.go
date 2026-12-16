@@ -20,6 +20,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -115,7 +116,7 @@ type Shell struct {
 	closeWindow   func()
 	exitPrefix    string
 	exitText      string
-	commands      platform.WindowCommands
+	commands      access.WindowCommands
 	commandValues map[string]any
 	tooltips      []*chrome.Tooltip
 	parts         Parts
@@ -137,25 +138,26 @@ type Shell struct {
 	channels    channels
 	pendingFind bool
 
-	dock      layout.List
-	panelBody layout.List
-	emptyMark *figure.Canvas
-	titleBtn  widget.Clickable
-	titleTip  chrome.Tooltip
-	renaming  bool
-	renameEd  *platform.Editor
-	renameFor state.ThreadKey
-	renameSeq uint64
-	backTo    widget.Clickable
-	skip      widget.Clickable
-	start     widget.Clickable
-	archived  widget.Clickable
-	menu      threadMenu
-	apps      appMenu
-	context   string
-	connects  map[client.EndpointID]*widget.Clickable
-	now       time.Time
-	still     bool
+	dock        layout.List
+	panelBody   layout.List
+	emptyMark   *figure.Canvas
+	titleBtn    widget.Clickable
+	titleTip    chrome.Tooltip
+	renaming    bool
+	renameEd    *editor.Editor
+	renameInput *platform.EditorInput
+	renameFor   state.ThreadKey
+	renameSeq   uint64
+	backTo      widget.Clickable
+	skip        widget.Clickable
+	start       widget.Clickable
+	archived    widget.Clickable
+	menu        threadMenu
+	apps        appMenu
+	context     string
+	connects    map[client.EndpointID]*widget.Clickable
+	now         time.Time
+	still       bool
 
 	composerUsable bool
 
@@ -233,12 +235,12 @@ func (s *Shell) prepare(fr Frame) frame {
 
 func (s *Shell) withWindowCommands(gtx layout.Context) layout.Context {
 	if s.commandValues == nil {
-		s.commandValues = map[string]any{platform.WindowCommandsKey: &s.commands}
+		s.commandValues = map[string]any{access.WindowCommandsKey: &s.commands}
 	}
 	if gtx.Values == nil {
 		gtx.Values = s.commandValues
 	} else {
-		gtx.Values[platform.WindowCommandsKey] = &s.commands
+		gtx.Values[access.WindowCommandsKey] = &s.commands
 	}
 	gtx.Values[chrome.TooltipsKey] = &s.tooltips
 	if s.commands.Focus == nil {

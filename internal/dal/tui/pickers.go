@@ -17,11 +17,12 @@ import (
 const activeSuffix = " (active)"
 
 const (
-	listHint   = "↑/↓ choose · Enter select · Esc close"
-	modelHint  = "↑/↓ choose · </> effort · Enter select · Esc close"
-	autoHint   = "Ctrl+T auto · "
-	presetHint = "↑/↓ choose · Tab switch scope · Enter select · Delete reset · Esc close"
-	queueHint  = "↑/↓ move · Esc close"
+	listHint         = "↑/↓ choose · Enter select · Esc close"
+	modelHint        = "↑/↓ choose · </> effort · Enter select · Esc close"
+	modelSaveFailure = "Could not save"
+	autoHint         = "Ctrl+T auto · "
+	presetHint       = "↑/↓ choose · Tab switch scope · Enter select · Delete reset · Esc close"
+	queueHint        = "↑/↓ move · Esc close"
 )
 
 func (m *model) openList(list *listPanel) {
@@ -76,26 +77,90 @@ func (m *model) listRows(view panelView) int {
 func (m *model) listPanelView() panelView {
 	list := m.list
 	items := list.visible(m.listQuery())
-	titleCells := m.listLabelCells(items)
+	compact := m.screen.width <= compactPanelColumns && list.kind != "resume"
+	titleCells := 0
+	if !compact {
+		titleCells = m.listLabelCells(items)
+	}
 	body := make([]string, 0, len(items))
 	for pos, item := range items {
+		if compact {
+			item.detail = ""
+		}
 		body = append(body, m.listLine(item, pos == list.cursor, titleCells))
 	}
 	cursor := list.cursor
 	if len(list.items) == 0 && list.empty != "" {
 		body, cursor = []string{list.empty}, -1
 	}
-	preview := m.resumePreview()
-	if (list.kind == presetKind || list.kind == deciderKind) && cursor >= 0 && cursor < len(items) && m.screen.cells(body[cursor]) > panelBodyWidth(&m.screen) {
-		preview = m.screen.wrap(items[cursor].detail, panelBodyWidth(&m.screen))
+	preview := m.listPreview(items, body, cursor)
+	return panelView{kind: list.kind, layout: panelList, title: list.title, body: body, preview: preview, actions: m.listActions(items), cursor: cursor, scroll: list.scroll}
+}
+
+func (m *model) listPreview(items []listItem, body []string, cursor int) []string {
+	if cursor < 0 || cursor >= len(items) {
+		return nil
 	}
-	return panelView{kind: list.kind, layout: panelList, title: list.title, body: body, preview: preview, actions: []string{list.hint(items)}, cursor: cursor, scroll: list.scroll}
+	if m.list.kind == "resume" {
+		return m.resumePreview()
+	}
+	width := panelBodyWidth(&m.screen)
+	item := items[cursor]
+	if item.detail == "" {
+		return nil
+	}
+	if m.screen.width > compactPanelColumns {
+		if m.list.kind != presetKind && m.list.kind != deciderKind {
+			return nil
+		}
+		if m.screen.cells(body[cursor]) <= width {
+			return nil
+		}
+	}
+	return m.screen.wrap(item.detail, width)
+}
+
+func (m *model) listActions(items []listItem) []string {
+	p, icons := m.list, m.iconSet()
+	compact := m.screen.compactPanel(panelList)
+	if p.err != "" {
+		if compact {
+			return []string{p.err, m.listEscape()}
+		}
+		return []string{p.err}
+	}
+	if p.search != nil && p.search.err != "" {
+		status := "Search failed: " + p.search.err
+		if compact {
+			return []string{status, "Tab retry" + icons.separator + m.listEscape()}
+		}
+		return []string{"Tab retry" + icons.separator + status}
+	}
+	hint := p.hint(items)
+	if !compact {
+		return []string{icons.hint(hint)}
+	}
+	escape := m.listEscape()
+	if status, _, ok := strings.Cut(hint, " Esc clears the filter."); ok {
+		return []string{status, escape}
+	}
+	hint = strings.TrimSuffix(hint, " · Esc close")
+	return []string{strings.Replace(hint, "↑/↓ choose", "↑/↓ move", 1) + panelHintSeparator + escape}
+}
+
+func (m *model) listEscape() string {
+	switch {
+	case m.list.pending != "":
+		return "Esc back"
+	case m.input.field.value() != "":
+		return "Esc clear filter"
+	case m.list.kind == deciderKind:
+		return "Esc back"
+	}
+	return "Esc close"
 }
 
 func (p *listPanel) hint(items []listItem) string {
-	if p.err != "" {
-		return p.err
-	}
 	switch p.kind {
 	case "model":
 		if p.cursor < 0 || p.cursor >= len(items) {
@@ -453,7 +518,7 @@ func (m *model) saveFailed(msg resultMsg) bool {
 	if msg.op != "modelSet" && msg.op != "modelEffort" || m.list == nil || m.list.kind != "model" {
 		return false
 	}
-	m.list.err = sanitizeText("Could not save: " + failureCause(msg.err))
+	m.list.err = singleLine(modelSaveFailure + ": " + failureCause(msg.err))
 	m.list.pendingEffort = ""
 	return true
 }
@@ -534,7 +599,7 @@ func (m *model) applyTree(op string, value any) tea.Cmd {
 	kind, title := treeKind(op)
 	var items []listItem
 	if op == "tree" {
-		items = branchItems(response.Turns)
+		items = m.iconSet().branchItems(response.Turns)
 	} else {
 		items = activeTurnItems(response.Turns)
 	}
@@ -563,21 +628,28 @@ func activeTurnItems(turns []rpc.TreeTurn) []listItem {
 	return items
 }
 
-const (
-	branchNext = "├─ "
-	branchLast = "└─ "
-	branchPass = "│  "
-	branchGap  = "   "
-)
+func (icons *iconSet) branch(last bool) string {
+	if icons.ascii {
+		if last {
+			return "`- "
+		}
+		return icons.topRail
+	}
+	if last {
+		return "└─ "
+	}
+	return "├─ "
+}
 
 type branchWalk struct {
+	icons    *iconSet
 	turns    []rpc.TreeTurn
 	children map[int][]int
 	items    []listItem
 }
 
-func branchItems(turns []rpc.TreeTurn) []listItem {
-	walk := branchWalk{turns: turns, children: map[int][]int{}, items: make([]listItem, 0, len(turns))}
+func (icons *iconSet) branchItems(turns []rpc.TreeTurn) []listItem {
+	walk := branchWalk{icons: icons, turns: turns, children: map[int][]int{}, items: make([]listItem, 0, len(turns))}
 	for i, parent := range turnParents(turns) {
 		walk.children[parent] = append(walk.children[parent], i)
 	}
@@ -625,26 +697,21 @@ func turnParents(turns []rpc.TreeTurn) []int {
 
 func (w *branchWalk) siblings(turns []int, lead string) {
 	if len(turns) == 1 {
-		w.chain(turns[0], lead, "")
+		w.chain(turns[0], lead, lead)
 		return
 	}
 	for n, turn := range turns {
-		connector := branchNext
-		if n == len(turns)-1 {
-			connector = branchLast
+		last := n == len(turns)-1
+		continuation := w.icons.sideRail + " "
+		if last {
+			continuation = "   "
 		}
-		w.chain(turn, lead, connector)
+		w.chain(turn, lead+w.icons.branch(last), lead+continuation)
 	}
 }
 
-func (w *branchWalk) chain(turn int, lead, connector string) {
-	w.items = append(w.items, treeRow(w.turns[turn], lead+connector))
-	switch connector {
-	case branchNext:
-		lead += branchPass
-	case branchLast:
-		lead += branchGap
-	}
+func (w *branchWalk) chain(turn int, first, lead string) {
+	w.items = append(w.items, treeRow(w.turns[turn], first))
 	for len(w.children[turn]) == 1 {
 		turn = w.children[turn][0]
 		w.items = append(w.items, treeRow(w.turns[turn], lead))
@@ -703,15 +770,16 @@ func (m *model) listQuery() string {
 }
 
 func (m *model) openAdvisorList(states []rpc.AdvisorState) {
+	icons := m.iconSet()
 	items := make([]listItem, 0, len(states))
 	for _, state := range states {
-		items = append(items, listItem{id: sanitizeText(state.Name), label: sanitizeText(state.Name) + " · " + sanitizeText(state.Status), detail: advisorDetail(state), active: state.Status != "disabled"})
+		items = append(items, listItem{id: sanitizeText(state.Name), label: sanitizeText(state.Name) + icons.separator + sanitizeText(state.Status), detail: icons.advisorDetail(state), active: state.Status != "disabled"})
 	}
 	m.openList(&listPanel{kind: "advisor", title: "Advisor", items: items, efforts: map[string]effortPick{}})
 }
 
-func advisorDetail(state rpc.AdvisorState) string {
-	return fmt.Sprintf("%s · %d notes", cmp.Or(sanitizeText(state.Model), "default model"), state.Notes)
+func (icons *iconSet) advisorDetail(state rpc.AdvisorState) string {
+	return fmt.Sprintf("%s%s%d notes", cmp.Or(sanitizeText(state.Model), "default model"), icons.separator, state.Notes)
 }
 
 func (m *model) toggleAdvisor(item listItem) tea.Cmd {
@@ -836,6 +904,7 @@ func (m *model) loadHistory(item listItem) tea.Cmd {
 		m.rebuildHistory()
 		return nil
 	}
+	m.input.panelDraft = nil
 	m.input.composer.recall(entry.text, entry.verbatim)
 	m.closeList()
 	return nil

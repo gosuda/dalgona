@@ -129,16 +129,20 @@ type itemState struct {
 }
 
 type request struct {
-	id       string
-	thread   string
-	method   string
-	details  rpc.ContentSummary
-	params   jsontext.Value
-	read     uint64
-	err      error
-	answered bool
-	warning  *AnswerWarning
-	arrival  uint64
+	id         string
+	thread     string
+	method     string
+	details    rpc.ContentSummary
+	params     jsontext.Value
+	target     ItemKey
+	questions  int
+	read       uint64
+	err        error
+	answered   bool
+	warning    *AnswerWarning
+	arrival    uint64
+	receivedAt time.Time
+	structured bool
 }
 
 func (r *request) owner(thread string) string {
@@ -162,6 +166,28 @@ func newProjection(snap rpc.HistorySnapshot, cut uint64) *projection {
 		p.requests = append(p.requests, &request{id: pending.RequestID, thread: snap.Thread.ID, method: pending.Method, details: pending.Details})
 	}
 	return p
+}
+
+func (p *projection) deliveredRequest(key RequestKey, arrival uint64) *request {
+	r := p.request(key.Request)
+	if r == nil || r.arrival != arrival || r.owner(p.thread.ID) != key.Thread.Thread {
+		return nil
+	}
+	return r
+}
+
+func (p *projection) retainQuestions(previous *projection, thread ThreadKey, arrivals map[RequestKey]uint64) {
+	for i, r := range p.requests {
+		if r.method != methodQuestion {
+			continue
+		}
+		key := RequestKey{Thread: thread, Request: r.id}
+		old := previous.deliveredRequest(key, arrivals[key])
+		if old != nil && old.mayBeModelAsk() && old.details == r.details {
+			old.err = nil
+			p.requests[i] = old
+		}
+	}
 }
 
 func decode[T any](raw jsontext.Value) (T, error) {
@@ -277,6 +303,9 @@ func (p *projection) applyResolved(raw jsontext.Value) error {
 		return err
 	}
 	if r := p.request(note.RequestID); r != nil {
+		if note.ThreadID != r.owner(p.thread.ID) {
+			return nil
+		}
 		p.resolve(r, note.Resolution)
 	}
 	p.requests = slices.DeleteFunc(p.requests, func(r *request) bool { return r.id == note.RequestID })
@@ -417,6 +446,7 @@ func (p *projection) settle() {
 	if p == nil {
 		return
 	}
+	p.requests = slices.DeleteFunc(p.requests, func(r *request) bool { return r.structured })
 	for _, r := range p.requests {
 		r.read = 0
 	}

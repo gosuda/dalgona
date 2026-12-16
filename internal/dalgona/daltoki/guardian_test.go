@@ -464,7 +464,7 @@ func assertTasteRateLatch(t *testing.T, status int, msg string) {
 	}
 }
 
-func seedPRBranchRemote(t *testing.T, remoteBase, branch string) (baseSHA, concurrentSHA string) {
+func seedPRBranchRemote(t *testing.T, remoteBase, branch string) string {
 	t.Helper()
 	ctx := context.Background()
 	seedRemote(t, remoteBase)
@@ -480,8 +480,7 @@ func seedPRBranchRemote(t *testing.T, remoteBase, branch string) (baseSHA, concu
 		}
 	}
 	writeFile(t, filepath.Join(work, "fix.go"), "package fix\n")
-	baseSHA = commitAndPush(t, work, bare, branch, "pr base")
-	return baseSHA, ""
+	return commitAndPush(t, work, bare, branch, "pr base")
 }
 
 func commitAndPush(t *testing.T, work, bare, branch, msg string) string {
@@ -524,7 +523,7 @@ func assertConcurrentPRHeadMoveCAS(t *testing.T) {
 	ctx := context.Background()
 	remoteBase := t.TempDir() + string(filepath.Separator)
 	branch := "feature/cas-test"
-	expectedHead, _ := seedPRBranchRemote(t, remoteBase, branch)
+	expectedHead := seedPRBranchRemote(t, remoteBase, branch)
 
 	repo := github.Repository{Owner: "octo", Name: "repo"}
 	trees := NewWorktrees(t.TempDir(), remoteBase, nil)
@@ -586,7 +585,7 @@ func TestPushFixBranchCASSucceedsWhenHeadUnchanged(t *testing.T) {
 	ctx := context.Background()
 	remoteBase := t.TempDir() + string(filepath.Separator)
 	branch := "feature/cas-ok"
-	expectedHead, _ := seedPRBranchRemote(t, remoteBase, branch)
+	expectedHead := seedPRBranchRemote(t, remoteBase, branch)
 	repo := github.Repository{Owner: "octo", Name: "repo"}
 	trees := NewWorktrees(t.TempDir(), remoteBase, nil)
 	tree, err := trees.Prepare(ctx, WorktreeRequest{JobID: "j-ok", Repository: repo, Base: branch, Branch: branch})

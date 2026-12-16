@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
@@ -75,22 +76,24 @@ type attachment struct {
 }
 
 type threadState struct {
-	key      ThreadKey
-	interest map[WindowID]int
-	cut      threadCut
-	proj     *projection
-	opening  uint64
-	refresh  bool
-	paging   uint64
-	queue    []envelope
-	fetching uint64
-	err      error
-	pageErr  error
-	missing  bool
-	starting string
-	sandbox  uint64
-	pages    pageStore
-	version  uint64
+	key          ThreadKey
+	interest     map[WindowID]int
+	subscribedAt time.Time
+	childSince   map[string]time.Time
+	cut          threadCut
+	proj         *projection
+	opening      uint64
+	refresh      bool
+	paging       uint64
+	queue        []envelope
+	fetching     uint64
+	err          error
+	pageErr      error
+	missing      bool
+	starting     string
+	sandbox      uint64
+	pages        pageStore
+	version      uint64
 }
 
 func newMachine() *machine {
@@ -173,7 +176,7 @@ func (m *machine) phase(c client.PhaseChange) {
 	ep := m.endpoint(c.Link.Endpoint)
 	ep.connecting = false
 	if c.Phase == client.PhaseConnected {
-		if !ep.live || c.Link != ep.link {
+		if !ep.connectedOn(c.Link) {
 			m.connected(ep, c)
 		}
 		return
@@ -219,6 +222,7 @@ func (m *machine) retire(ep *endpointState) {
 	m.expireWorkspaces(ep)
 	for _, ts := range ep.threads {
 		ts.cut, ts.opening, ts.refresh, ts.paging, ts.queue, ts.fetching = threadCut{}, 0, false, 0, nil, 0
+		ts.subscribedAt, ts.childSince = time.Time{}, nil
 		ts.pages = pageStore{}
 		ts.proj.settle()
 		m.touch(ts)
@@ -254,7 +258,7 @@ func (m *machine) use(ep *endpointState) {
 
 func (m *machine) notified(msg notifyMsg) {
 	ep, ok := m.endpoints[msg.link.Endpoint]
-	if !ok || !ep.live || ep.link != msg.link {
+	if !ok || !ep.connectedOn(msg.link) {
 		return
 	}
 	if msg.method == rpc.MethodTopologyUpdated {
@@ -281,21 +285,23 @@ func (m *machine) applyDirectTopology(ep *endpointState, raw jsontext.Value) {
 	if !ok || ts.proj == nil {
 		return
 	}
-	ts.proj.topology = topologyFromNotification(note)
+	topo := rpc.TopologyReadResult(note.TopologyPayload)
+	ts.proj.topology = cloneTopology(&topo)
 	m.touch(ts)
 }
 
-func (m *machine) arrived(msg arrivalMsg) {
-	ep, ok := m.endpoints[msg.link.Endpoint]
-	if !ok || !ep.live || ep.link != msg.link {
-		return
+func (m *machine) arrived(msg arrivalMsg) *responder {
+	ep := m.endpoints[msg.link.Endpoint]
+	if ep == nil || !ep.connectedOn(msg.link) {
+		return nil
 	}
 	e, err := requestEnvelope(ep.stream, msg.params)
 	if err != nil {
 		m.resync(ep, err)
-		return
+		return nil
 	}
-	m.intake(ep, e)
+	e.at = msg.at
+	return m.intake(ep, e)
 }
 
 func requestEnvelope(stream string, raw jsontext.Value) (envelope, error) {
@@ -317,23 +323,34 @@ func requestEnvelope(stream string, raw jsontext.Value) (envelope, error) {
 	}, nil
 }
 
-func (m *machine) intake(ep *endpointState, e envelope) {
-	err := ep.seq.accept(e)
-	if err == nil {
-		err = m.deliver(ep, e)
-	}
-	if err != nil {
+func (m *machine) intake(ep *endpointState, e envelope) *responder {
+	if err := ep.seq.accept(e); err != nil {
 		m.resync(ep, err)
+		return nil
 	}
-}
-
-func (m *machine) deliver(ep *endpointState, e envelope) error {
-	if ep.superseded(e) {
+	ts := ep.threads[e.thread]
+	var to *responder
+	switch {
+	case e.request != nil:
+		ts = ep.requestThread(e.thread)
+		to = m.trackRequest(ep, ts, e)
+		if to == nil {
+			return nil
+		}
+	case e.method == methodResolved:
+		ts = m.trackResolution(ep, ts, e)
+	case e.method == "warning" && m.correctDelivery(ep, e), ep.superseded(e):
 		e.method, e.params = "", nil
 	}
-	m.track(ep, e)
+	if err := m.deliver(ep, ts, e); err != nil {
+		m.resync(ep, err)
+		return nil
+	}
+	return to
+}
+
+func (m *machine) deliver(ep *endpointState, ts *threadState, e envelope) error {
 	m.updateLane(ep, e)
-	ts := m.route(ep, e)
 	if ts == nil {
 		return nil
 	}
@@ -367,42 +384,75 @@ func (ep *endpointState) superseded(e envelope) bool {
 	return false
 }
 
-func (m *machine) route(ep *endpointState, e envelope) *threadState {
-	if ts, ok := ep.threads[e.thread]; ok {
+func (ep *endpointState) requestThread(thread string) *threadState {
+	if ts := ep.threads[thread]; ts != nil {
 		return ts
 	}
-	if e.request == nil {
-		return nil
-	}
-	for _, ts := range m.sortedThreads(ep) {
-		if ts.proj != nil && ts.proj.parents(e.thread) {
-			return ts
+	var parent *threadState
+	for id, ts := range ep.threads {
+		if (parent == nil || id < parent.key.Thread) && ts.watchesChild(thread) {
+			parent = ts
 		}
 	}
-	return nil
+	return parent
 }
 
-func (m *machine) track(ep *endpointState, e envelope) {
-	if e.request != nil {
-		if _, ok := ep.responders[e.request.id]; !ok {
-			ep.responders[e.request.id] = &responder{}
+func (ts *threadState) watchesChild(thread string) bool {
+	return ts.proj != nil && ts.proj.parents(thread) || childAnnounced(ts.cut.held, thread) || childAnnounced(ts.queue, thread)
+}
+
+func childAnnounced(events []envelope, thread string) bool {
+	for _, e := range events {
+		if e.method != "dalgona/thread/childSpawned" {
+			continue
 		}
-		m.touchEndpoint(ep)
-		return
+		note, err := decode[rpc.ChildSpawnedNotification](e.params)
+		if err == nil && note.ChildID == thread {
+			return true
+		}
 	}
-	if e.method != methodResolved || len(e.params) == 0 {
-		return
+	return false
+}
+
+func (ts *threadState) since(thread string) time.Time {
+	if since, ok := ts.childSince[thread]; ok {
+		return since
 	}
+	return ts.subscribedAt
+}
+
+func (ts *threadState) covers(thread string, at time.Time) bool {
+	return at.IsZero() || !at.Before(ts.since(thread))
+}
+
+func (ep *endpointState) acceptsDelivery(target *threadState, thread string, at time.Time) bool {
+	if target != nil && target.covers(thread, at) {
+		return true
+	}
+	for _, ts := range ep.threads {
+		if ts.covers(thread, at) && (target == nil && ts.opening != 0 || ts.watchesChild(thread)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *machine) trackResolution(ep *endpointState, ts *threadState, e envelope) *threadState {
 	note, err := decode[rpc.ServerRequestResolvedNotification](e.params)
-	to, ok := ep.responders[note.RequestID]
-	if err != nil || !ok {
-		return
+	if err != nil || note.ThreadID != e.thread {
+		return ts
 	}
-	delete(ep.responders, note.RequestID)
-	if !to.answered {
-		m.answer(to, reply{err: rpc.NativeKind(rpc.ErrorCancelled)})
+	key := RequestKey{Thread: ThreadKey{Endpoint: ep.id, Thread: e.thread}, Request: note.RequestID}
+	delete(m.arrivals, key)
+	if ep.delivery(e.thread, note.RequestID) != nil {
+		m.dropResponder(ep, note.RequestID)
 	}
-	m.touchEndpoint(ep)
+	if _, holder, r := m.pendingRequest(key); holder != nil && holder != ts {
+		holder.proj.resolve(r, note.Resolution)
+		m.announceResolution(ep, holder)
+		m.withdraw(holder, e.thread, note.RequestID)
+	}
+	return ts
 }
 
 func (m *machine) applyLive(ep *endpointState, ts *threadState, e envelope) error {
@@ -447,7 +497,7 @@ func (m *machine) applyProjection(ep *endpointState, ts *threadState, e envelope
 	}
 	switch {
 	case e.request != nil:
-		m.stamp(ep, ts)
+		m.stamp(ep, ts, e.at)
 		m.loadDetails(ep, ts)
 	case e.method == methodResolved:
 		m.announceResolution(ep, ts)
@@ -457,17 +507,33 @@ func (m *machine) applyProjection(ep *endpointState, ts *threadState, e envelope
 	return nil
 }
 
-func (m *machine) stamp(ep *endpointState, ts *threadState) {
-	for _, r := range ts.proj.requests {
+func (m *machine) stamp(ep *endpointState, ts *threadState, at time.Time) {
+	for i, r := range ts.proj.requests {
 		if r.arrival != 0 {
 			continue
 		}
 		key := RequestKey{Thread: ThreadKey{Endpoint: ep.id, Thread: r.owner(ts.key.Thread)}, Request: r.id}
-		if _, ok := m.arrivals[key]; !ok {
-			m.arrivals[key] = m.next()
+		if key.Thread == ts.key {
+			if old := m.takePresentation(ep, ts, r); old != nil && old.method == r.method && old.details == r.details && old.arrival == m.arrivals[key] {
+				ts.proj.requests[i] = old
+				continue
+			}
 		}
-		r.arrival = m.arrivals[key]
+		m.stampRequest(ep, key, r, at)
 	}
+}
+
+func (m *machine) stampRequest(ep *endpointState, key RequestKey, r *request, at time.Time) {
+	r.receivedAt = at
+	r.arrival = m.arrivals[key]
+	if to := ep.delivery(key.Thread.Thread, r.id); to != nil {
+		r.arrival = to.arrival
+		to.recordReceipt(r)
+	}
+	if r.arrival == 0 {
+		r.arrival = m.next()
+	}
+	m.arrivals[key] = r.arrival
 }
 
 func (m *machine) announceResolution(ep *endpointState, ts *threadState) {
@@ -476,9 +542,10 @@ func (m *machine) announceResolution(ep *endpointState, ts *threadState) {
 		return
 	}
 	ts.proj.lastResolved = nil
-	delete(m.arrivals, RequestKey{Thread: ThreadKey{Endpoint: ep.id, Thread: r.thread}, Request: r.id})
 	m.cancelCall(r.read)
 	switch {
+	case r.unattributed:
+		m.notify(Notice{Endpoint: ep.id, Thread: r.thread, Text: cmp.Or(questionResolution[r.resolution], "Question closed"), Tone: NoticeStatus})
 	case r.resolution == resolutionTimedOut && r.method == methodQuestion:
 		m.notify(Notice{Endpoint: ep.id, Thread: r.thread, Text: "Question timed out", Tone: NoticeStatus})
 	case r.resolution == resolutionTimedOut:
@@ -487,6 +554,11 @@ func (m *machine) announceResolution(ep *endpointState, ts *threadState) {
 		closed := cmp.Or(closedElsewhere[r.resolution], "Another client closed")
 		m.notify(Notice{Endpoint: ep.id, Thread: r.thread, Text: fmt.Sprintf("%s a request on %s", closed, m.label(ep.id)), Tone: NoticeStatus})
 	}
+}
+
+var questionResolution = map[string]string{
+	resolutionAnswered: "Question answered", resolutionTimedOut: "Question timed out",
+	"cancelled": "Question dismissed", "interrupted": "Question interrupted", "declined": "Question closed without an answer",
 }
 
 var closedElsewhere = map[string]string{

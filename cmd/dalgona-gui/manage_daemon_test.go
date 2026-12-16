@@ -357,15 +357,15 @@ func (r *daemonRig) typeInto(p shell.Panel, label, value string) {
 	r.frame(p)
 }
 
-func (r *daemonRig) workspaceAsks() []state.RequestView {
+func (r *daemonRig) workspaceAsks() []state.Answer {
 	tv, ok := r.view().Thread(r.thread)
 	if !ok {
 		return nil
 	}
-	var out []state.RequestView
+	var out []state.Answer
 	for _, q := range tv.Requests {
 		if q.Method == permission && q.Actionable {
-			out = append(out, q)
+			out = append(out, state.Answer{Link: tv.Link, Request: q.Key, Arrival: q.Arrival, Result: jsontext.Value(`{"decision":"allowOnce"}`)})
 		}
 	}
 	return out
@@ -374,12 +374,12 @@ func (r *daemonRig) workspaceAsks() []state.RequestView {
 func (r *daemonRig) allowWorkspace(p shell.Panel) {
 	r.t.Helper()
 	r.until(p, "the daemon asks for workspace access", func() bool { return len(r.workspaceAsks()) > 0 })
-	for _, q := range r.workspaceAsks() {
-		r.owner.Submit(state.Answer{Request: q.Key, Result: jsontext.Value(`{"decision":"allowOnce"}`)})
+	for _, answer := range r.workspaceAsks() {
+		r.owner.Submit(answer)
 	}
 	r.until(p, "the workspace answer lands", func() bool {
-		for _, q := range r.workspaceAsks() {
-			r.owner.Submit(state.Answer{Request: q.Key, Result: jsontext.Value(`{"decision":"allowOnce"}`)})
+		for _, answer := range r.workspaceAsks() {
+			r.owner.Submit(answer)
 		}
 		return len(r.workspaceAsks()) == 0
 	})

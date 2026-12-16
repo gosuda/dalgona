@@ -62,21 +62,8 @@ func TestVerbosityLevels(t *testing.T) {
 
 func assertLevelRows(t *testing.T, level, text string) {
 	t.Helper()
-	if level == "low" {
-		if strings.Contains(text, "line ") {
-			t.Fatalf("low printed command output: %q", text)
-		}
-		return
-	}
-	want := 30
-	if level == "medium" {
-		want = 10
-	}
-	if got := strings.Count(text, "line "); got != want {
-		t.Fatalf("%s prints %d output lines, want %d: %q", level, got, want, text)
-	}
-	if level == "medium" && !strings.Contains(text, "… 20 earlier lines") {
-		t.Fatalf("medium output has no earlier-lines marker: %q", text)
+	if strings.Contains(text, "line ") || strings.Count(text, "seq 30") != 1 {
+		t.Fatalf("%s: expected one closed command, got %q", level, text)
 	}
 }
 
@@ -91,7 +78,7 @@ func thinkingRow(t *testing.T, m model) model {
 	return m
 }
 
-func TestVerbosityLowSummarisesGroupAtTurnEnd(t *testing.T) {
+func TestVerbosityLowPrintsOneRowPerCallBeforeTurnEnd(t *testing.T) {
 	t.Parallel()
 	m := verbosityModel(t, "low")
 	m = notifyItem(t, m, "item/completed", commandItem("c1", "completed", 3))
@@ -100,65 +87,43 @@ func TestVerbosityLowSummarisesGroupAtTurnEnd(t *testing.T) {
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"d1","tool":"read","arguments":{"path":"a.go"},"status":"completed"}`)
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"1"},"status":"completed"}`)
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"x1","tool":"todo","arguments":{"items":[]},"status":"completed"}`)
-	if len(m.out.pending) != 0 {
-		t.Fatalf("low printed tool rows before the turn ended: %v", m.out.pending)
+	before := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
+	if strings.Count(before, "Done") != 5 || strings.Count(before, "seq 3") != 2 || strings.Contains(before, "Todo") {
+		t.Fatalf("low lost individual call rows or duplicated the plan: %q", before)
 	}
+	assertContains(t, before, "2 files", "Read", "Eval")
 	m = notifyTurn(t, m, "turn/completed", "completed")
-	assertContains(t, entryText(t, m, "group:turn-1:1"), "Ran 2 commands · edited 2 files · called 2 tools")
+	if after := stripANSI(strings.Join(pendingText(m.out.pending), "\n")); after != before {
+		t.Fatalf("turn close repeated calls: %q", after)
+	}
 }
 
-func TestVerbosityLowCountsSubagentInGroup(t *testing.T) {
+func TestLowReviewKeepsSubagentResult(t *testing.T) {
 	t.Parallel()
 	m := verbosityModel(t, "low")
 	m = notifyItem(t, m, "item/started", subagentItem("task-1", "inProgress", ""))
 	m = notifyItem(t, m, "item/completed", subagentItem("task-1", "completed", `{"data":"5 files"}`))
 	m = notifyTurn(t, m, "turn/completed", "completed")
 	printed := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
-	if !strings.Contains(printed, "called 1 tool") || strings.Contains(printed, "Subagent") {
-		t.Fatalf("low printed %q, want only the group line with `called 1 tool`", printed)
+	if !strings.Contains(printed, "Subagent") || strings.Contains(printed, "5 files") {
+		t.Fatalf("low did not keep the subagent closed: %q", printed)
 	}
+	assertContains(t, entryText(t, m, fixtureItemKey("task-1")), "5 files")
 }
 
-func TestFailedItemFlushesGroupFirst(t *testing.T) {
+func TestLowCallsRemainOrderedAcrossFailureAnswerAndThreadSwitch(t *testing.T) {
 	t.Parallel()
 	m := verbosityModel(t, "low")
 	m = notifyItem(t, m, "item/completed", commandItem("c1", "completed", 3))
 	m = notifyItem(t, m, "item/completed", commandItem("c2", "failed", 30))
-	keys := entryKeys(m)
-	if len(keys) != 3 || keys[1] != "group:turn-1:1" || keys[2] != fixtureItemKey("c2") {
-		t.Fatalf("entry order %q, want the group line before the failed row", keys)
-	}
-	text := strings.Join(pendingText(m.out.pending), "\n")
-	if got := strings.Count(text, "line "); got != 10 {
-		t.Fatalf("failed item prints %d output lines at low, want 10: %q", got, text)
-	}
-	assertContains(t, text, "… 20 earlier lines", "Ran 1 command")
-}
-
-func TestAnswerFlushesGroupFirst(t *testing.T) {
-	t.Parallel()
-	m := verbosityModel(t, "low")
-	m = notifyItem(t, m, "item/completed", commandItem("c1", "completed", 3))
 	m = notifyItem(t, m, "item/completed", `{"type":"agentMessage","id":"a1","text":"Answer."}`)
-	keys := entryKeys(m)
-	if len(keys) != 3 || keys[1] != "group:turn-1:1" || keys[2] != "block:t1:turn-1:a1:0" {
-		t.Fatalf("entry order %q, want the group line before the answer", keys)
-	}
-}
-
-func TestGroupFlushesBeforeThreadSwitch(t *testing.T) {
-	t.Parallel()
-	m := verbosityModel(t, "low")
-	m = notifyItem(t, m, "item/completed", commandItem("c1", "completed", 3))
-	m = notifyItem(t, m, "item/completed", commandItem("c2", "completed", 3))
 	m, _ = drive(t, m, resultMsg{op: "resumed", value: &resumedThread{Thread: rpc.Thread{ID: "t2", Name: "other"}}})
 	keys := entryKeys(m)
-	group := slices.Index(keys, "group:turn-1:1")
-	header := slices.IndexFunc(keys, func(key string) bool { return strings.HasPrefix(key, "thread:t2:") })
-	if group < 0 || header < 0 || group > header {
-		t.Fatalf("entry order %q, want the open group printed before thread t2's header", keys)
+	want := []string{fixtureItemKey("c1"), fixtureItemKey("c2"), "block:t1:turn-1:a1:0"}
+	if len(keys) < 4 || !slices.Equal(keys[:3], want) || !strings.HasPrefix(keys[3], "thread:t2:") {
+		t.Fatalf("lost call, answer or thread order: %q", keys)
 	}
-	assertContains(t, entryText(t, m, "group:turn-1:1"), "Ran 2 commands")
+	assertContains(t, entryText(t, m, fixtureItemKey("c2")), "Failed", "line 1", "line 30")
 }
 
 func TestReasoningTailThenOneRow(t *testing.T) {
@@ -178,7 +143,7 @@ func TestReasoningTailThenOneRow(t *testing.T) {
 	assertContains(t, stripANSI(strings.Join(pendingText(m.out.pending), "\n")), "Thinking · 3 lines · ctrl+o")
 }
 
-func TestSettledDiffKeepsTwentyFourLinesAtMedium(t *testing.T) {
+func TestSettledDiffKeepsAllLinesInReviewOnly(t *testing.T) {
 	t.Parallel()
 	var diff strings.Builder
 	for i := 1; i <= 70; i++ {
@@ -187,9 +152,9 @@ func TestSettledDiffKeepsTwentyFourLinesAtMedium(t *testing.T) {
 	item := fmt.Sprintf(`{"type":"fileChange","id":"f1","status":"completed","changes":[{"path":"a.go","kind":{"type":"update"},"diff":%s,"additions":70,"deletions":0}]}`, strconv.Quote(diff.String()))
 	medium := notifyItem(t, holdPrints(rowModel(t, 80)), "item/completed", item)
 	printed := stripANSI(strings.Join(pendingText(medium.out.pending), "\n"))
-	assertContains(t, printed, "… 46 more lines · ctrl+o")
-	if got := strings.Count(printed, "+line "); got != 24 {
-		t.Fatalf("medium prints %d diff lines, want 24", got)
+	assertContains(t, printed, "Edited a.go", "+70 −0")
+	if strings.Contains(printed, "+line ") {
+		t.Fatalf("closed edit disclosed a diff: %q", printed)
 	}
 	if entry := entryText(t, medium, fixtureItemKey("f1")); strings.Contains(entry, "more lines") || !strings.Contains(entry, "+line 70") {
 		t.Fatalf("the medium review entry cut the diff:\n%s", entry)
@@ -221,7 +186,7 @@ func TestVerbositySettingIsApplied(t *testing.T) {
 	}
 }
 
-func TestFailedFileChangeKeepsLastTenLines(t *testing.T) {
+func TestFailedFileChangeKeepsFullDiffInReview(t *testing.T) {
 	t.Parallel()
 	var diff strings.Builder
 	for i := 1; i <= 100; i++ {
@@ -230,10 +195,11 @@ func TestFailedFileChangeKeepsLastTenLines(t *testing.T) {
 	item := fmt.Sprintf(`{"type":"fileChange","id":"f1","status":"failed","changes":[{"path":"a.go","kind":{"type":"update"},"diff":%s,"additions":100,"deletions":0}]}`, strconv.Quote(diff.String()))
 	m := notifyItem(t, holdPrints(rowModel(t, 80)), "item/completed", item)
 	text := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
-	assertContains(t, text, "+line 100", "… 90 earlier lines")
-	if strings.Contains(text, "+line 20") {
-		t.Fatalf("failed diff printed the 24-line preview, not its last 10 lines:\n%s", text)
+	assertContains(t, text, "Failed", "a.go")
+	if strings.Contains(text, "+line ") {
+		t.Fatalf("failed diff auto-expanded: %q", text)
 	}
+	assertContains(t, entryText(t, m, fixtureItemKey("f1")), "+line 1", "+line 20", "+line 100")
 }
 
 func TestDeclinedCommandAtLowPrintsOwnRow(t *testing.T) {
@@ -242,7 +208,10 @@ func TestDeclinedCommandAtLowPrintsOwnRow(t *testing.T) {
 	m = notifyItem(t, m, "item/completed", commandItem("c1", "completed", 3))
 	m = notifyItem(t, m, "item/completed", commandItem("c2", "declined", 3))
 	text := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
-	assertContains(t, text, "Ran 1 command", "Declined")
+	assertContains(t, text, "Done", "seq 3", "Declined")
+	if strings.Count(text, "seq 3") != 2 {
+		t.Fatalf("expected one row per call, got %q", text)
+	}
 	assertContains(t, entryText(t, m, fixtureItemKey("c2")), "Declined")
 }
 
@@ -260,14 +229,15 @@ func TestReviewEntryKeepsFullTextAtEveryLevel(t *testing.T) {
 	assertContains(t, entryText(t, evalMedium, fixtureItemKey("e1")), "tools.read(path = 'a')", "line 15")
 }
 
-func TestFailedItemKeepsLastLinesAtLow(t *testing.T) {
+func TestFailedItemShowsDiagnosticAndKeepsReviewAtEveryLevel(t *testing.T) {
 	t.Parallel()
-	for _, level := range []string{"medium", "low"} {
+	for _, level := range []string{verbosityLow, verbosityMedium, verbosityHigh} {
 		m := notifyItem(t, verbosityModel(t, level), "item/completed", commandItem("c1", "failed", 30))
 		text := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
-		assertContains(t, text, "… 20 earlier lines", "line 30", "Failed")
-		if got := strings.Count(text, "line "); got != 10 {
-			t.Fatalf("failed item prints %d output lines at %s, want 10: %q", got, level, text)
+		assertContains(t, text, "Failed", "line 1")
+		if strings.Count(text, "line ") != 1 {
+			t.Fatalf("%s opened failed output: %q", level, text)
 		}
+		assertContains(t, entryText(t, m, fixtureItemKey("c1")), "line 1", "line 15", "line 30")
 	}
 }

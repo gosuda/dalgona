@@ -172,9 +172,10 @@ func serveDecisionByKey(w http.ResponseWriter, r *http.Request) {
 func TestFallbackCorrectedKey(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(serveDecisionByKey))
-	defer server.Close()
+	t.Cleanup(server.Close)
 	for _, initial := range []string{"", "rejected", "forbidden", "limited"} {
 		t.Run("key="+initial, func(t *testing.T) {
+			t.Parallel()
 			now := time.Unix(0, 0)
 			key := initial
 			primary := NewDecisions(DecisionsConfig{

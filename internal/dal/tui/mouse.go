@@ -12,6 +12,7 @@ type mouseChoice struct {
 	popup   *completion
 	login   *loginPanel
 	answer  chan requestAnswer
+	proof   *approvalProof
 	confirm *confirmation
 	armed   time.Time
 	key     rune
@@ -40,6 +41,9 @@ type dockHits struct {
 }
 
 func (m model) mouseLayout() dockHits {
+	if card := m.activeAsk(); m.machines == nil && card != nil && card.askWaiting(m.now()) {
+		return dockHits{}
+	}
 	h := dockHits{height: m.screen.height, width: terminalWidth(m.screen.width), panelWidth: panelRowWidth(&m.screen)}
 	m.screen.hits = &h
 	lines, _, _ := m.dock()
@@ -93,24 +97,31 @@ func (h *dockHits) item(row, index int) {
 
 var actionKeys = map[string]rune{"y": 'y', "a": 'a', "n": 'n', "Esc": tea.KeyEscape, "Enter": tea.KeyEnter, "Tab": tea.KeyTab, "Ctrl+O": 'o'}
 
-func (h *dockHits) actions(s *screenState, lines []string, count int) {
-	for y := len(lines) - count; y < len(lines); y++ {
-		line := ansi.Strip(lines[y])
-		line = strings.TrimPrefix(line, panelBottomRail)
-		x := s.cells(ansi.Strip(lines[y])) - s.cells(line)
-		if strings.TrimLeft(line, " ") == "n decline "+approvalReviewKey {
+func (h *dockHits) actions(s *screenState, lines, actions []string) {
+	icons := s.iconSet()
+	gap := s.cells(icons.separator)
+	for i, hint := range actions {
+		y := len(lines) - len(actions) + i
+		line := ansi.Strip(hint)
+		prefix, visible := strings.CutSuffix(ansi.Strip(lines[y]), line)
+		if !visible {
+			continue
+		}
+		x := s.cells(prefix)
+		switch strings.TrimLeft(line, " ") {
+		case "n decline " + approvalReviewKey, "Please wait " + approvalReviewKey:
 			line = strings.TrimSuffix(line, " "+approvalReviewKey)
 			left := x + s.cells(line) + 1
 			h.spans = append(h.spans, hitSpan{y, left, left + len(approvalReviewKey), mouseIntent{kind: "decision", key: 'o'}})
 		}
-		for action := range strings.SplitSeq(line, " · ") {
+		for action := range strings.SplitSeq(line, icons.separator) {
 			label := strings.TrimLeft(action, " ")
 			name, _, _ := strings.Cut(label, " ")
 			end := x + s.cells(action)
 			if key, ok := actionKeys[name]; ok && !strings.HasSuffix(label, "...") {
 				h.spans = append(h.spans, hitSpan{y, end - s.cells(label), end, mouseIntent{kind: "decision", key: key}})
 			}
-			x = end + s.cells(" · ")
+			x = end + gap
 		}
 	}
 }
@@ -166,10 +177,14 @@ func (m *model) mouseEvent(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	}
-	if m.dockBusy() || m.anchorState().moving {
+	if m.dockBlocksPointer() {
 		return nil
 	}
 	return m.applyMouse(msg.(tea.MouseMsg).Mouse(), previous)
+}
+
+func (m *model) dockBlocksPointer() bool {
+	return m.dockBusy() || m.anchorState().moving || m.panelCommandFocused() && m.panelOpen()
 }
 
 func (m *model) applyMouse(event tea.Mouse, previous mouseChoice) tea.Cmd {
@@ -288,6 +303,17 @@ func (m *model) mouseOption(index int) tea.Cmd {
 	if card.typing || card.sent {
 		return nil
 	}
+	if card.ask != nil {
+		if card.ask.edit != "" || card.ask.panel != "" || m.approvals[0].steer {
+			return nil
+		}
+		previous := card.cursor[card.index]
+		card.moveCursor(index - previous)
+		if card.cursor[card.index] != previous {
+			card.ask.inputSeq++
+		}
+		return m.updateKey(tea.KeyPressMsg{Code: tea.KeySpace})
+	}
 	card.moveCursor(index - card.cursor[card.index])
 	key := tea.KeyPressMsg{Code: tea.KeyEnter}
 	if card.multi() {
@@ -308,6 +334,12 @@ func (m *model) mouseDecision(key rune, previous mouseChoice) tea.Cmd {
 	if len(m.approvals) > 0 {
 		open := m.approvals[0]
 		choice.answer, choice.armed = open.answer, open.armedAt
+		if key == 'y' || key == 'a' {
+			choice.proof = previous.proof
+			if !m.matchesApproval(choice.proof, open) {
+				choice.proof = m.approvalProof(open)
+			}
+		}
 	} else {
 		choice.confirm, choice.armed = m.confirm, m.confirm.armedAt
 	}

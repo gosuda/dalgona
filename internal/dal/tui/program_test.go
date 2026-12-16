@@ -32,17 +32,17 @@ func (r *recordedOutput) String() string {
 	return r.data.String()
 }
 
-func startRecorded(width, height int, out *recordedOutput) *emulatedRun {
-	return startRecordedWith(new(fakeCaller), width, height, out)
+func startRecorded(width int, out *recordedOutput) *emulatedRun {
+	return startRecordedWith(new(fakeCaller), width, out)
 }
 
-func startRecordedWith(client caller, width, height int, out io.Writer, options ...tea.ProgramOption) *emulatedRun {
+func startRecordedWith(client caller, width int, out io.Writer, options ...tea.ProgramOption) *emulatedRun {
 	var program *tea.Program
 	output := newDockOutput(out, nil, func(msg dockWrittenMsg) { program.Send(msg) })
 	options = append(options,
 		tea.WithInput(nil),
 		tea.WithOutput(output),
-		tea.WithWindowSize(width, height),
+		tea.WithWindowSize(width, 24),
 		tea.WithoutSignals(),
 		tea.WithoutSignalHandler(),
 		tea.WithFPS(framesPerSecond),
@@ -101,7 +101,7 @@ func TestInvI4NoClearOrResetBytes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		out := new(recordedOutput)
-		run := startRecorded(100, 24, out)
+		run := startRecorded(100, out)
 		defer run.stop()
 		run.send(commandDone("seq 3"))
 		waitModel(t, run, "first row printed", func(m model) bool { return m.out.started })
@@ -128,7 +128,7 @@ func TestInvI5EachItemPrintedOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		out := new(recordedOutput)
-		run := startRecorded(100, 24, out)
+		run := startRecorded(100, out)
 		defer run.stop()
 		written := func(text string) int { return strings.Count(ansi.Strip(out.String()), text) }
 		settled := func(m model) bool {
@@ -149,8 +149,8 @@ func TestInvI5EachItemPrintedOnce(t *testing.T) {
 		if n := written("seq 3"); n != 2 {
 			t.Fatalf("the same call id in a later turn wrote %d rows, want one for each turn", n)
 		}
-		if n := written("second-turn-output"); n != 1 {
-			t.Fatalf("the later turn's output was written %d times, want once", n)
+		if n := written("second-turn-output"); n != 0 {
+			t.Fatalf("the later turn's output was written %d times without review", n)
 		}
 		turns := []rpc.Turn{
 			{ID: "turn-1", Status: "completed", Items: []rpc.Item{reused("ok")}},
@@ -162,14 +162,15 @@ func TestInvI5EachItemPrintedOnce(t *testing.T) {
 		waitModel(t, run, "resume replay settled", settled)
 		time.Sleep(time.Second)
 		synctest.Wait()
+		requireCopies(t, run.read(func(m model) any { return m }).(model), "resumed calls", map[string]int{"second-turn-output": 1, "third-turn-output": 1})
 		run.stop()
 		for _, check := range []struct {
 			text string
 			want int
 		}{
 			{"seq 3", 3},
-			{"second-turn-output", 1},
-			{"third-turn-output", 1},
+			{"second-turn-output", 0},
+			{"third-turn-output", 0},
 		} {
 			if n := written(check.text); n != check.want {
 				t.Fatalf("%q appeared %d times after replay, want %d", check.text, n, check.want)

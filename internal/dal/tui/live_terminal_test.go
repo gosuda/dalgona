@@ -28,8 +28,8 @@ func streamingTurn(t *testing.T, width int) model {
 	return m
 }
 
-func answerDelta(id, text string) notificationMsg {
-	return rawNote("item/agentMessage/delta", `{"threadId":"t1","turnId":"turn-1","itemId":"`+id+`","delta":`+strconv.Quote(text)+`}`)
+func answerDelta(text string) notificationMsg {
+	return rawNote("item/agentMessage/delta", `{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":`+strconv.Quote(text)+`}`)
 }
 
 func entryIndex(m model, prefix, holds string) int {
@@ -54,7 +54,7 @@ func TestCodeRowsKeepTheAnswerGutterAndWidth(t *testing.T) {
 	const width = 40
 	m := streamingTurn(t, width)
 	long := "\treturn x * 1 // " + strings.Repeat("y", 60)
-	m, _ = drive(t, m, answerDelta("a1", "```go\nfunc f() {\n"+long+"\n}\n```\nafter the code\n"))
+	m, _ = drive(t, m, answerDelta("```go\nfunc f() {\n"+long+"\n}\n```\nafter the code\n"))
 	m, _ = drive(t, m, rawNote("item/completed", `{"threadId":"t1","turnId":"turn-1","item":{"type":"agentMessage","id":"a1","text":""}}`))
 	code := codeEntries(m)
 	if len(code) != 1 {
@@ -94,7 +94,7 @@ func TestReasoningRowPrintsBeforeTheAnswerThatFollowsIt(t *testing.T) {
 	t.Parallel()
 	m := streamingTurn(t, 80)
 	m, _ = drive(t, m, rawNote("item/reasoning/textDelta", `{"threadId":"t1","turnId":"turn-1","itemId":"a1-reasoning","delta":"Planning the answer."}`))
-	m, _ = drive(t, m, answerDelta("a1", "First paragraph.\n\nSecond"))
+	m, _ = drive(t, m, answerDelta("First paragraph.\n\nSecond"))
 	m, _ = drive(t, m, rawNote("item/completed", `{"threadId":"t1","turnId":"turn-1","item":{"type":"reasoning","id":"a1-reasoning","text":"Planning the answer."}}`))
 	m, _ = drive(t, m, rawNote("item/completed", `{"threadId":"t1","turnId":"turn-1","item":{"type":"agentMessage","id":"a1","text":"First paragraph.\n\nSecond"}}`))
 	thinking := entryIndex(m, "item:t1:turn-1:a1-reasoning", "Thinking")
@@ -111,7 +111,7 @@ func TestReasoningRowPrintsBeforeTheAnswerThatFollowsIt(t *testing.T) {
 func TestFailedTurnPrintsThePartialAnswerBeforeTheError(t *testing.T) {
 	t.Parallel()
 	m := streamingTurn(t, 80)
-	m, _ = drive(t, m, answerDelta("a1", "Starting the slow part. "))
+	m, _ = drive(t, m, answerDelta("Starting the slow part. "))
 	m, _ = drive(t, m, rawNote("error", `{"threadId":"t1","turnId":"turn-1","willRetry":false,"error":{"message":"unexpected EOF while the provider stream was open"}}`))
 	m, _ = drive(t, m, rawNote("item/completed", `{"threadId":"t1","turnId":"turn-1","item":{"type":"agentMessage","id":"a1","text":"Starting the slow part. "}}`))
 	m, _ = drive(t, m, turnCompleted("failed"))

@@ -157,7 +157,7 @@ func (r *Router) Models(ctx context.Context) ([]model.Model, error) {
 	}
 	backend, err := r.backendFor(r.cfg.ListWire)
 	if err != nil {
-		return r.cfg.Catalog.Fallback(), nil
+		return nil, err
 	}
 	sessionID := resolveSessionID(ctx, r.cfg.SessionID, r.defaultSession)
 	ctx = WithRequestMeta(ctx, RequestMeta{

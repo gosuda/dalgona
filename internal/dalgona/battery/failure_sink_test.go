@@ -38,3 +38,33 @@ func TestLoadedFailureSinkQueuesConsentedReports(t *testing.T) {
 		t.Fatalf("queued reports = %d, want 1", queued)
 	}
 }
+
+func TestFailedBatteryLoadReleasesReporter(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("DALGONA_HOME", home)
+	t.Setenv("HOME", t.TempDir())
+	cfg := config.Config{Home: home, Product: config.ProductDalgona}
+	cfg.Daltoki.Enabled = true
+	d := &Daemon{ReporterOpener: func(ctx context.Context, home string) (*report.Reporter, error) {
+		r, err := report.Open(ctx, report.Options{Home: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.Close(context.Background()) })
+		return r, nil
+	}}
+	if extra, err := d.Load(t.Context(), app.Base{Config: cfg}); err == nil {
+		t.Cleanup(func() { _ = extra.Close() })
+		t.Fatal("Load accepted Daltoki with a zero app ID")
+	}
+
+	r, err := report.Open(t.Context(), report.Options{Home: home})
+	if err != nil {
+		t.Fatalf("reopen reporter after failed load: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := r.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+}

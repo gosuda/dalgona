@@ -284,6 +284,7 @@ func TestAnswerDropsTerminatorAtFragmentEnd(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			m := answerThread(t)
 			for _, delta := range tc.fragments {
 				m = rawUpdate(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"`+delta+`"}`)))

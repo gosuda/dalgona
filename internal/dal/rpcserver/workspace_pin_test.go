@@ -12,12 +12,12 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
-func writePinFile(t *testing.T, dir, name, data string) {
+func writePinFile(t *testing.T, dir, data string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "data.txt"), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -62,9 +62,9 @@ func TestWorkspacePinnedAfterOpenIgnoresSymlinkSwap(t *testing.T) {
 	eachWorkspaceRunner(t, func(t *testing.T, r *rig) {
 		base := t.TempDir()
 		approved := filepath.Join(base, "approved")
-		writePinFile(t, approved, "data.txt", "original")
+		writePinFile(t, approved, "original")
 		target := filepath.Join(base, "target")
-		writePinFile(t, target, "data.txt", "evil")
+		writePinFile(t, target, "evil")
 		threadID := startWorkspaceThread(t, r, approved)
 		w := openWorkspaceWindow(t, r)
 		opened := w.open(threadID, "read")
@@ -85,9 +85,9 @@ func TestWorkspacePinnedDuringPromptIgnoresSymlinkSwap(t *testing.T) {
 	eachWorkspaceRunner(t, func(t *testing.T, r *rig) {
 		base := t.TempDir()
 		approved := filepath.Join(base, "approved")
-		writePinFile(t, approved, "data.txt", "original")
+		writePinFile(t, approved, "original")
 		target := filepath.Join(base, "target")
-		writePinFile(t, target, "data.txt", "evil")
+		writePinFile(t, target, "evil")
 		threadID := startWorkspaceThread(t, r, approved)
 		w := openWorkspaceWindow(t, r)
 		opened, swapped := openWithSwapDuringPrompt(t, w, threadID, approved, target)
@@ -159,9 +159,9 @@ func TestWorkspacePinnedExecFailsClosedAfterSwap(t *testing.T) {
 	eachWorkspaceRunner(t, func(t *testing.T, r *rig) {
 		base := t.TempDir()
 		approved := filepath.Join(base, "approved")
-		writePinFile(t, approved, "data.txt", "original")
+		writePinFile(t, approved, "original")
 		target := filepath.Join(base, "target")
-		writePinFile(t, target, "data.txt", "evil")
+		writePinFile(t, target, "evil")
 		threadID := startWorkspaceThread(t, r, approved)
 		w := openWorkspaceWindow(t, r)
 		opened := w.open(threadID, "read", "terminal")

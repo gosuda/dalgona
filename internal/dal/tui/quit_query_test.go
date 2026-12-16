@@ -217,6 +217,7 @@ func TestQuitAndSuspendIgnoreDockWorkWithoutWindowHeight(t *testing.T) {
 	t.Parallel()
 	for _, c := range leaveCases(0) {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				m := c.work.start(t)
 				m.screen.height = c.height
@@ -232,6 +233,7 @@ func TestQuitAndSuspendHoldWhileDockWorkInFlight(t *testing.T) {
 	t.Parallel()
 	for _, c := range leaveCases(1, 2, 8) {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				m := c.work.start(t)
 				m.screen.height = c.height

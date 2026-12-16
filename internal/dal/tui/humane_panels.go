@@ -110,7 +110,7 @@ func (m *model) sendBtwQuestion(question string) tea.Cmd {
 	m.info.body = []string{
 		m.screen.dockTheme().paintBold(roleText, "Q: "+sanitizeText(q)),
 		"",
-		m.screen.dockTheme().paint(roleDim, "Thinking…"),
+		m.screen.dockTheme().paint(roleDim, "Thinking"+m.iconSet().ellipsis),
 	}
 	m.info.actions = []string{"Esc close"}
 	params := rpc.BtwAskParams{ThreadID: m.thread.id, Question: q}
@@ -204,12 +204,13 @@ func (m *model) applyUndoFilesDryRun(msg resultMsg) {
 	if result.TurnID != "" {
 		lines = append(lines, "Turn "+sanitizeText(result.TurnID))
 	}
+	separator := m.iconSet().separator
 	for _, f := range result.Files {
 		sha := sanitizeText(f.RestoredSHA)
 		if len(sha) > 8 {
 			sha = sha[:8]
 		}
-		lines = append(lines, sanitizeText(f.Path)+" · "+sha)
+		lines = append(lines, sanitizeText(f.Path)+separator+sha)
 	}
 	m.openConfirm(confirmation{
 		kind:   confirmUndoFiles,
@@ -270,21 +271,22 @@ func (m *model) applyBugResult(msg resultMsg) {
 
 func (m *model) renderBugBody(r rpc.BugBundleResult, submitted bool) []string {
 	th := m.screen.dockTheme()
+	icons := m.iconSet()
 	lines := []string{
-		th.paintBold(roleAddedText, "Tier 1 · Redacted local bundle ready"),
+		th.paintBold(roleAddedText, icons.hint("Tier 1 · Redacted local bundle ready")),
 		"  Bundle: " + sanitizeText(r.BundlePath),
 		fmt.Sprintf("  Redacted: %s", pluralText(r.RedactedCount, "secret")),
 		"",
 	}
 	if submitted {
-		lines = append(lines, th.paintBold(roleAddedText, "Tier 2 · GitHub issue submitted"))
+		lines = append(lines, th.paintBold(roleAddedText, icons.hint("Tier 2 · GitHub issue submitted")))
 		if r.IssueURL != "" {
 			lines = append(lines, "  Issue: "+sanitizeText(r.IssueURL))
 		}
 		return lines
 	}
 	lines = append(lines,
-		th.paintBold(roleWarningText, "Tier 2 · GitHub issue (opt-in)"),
+		th.paintBold(roleWarningText, icons.hint("Tier 2 · GitHub issue (opt-in)")),
 		th.paint(roleDim, "  Review the local bundle before submitting."),
 	)
 	if r.IssueURL != "" {
@@ -313,7 +315,7 @@ func (m *model) bugKey(key string) tea.Cmd {
 		}
 		seq := m.nextInfoSeq()
 		p.seq, p.loading, p.err = seq, true, ""
-		p.status = "Submitting GitHub issue…"
+		p.status = "Submitting GitHub issue" + m.iconSet().ellipsis
 		params := rpc.BugBundleParams{ThreadID: m.thread.id, Submit: true, Note: p.bugNote}
 		return m.callSeq(seq, "bugSubmit", rpc.MethodBugBundle, params, new(rpc.BugBundleResult))
 	}
@@ -458,7 +460,8 @@ func (m *model) renderMCPLine(e mcpHealthRow) string {
 	if e.Error != "" {
 		parts = append(parts, sanitizeText(e.Error))
 	}
-	return th.paintBold(roleText, sanitizeText(e.Name)) + " · " + th.paint(tone, status) + " · " + th.paint(roleDim, strings.Join(parts, " · "))
+	separator := m.iconSet().separator
+	return th.paintBold(roleText, sanitizeText(e.Name)) + separator + th.paint(tone, status) + separator + th.paint(roleDim, strings.Join(parts, separator))
 }
 
 func mcpStatusRole(e mcpHealthRow, status string) role {
@@ -495,7 +498,7 @@ func (m *model) toggleMCPSelected() tea.Cmd {
 	params := mcpToggleParams{ThreadID: m.thread.id, Name: item.Name, Enabled: !item.Enabled}
 	seq := m.nextInfoSeq()
 	p.seq, p.loading, p.err = seq, true, ""
-	p.status = "Updating " + sanitizeText(item.Name) + "…"
+	p.status = "Updating " + sanitizeText(item.Name) + m.iconSet().ellipsis
 	return m.callRPC(methodMCPToggle, params, resultMsg{op: "mcpToggle", seq: seq, text: item.Name, value: new(mcpToggleResult)})
 }
 
@@ -503,7 +506,7 @@ func (m *model) reconnectMCP() tea.Cmd {
 	p := m.info
 	seq := m.nextInfoSeq()
 	p.seq, p.loading, p.err = seq, true, ""
-	p.status = "Reconnecting MCP servers…"
+	p.status = "Reconnecting MCP servers" + m.iconSet().ellipsis
 	params := mcpReconnectParams{ThreadID: m.thread.id}
 	return m.callRPC(methodMCPReconnect, params, resultMsg{op: "mcpReconnect", seq: seq, value: new(mcpReconnectResult)})
 }
@@ -559,7 +562,7 @@ func (m *model) keywordsPanelKey(key string) tea.Cmd {
 	if key != "r" {
 		return nil
 	}
-	m.info.status = "Refreshing keywords…"
+	m.info.status = "Refreshing keywords" + m.iconSet().ellipsis
 	return m.loadKeywords()
 }
 
@@ -578,7 +581,7 @@ func (m *model) renderKeywordsBody() []string {
 	if len(matched) == 0 {
 		body = append(body, th.paint(roleDim, "  None"))
 	} else {
-		body = append(body, "  "+th.paintBold(roleAccentText, strings.Join(matched, " · ")))
+		body = append(body, "  "+th.paintBold(roleAccentText, strings.Join(matched, m.iconSet().separator)))
 	}
 	body = append(body, "", th.paint(roleDim, fmt.Sprintf("Loaded keywords (%d)", len(m.input.keywords))))
 	if len(m.input.keywords) == 0 {

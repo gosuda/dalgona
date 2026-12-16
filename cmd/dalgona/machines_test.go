@@ -101,13 +101,7 @@ func assertMachineDecisions(t *testing.T, ctx context.Context, rig machineTestRu
 	eastAnswer := requestDecision(ctx, conns[0], "East approval")
 	westAnswer := requestDecision(ctx, conns[1], "West approval")
 	rig.output.waitFor(t, ctx, "West approval")
-	east.releaseShell()
-	synctest.Wait()
-	time.Sleep(decisionArmWindow)
-	synctest.Wait()
-	if output := rig.output.String(); strings.Contains(output, "East approval") || strings.Contains(output, "isolated-shell-output") {
-		t.Fatalf("East work surfaced while West was selected:\n%s", output)
-	}
+	rig.assertEastStaysHidden(t, east)
 	rig.typeKeys(t, "y")
 	if result := receive(t, ctx, westAnswer); result.err != nil || result.decision != "accept" {
 		t.Fatalf("West decision = %+v, want accept", result)
@@ -121,11 +115,39 @@ func assertMachineDecisions(t *testing.T, ctx context.Context, rig machineTestRu
 	rig.output.waitFor(t, ctx, "West · connected · selected")
 	switchAt := len(rig.output.String())
 	rig.typeKeys(t, "\x1b[A\r")
-	rig.output.waitAfter(t, ctx, switchAt, "East approval", "isolated-shell-output", "east-draft", "── East ──")
+	rig.output.waitAfter(t, ctx, switchAt, "East approval", "echo delayed", "exit 0", "east-draft", "── East ──")
+	inspectDelayedShell(t, ctx, rig, switchAt)
 	decideFromSteer(t, rig, "n")
 	if result := receive(t, ctx, eastAnswer); result.err != nil || result.decision != "decline" {
 		t.Fatalf("East decision = %+v, want decline", result)
 	}
+}
+
+func (r machineTestRun) assertEastStaysHidden(t *testing.T, east *wireMachine) {
+	t.Helper()
+	westAt := len(r.output.String())
+	east.releaseShell()
+	synctest.Wait()
+	time.Sleep(decisionArmWindow)
+	synctest.Wait()
+	if output := r.output.String(); strings.Contains(output, "East approval") || strings.Contains(output, "isolated-shell-output") || strings.Contains(output[westAt:], "echo delayed") {
+		t.Fatalf("East work surfaced while West was selected:\n%s", output)
+	}
+}
+
+func inspectDelayedShell(t *testing.T, ctx context.Context, rig machineTestRun, switchAt int) {
+	t.Helper()
+	if output := rig.output.String()[switchAt:]; strings.Contains(output, "isolated-shell-output") {
+		t.Fatalf("delayed shell output already visible before Review inspection:\n%s", output)
+	}
+	opened := len(rig.output.String())
+	rig.typeKeys(t, "\x0f")
+	rig.output.waitAfter(t, ctx, opened, "Review", "East approval")
+	rig.typeKeys(t, "[")
+	rig.output.waitAfter(t, ctx, opened, "isolated-shell-output")
+	closed := len(rig.output.String())
+	rig.typeKeys(t, "q")
+	rig.output.waitAfter(t, ctx, closed, "East approval", "east-draft")
 }
 
 func assertMachineReconnect(t *testing.T, ctx context.Context, rig machineTestRun, east *wireMachine, eastConn *rpc.Conn) *rpc.Conn {

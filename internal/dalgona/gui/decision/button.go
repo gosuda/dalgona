@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
 	"gioui.org/text"
 	"gioui.org/widget"
 
@@ -71,6 +72,7 @@ type button struct {
 	height  theme.Dp
 	size    theme.Sp
 	stretch bool
+	wrap    bool
 }
 
 type paints struct {
@@ -88,11 +90,15 @@ func (b button) layout(gtx layout.Context, ps paints) layout.Dimensions {
 	}
 	return chrome.Clickable(gtx, b.click, ps.palette.Text, chrome.Dp(gtx, theme.RadiusDecision), func(gtx layout.Context) layout.Dimensions {
 		n := platform.SemanticNode{Role: platform.RoleButton, Name: b.label, Description: b.key.about, Reason: b.reason, Disabled: disabled, Action: "activate"}
-		n.Add(gtx.Ops)
 		hovered := !disabled && b.click.Hovered()
 		lk := chrome.ResolveButtonLook(kindOf(b.variant), disabled, hovered, ps.palette, ps.point)
 		dims := b.face(gtx, ps, lk, disabled)
-		access.Add(gtx, image.Rectangle{Max: dims.Size}, n, access.Actions{Click: b.click})
+		bounds := image.Rectangle{Max: dims.Size}
+		if disabled {
+			defer clip.Rect(bounds).Push(gtx.Ops).Pop()
+		}
+		n.Add(gtx.Ops)
+		access.Add(gtx, bounds, n, access.Actions{Click: b.click})
 		return dims
 	})
 }
@@ -128,9 +134,13 @@ func (b button) face(gtx layout.Context, ps paints, lk chrome.ButtonLook, disabl
 }
 
 func (b button) labelGlyph(gtx layout.Context, ps paints, lk chrome.ButtonLook) layout.Dimensions {
+	lines := 1
+	if b.wrap {
+		lines = 0
+	}
 	return chrome.PaintText(gtx, ps.shaper, chrome.TextStyle{
 		Face: platform.TitleFace, Weight: theme.WeightTitle, Size: b.size,
-		Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: lk.Ink, MaxLines: 1,
+		Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: lk.Ink, MaxLines: lines,
 	}, b.label)
 }
 

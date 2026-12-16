@@ -3,9 +3,9 @@ package tui
 import (
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -45,30 +45,38 @@ func assertTimersCleared(t *testing.T, label string, m model) {
 
 func TestApplyMotionResetsTickingAndIgnoresStaleSpinnerTicks(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
-	m := activeRetryTurnModel(t, &now)
-	oldTick := m.screen.spin.Tick()
-	if !m.screen.ticking {
-		t.Fatal("precondition: active turn should have ticking=true")
-	}
-	m.applyMotion(tea.EnvMsg([]string{"DAL_NO_MOTION=1"}))
-	if m.screen.ticking {
-		t.Fatal("applyMotion kept stale ticking=true across spinner replacement")
-	}
-	if cmd := m.scheduleTick(); cmd == nil || !m.screen.ticking {
-		t.Fatal("scheduleTick did not re-arm new spinner after applyMotion")
-	}
-	if staleCmd := m.updateTick(oldTick.(spinner.TickMsg)); staleCmd != nil || !m.screen.ticking {
-		t.Fatalf("stale tick clobbered ticking=%v or returned cmd=%v", m.screen.ticking, staleCmd)
-	}
-	if next := m.updateTick(m.screen.spin.Tick().(spinner.TickMsg)); next == nil || !m.screen.ticking {
-		t.Fatalf("active tick stalled after stale tick: cmd=%v ticking=%v", next, m.screen.ticking)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		m := runningModel(nil)
+		first := motionTickAfter(t, m.scheduleTick(), 500*time.Millisecond)
+		old := m.updateTick(first)
+		assertContains(t, stripANSI(m.liveRow()), "▫ Working")
+		m.applyMotion(tea.EnvMsg{"NO_MOTION=1"})
+		current := m.scheduleTick()
+		if current == nil || m.scheduleTick() != nil {
+			t.Fatal("motion override did not replace exactly one timer")
+		}
+		m.applyMotion(tea.EnvMsg{"DAL_NO_MOTION=1"})
+		if m.scheduleTick() != nil {
+			t.Fatal("equivalent override replaced the current timer")
+		}
+		stale := motionTickAfter(t, old, 500*time.Millisecond)
+		if m.updateTick(stale) != nil || m.scheduleTick() != nil {
+			t.Fatal("superseded timer restarted the clock")
+		}
+		next := m.updateTick(motionTickAfter(t, current, 500*time.Millisecond))
+		assertContains(t, stripANSI(m.liveRow()), "▪ Working")
+		valid := motionTickAfter(t, next, time.Second)
+		next = m.updateTick(valid)
+		if m.updateTick(valid) != nil || m.scheduleTick() != nil {
+			t.Fatal("replayed frame restarted the clock")
+		}
+		motionTickAfter(t, next, time.Second)
+	})
 }
 
 func TestBackgroundSessionIgnoresStaleSpinnerTickID(t *testing.T) {
 	t.Parallel()
-	staleTick := newSpinner(true).Tick()
+	staleTick := newSpinner(liveFrameRate, unicodeIcons.solid, unicodeIcons.hollow).Tick()
 	first := Machine{ID: "m1", Label: "box1"}
 	second := Machine{ID: "m2", Label: "box2"}
 	mm, err := newMachineModel(testMachineCatalog{endpoints: []Machine{first, second}}, Options{}, nil)
@@ -76,7 +84,7 @@ func TestBackgroundSessionIgnoresStaleSpinnerTickID(t *testing.T) {
 		t.Fatal(err)
 	}
 	bg := mm.session(second)
-	bg.model.screen.spin = newSpinner(true)
+	bg.model.screen.spin = newSpinner(liveFrameRate, unicodeIcons.solid, unicodeIcons.hollow)
 	bg.model.screen.ticking = true
 	mm.applyMachineMsg(machineMsg{link: bg.model.conn.link, body: staleTick})
 	if !bg.model.screen.ticking {

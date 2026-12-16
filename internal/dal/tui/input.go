@@ -12,7 +12,6 @@ import (
 
 const (
 	placeholderText = "Send a prompt · / commands · ? keys"
-	promptText      = "› "
 	promptCells     = 2
 )
 
@@ -120,10 +119,10 @@ func (f *textField) step(forward bool) {
 	f.cursor = utf8.RuneCountInString(text[:next])
 }
 
-func inputLabel(mode inputMode) string {
+func (icons *iconSet) inputLabel(mode inputMode) string {
 	switch mode {
 	case inputPrompt:
-		return promptText
+		return icons.prompt + " "
 	case inputShell:
 		return "! "
 	case inputFilter:
@@ -137,7 +136,7 @@ func inputLabel(mode inputMode) string {
 	case inputInfo:
 		return "input: "
 	}
-	return promptText
+	return icons.prompt + " "
 }
 
 type editor struct {
@@ -344,7 +343,7 @@ func localSpans(spans []keywordSpan, row editorRow) []keywordSpan {
 	return out
 }
 
-func (c editor) markedRow(s *screenState, text string, spans []keywordSpan, t theme) string {
+func markedRow(text string, spans []keywordSpan, t theme) string {
 	shown := displayText(text)
 	if len(spans) == 0 {
 		return shown
@@ -366,10 +365,10 @@ func (c editor) layout(s *screenState, width int, spans []keywordSpan, t theme) 
 			lines[i] = t.paint(roleText, s.fit(ch.label, editorCells(width)))
 			continue
 		}
-		lines[i] = s.expandFrom(c.markedRow(s, r.text, localSpans(spans, r), t), r.col)
+		lines[i] = s.expandFrom(markedRow(r.text, localSpans(spans, r), t), r.col)
 	}
 	if c.Value() == "" && len(c.chips) == 0 {
-		lines[0] = t.paint(roleDim, s.fit(c.placeholder, editorCells(width)))
+		lines[0] = t.paint(roleDim, s.fit(s.iconSet().hint(c.placeholder), editorCells(width)))
 	}
 	return lines, row, min(c.cellsBefore(s, rows[row], at), editorCells(width))
 }

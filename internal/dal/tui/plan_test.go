@@ -51,7 +51,7 @@ func TestPlanRowPerChange(t *testing.T) {
 	if got, want := planKeys(m), []string{"plan:turn-1:0", "plan:turn-1:1"}; !slices.Equal(got, want) {
 		t.Fatalf("plan keys = %v, want %v", got, want)
 	}
-	if text, want := entryText(t, m, "plan:turn-1:1"), "  Plan\n  Done     read the test\n"; text != want {
+	if text, want := entryText(t, m, "plan:turn-1:1"), "  Plan\n+ Done     read the test\n"; text != want {
 		t.Fatalf("plan row = %q, want %q", text, want)
 	}
 	assertFrame(t, m.dockLines(), 40, 24)
@@ -63,7 +63,7 @@ func TestPlanRowShowsFiveStepsThenMore(t *testing.T) {
 	m = planUpdate(t, m, `[{"step":"one","status":"completed"},{"step":"two","status":"completed"},{"step":"three","status":"inProgress"},{"step":"four","status":"pending"},{"step":"five","status":"pending"},{"step":"six","status":"pending"},{"step":"seven","status":"pending"}]`)
 	rows := pendingRows(m)
 	start := slices.Index(rows, "  Plan")
-	want := []string{"  Plan", "  Done     one", "  Done     two", "  Working  three", "  Pending  four", "  Pending  five", "           +2 more", ""}
+	want := []string{"  Plan", "+ Done     one", "+ Done     two", "▪ Working  three", "  Pending  four", "  Pending  five", "           +2 more", ""}
 	if start < 0 || !slices.Equal(rows[start:], want) {
 		t.Fatalf("printed plan = %q, want %q", rows, want)
 	}
@@ -120,6 +120,24 @@ func TestSubagentErrorRowShowsError(t *testing.T) {
 	m = notifyItem(t, m, "item/started", subagentItem("task-2", "inProgress", ""))
 	m = notifyItem(t, m, "item/completed", subagentItem("task-2", "completed", `{"error":"no model"}`))
 	assertContains(t, entryText(t, m, fixtureItemKey("task-2")), "error: no model")
+}
+
+func TestSubagentDiagnosticDependsOnResultFieldAndStatus(t *testing.T) {
+	t.Parallel()
+	for _, level := range []string{verbosityLow, verbosityMedium, verbosityHigh} {
+		m := verbosityModel(t, level)
+		m = notifyItem(t, m, "item/completed", subagentItem("log", "completed", `{"data":"error: example from a log\nlog tail"}`))
+		m = notifyItem(t, m, "item/completed", subagentItem("error", "completed", `{"error":"bad input\nerror tail"}`))
+		m = notifyItem(t, m, "item/completed", subagentItem("failed", "failed", `{"data":"failed diagnostic\nfailure tail"}`))
+		printed := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
+		assertContains(t, printed, "error: bad input", "Failed", "failed diagnostic")
+		if strings.Contains(printed, "example from a log") || strings.Contains(printed, "tail") {
+			t.Fatalf("%s: task data expanded as a diagnostic: %q", level, printed)
+		}
+		assertContains(t, entryText(t, m, fixtureItemKey("log")), "error: example from a log", "log tail")
+		assertContains(t, entryText(t, m, fixtureItemKey("error")), "error: bad input", "error tail")
+		assertContains(t, entryText(t, m, fixtureItemKey("failed")), "failed diagnostic", "failure tail")
+	}
 }
 
 func TestChildAttachesToRunningTaskCall(t *testing.T) {

@@ -15,7 +15,7 @@ import (
 func TestTranscriptEmphasis(t *testing.T) {
 	t.Parallel()
 	for _, color := range []bool{false, true} {
-		key := mdKey{width: 80, theme: theme{known: true, color: color, name: themeNight}}
+		key := mdKey{width: 80, theme: newTheme(themeNight, color)}
 		if got := strings.TrimSpace(stripANSI(key.render("**쌀숭이**는"))); got != "쌀숭이는" {
 			t.Errorf("color=%t got %q", color, got)
 		}

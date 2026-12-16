@@ -26,6 +26,7 @@ func TestRecipeRecoveryUsesOriginalWriterWorktree(t *testing.T) {
 		{mode: "anonymous", wantErr: "invalid worktree identity"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, func(h *harness) {
 				h.cfg.Product = config.ProductDal
 				h.cfg.Config.Product = config.ProductDal

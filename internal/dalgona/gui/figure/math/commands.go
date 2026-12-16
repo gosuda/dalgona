@@ -1,5 +1,7 @@
 package math
 
+import "maps"
+
 type commandKind uint8
 
 const (
@@ -238,9 +240,7 @@ var commandTable = mergeCommands(greekCommands, relationCommands, arrowCommands,
 func mergeCommands(groups ...map[string]command) map[string]command {
 	merged := make(map[string]command)
 	for _, group := range groups {
-		for name, entry := range group {
-			merged[name] = entry
-		}
+		maps.Copy(merged, group)
 	}
 	return merged
 }

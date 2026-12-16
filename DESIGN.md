@@ -51,9 +51,9 @@ The two night themes take their grounds from Radix Colors 3.0.0 slate dark. Ever
 |`added-text`|#879A39|#A0AF54|#3D4C07|#3D4C07|Added lines and success text.|
 |`warning-text`|#D0A215|#D0A215|#664D01|#664D01|Warnings.|
 
-Only `canvas`, `surface`, `tone` and the point are fills. The text roles `failed-text`, `added-text` and `warning-text` are never fills. No colour outside this table may appear.
+Only `canvas`, `surface`, `tone` and the point are fills. The text roles `failed-text`, `added-text` and `warning-text` are never fills. Only the thread table and the terminal’s explicit ANSI256 and ANSI16 equivalents may extend these roles.
 
-When the terminal shows fewer colours, or when `NO_COLOR` is set, every colour role drops to the terminal's default foreground. Bold and dim stay. Every state keeps its word.
+Use explicit indexed roles on ANSI256 and redundant coloured marks with default text on ANSI16. Nonempty `NO_COLOR` or an ASCII colour profile removes colour but preserves bold and reverse. Never dim information with the faint attribute. Every state keeps its word.
 
 ## The point and the thread hue
 
@@ -65,10 +65,12 @@ Each thread has one hue: `fnv1a32(threadID) % 4`. `fnv1a32` is FNV-1a 32-bit ove
 
 |Index|Hue|Night and soft-night: fill|Night and soft-night: ink|Day and soft-day: fill|Day and soft-day: ink|
 |---|---|---|---|---|---|
-|0|Orange|#EC8B49|#100F0F|#9D4310|#FFFCF0|
+|0|Violet|#B4A1ED|#100F0F|#563790|#FFFCF0|
 |1|Cyan|#3AA99F|#100F0F|#1C6C66|#FFFCF0|
 |2|Blue|#66A0C8|#100F0F|#1A4F8C|#FFFCF0|
 |3|Magenta|#E47DA8|#100F0F|#87285E|#FFFCF0|
+
+Orange indicates emphasis, never thread identity. Informative ink, including point ink, needs at least 4.5:1 contrast. Interactive edges need 3:1. Truecolour and indexed thread hues need a CIE76 distance of at least 20 from failure red on each reference ground.
 
 In the browser, the hue fills the point and an 8 px dot beside each thread in the list. In the terminal, the hue fills the live tag and colours the prompt mark with the fill colour. The dot and the prompt mark carry no information that the text does not also carry.
 
@@ -243,7 +245,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Card|Padding 20 px. Radius 12 px. Border 1 px. Flex column.|n/a|Fill `surface`. Border `line`|
 |Approval card|Padding 24 px.|n/a|As card|
 |Card title|Margin 0.|Bricolage Grotesque, weight 600, 26 px, line height 32/26|`text`|
-|Command block|Top margin 22 px. Minimum height 112 px. Padding 18 px 20 px. Left border 4 px. Flex column, centred vertically.|n/a|Fill `tone`. Left border `text`|
+|Command block|Top margin 22 px. Minimum height 112 px. Compact native commands MUST use measured content height instead of the Board minimum. Padding 18 px 20 px. Left border 4 px. Flex column, centred vertically.|n/a|Fill `tone`. Left border `text`|
 |Command|No wrap on the board. Native approval commands MUST wrap.|Monospace, weight 600, 30 px, line height 38/30. Native approval commands MUST use `sizeBody`, `weightText`, and `leadingCode`.|`text`|
 |Working directory|Top margin 5 px.|Monospace, 13 px, line height 20/13|`dim`|
 |Reason|Top margin 18 px.|Hanken Grotesk, 15 px, line height 23/15|`text`|
@@ -254,7 +256,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Shortcut key|n/a|Monospace, 12 px|Inherits the label|
 |Label|n/a|Hanken Grotesk, weight 600, 12 px, line height 16/12|`dim`|
 |Question title|Top margin 6 px. Bottom margin 12 px.|Bricolage Grotesque, weight 600, 22 px, line height 27/22|`text`|
-|Option|Height 54 px. Border 1 px. Radius 8 px. Padding 7 px 11 px. Columns 20 px and `minmax(0,1fr)`. Rows 20 px and 17 px. Column gap 9 px.|n/a|Border `line`|
+|Option|Height 54 px. Border 1 px. Radius 8 px. Padding 7 px 11 px. Columns 20 px and `minmax(0,1fr)`. Rows 20 px and 17 px. Column gap 9 px.|n/a|Border `line` on the Board and `strong` for interactive native options.|
 |Option mark|16 px circle. Border 1 px. Top margin 5 px. Spans two rows. Centred.|n/a|Border `strong`|
 |Selected option|Fill `tone`. Leading bar 2 px wide. Radio dot 8 px inside the mark.|n/a|Fill `tone`. Bar and dot `text`|
 |Option choice|n/a|Hanken Grotesk, weight 600, 14 px, line height 19/14|`text`|
@@ -289,13 +291,13 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Tool row|Height 1 row. Columns: a mark or two blank cells, a state-word field of at least 8 cells ending with a space, verb, target in the free column, meta, time.|Mark and verb bold|Status word `dim`. Mark and verb `text`. Target `text`. Meta `dim`, tabular numbers (failed non-zero exit bold `failed-text`; file counts bold `added-text` and normal `failed-text`). Output body and `… N earlier lines · ctrl+o` summary `dim`. Time `dim`, right aligned, tabular numbers|
 |Failed word|In the state-word field.|Bold|`failed-text`. No fill|
 |Live tag|Width 10 cells: the dot, one space, and the state word in 8 cells. Height 1 row.|Bold|Point fill while a turn runs and no decision is open. Dot and label point ink. No fill in every other state|
-|Live dot|The first cell of the live tag. Alternates between U+25AA and U+25AB every 500 ms. Under `DAL_NO_MOTION` it stays on U+25AA.|n/a|Point ink|
+|Live dot|The first cell of the live tag. Only Working alternates every 500 ms, between U+25AA and U+25AB or ASCII `*` and `o`. Reduced motion keeps the mark solid.|n/a|Point ink|
 |Diff line|Columns: the old line number, the new line number, the sign, then the code in the free column. Each number column is as wide as the largest line number of the file, with one space after it. A diff without line numbers has no number columns.|Monospace; hunk header bold|Hunk header `dim`. Line numbers and no-newline notes `dim`. Context `dim`. Added `added-text`. Removed `failed-text`, normal weight|
 |Hint line|Shown in the live row when no turn runs.|n/a|`dim`|
 |Dock|The last rows of the screen, from the top: a horizontal hairline (`─`) when height allows, the composer, the open panel when there is one, the live row, and the status band. The hairline drops before the status band and live row on short viewports. The dock changes height only on a key press, a paste, or the open or close of a panel.|n/a|Hairline `faint` (`dim` without colour). No background|
 |Composer|One row per line of input. The composer grows only as the user adds lines, up to a fixed limit, and scrolls inside itself beyond it. Columns: the prompt mark, then the text in the free column. The terminal's cursor marks the insertion point, and the client draws no cursor glyph.|n/a|Prompt mark point colour. Text `text`|
 |Live row|One row, below the open panel and above the status band. Fields from the left: the live tag in 10 cells (the dot, one space, the state word in 8 cells), an optional 20-cell diagnostic after one space, the elapsed time in 7 cells, the progress fields, then free text. Nothing is right-anchored. A message (a key hint, the retry countdown, a notice, or a wait for an approval or an answer) covers the progress fields until the free text has 22 cells, and a key hint also covers the tag and the elapsed time below 40 columns. One space separates the free text from the field before it when the text still fits.|As tool row|As tool row|
-|Status band|One row of fixed fields. The left group holds `machine`, `model`, the icons and the optional subagent summary. State words stay in the live row. The right group holds `cost`, `context` and `mark`.|n/a|`dim`|
+|Status band|One row of fixed fields. The left group holds `machine`, `model`, the icons and the optional subagent summary. Only worker counts may use state words here. The right group holds `cost`, `context` and `mark`.|n/a|`dim`|
 
 ### Terminal panels
 
@@ -311,7 +313,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Title line|Question or heading, in sentence case. Scrollable panels right-align a `i/n` position counter on the same row when space permits.|Title bold; counter regular|Title `text`; counter `dim`|
 |Detail line|n/a|Regular|`dim`|
 |Detail column|The details of a list sit in one column, 2 cells after the widest label.|Regular|`dim`|
-|Key row|Key hints. Each hint is the key, then the action. ` · ` joins the hints. Keys use the names of the Keys list, such as `Enter`, `Esc`, `Ctrl+O` and `↑/↓`. During the 500 ms approval arming window, `y accept · arming…` stays `dim` with no fill before flipping to point-filled `y accept`.|Regular|`dim`|
+|Key row|Key hints. Each hint is the key, then the action. ` · ` joins the hints. Keys use the names of the Keys list, such as `Enter`, `Esc`, `Ctrl+O` and `↑/↓`. During the 500 ms approval guard, show `Please wait` without decision keys or fill. Give `y accept` the point fill only when acceptance is available.|Regular|`dim`|
 
 ## Motion and words
 
@@ -320,12 +322,12 @@ The live tag and the Working rows each carry one breathing dot. The elapsed time
 |Property|Browser|Terminal|
 |---|---|---|
 |Dot size|6 px|One cell|
-|Animation|`breathe`, 1.8 s, ease-in-out, infinite|U+25AA and U+25AB, switched every 500 ms|
+|Animation|`breathe`, 1.8 s, ease-in-out, infinite|Working alternates U+25AA and U+25AB (ASCII `*` and `o`) every 500 ms|
 |Opacity at 50 %|0.4|n/a|
 |Colour|`currentColor`|`currentColor`|
-|Stopped by|`prefers-reduced-motion: reduce`|`DAL_NO_MOTION`, which stops the dot only|
+|Stopped by|`prefers-reduced-motion: reduce`|`reduce_motion=true`, nonempty `DAL_NO_MOTION` or nonempty `NO_MOTION`, dot only|
 
-In the browser, reduced motion stops the dot and the elapsed time. In the terminal, `DAL_NO_MOTION` stops only the dot, and the elapsed time still updates once a second. The elapsed time keeps its tabular figures so that digits do not change width.
+In the browser, reduced motion stops the dot and the elapsed time. In the terminal, reduced motion freezes only the Working mark. Elapsed time still updates once per second. The elapsed time keeps its tabular figures so that digits do not change width.
 
 Idle ambient motion remains limited to the breathing dot and the elapsed counter. Discrete tactile and entrance transitions obey three preconditions:
 
@@ -337,6 +339,9 @@ A duration has one form. Under one second in a finished row: `<n> ms`. Under one
 
 The state words are written in sentence case. The terminal's state-word field MUST be at least 8 cells wide. It MUST fit the word and a trailing space. Both clients use the same words.
 
+Use Threads for navigation, New thread for creation, and Log in, Logged in and Log out for authentication.
+Native state marks `: Ready`, `▪ Working`, `? Waiting`, `+ Done`, `x Failed`, `- Declined`, `/ Stopped`, `~ Timed out` and `! Offline` MUST accompany their words and remain silent to assistive technology.
+
 |Word|Colour and form|
 |---|---|
 |Working|Live tag: point fill, point ink label, breathing dot.|
@@ -346,6 +351,7 @@ The state words are written in sentence case. The terminal's state-word field MU
 |Declined|`dim`. An item status, not a state.|
 |Ready|`dim`. The thread waits for a prompt.|
 |Stopped|`dim`. Shown for an interrupted turn.|
+|Timed out|`dim`. A request or item expired without a reply.|
 |Offline|`warning-text`. Shown when the connection to the daemon is lost.|
 
 The terminal reserves the live row at idle. Its state word starts at cell two, after the mark slot. A diagnostic replaces the idle word or follows the activity tag at cell eleven. High context · 85%+ takes priority over `Stuck · <n> fails`, then Verified. Warnings use `warning-text` and Verified uses `dim`. Diagnostics take precedence over hints and activity when space runs out. If the row drops, the diagnostic prefixes the composer, shortened to leave editing space.
@@ -363,14 +369,14 @@ The status band shows these items, in this order.
 |5|`sandbox`|One icon|Yes|
 |6|`folder`|Browser: one icon, with the folder name as its `title` and `aria-label`. Terminal: the glyph and the folder name, cut to 16 cells.|Yes|
 |7|`queue`|One icon and the count. Shown only when a follow-up is queued.|Yes|
-|8|`agents`|Terminal only: waiting and working subagent counts, plus failures when nonzero. Omitted when all counts are zero.|No|
+|8|`agents`|Terminal only: Working, Waiting and Failed counts when all fit at 80 columns or more. Otherwise show the compact summary. Hide when all are zero.|No|
 |9|`cost`|Browser: not shown. Terminal: the thread cost in US dollars, with no glyph. Shown only when the server reports a cost.|Yes|
 |10|`context`|A moon gauge and the percent of the context window in use|Yes|
 |11|`mark`|Browser: the small product mark. Terminal: the product name.|Yes|
 
 The setting `status_hide` lists item ids to hide. Its default is empty. Its wire name is `statusHide`. Setting `model` fails with `status_hide: model cannot be hidden`.
 
-When space runs out, drop whole items in order: `folder`, `queue`, `agents`, `cost`, `effort`, then `mark`. Skip absent items. Keep `model`, `context`, `approval` and `sandbox` unless only `machine` fits. If they still do not fit, `model` is cut from the right with `…` in the browser and with `...` in the terminal. The `machine` item outranks all of them: if the row still does not fit after that cut, the terminal shows `machine` alone, cut to the row.
+In the terminal, label the approval, sandbox, queue and context values when room permits. Shed the labels before removing a field. When space runs out, drop whole items in order: `folder`, `queue`, `agents`, `cost`, `effort`, then `mark`. Skip absent items. Keep `model`, `context`, `approval` and `sandbox` unless only `machine` fits. If they still do not fit, `model` is cut from the right with `…` in the browser and with `...` in the terminal. The `machine` item outranks all of them: if the row still does not fit after that cut, the terminal shows `machine` alone, cut to the row.
 
 Terminal layout: one row of fixed fields. `machine`, `model`, the icons and `agents` sit in the left group. `cost`, `context` and `mark` sit in the right group. Items are separated by spacing, not by a glyph. The configuration text, the moon gauge and the percent use `dim`. Free text in the band (the model name and the folder name) is cut to a fixed number of cells, so the right group keeps its place.
 
@@ -378,9 +384,9 @@ Browser layout: the thread header has the title at the left. A right-aligned mar
 
 ## Icons
 
-The setting `icons` takes `auto` (default), `unicode` or `nerd`. The browser always draws Nerd glyphs from its own subset font, `symbols-nerd-subset.woff2`. The subset comes from Symbols Nerd Font Mono 3.5.1. Its licences are MIT for the font, Apache-2.0 for Material Design Icons and SIL OFL 1.1 for Weather Icons. The browser ignores the `icons` setting.
+The setting `icons` takes `auto` (default), `unicode`, `nerd` or `ascii`, independently of colour. The browser always draws Nerd glyphs from its own subset font, `symbols-nerd-subset.woff2`. The subset comes from Symbols Nerd Font Mono 3.5.1. Its licences are MIT for the font, Apache-2.0 for Material Design Icons and SIL OFL 1.1 for Weather Icons. The browser ignores the `icons` setting.
 
-In the terminal, `auto` starts with `unicode`. When `KITTY_WINDOW_ID` is set, the client sends the capability request `kitty-query-font_family` once at start. When a reply names `kitty-query-font_family`, the client reads the value after `kitty-query-font_family=`. When the value matches `(?i)nerd ?font` or `NF[MP]?(-|$)`, the client switches to `nerd`. A reply that does not name `kitty-query-font_family` leaves the glyphs unchanged. With no reply, `unicode` stays. The client sends no other probe and sets no timeout.
+The terminal uses ASCII chrome for explicit `ascii`, a `linux` or `dumb` terminal, or a non-UTF-8 locale. This takes precedence over probing. Otherwise `auto` starts with `unicode`. In eligible auto mode, when `KITTY_WINDOW_ID` is set, the client sends the capability request `kitty-query-font_family` once at start. When a reply names `kitty-query-font_family`, the client reads the value after `kitty-query-font_family=`. When the value matches `(?i)nerd ?font` or `NF[MP]?(-|$)`, the client switches to `nerd`. A reply that does not name `kitty-query-font_family` leaves the glyphs unchanged. With no reply, `unicode` stays. The client sends no other probe and sets no timeout.
 
 |Item|Value|Nerd glyph|Code point|Unicode glyph|Code point|
 |---|---|---|---|---|---|
@@ -448,7 +454,7 @@ The name 고나 appears only in this file and in image alternative text. The int
 |Focus|Every focusable control draws a 2 px solid `text` ring with a 2 px offset. No rule sets `outline: 0` without drawing this ring.|
 |Reflow|The browser reflows at 320 px width without two-dimensional scrolling.|
 |Live regions|A live region exists in the page before its text changes.|
-|Reduced motion|In the browser, with `@media (prefers-reduced-motion: reduce)`, the breathing dot and the elapsed-time tick stop, `--motion-breath`, `--motion-quick`, and `--motion-enter` reset to `0s`, and `--press-scale` and `--enter-scale` reset to `1`. In the terminal, `DAL_NO_MOTION` stops only the dot.|
+|Reduced motion|In the browser, with `@media (prefers-reduced-motion: reduce)`, the breathing dot and the elapsed-time tick stop, `--motion-breath`, `--motion-quick`, and `--motion-enter` reset to `0s`, and `--press-scale` and `--enter-scale` reset to `1`. In the terminal, reduced motion stops only the Working mark.|
 |Reduced transparency|In the browser, under `@media (prefers-reduced-transparency: reduce)`, translucent chrome and scrims fall back to opaque surfaces (`--chrome-opacity: 1`, `--chrome-blur: 0px`, `--scrim-opacity: 1`).|
 |Increased contrast|Under `@media (prefers-contrast: more)` in the browser and `WithHighContrast()` in the native client, `line` and `strong` promote to `text` and translucent chrome falls back to opaque (`--chrome-opacity: 1`, `--chrome-blur: 0px`, `--scrim-opacity: 1`), preserving 4.5:1 body text and 3:1 interactive boundaries across all four concrete themes.|
 |Forced colours|Under `@media (forced-colors: active)`, controls, state tags, and active thread rows keep visible borders in system colour keywords (`ButtonText`, `CanvasText`, `Highlight`), focus rings remain visible, and translucent chrome falls back to opaque (`--chrome-opacity: 1`, `--chrome-blur: 0px`, `--scrim-opacity: 1`).|

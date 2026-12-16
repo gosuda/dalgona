@@ -4,11 +4,49 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 )
+
+func TestTerminalPollKeepsItsIdentityAcrossCallerClose(t *testing.T) {
+	t.Parallel()
+	source, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	input, err := openTerminalInput(source)
+	if err != nil {
+		_ = source.Close()
+		t.Fatal(err)
+	}
+	reader, ok := input.stream.(terminalInputFile)
+	pollID := source.Fd()
+	if !ok || reader.Fd() != pollID {
+		_ = source.Close()
+		t.Fatal("the terminal reader lost the live input descriptor")
+	}
+	released := make(chan struct{})
+	observed := make(chan uintptr)
+	go func() {
+		<-released
+		observed <- reader.Fd()
+	}()
+	input.close()
+	close(released)
+	if err := source.Close(); err != nil {
+		t.Errorf("the caller lost ownership of its file: %v", err)
+	}
+	if fd := <-observed; fd != pollID || reader.Fd() != pollID {
+		t.Fatalf("late terminal poll no longer identifies the registered descriptor %d", pollID)
+	}
+	if _, err := reader.Read(make([]byte, 64)); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("reading after caller close returned %v, want a closed file", err)
+	}
+}
 
 type chunkReader struct {
 	data  []byte

@@ -216,6 +216,23 @@ describe("sidebar project grouping and triage", () => {
 		expect(waitingRow?.textContent).toContain("Needs attention");
 	});
 
+	test.each([
+		["waitingOnApproval", "needs approval"],
+		["waitingOnUserInput", "needs an answer"],
+	] as const)("shows Waiting reason for %s", (flag, reason) => {
+		const flagged: ThreadSummary = {
+			...thread,
+			status: "active",
+			activeFlags: [flag],
+		};
+		const { container } = render(ThreadList, {
+			props: props([flagged]),
+		});
+		const row = container.querySelector("button.thread");
+		expect(row?.textContent).toContain("Waiting");
+		expect(row?.textContent).toContain(reason);
+	});
+
 	test("toggles Waiting triage filter and shows bubbled subagent cue", async () => {
 		const idle: ThreadSummary = {
 			...thread,

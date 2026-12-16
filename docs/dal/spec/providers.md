@@ -6,11 +6,15 @@ The model package MUST expose one normalized stream for every provider. A provid
 
 Request, stream, and model listing errors MUST name the configured provider id rather than the vendor of its wire adapter.
 
+Model listing MUST fail when the provider has no backend for its listing protocol. A missing backend MUST NOT trigger a fallback to the built-in catalog.
+
 A request MUST contain a model id, messages, and optional tools. A model id MUST use `<provider>/<model>`. Tool schemas MUST disable strict-mode validation. Missing context windows MUST default to 128000 tokens. Adapters MUST NOT select behavior with model-name conditionals.
 
 The OpenAI provider MUST use `POST /responses`. `OPENAI_BASE_URL` MAY override its base URL. OpenAI function tools MUST use `type:function` with `strict:false`. An OpenAI freeform tool MUST use `type:custom`. Function history MUST use `function_call` and `function_call_output` items. Custom history MUST use `custom_tool_call` with text input and `custom_tool_call_output` for its result. Reasoning effort MUST use `reasoning.effort`, with summary `auto` and `reasoning.encrypted_content` included. The OpenAI adapter MUST send each image as an `input_image` item with a data URL. The OpenAI adapter MUST send `detail` as `auto`.
 
 Anthropic MUST use `POST /messages`. Its system prompt MUST be an array of text blocks. The system block and the final block of the newest user message MUST carry `cache_control:{"type":"ephemeral"}`. The last tool definition MUST carry the same marker. Adaptive reasoning MUST use `thinking.type:adaptive`, display `summarized`, and `output_config.effort`. Effort MUST map minimal and low to `low` and MUST pass `medium`, `high`, `xhigh`, and `max` through unchanged. The Anthropic adapter MUST send each image as a base64 `image` block before the text block of its message. With an Anthropic OAuth credential, requests MUST carry `Authorization: Bearer` and `anthropic-beta: claude-code-20250219,oauth-2025-04-20`.
+
+When a MiniMax model requires thinking, its Anthropic request MUST reject a `thinking` value that is not an object. If the field is absent or disables thinking, the adapter MUST select adaptive thinking.
 
 Chat-compatible providers MUST use `POST /chat/completions`. A non-empty request system prompt MUST be the leading `system` message. Assistant tool calls MUST precede their `tool` result messages. User text in a message that also carries tool results MUST follow those `tool` messages. Streaming requests MUST set `stream_options.include_usage:true`. Reasoning MUST use `reasoning_effort`. The chat-compatible adapter MUST send each image as an `image_url` part with a data URL.
 
@@ -227,6 +231,8 @@ A client that shows a rate-limit wait MUST show `rate limited · retrying in <m>
 
 The first-event deadline MUST cover connection, response headers, and the first SSE event. It MUST stop after the first event. The idle deadline MUST measure received bytes. An idle value of zero MUST disable the idle deadline. The idle controller MUST support pause and resume for in-band tool execution. Timeout failures MUST be retryable. Errors MUST retain HTTP status and raw provider error bodies when available.
 
+For Claude Code, a system, assistant, result, or decoded stream event MUST stop the first-event deadline. Malformed lines and unknown line types MUST NOT stop it. The host MUST drain standard error while retaining only the first 1 MiB. If the reader fails, the host MUST stop and reap the child process and return the original stream error. An inherited diagnostic pipe MUST NOT turn a completed result and successful process exit into a failure. An unrelated late interruption MUST NOT replace an exit error. On Windows, a stop request followed by exit code 1 MUST retain both the interruption cause and the exit diagnostics.
+
 An HTTP failure error MUST read `<provider>: status <n>`. When the response has a body, the error MUST add `: <detail>`, and the detail MUST be one line. A JSON body gives the detail `<code>: <message>`. The members `code`, `type`, `message`, and `status` MAY sit at the top level or inside an `error` member. An `error` member that is a string gives the message. The `<code>` is the first non-empty value of `code`, `type`, and `status`. A `code` that equals `<n>` MUST NOT count. The detail MUST drop a part that the body lacks.
 
 A body that is not JSON, or that gives no code and no message, gives its whole text as the detail. Each run of white space MUST become one space. The detail MUST end after 400 characters with `...`. The failure MUST keep the raw body, and classification MUST read the raw body and never the detail.
@@ -260,7 +266,15 @@ Each quota fetcher MUST cache snapshots for 60 seconds unless a caller requests 
 
 Network failures, timeouts, auth refusals, missing credentials, and unexpected schemas MUST degrade that row to status `unavailable`. A failed quota fetch MUST NOT fail `/usage` or block active turns. Quota requests MUST send `User-Agent: dalgona` and required protocol headers.
 
-The spend ledger in `internal/dal/app` MUST aggregate journal `assistant.message` token usage by provider, model, and thread. Spend pricing MUST use `config.ModelPrice` overrides before built-in model prices. USD totals MUST use exact integer micro-USD arithmetic formatted to four decimal places.
+The spend ledger in `internal/dal/agent` MUST aggregate journal `assistant.message` token usage by provider, model, and thread.
+Spend pricing MUST use `config.ModelPrice` overrides before built-in model prices.
+USD totals MUST use exact integer micro-USD arithmetic formatted to four decimal places.
+The usage RPC MUST report the selected thread's cost and the total without counting inherited fork usage twice.
+
+For a nonzero thread head, usage MUST include only events through that sequence.
+The cache MUST NOT publish an incomplete read or replace a newer head with an older one.
+At journal damage or an undecodable event, the ledger MUST count only the [verified prefix](journal.md).
+The usage RPC MUST use the same journal verification as replay and MUST still report input and record size errors.
 
 ## Stream integrity and liveness (TTSR)
 

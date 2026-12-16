@@ -74,11 +74,14 @@ func (o *execObserver) lastDelta() string {
 
 func awaitFirstOutputDelta(t *testing.T, notes <-chan message, obs *execObserver) string {
 	t.Helper()
+	timeout := time.NewTimer(waitLimit)
+	defer timeout.Stop()
 	for obs.lastDelta() == "" {
 		select {
 		case m := <-notes:
 			obs.observeBeforeFirstOutputDelta(t, m)
-		case <-time.After(waitLimit):
+			timeout.Reset(waitLimit)
+		case <-timeout.C:
 			t.Fatal("no outputDelta while the command waited on the gate")
 		}
 	}

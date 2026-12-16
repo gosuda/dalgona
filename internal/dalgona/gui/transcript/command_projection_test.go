@@ -16,6 +16,8 @@ func TestCommandHeaderExposesOverrideWithoutChangingCopiedSource(t *testing.T) {
 				fieldData{name: "command", data: command}, fieldData{name: "aggregatedOutput", data: "output"}))}
 	}, func(t *testing.T, h *harness) {
 		h.expect("$ printf 'safe<U+202E>abc'")
+		h.click("Details")
+		h.settle()
 		h.click("Open full text")
 		h.frame()
 		h.click("Copy all")

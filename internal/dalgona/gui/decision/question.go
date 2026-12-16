@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	giofont "gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
@@ -22,19 +24,29 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 type answer struct {
-	picks    []widget.Clickable
-	picked   []bool
-	field    *platform.Editor
-	copy     widget.Clickable
-	fault    string
-	rejected string
-	shown    shownQuestion
+	entry
+	picks                      []widget.Clickable
+	picked                     []bool
+	shown                      shownQuestion
+	note                       entry
+	optionNotes                []entry
+	edit                       widget.Clickable
+	skipped, changed, useOther bool
+	previewIndex               int
+}
+
+type entry struct {
+	field                 *editor.Editor
+	fieldInput            *platform.EditorInput
+	copy                  widget.Clickable
+	fault, rejected, last string
 }
 
 type shownQuestion struct {
@@ -57,17 +69,21 @@ func projectQuestion(q rpc.ToolRequestUserInputQuestion) shownQuestion {
 	return shown
 }
 
+const secretMask = '•'
+
 func (c *card) prepareAnswers() {
 	if c.details.kind != kindQuestion {
-		c.asked, c.answers = nil, nil
+		c.ask, c.asked, c.answers = nil, nil, nil
 		return
 	}
 	asked := c.details.questions.Questions
-	if slices.EqualFunc(c.asked, asked, sameQuestion) && len(c.answers) == len(asked) {
-		c.asked = asked
+	if reflect.DeepEqual(c.asked, asked) {
 		return
 	}
-	c.asked = asked
+	c.asked, c.ask = asked, nil
+	if c.details.questions.Structured() {
+		c.ask = &askPages{}
+	}
 	c.answers = make([]answer, len(asked))
 	for i, q := range asked {
 		c.answers[i].prepare(q)
@@ -78,22 +94,32 @@ func (a *answer) prepare(q rpc.ToolRequestUserInputQuestion) {
 	a.picks = make([]widget.Clickable, len(q.Options))
 	a.picked = make([]bool, len(q.Options))
 	a.shown = projectQuestion(q)
-	field, err := platform.NewEditor(textinput.Answer, textinput.Draft{})
-	if err != nil {
-		a.fault = err.Error()
+	if q.Default != nil {
+		a.prepareAsk(q)
 		return
 	}
-	if q.IsSecret {
-		field.Mask = secretMask
-	}
-	a.field = field
+	a.entry.prepare("", q.IsSecret)
 }
 
-const secretMask = '•'
+func (e *entry) prepare(value string, secret bool) {
+	e.last = value
+	source := platform.NewEditorInput()
+	field, err := editor.New(textinput.Answer, textinput.Draft{Text: value, Selection: textinput.Range{End: len(value)}}, source)
+	if err != nil {
+		e.fault = rejectionText(err, "")
+		return
+	}
+	if secret {
+		field.Mask = secretMask
+	}
+	e.field, e.fieldInput = field, source
+}
 
-func sameQuestion(a, b rpc.ToolRequestUserInputQuestion) bool {
-	return a.ID == b.ID && a.Header == b.Header && a.Question == b.Question && a.IsOther == b.IsOther &&
-		a.IsSecret == b.IsSecret && a.MultiSelect == b.MultiSelect && slices.Equal(a.Options, b.Options)
+func (e *entry) prepareAskField(value string, secret bool) {
+	e.prepare(value, secret)
+	if e.field != nil {
+		e.field.Claim(key.NameTab)
+	}
 }
 
 func (c *card) updateAnswers(gtx layout.Context, env shell.Env, p pending) {
@@ -105,13 +131,13 @@ func (c *card) updateAnswers(gtx layout.Context, env shell.Env, p pending) {
 	}
 }
 
-func (a *answer) connect(env shell.Env) {
-	if a.field != nil {
-		a.field.Clipboard, a.field.Wake = env.Clipboard, env.Wake
+func (e *entry) connect(env shell.Env) {
+	if e.field != nil {
+		e.fieldInput.Clipboard, e.fieldInput.Wake = env.Clipboard, env.Wake
 	}
 }
 
-func (a *answer) update(gtx layout.Context, q rpc.ToolRequestUserInputQuestion, editable bool, triggers []platform.EditorEventKind) []platform.EditorEventKind {
+func (a *answer) update(gtx layout.Context, q rpc.ToolRequestUserInputQuestion, editable bool, triggers []editor.EventKind) []editor.EventKind {
 	if a.copy.Clicked(gtx) {
 		a.copyRejected(gtx)
 	}
@@ -133,28 +159,28 @@ func (a *answer) update(gtx layout.Context, q rpc.ToolRequestUserInputQuestion, 
 	return triggers
 }
 
-func (a *answer) apply(q rpc.ToolRequestUserInputQuestion, ev platform.EditorEvent, triggers []platform.EditorEventKind) []platform.EditorEventKind {
+func (a *answer) apply(q rpc.ToolRequestUserInputQuestion, ev editor.Event, triggers []editor.EventKind) []editor.EventKind {
 	switch ev.Kind {
-	case platform.EditorChange:
+	case editor.Change:
 		a.fault, a.rejected = "", ""
 		if !q.MultiSelect && a.text() != "" {
 			clear(a.picked)
 		}
-	case platform.EditorRejected:
+	case editor.Rejected:
 		a.rejected = a.field.TakeRejected()
 		a.fault = rejectionText(ev.Err, a.rejected)
-	case platform.EditorSubmit, platform.EditorCancel:
+	case editor.Submit, editor.Cancel:
 		triggers = append(triggers, ev.Kind)
-	case platform.EditorKey:
+	case editor.Key:
 	}
 	return triggers
 }
 
-func (a *answer) text() string {
-	if a.field == nil {
+func (e *entry) text() string {
+	if e.field == nil {
 		return ""
 	}
-	return a.field.Draft().Text
+	return e.field.Draft().Text
 }
 
 func (a *answer) drafted() bool {
@@ -176,14 +202,14 @@ func (a *answer) choose(q rpc.ToolRequestUserInputQuestion, option int) {
 	a.picked[option] = true
 }
 
-func (a *answer) copyRejected(gtx layout.Context) {
-	if err := platform.WriteText(gtx.Source, a.rejected); err != nil {
-		a.fault = err.Error()
+func (e *entry) copyRejected(gtx layout.Context) {
+	if err := platform.WriteText(gtx.Source, e.rejected); err != nil {
+		e.fault = err.Error()
 	}
 }
 
 func rejectionText(err error, candidate string) string {
-	if errors.Is(err, platform.ErrComposing) {
+	if errors.Is(err, editor.ErrComposing) {
 		return "Finish or cancel the text composition first."
 	}
 	reason, ok := errors.AsType[textinput.Reason](err)
@@ -290,21 +316,21 @@ func (d *Dock) questionBody(gtx layout.Context, ps paints, q rpc.ToolRequestUser
 			},
 			d.optionList(ps, q, a, opts.editable),
 			d.answerField(ps, q, a, opts.editable, opts.problem),
-			d.problemLine(ps, a, q.IsSecret, opts.problem),
+			d.problemLine(ps, &a.entry, q.IsSecret, opts.problem),
 			d.previewBlock(ps, a.preview()),
 		)
 	})
 }
 
 type choiceRow struct {
-	source   string
-	label    string
-	about    string
-	click    *widget.Clickable
-	role     platform.Role
-	first    bool
-	picked   bool
-	editable bool
+	source      string
+	label       string
+	about       string
+	click       *widget.Clickable
+	role        platform.Role
+	recommended bool
+	picked      bool
+	editable    bool
 }
 
 func (d *Dock) optionList(ps paints, q rpc.ToolRequestUserInputQuestion, a *answer, editable bool) layout.Widget {
@@ -318,7 +344,7 @@ func (d *Dock) optionList(ps paints, q rpc.ToolRequestUserInputQuestion, a *answ
 	return func(gtx layout.Context) layout.Dimensions {
 		rows := make([]layout.Widget, len(q.Options))
 		for j, o := range q.Options {
-			row := choiceRow{source: o.Label, label: a.shown.labels[j], about: a.shown.descriptions[j], click: &a.picks[j], role: role, first: j == 0, picked: a.picked[j], editable: editable}
+			row := choiceRow{source: o.Label, label: a.shown.labels[j], about: a.shown.descriptions[j], click: &a.picks[j], role: role, picked: a.picked[j], editable: editable}
 			rows[j] = func(gtx layout.Context) layout.Dimensions { return d.option(gtx, ps, row) }
 		}
 		return column(gtx, theme.Space2, rows...)
@@ -330,7 +356,7 @@ func (d *Dock) option(gtx layout.Context, ps paints, row choiceRow) layout.Dimen
 		gtx = gtx.Disabled()
 	}
 	about := row.about
-	if row.first {
+	if row.recommended {
 		about = "Recommended. " + about
 	}
 	return chrome.Clickable(gtx, row.click, ps.palette.Text, chrome.Dp(gtx, theme.RadiusTag), func(gtx layout.Context) layout.Dimensions {
@@ -351,7 +377,7 @@ func (d *Dock) optionFace(gtx layout.Context, ps paints, row choiceRow) layout.D
 	inner.Constraints.Max.X = max(0, width-2*padI-markColumn-gap)
 	textCall, textDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 		return column(gtx, 0,
-			func(gtx layout.Context) layout.Dimensions { return d.choiceLine(gtx, ps, row.label, row.first) },
+			func(gtx layout.Context) layout.Dimensions { return d.choiceLine(gtx, ps, row.label, row.recommended) },
 			func(gtx layout.Context) layout.Dimensions {
 				return chrome.PaintText(gtx, ps.shaper, small(p.Dim), row.about)
 			})
@@ -378,6 +404,11 @@ func (d *Dock) choiceLine(gtx layout.Context, ps paints, choice string, recommen
 	}
 	if !recommended {
 		return chrome.PaintText(gtx, ps.shaper, st, choice)
+	}
+	if gtx.Constraints.Max.X < gtx.Sp(unit.Sp(theme.SizeLabel)*18) {
+		return column(gtx, 0, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, ps.shaper, st, choice) }, func(gtx layout.Context) layout.Dimensions {
+			return chrome.PaintText(gtx, ps.shaper, label(ps.palette.Dim), "Recommended")
+		})
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -430,6 +461,10 @@ func (d *Dock) answerField(ps paints, q rpc.ToolRequestUserInputQuestion, a *ans
 		return nil
 	}
 	look := fieldLookOf(q, a.shown.header)
+	return d.editorField(ps, &a.entry, look, editable, problem)
+}
+
+func (d *Dock) editorField(ps paints, a *entry, look fieldLook, editable bool, problem string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		p := ps.palette
 		padI, padB := chrome.Dp(gtx, theme.OptionPaddingInline), chrome.Dp(gtx, theme.Space2)
@@ -441,7 +476,7 @@ func (d *Dock) answerField(ps paints, q rpc.ToolRequestUserInputQuestion, a *ans
 			inner = inner.Disabled()
 		}
 		call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
-			return a.field.Layout(gtx, platform.EditorStyle{
+			return a.field.Layout(gtx, editor.Style{
 				Shaper: ps.shaper, Font: giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
 				Size: unit.Sp(theme.InputTextSize), Text: chrome.Material(gtx, p.Text), Selection: chrome.Material(gtx, selectionTint(p)),
 			})
@@ -469,10 +504,10 @@ func (d *Dock) answerField(ps paints, q rpc.ToolRequestUserInputQuestion, a *ans
 	}
 }
 
-func (a *answer) registerField(gtx layout.Context, size image.Point, n platform.SemanticNode) {
-	access.Add(gtx, image.Rectangle{Max: size}, n, access.Actions{Editor: a.field, Rejected: func(err error) {
-		a.rejected = a.field.TakeRejected()
-		a.fault = rejectionText(err, a.rejected)
+func (e *entry) registerField(gtx layout.Context, size image.Point, n platform.SemanticNode) {
+	access.Add(gtx, image.Rectangle{Max: size}, n, access.Actions{Editor: e.field, Rejected: func(err error) {
+		e.rejected = e.field.TakeRejected()
+		e.fault = rejectionText(err, e.rejected)
 	}})
 }
 
@@ -486,7 +521,7 @@ func (d *Dock) fieldHint(gtx layout.Context, ps paints, inner layout.Context, at
 	chrome.Place(gtx, at, call)
 }
 
-func (d *Dock) problemLine(ps paints, a *answer, masked bool, problem string) layout.Widget {
+func (d *Dock) problemLine(ps paints, a *entry, masked bool, problem string) layout.Widget {
 	if problem == "" {
 		return nil
 	}

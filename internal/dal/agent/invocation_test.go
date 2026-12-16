@@ -110,6 +110,7 @@ func requireStartedFingerprint(t *testing.T, cwd string, toolStarted event.ToolS
 }
 
 func TestProfileEditJournalsOneInvocationLifecycle(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, style, edit, file string
 	}{
@@ -122,7 +123,7 @@ func TestProfileEditJournalsOneInvocationLifecycle(t *testing.T) {
 			t.Parallel()
 			h := newProfileHarness(t, test.style)
 			h.write("a.txt", threeLines)
-			events := h.runRounds(calls(readCall("r1", `{"path":"a.txt"}`)), calls(patchCall("p1", test.edit)))
+			events := h.runRounds(calls(readCall(`{"path":"a.txt"}`)), calls(patchCall("p1", test.edit)))
 			if completed := completedOutputs(events)["p1"]; !completed.OK || h.read("a.txt") != test.file {
 				t.Fatalf("completion = %+v, file %q; want ok and %q", completed, h.read("a.txt"), test.file)
 			}
@@ -168,6 +169,7 @@ func TestInvocationSettlementKeepsSpillOfLongOutput(t *testing.T) {
 }
 
 func TestRepeatedCallIDGetsNewInvocationIdentity(t *testing.T) {
+	t.Parallel()
 	t.Run("REP-06/repeated call id in different rounds", func(t *testing.T) {
 		t.Parallel()
 		h := newProfileHarness(t, "hashline-light")
@@ -187,6 +189,7 @@ func TestRepeatedCallIDGetsNewInvocationIdentity(t *testing.T) {
 }
 
 func TestSettledProfileEditFollowsEditReviewSetting(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
 			t.Parallel()

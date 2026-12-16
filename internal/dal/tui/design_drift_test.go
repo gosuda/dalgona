@@ -26,8 +26,10 @@ func TestNerdQueueShowsGlyphThenCount(t *testing.T) {
 	m.screen.width = 100
 	m.screen.iconsSetting = "nerd"
 	row := bandRowOf(m)
-	if !strings.Contains(row, "\U000f051f   2") || strings.Contains(row, "+") {
-		t.Fatalf("nerd queue field in %q, want the timer glyph, a space, and the count without +", row)
+	_, count, found := strings.Cut(row, "\U000f051f ")
+	field, _, labeled := strings.Cut(count, " queued")
+	if !found || !labeled || field != "  2" || strings.Contains(row, "+") {
+		t.Fatalf("nerd queue field in %q, want the timer glyph followed by the padded count without +", row)
 	}
 }
 
@@ -50,7 +52,7 @@ func TestNerdFontNameBranches(t *testing.T) {
 		{"Hack NFX", false},
 	}
 	for _, tc := range cases {
-		m := newTestModel(nil, Options{})
+		m := probingKittyModel(t)
 		m.applyCapability(tea.CapabilityMsg{Content: kittyFontQuery + "=" + tc.name})
 		if m.screen.kittyNerd != tc.nerd {
 			t.Errorf("font %q: nerd %v, want %v", tc.name, m.screen.kittyNerd, tc.nerd)
@@ -115,7 +117,7 @@ func assertCodeBlockRhythm(t *testing.T, m *model, th theme) {
 	closeFence := m.renderBlock(block{code: true, fence: fenceClose, text: "```"})[0]
 	for _, line := range []string{open, code, closeFence} {
 		assertNoBackgroundSGR(t, "code block", line)
-		if !th.color && colourSGR(t, line) {
+		if !th.hasTextColour() && colourSGR(t, line) {
 			t.Fatalf("no-color code line emitted colour: %q", line)
 		}
 	}
@@ -135,7 +137,7 @@ func assertStyledLinesClean(t *testing.T, label string, th theme, lines []string
 	t.Helper()
 	for _, line := range lines {
 		assertNoBackgroundSGR(t, label, line)
-		if !th.color && colourSGR(t, line) {
+		if !th.hasTextColour() && colourSGR(t, line) {
 			t.Fatalf("no-color %s line emitted colour: %q", label, line)
 		}
 	}
@@ -144,7 +146,7 @@ func assertStyledLinesClean(t *testing.T, label string, th theme, lines []string
 func assertDiffRhythm(t *testing.T, m *model, th theme) {
 	t.Helper()
 	diff := "@@ -1,2 +1,2 @@\n keep\n-old\n+new\n"
-	lines := m.diffBody(diff, verbosityHigh)
+	lines := m.diffBody(diff)
 	assertStyledLinesClean(t, "diff", th, lines)
 	if lines[0] != th.paintBold(roleDim, "@@ -1,2 +1,2 @@") {
 		t.Fatalf("hunk row = %q, want bold dim hunk", lines[0])
@@ -166,7 +168,7 @@ func assertCommandAndFileRhythm(t *testing.T, m *model, th theme) {
 	cmdLines := m.renderItem(rpc.Item{Type: "commandExecution", Command: "go test", Status: "failed", ExitCode: &exitOne, Output: numberedOutput(12)}, verbosityMedium)
 	joined := strings.Join(cmdLines, "\n")
 	assertNoBackgroundSGR(t, "command row", joined)
-	if !th.color && colourSGR(t, joined) {
+	if !th.hasTextColour() && colourSGR(t, joined) {
 		t.Fatalf("no-color command row emitted colour: %q", joined)
 	}
 	if !strings.HasPrefix(cmdLines[0], th.paintBold(roleText, "$")) {
@@ -175,13 +177,14 @@ func assertCommandAndFileRhythm(t *testing.T, m *model, th theme) {
 	if !strings.Contains(cmdLines[0], th.paintBold(roleFailedText, "exit 1")) {
 		t.Fatalf("failed non-zero exit not bold failed-text: %q", cmdLines[0])
 	}
-	if !strings.Contains(cmdLines[1], th.paint(roleDim, "… 2 earlier lines · ctrl+o")) {
-		t.Fatalf("earlier lines summary not subtle: %q", cmdLines[1])
+	if len(cmdLines) != 2 || !strings.Contains(cmdLines[0], "out-01") {
+		t.Fatalf("failed command lost its first diagnostic or opened its body: %q", cmdLines)
 	}
-	if !strings.Contains(cmdLines[2], th.paint(roleDim, "out-03")) {
-		t.Fatalf("command body line not dim: %q", cmdLines[2])
+	full := m.renderItem(rpc.Item{Type: "commandExecution", Command: "go test", Status: "failed", ExitCode: &exitOne, Output: numberedOutput(12)}, verbosityFull)
+	if !strings.Contains(full[3], th.paint(roleDim, "out-03")) {
+		t.Fatalf("command review body line not dim: %q", full[3])
 	}
-	fileLines := m.renderRow(m.changeRow(rpc.FileChange{Kind: "update", Path: "a.go", Additions: 3, Deletions: 2, Diff: "@@ -1 +1 @@\n-a\n+b\n"}, "Done", verbosityHigh))
+	fileLines := m.renderRow(m.changeRow(rpc.FileChange{Kind: "update", Path: "a.go", Additions: 3, Deletions: 2, Diff: "@@ -1 +1 @@\n-a\n+b\n"}, rpc.StatusCompleted))
 	if !strings.Contains(fileLines[0], th.paintBold(roleAddedText, "+3")+" "+th.paint(roleFailedText, "−2")) {
 		t.Fatalf("file counts = %q, want bold added +3 and normal failed −2", fileLines[0])
 	}

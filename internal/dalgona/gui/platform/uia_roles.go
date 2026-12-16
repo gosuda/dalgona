@@ -393,8 +393,8 @@ func uiaNodes(s *SemanticSnapshot) []SemanticNode {
 		n, _ := s.Node(id)
 		nodes = append(nodes, n)
 		children := s.Children(id)
-		for i := len(children) - 1; i >= 0; i-- {
-			pending = append(pending, children[i])
+		for _, c := range slices.Backward(children) {
+			pending = append(pending, c)
 		}
 	}
 	return nodes
@@ -478,8 +478,8 @@ func uiaHitBelow(s *SemanticSnapshot, id NodeID, p image.Point) NodeID {
 		return ""
 	}
 	children := s.Children(id)
-	for i := len(children) - 1; i >= 0; i-- {
-		if hit := uiaHitBelow(s, children[i], p); hit != "" {
+	for _, c := range slices.Backward(children) {
+		if hit := uiaHitBelow(s, c, p); hit != "" {
 			return hit
 		}
 	}

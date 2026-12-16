@@ -60,6 +60,40 @@ func TestHelpStatusLegendPerShownItem(t *testing.T) {
 	}
 }
 
+func TestHelpStatusLegendSkipsBlankEffort(t *testing.T) {
+	t.Parallel()
+	m := bandModel("/work/ws")
+	m.thread.turnSent = true
+	check := func(stage string) {
+		t.Helper()
+		legend := strings.Join(plainBody(m.statusLegend()), "\n")
+		assertContains(t, legend, "model gpt-test", "approval auto")
+		if strings.Contains(legend, "effort") {
+			t.Fatalf("%s: empty reservation has a legend entry:\n%s", stage, legend)
+		}
+	}
+	check("sent")
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"active","items":[],"status":"inProgress"}}`)))
+	check("started")
+	applyEffortNote(t, &m, `{"threadId":"t1","turnId":"active","effort":""}`)
+	check("resolved empty")
+}
+
+func TestHelpStatusLegendUsesResolvedRank(t *testing.T) {
+	t.Parallel()
+	m := bandModel("/work/ws")
+	m.thread.turnID = "active"
+	applyEffortNote(t, &m, `{"threadId":"t1","turnId":"active","effort":"low"}`)
+	if got := plainBody(m.statusLegend()); !slices.Contains(got, "⣀ effort low") {
+		t.Fatalf("fixed turn rank replaced by the high default: %q", got)
+	}
+	m = autoBandModel()
+	applyEffortNote(t, &m, `{"threadId":"t1","turnId":"turn-2","effort":"high","auto":true}`)
+	if got := plainBody(m.statusLegend()); !slices.Contains(got, "auto · ⣶ effort high") {
+		t.Fatalf("auto pick lost its rank: %q", got)
+	}
+}
+
 func TestHelpStatusLegendNamesCost(t *testing.T) {
 	t.Parallel()
 	priced := costModel(12345000, true)

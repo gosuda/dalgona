@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
@@ -257,8 +258,8 @@ func isBackgroundControlAction(action string) bool {
 
 func (w *worker) denialRepeatedInPath(path []event.Seqd, targetKey string) (bool, error) {
 	completed := make(map[string]event.ToolCompleted)
-	for i := len(path) - 1; i >= 0; i-- {
-		switch value := path[i].Event.(type) {
+	for _, p := range slices.Backward(path) {
+		switch value := p.Event.(type) {
 		case event.UserMessage, event.SandboxRootGranted, event.SandboxChosen:
 			return false, nil
 		case event.ToolCompleted:

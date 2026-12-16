@@ -89,8 +89,9 @@ func TestEscEscRewindRestoresPrompt(t *testing.T) {
 		t.Fatalf("the rewind list shows an inactive turn:\n%s", m.View().Content)
 	}
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	assertContains(t, m.View().Content, "Rewind to before this turn?", "Enter rewind · Esc keep")
+	assertDisarmedDecision(t, m.View().Content)
 	m = armModel(m)
+	assertContains(t, m.View().Content, "Rewind to before this turn?", "Enter rewind · Esc keep")
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "confirm produced no command")
 	if got, want := callMethods(caller.calls), []string{"dalgona/thread/tree", "thread/read", "thread/revert"}; !slices.Equal(got, want) {

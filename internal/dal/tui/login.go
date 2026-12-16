@@ -71,7 +71,22 @@ func (p *loginPanel) move(delta, count int) {
 	p.cursor = (p.cursor + delta + count) % count
 }
 
+func (m *model) startupLoginPending() bool {
+	return m.conn.startup == startupSignIn && !m.conn.loginHandled && m.thread.id == ""
+}
+
+func (m *model) offerStartupLogin() tea.Cmd {
+	if m.pendingState().target != "" || m.thread.state == stateDisconnected || m.leaving {
+		return nil
+	}
+	if m.panelOpen() || m.review != nil || m.input.panelDraft != nil || m.input.popup != nil || m.input.composer.commandDraft() {
+		return nil
+	}
+	return m.openLogin("")
+}
+
 func (m *model) openLogin(provider string) tea.Cmd {
+	m.conn.loginHandled = true
 	m.deciderLogin = ""
 	m.login = &loginPanel{loading: true, want: sanitizeText(provider)}
 	m.input.field = textField{}
@@ -79,8 +94,20 @@ func (m *model) openLogin(provider string) tea.Cmd {
 }
 
 func (m *model) closeLogin() {
+	if m.conn.startup == startupSignIn {
+		m.noticef("/login to sign in")
+	}
 	m.login = nil
 	m.input.field = textField{}
+}
+
+func (m *model) signedIn(provider string) {
+	if m.conn.startup == startupModel {
+		m.noticef("Signed in to %s. Choose /model or /preset.", provider)
+		m.noticeAction = "/model or /preset"
+		return
+	}
+	m.noticef("Signed in to %s. Run /model to choose a model", provider)
 }
 
 func (m *model) closeWaitingLogin() {
@@ -117,7 +144,7 @@ func authFlowMethodLabel(flow string) string {
 	return ""
 }
 
-func loginMethodsFor(provider rpc.AuthDescriptor) []loginMethod {
+func (icons *iconSet) loginMethodsFor(provider rpc.AuthDescriptor) []loginMethod {
 	var methods []loginMethod
 	for _, flow := range provider.Flows {
 		if label := authFlowMethodLabel(flow); label != "" {
@@ -130,7 +157,7 @@ func loginMethodsFor(provider rpc.AuthDescriptor) []loginMethod {
 	if len(provider.Slots) > 1 {
 		for _, slot := range provider.Slots {
 			methods = append(methods, loginMethod{
-				label:  "Remove " + slotDisplayLabel(slot),
+				label:  "Remove " + icons.slotDisplayLabel(slot),
 				kind:   removeSlotKind,
 				slotID: cmp.Or(slot.ID, slot.Label),
 			})
@@ -142,10 +169,10 @@ func loginMethodsFor(provider rpc.AuthDescriptor) []loginMethod {
 	return methods
 }
 
-func slotDisplayLabel(slot rpc.AuthSlotSummary) string {
+func (icons *iconSet) slotDisplayLabel(slot rpc.AuthSlotSummary) string {
 	label := cmp.Or(sanitizeText(slot.Label), sanitizeText(slot.ID), fmt.Sprintf("slot %d", slot.Index+1))
 	if slot.Kind != "" {
-		label += " · " + sanitizeText(slot.Kind)
+		label += icons.separator + sanitizeText(slot.Kind)
 	}
 	if slot.Active {
 		label += " (active)"
@@ -153,7 +180,7 @@ func slotDisplayLabel(slot rpc.AuthSlotSummary) string {
 	return label
 }
 
-func loginAffordanceText(provider rpc.AuthDescriptor) string {
+func (icons *iconSet) loginAffordanceText(provider rpc.AuthDescriptor) string {
 	hasSignIn, hasAPIKey := false, false
 	for _, flow := range provider.Flows {
 		switch flow {
@@ -165,7 +192,7 @@ func loginAffordanceText(provider rpc.AuthDescriptor) string {
 	}
 	switch {
 	case hasSignIn && hasAPIKey:
-		return "Sign in · API key"
+		return "Sign in" + icons.separator + "API key"
 	case hasSignIn:
 		return "Sign in"
 	case hasAPIKey:
@@ -175,7 +202,7 @@ func loginAffordanceText(provider rpc.AuthDescriptor) string {
 	}
 }
 
-func loginStateSummary(provider rpc.AuthDescriptor) string {
+func (icons *iconSet) loginStateSummary(provider rpc.AuthDescriptor) string {
 	if !provider.SignedIn {
 		return "Not signed in"
 	}
@@ -183,7 +210,7 @@ func loginStateSummary(provider rpc.AuthDescriptor) string {
 		return fmt.Sprintf("Signed in (%d slots)", len(provider.Slots))
 	}
 	if provider.AccountLabel != "" {
-		return "Signed in · " + sanitizeText(provider.AccountLabel)
+		return "Signed in" + icons.separator + sanitizeText(provider.AccountLabel)
 	}
 	return "Signed in"
 }
@@ -240,7 +267,8 @@ func loginError(err error) string {
 	return sanitizeText(strings.Join(strings.Fields(failureCause(err)), " "))
 }
 
-func loginActions(err, hint string) []string {
+func (icons *iconSet) loginActions(err, hint string) []string {
+	hint = icons.hint(hint)
 	if err == "" {
 		return []string{hint}
 	}
@@ -268,9 +296,16 @@ func (m *model) loginPanelView() panelView {
 func (m *model) loginProvidersView() panelView {
 	panel := m.login
 	view := panelView{kind: "login", layout: panelLogin, title: "Log in to a provider", cursor: -1}
+	if m.conn.startup == startupSignIn {
+		view.title = m.iconSet().hint("No model yet · choose a provider")
+	}
+	hint := loginProvidersHint
+	if panel.filter != "" {
+		hint = "Esc clear filter" + panelHintSeparator + strings.TrimSuffix(hint, panelHintSeparator+"Esc close")
+	}
+	view.actions = m.iconSet().loginActions(panel.err, hint)
 	if panel.loading {
-		view.body = []string{"Loading providers…"}
-		view.actions = loginActions(panel.err, loginProvidersHint)
+		view.body = []string{"Loading providers" + m.iconSet().ellipsis}
 		return view
 	}
 	items := panel.filteredProviders()
@@ -279,11 +314,9 @@ func (m *model) loginProvidersView() panelView {
 	}
 	if len(items) == 0 {
 		view.body = append(view.body, "No matching providers.")
-		view.actions = loginActions(panel.err, loginProvidersHint)
 		return view
 	}
 	m.appendGroupedProviderRows(&view, items, panel.cursor)
-	view.actions = loginActions(panel.err, loginProvidersHint)
 	return view
 }
 
@@ -309,8 +342,8 @@ func (m *model) appendGroupedProviderRows(view *panelView, items []rpc.AuthDescr
 			view.cursor = len(view.body)
 		}
 		row := m.screen.pad(loginProviderName(p), idCells) + "  " +
-			m.screen.pad(loginStateSummary(p), stateCells) + "  " +
-			loginAffordanceText(p)
+			m.screen.pad(m.iconSet().loginStateSummary(p), stateCells) + "  " +
+			m.iconSet().loginAffordanceText(p)
 		view.body = append(view.body, row)
 	}
 }
@@ -319,7 +352,7 @@ func (m *model) loginColumnWidths(items []rpc.AuthDescriptor) (int, int) {
 	idCells, stateCells := 0, 0
 	for _, p := range items {
 		idCells = max(idCells, m.screen.cells(loginProviderName(p)))
-		stateCells = max(stateCells, m.screen.cells(loginStateSummary(p)))
+		stateCells = max(stateCells, m.screen.cells(m.iconSet().loginStateSummary(p)))
 	}
 	return idCells, stateCells
 }
@@ -332,7 +365,7 @@ func (m *model) loginMethodsView() panelView {
 	if len(panel.methods) == 0 {
 		view.body = append(view.body, m.loginUnavailableNote(panel.provider))
 		view.cursor = -1
-		view.actions = loginActions(panel.err, loginMethodsHint)
+		view.actions = m.iconSet().loginActions(panel.err, loginMethodsHint)
 		return view
 	}
 	view.cursor = offset + panel.cursor
@@ -347,7 +380,7 @@ func (m *model) loginMethodsView() panelView {
 			view.body = append(view.body, m.screen.dockTheme().paint(roleDim, line))
 		}
 	}
-	view.actions = loginActions(panel.err, loginMethodsHint)
+	view.actions = m.iconSet().loginActions(panel.err, loginMethodsHint)
 	return view
 }
 
@@ -358,7 +391,7 @@ func (m *model) appendSlotSummary(view *panelView, slots []rpc.AuthSlotSummary) 
 	th := m.screen.dockTheme()
 	view.body = append(view.body, th.paint(roleDim, fmt.Sprintf("Slots (%d)", len(slots))))
 	for _, slot := range slots {
-		view.body = append(view.body, th.paint(roleDim, "  "+slotDisplayLabel(slot)))
+		view.body = append(view.body, th.paint(roleDim, "  "+m.iconSet().slotDisplayLabel(slot)))
 	}
 	return len(slots) + 1
 }
@@ -383,7 +416,7 @@ func (m *model) loginKeyView() panelView {
 		layout:  panelLogin,
 		title:   "API key",
 		body:    body,
-		actions: loginActions(panel.err, loginKeyHint),
+		actions: m.iconSet().loginActions(panel.err, loginKeyHint),
 		cursor:  -1,
 	}
 }
@@ -418,14 +451,14 @@ func (m *model) loginWaitingView() panelView {
 		hint = loginManualHint
 	}
 	if panel.url == "" {
-		view.body = []string{"Starting sign-in…"}
+		view.body = []string{"Starting sign-in" + m.iconSet().ellipsis}
 	} else {
 		if panel.code != "" {
 			view.body = m.loginCodeRows(panel.code)
 		}
 		view.body = append(view.body, m.loginURLRows(panel.url)...)
 	}
-	view.actions = loginActions(panel.err, hint)
+	view.actions = m.iconSet().loginActions(panel.err, hint)
 	return view
 }
 
@@ -588,7 +621,7 @@ func (m *model) openMethods() {
 		return
 	}
 	panel.provider = items[panel.cursor]
-	panel.methods = loginMethodsFor(panel.provider)
+	panel.methods = m.iconSet().loginMethodsFor(panel.provider)
 	panel.phase = loginMethods
 	panel.cursor = 0
 	panel.scroll = 0
@@ -735,131 +768,6 @@ func (m *model) applyLoginEndResult(msg resultMsg) {
 	}
 }
 
-type logoutUpdate struct {
-	providerID    string
-	isSlotRemoval bool
-	slotID        string
-	resp          *rpc.AuthLogoutResponse
-}
-
-func parseLogoutText(op, text string) (string, string) {
-	if op == "logoutSlot" {
-		if provider, slot, ok := strings.Cut(text, "\x00"); ok {
-			return provider, slot
-		}
-	}
-	return text, ""
-}
-
-func (m *model) applyLogout(msg resultMsg) {
-	panel := m.login
-	isSlotRemoval := msg.op == "logoutSlot"
-	if msg.err != nil {
-		m.applyLogoutError(panel, msg.err)
-		return
-	}
-	providerID, slotID := parseLogoutText(msg.op, msg.text)
-	resp, _ := msg.value.(*rpc.AuthLogoutResponse)
-	if panel == nil {
-		m.emitLogoutNotice(providerID, isSlotRemoval && resp != nil && resp.SignedIn)
-		return
-	}
-	u := logoutUpdate{
-		providerID:    providerID,
-		isSlotRemoval: isSlotRemoval,
-		slotID:        slotID,
-		resp:          resp,
-	}
-	stillSignedIn, updated, found := applyLogoutToProviders(panel.providers, u)
-	stillSignedIn = logoutStillSignedIn(found, stillSignedIn, u)
-	m.emitLogoutNotice(providerID, isSlotRemoval && stillSignedIn)
-	m.syncLoginAfterLogout(panel, u, stillSignedIn, found, updated)
-}
-
-func logoutStillSignedIn(found, stillSignedIn bool, u logoutUpdate) bool {
-	if found {
-		return stillSignedIn
-	}
-	return u.isSlotRemoval && u.resp != nil && u.resp.SignedIn
-}
-
-func (m *model) applyLogoutError(panel *loginPanel, err error) {
-	if panel == nil {
-		m.errorf("Sign out failed: %s. Run /login to retry.", loginError(err))
-		return
-	}
-	panel.err = "Sign out failed: " + loginError(err)
-}
-
-func (m *model) emitLogoutNotice(providerID string, slotRemovedOnly bool) {
-	if slotRemovedOnly {
-		m.noticef("Removed slot from %s.", providerID)
-		return
-	}
-	m.noticef("Signed out of %s. Run /login to sign in again", providerID)
-}
-
-func (m *model) syncLoginAfterLogout(panel *loginPanel, u logoutUpdate, stillSignedIn, found bool, updated rpc.AuthDescriptor) {
-	if panel.phase != loginMethods || panel.provider.Target.ID != u.providerID {
-		return
-	}
-	if !stillSignedIn {
-		m.backToProviders()
-		return
-	}
-	if found {
-		panel.provider = updated
-	} else {
-		applyLogoutToDescriptor(&panel.provider, u)
-	}
-	panel.methods = loginMethodsFor(panel.provider)
-	panel.cursor = min(panel.cursor, max(0, len(panel.methods)-1))
-}
-
-func applyLogoutToProviders(providers []rpc.AuthDescriptor, u logoutUpdate) (bool, rpc.AuthDescriptor, bool) {
-	var (
-		stillSignedIn bool
-		updated       rpc.AuthDescriptor
-		found         bool
-	)
-	for i := range providers {
-		if providers[i].Target.ID != u.providerID {
-			continue
-		}
-		stillSignedIn = applyLogoutToDescriptor(&providers[i], u)
-		updated = providers[i]
-		found = true
-	}
-	return stillSignedIn, updated, found
-}
-
-func applyLogoutToDescriptor(d *rpc.AuthDescriptor, u logoutUpdate) bool {
-	if u.isSlotRemoval {
-		remaining := removeAuthSlot(d.Slots, u.slotID)
-		if (u.resp != nil && u.resp.SignedIn) || len(remaining) > 0 {
-			d.SignedIn = true
-			d.Group = rpc.AuthGroupSignedIn
-			d.Slots = remaining
-			return true
-		}
-	}
-	d.SignedIn = false
-	d.Group = rpc.AuthGroupProviders
-	d.Slots = nil
-	return false
-}
-
-func removeAuthSlot(slots []rpc.AuthSlotSummary, slotID string) []rpc.AuthSlotSummary {
-	out := make([]rpc.AuthSlotSummary, 0, len(slots))
-	for _, slot := range slots {
-		if cmp.Or(slot.ID, slot.Label) == slotID {
-			continue
-		}
-		out = append(out, slot)
-	}
-	return out
-}
-
 func (p *loginPanel) setProviders(response *rpc.AuthProvidersResponse) bool {
 	grouped := make([]rpc.AuthDescriptor, 0, len(response.Targets))
 	for _, group := range []string{rpc.AuthGroupSignedIn, rpc.AuthGroupProviders, rpc.AuthGroupRunners} {
@@ -897,231 +805,4 @@ func compareAuthOrder(a, b rpc.AuthDescriptor) int {
 		return 1
 	}
 	return 0
-}
-
-func (m *model) applyProviders(msg resultMsg) {
-	panel := m.login
-	if panel == nil {
-		return
-	}
-	panel.loading = false
-	if msg.err != nil {
-		panel.err = loginError(msg.err)
-		return
-	}
-	response, ok := msg.value.(*rpc.AuthProvidersResponse)
-	if !ok {
-		panel.err = "providers response has an unexpected shape; reconnect and retry"
-		return
-	}
-	if panel.setProviders(response) {
-		m.openMethods()
-	}
-}
-
-func (m *model) applyKeyStart(msg resultMsg) tea.Cmd {
-	panel := m.login
-	if panel == nil || panel.phase != loginAPIKey {
-		return m.cancelOrphanAuthStart(msg)
-	}
-	status, ok := m.decodeKeyStart(msg)
-	if !ok {
-		return nil
-	}
-	if status.State != rpc.AuthStateAwaitingInput {
-		panel.submitting, panel.pendingKey = false, ""
-		m.applyTerminalKeyStatus(status)
-		return nil
-	}
-	key := panel.pendingKey
-	panel.txID, panel.pendingKey = status.TransactionID, ""
-	if key == "" {
-		panel.submitting = false
-		return nil
-	}
-	return m.submitAuthKey(status.TransactionID, key)
-}
-
-func (m *model) cancelOrphanAuthStart(msg resultMsg) tea.Cmd {
-	if msg.err != nil {
-		return nil
-	}
-	status, ok := msg.value.(*rpc.AuthStatus)
-	if !ok || status.TransactionID == "" || !liveAuthState(status.State) {
-		return nil
-	}
-	return m.call("loginCancel", rpc.MethodAuthCancel, rpc.AuthTransactionParams{TransactionID: status.TransactionID}, new(rpc.AuthCancelResponse), "")
-}
-
-func (m *model) decodeKeyStart(msg resultMsg) (*rpc.AuthStatus, bool) {
-	panel := m.login
-	if msg.err != nil {
-		panel.submitting, panel.pendingKey = false, ""
-		panel.err = loginError(msg.err)
-		return nil, false
-	}
-	status, ok := msg.value.(*rpc.AuthStatus)
-	if !ok {
-		panel.submitting, panel.pendingKey = false, ""
-		panel.err = "sign-in response has an unexpected shape"
-		return nil, false
-	}
-	return status, true
-}
-
-func (m *model) applyKeySubmit(msg resultMsg) {
-	panel := m.login
-	if panel == nil {
-		return
-	}
-	panel.submitting = false
-	if msg.err != nil {
-		panel.err = loginError(msg.err)
-		if authTransactionGone(msg.err) {
-			panel.txID = ""
-		}
-		return
-	}
-	status, ok := msg.value.(*rpc.AuthStatus)
-	if !ok {
-		panel.err = "sign-in response has an unexpected shape"
-		return
-	}
-	m.applyTerminalKeyStatus(status)
-}
-
-func (m *model) applyTerminalKeyStatus(status *rpc.AuthStatus) {
-	if status.State == rpc.AuthStateSucceeded {
-		m.closeLogin()
-		return
-	}
-	if !liveAuthState(status.State) {
-		m.login.txID = ""
-		m.login.err = sanitizeText(cmp.Or(status.Error, "login failed"))
-	}
-}
-
-func (m *model) applyManualSubmit(msg resultMsg) {
-	panel := m.login
-	if panel == nil {
-		return
-	}
-	if msg.err != nil {
-		panel.submitting = false
-		panel.err = loginError(msg.err)
-		return
-	}
-	status, ok := msg.value.(*rpc.AuthStatus)
-	if !ok {
-		panel.submitting = false
-		panel.err = "sign-in response has an unexpected shape"
-		return
-	}
-	m.input.field = textField{}
-	switch status.State {
-	case rpc.AuthStateExchanging:
-		panel.submitting = true
-	case rpc.AuthStateSucceeded:
-		panel.submitting = false
-		m.closeLogin()
-	default:
-		panel.submitting = false
-		if !liveAuthState(status.State) {
-			m.loginRetry(cmp.Or(status.Error, "sign-in "+status.State))
-		}
-	}
-}
-
-func authTransactionGone(err error) bool {
-	data, ok := rpc.ErrorDataOf(err)
-	return ok && (data.Kind == rpc.ErrorExpired || data.Kind == rpc.ErrorNotFound)
-}
-
-func (m *model) applyLoginStart(msg resultMsg) tea.Cmd {
-	if m.login != nil && m.login.cancelled {
-		return m.finishCancelledStart(msg)
-	}
-	if msg.err != nil {
-		if m.login == nil {
-			return m.applyResultError(msg)
-		}
-		m.loginRetry(loginError(msg.err))
-		return nil
-	}
-	if m.login != nil && m.loginStarted(msg.value) {
-		return nil
-	}
-	return m.applyLogin(msg.value)
-}
-
-func (m *model) finishCancelledStart(msg resultMsg) tea.Cmd {
-	m.closeLogin()
-	if msg.err != nil {
-		m.loginFailed(loginError(msg.err))
-		return nil
-	}
-	status, ok := msg.value.(*rpc.AuthStatus)
-	if !ok || status.TransactionID == "" {
-		return nil
-	}
-	return m.call("loginCancel", rpc.MethodAuthCancel, rpc.AuthTransactionParams{TransactionID: status.TransactionID}, new(rpc.AuthCancelResponse), "")
-}
-
-func (m *model) loginStarted(value any) bool {
-	if m.login.phase != loginWaiting {
-		return false
-	}
-	status, ok := value.(*rpc.AuthStatus)
-	if !ok {
-		m.loginRetry("sign-in response has an unexpected shape")
-		return false
-	}
-	if status.State == rpc.AuthStateSucceeded {
-		m.closeLogin()
-		return true
-	}
-	if !liveAuthState(status.State) {
-		m.loginRetry(cmp.Or(status.Error, "sign-in "+status.State))
-		return true
-	}
-	url, code := challengeFields(status.Challenge)
-	if url == "" {
-		m.loginRetry("the provider returned no sign-in link")
-		return false
-	}
-	m.login.txID, m.login.url, m.login.code = status.TransactionID, url, code
-	printed := []string{"Sign-in URL: " + url}
-	full := printed
-	if code != "" {
-		full = []string{printed[0], "User code: " + code}
-	}
-	m.commitFull("login-url:"+status.TransactionID, printed, full)
-	return true
-}
-
-func challengeFields(challenge *rpc.AuthChallenge) (string, string) {
-	if challenge == nil {
-		return "", ""
-	}
-	return sanitizeText(cmp.Or(challenge.AuthorizationURL, challenge.VerificationURL)), sanitizeText(challenge.UserCode)
-}
-
-func (m *model) loginRetry(text string) {
-	if m.login == nil || m.login.phase != loginWaiting {
-		return
-	}
-	m.login.phase = loginMethods
-	m.login.err = sanitizeText(text)
-	m.login.txID, m.login.url, m.login.code, m.login.scroll, m.login.submitting = "", "", "", 0, false
-	m.login.cursor = 0
-}
-
-func (m *model) loginTyping() bool {
-	if m.login == nil {
-		return false
-	}
-	if m.login.phase == loginAPIKey {
-		return true
-	}
-	return m.login.phase == loginWaiting && m.login.flow == rpc.AuthFlowManualCode && m.login.txID != "" && !m.login.submitting
 }

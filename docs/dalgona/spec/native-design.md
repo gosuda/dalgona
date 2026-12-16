@@ -65,9 +65,9 @@ The point holder MUST follow this order.
 | First | The primary action of the active request or modal panel. |
 | Second | The live state tag of the running open thread. |
 | Third | Send in an idle open thread. |
-| Fourth | Start thread in the empty workspace. |
+| Fourth | New thread in the empty workspace. |
 
-The sidebar Start thread control MUST remain quiet.
+The sidebar New thread control MUST remain quiet.
 Controls inside a docked right inspection drawer MUST NOT claim the solid point fill while a thread is active.
 An inactive window MUST retain the same point assignment.
 Focus MUST use its own ring rather than taking the point fill.
@@ -92,7 +92,7 @@ The GUI MUST preserve this registered palette rather than introducing an unrelat
 | Titles and control labels | Bricolage Grotesque, then Pretendard. |
 | Prose | Hanken Grotesk, then Pretendard. |
 | Hangul | Pretendard through the registered fallback chain. |
-| Code and terminal | The user's configured system monospace face, then the bundled Source Code Pro. |
+| Code and terminal | The user's configured system monospace face, then bundled Source Code Pro, then Pretendard. |
 | Figure text | Hanken Grotesk, then Pretendard. Code text in a figure uses Source Code Pro, then Pretendard. |
 | Registered icons | Symbols Nerd Font Mono 3.5.1 subset. |
 
@@ -133,6 +133,7 @@ Custom `cubic-bezier(x1, y1, x2, y2)` curves MUST map to four unitless `float32`
 Motion durations MUST map to `time.Duration`.
 Tactile scale ratios and layer opacities MUST map to unitless `float32` constants.
 Translucent backdrop blur values MUST map one-to-one from CSS pixels to `unit.Dp`.
+Gio MUST retain the binding without simulating backdrop blur.
 Under reduced transparency or increased contrast, native translucent chrome MUST fall back to opaque `Surface` (`1`) with `0` blur.
 Native bars and scrims MUST become opaque when macOS reduces transparency or Windows disables transparency effects.
 Linux MUST follow the application's own transparency setting. A missing Windows transparency setting MUST leave the application default unchanged.
@@ -164,8 +165,8 @@ The native client MUST register these additional bindings.
 | `windowDefaultHeight` | 800 dp | Desktop first-open client-area height. |
 | `windowMinWidth` | 320 dp | Small-window width contract. |
 | `windowMinHeight` | 320 dp | Desktop minimum with scrollable panels. |
-| `sidebarMinWidth` | 256 dp | Existing `16rem` shell minimum. |
-| `sidebarMaxWidth` | 304 dp | Existing `19rem` shell maximum. |
+| `railMin` | 200 dp | Minimum docked navigation width. |
+| `railMax` | 420 dp | Maximum docked navigation width. |
 | `transcriptMaxWidth` | 896 dp | Existing `56rem` content maximum. |
 | `shellStackWidth` | 832 dp | Existing `52rem` shell breakpoint. |
 | `threadListStackCap` | 288 dp | Existing `18rem` list cap. |
@@ -186,6 +187,11 @@ The native client MUST register these additional bindings.
 | `drawerMaxWidth` | 680 dp | Maximum drag-resized width of the docked right inspection drawer. |
 | `workspaceMinWidth` | 480 dp | Minimum center workspace width preserved beside the docked drawer. |
 
+Native geometry tokens MUST bind the diff-line radius to 3 dp and the nested radius to `max(0, outer radius minus inset)`.
+Send MUST use a 6 dp radius inside the field's 14 dp radius.
+Compact actions MUST use 8 dp of horizontal padding.
+The turn gap MUST be 16 dp.
+
 The rem conversions above use the browser's 16-pixel baseline.
 Text scaling MUST NOT change those logical geometry definitions.
 Minimum heights MUST expand when scaled text or wrapped content needs more space.
@@ -193,13 +199,17 @@ Minimum heights MUST expand when scaled text or wrapped content needs more space
 The native `inputTextSize` overrides the generic 15-pixel Field input value only for editable native form text.
 This override implements the stronger 16-pixel form requirement in [the web contract](web.md#accessibility).
 It MUST NOT change the 15-sp prose size.
+Multiline native text MUST use at least 1.4 leading, with prose, lists, headings and notices limited to 40 em and 75 grapheme clusters per line.
 No existing browser or terminal token changes in this PR.
 
 ## V06: Shell and responsive layout
 
 The main shell MUST follow [App.svelte](../../../web/src/lib/components/App.svelte).
 Above `shellStackWidth`, it MUST contain a collapsible, drag-resizable sidebar and a workspace.
-The sidebar MUST default to 272 dp (within its registered minimum and maximum widths) and clamp drag resizing between 200 dp and 420 dp.
+Navigation MUST default to 272 dp wide and start collapsed on first entry into an active thread.
+Docked navigation MUST stay between 200 and 420 dp and use at most 30% of the window width.
+Docking MUST leave at least 480 dp for the workspace after accounting for inspection.
+If docking cannot fit, navigation MUST overlay the workspace without changing saved preferences.
 Sidebar width and collapsed state MUST persist alongside the window frame.
 The sidebar header, thread filter input, and Waiting filter pill MUST stay pinned above the scrollable thread list.
 Threads MUST group by workspace directory under endpoint headers when multiple endpoints exist or an endpoint is not connected.
@@ -208,7 +218,8 @@ The phase words display sentence case for the canonical phase tokens `idle`, `co
 `Idle` MUST NOT carry a warning or failure treatment.
 A lane header MUST use text roles only, with no lane fill, point, thread hue, or per-endpoint accent.
 The workspace MUST contain the header, transcript, and dock in that order.
-At 900 by 600 dp, the thread header MUST fit two rows within 96 dp and keep all controls named and reachable. The connected empty workspace MUST tell users how to select a thread.
+At default text scale the header MUST keep controls named and reachable within 80 dp at 900×600 and 64 dp at 1280×800.
+The connected empty workspace MUST tell users how to select a thread.
 The transcript MUST scroll within its workspace column.
 On wide windows, the dock MUST center notices, request cards, and the composer within `transcriptMaxWidth` with outer padding and a top frosted divider.
 
@@ -221,6 +232,10 @@ Its measured height MUST reserve space after the final transcript row.
 An idle dock MUST preserve `idleDockClearance` when the available window height permits it.
 
 At minimum dimensions, every action MUST remain reachable through explicit scrolling.
+At 320×320 dp, the idle shell MUST reserve space for the header, reading area and dock, in that order.
+It MUST reserve 96/96/128 dp at 1× text scale and 80/96/144 dp at 2×.
+At 320×320 dp with 2× text, decisions MUST use a 56 dp toolbar and a 264 dp request viewport.
+The viewport MUST reserve 88 dp for the heading, 64 dp for evidence and 112 dp for the footer.
 The shell MUST NOT acquire horizontal scrolling from prose or controls.
 Long model names, paths, errors, and titles MUST wrap or truncate through their declared rules.
 Complete values MUST remain available to selection, details, or accessible descriptions.
@@ -232,7 +247,9 @@ The right drawer MUST start closed on application startup and MUST NOT persist i
 Its drag-resizable left edge MUST default to `drawerDefaultWidth`, clamp within `drawerMinWidth` to `drawerMaxWidth`, and preserve `workspaceMinWidth`.
 Drawer width MAY persist alongside the window frame, and drawer slide motion MUST settle within `motionEnter` with zero idle frames.
 Below `drawerDockWidth`, inspection routes MUST open in the centered modal panel shell and transfer across `drawerDockWidth` without dropping live state.
-Opening them MUST NOT permanently add workspace columns.
+Inspection and full output MUST share one host and preserve operation, position and input owner across presentation changes.
+Displaying changes MUST NOT start review work.
+Opening inspection or full output MUST NOT permanently add workspace columns.
 Closing a panel MUST restore the prior transcript position and composer draft.
 
 ## V07: Controls and panels
@@ -245,6 +262,7 @@ Disabled controls MUST use `tone`, `line`, and `dim`.
 Every focusable control MUST draw the registered focus ring.
 When the transcript itself has keyboard focus, its viewport MUST show the full focus ring inside all four edges.
 The client MUST paint each focus ring outside its control clip boundary so focus outlines never clip.
+Content images MUST retain one clip and an inset 10% palette-ink edge through loading, success and failure, with a separate Strong boundary when interactive.
 Full-width rows MUST keep the entire focus ring inside the scroll viewport and clear of the scrollbar and option mark.
 
 Shared native chrome MUST render through `internal/dalgona/gui/chrome`.
@@ -253,7 +271,7 @@ Rounded borders MUST paint their full width inside the bounds and preserve the d
 Frosted chrome bars MUST apply `chromeOpacity` over `surface` and MUST fall back to opaque `surface` with `0` blur under reduced transparency or high contrast.
 The `/btw` zero-journal side modal MUST render its header and controls through `chrome.FrostedBar` under those same fallback rules.
 Hover highlights on buttons and rows MUST preserve V13 contrast without adding fills outside the registered palette.
-Nested rounded controls MUST derive concentric inner corner radii by subtracting their inset from the enclosing radius.
+Nested rounded controls MUST use the concentric inner radius defined in V05.
 Discrete action buttons MAY apply `pressScale` while pressed.
 High-frequency list rows, disabled controls, and reduced-motion views MUST NOT apply `pressScale`.
 Prose, titles, labels, and captions MUST apply their V05 optical tracking tokens.
@@ -273,14 +291,17 @@ Delayed hover tooltips MUST use a 700 ms one-shot wakeup timer and MUST stop sch
 Multiline tooltips MUST use body leading.
 Bounded enter and slide animations MUST settle within `motionEnter` (180 ms) with zero idle frames and MUST complete immediately under reduced motion.
 
-The common panel MUST keep its title, context line, `Esc` hint, and footer inside the available client area.
-Only its body MUST scroll when it exceeds that area.
-Thread and endpoint panels MUST display their resolved context in that pinned header.
+The common panel MUST keep title, `Esc`, Close or Cancel and footer reachable while reserving one usable body row with focus clearance.
+Only the body MUST scroll when the panel exceeds the available client area.
+Panels MUST pin resolved context unless it displaces the reserved row, then place it first in the body with its accessible association.
 Panel widths MUST cap standard form and picker dialogs at `statusCompactWidth` (640 dp) with `space8` outer clearance.
 Wide review, changes, file, terminal, and management panels MUST retain `modalMaxWidth` (1120 dp).
 When docked in the right inspection drawer, the common panel MUST omit the scrim, outer modal margin, and enter-scale animation.
-Modal panels MUST animate entry with `enterScale` over `motionEnter` (disabled under reduced motion) and show a scrollbar when their body overflows.
-Desktop modal panels, the palette and decision cards MUST stop painting and release input immediately on dismissal.
+Modal panels MUST scale from `enterScale` over `motionEnter` for eligible pointer entry and settle immediately for keyboard entry or reduced motion.
+They MUST show a scrollbar on body overflow.
+On dismissal, desktop modal panels, the palette and decision cards MUST release input and semantics immediately.
+Only inert, non-sensitive pointer paint MAY reverse from its displayed value for up to 120 ms.
+Painting MUST stop immediately for keyboard dismissal, protected content or reduced motion.
 Clicking the backdrop scrim outside a clean or read-only modal MAY dismiss it through the unified dismiss callback.
 At minimum window dimensions, clearance MUST shrink before required controls become unreachable.
 At 320 by 320 dp with 200 percent text, panels MUST keep footer actions visible and reserve a scrollable body for overflowing lists.
@@ -325,13 +346,13 @@ Complete registered status values MUST remain available through a compact detail
 Token counts MUST NOT appear outside the existing design exception.
 The native client MUST NOT add a permanent cost or usage dashboard.
 Spend and provider quotas MUST open only on demand through the compact `/usage` sheet.
-Model MUST never be hidden.
+Model MUST remain visible except at minimum size with enlarged text, where Status MAY carry it.
 Queue MUST appear only when follow-ups exist.
 Context MUST show a percentage only when the context window is known.
 A present temporary estimate of zero MUST remain authoritative until provider usage replaces it.
 
-Above `statusCompactWidth`, the band MUST use three right-aligned rows.
-Their contents MUST be model, then effort through queue, then context and mark.
+Above `statusCompactWidth`, the band MUST use three right-aligned rows unless header limits require a toolbar and status line.
+The three rows MUST contain model, then effort through queue, then context and mark.
 The three-row band MUST show every registered item.
 At narrower widths, the band MUST use one row below the title.
 The one-row band MUST apply the registered folder, queue, effort, and mark drop thresholds.
@@ -344,7 +365,7 @@ An icon MUST have a textual accessible name containing its current value.
 ## V09: Motion and formatting
 
 The dot MUST use a 1.8-second cycle with an opacity floor of 0.4.
-Its redraw interval MUST throttle to 40 ms while active and emit zero frames once settled.
+Active dot redraws MUST be at least 84 ms apart and stop when inactive or settled.
 The elapsed counter MUST update once each second while motion is allowed.
 Finished rows MUST NOT tick.
 Reduced motion MUST stop the dot but keep visible elapsed and retry clocks updating once each second.
@@ -382,7 +403,7 @@ The UI MUST visibly separate a new output indicator from the user's reading posi
 The transcript MUST follow while its end is within `followDistance`.
 A user scroll away MUST suspend following.
 Incoming content MUST preserve the selected visible anchor and its offset.
-Opening a different thread MUST follow the new thread's end.
+First visits MUST follow the tail and Back MUST restore the prior draft, anchor and focus.
 Jump to latest MUST restore following and focus the latest row without a second scroll.
 Displaying that action MUST NOT move focus.
 
@@ -390,7 +411,7 @@ Displaying that action MUST NOT move focus.
 
 The client MUST retain one focused control per window.
 Modal panels MUST contain Tab and Shift+Tab navigation.
-Request cards MUST take focus at their title when they become active.
+A foreground request MUST take title focus when the current input owner releases it.
 Ordinary streaming updates MUST NOT move focus.
 Closing a panel MUST return focus to its opener when that opener remains usable.
 Otherwise focus MUST move to the composer, or transcript when the composer is disabled.
@@ -485,6 +506,7 @@ Native resource failures MUST produce a readable error without replacing content
 ## V16: Design acceptance
 
 The implementation MUST satisfy all V01 through V16 requirements before completion.
+Every applicable route and visual state MUST pass at 320×320, 900×600 and 1280×800 dp in day and night at 1× and 2× text scale.
 Verification MUST cover every theme, compact layout, large text, high contrast, reduced motion, and keyboard path.
 It MUST inspect merged endpoint lanes, all seven phase words, and the absence of per-endpoint fills.
 It MUST cover the shared Unicode corpus, Korean, Japanese, and Chinese IME transactions, emoji, and mixed-script content.

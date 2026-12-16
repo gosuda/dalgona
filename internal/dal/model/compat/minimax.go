@@ -2,6 +2,7 @@ package compat
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -170,23 +171,21 @@ func clampMiniMaxM4MaxTokens(obj JSONObject, lowerModel string) error {
 }
 
 func ensureMiniMaxThinkingEnabled(obj JSONObject) error {
-	raw, ok := obj["thinking"]
-	if !ok || len(raw) == 0 {
-		return obj.Set("thinking", struct {
-			Type string `json:"type"`
-		}{Type: "adaptive"})
+	if raw, ok := obj["thinking"]; ok {
+		if raw.Kind() != '{' {
+			return errors.New("compat: MiniMax thinking must be an object")
+		}
+		thinkingObj, err := ParseJSONObject(raw)
+		if err != nil {
+			return err
+		}
+		if kind, _ := thinkingObj.String("type"); kind != "" && kind != "disabled" {
+			return nil
+		}
 	}
-	thinkingObj, err := ParseJSONObject(raw)
-	if err != nil {
-		return nil
-	}
-	kind, _ := thinkingObj.String("type")
-	if kind == "" || kind == "disabled" {
-		return obj.Set("thinking", struct {
-			Type string `json:"type"`
-		}{Type: "adaptive"})
-	}
-	return nil
+	return obj.Set("thinking", struct {
+		Type string `json:"type"`
+	}{Type: "adaptive"})
 }
 
 func transformMiniMaxChatBody(raw []byte, _ *http.Request, meta RequestMeta) ([]byte, error) {

@@ -277,7 +277,7 @@ func TestActorPanicClosesOnlyItsThread(t *testing.T) {
 	rig := &failureLogRig{}
 	h := newHarness(t, withFailureLog(rig))
 	broken := h.start()
-	if err := broken.do(t.Context(), func(*actor) { panic("actor state corrupted") }); err != nil {
+	if err := broken.do(func(*actor) { panic("actor state corrupted") }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := broken.Status(); !errors.Is(err, ErrClosed) {
@@ -440,7 +440,7 @@ func TestAdvisorFailureIsCapturedLocallyAsSideOrigin(t *testing.T) {
 	rig := &failureLogRig{}
 	h := newHarness(t, withFailureLog(rig))
 	parent := h.start()
-	advisor, err := h.host.Start(t.Context(), ThreadSpec{Parent: parent.ID(), Advisor: "critic", Overrides: Overrides{Tools: []tool.Tool{}, System: "critic"}})
+	advisor, err := h.host.Start(t.Context(), ThreadSpec{Parent: parent.ID(), Advisor: "critic", Tools: []tool.Tool{}, System: "critic"})
 	if err != nil {
 		t.Fatal(err)
 	}

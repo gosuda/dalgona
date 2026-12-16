@@ -359,6 +359,19 @@ func TestBandSanitizesModelName(t *testing.T) {
 	}
 }
 
+func TestBandExternalLabelsStayOnOneMeasuredLine(t *testing.T) {
+	t.Parallel()
+	m := bandModel("/work/界\tfile\nname")
+	m.screen.width = 120
+	m.thread.modelName = "模型\tone\ntwo"
+	m.conn.machine, m.conn.remote, m.conn.machinePhase = "remote", "机器\nA", "online"
+	row := bandRowOf(m)
+	assertContains(t, row, "@机器 A [online] 模型 one two", "▸ 界 file name", "Context 25% dalgona")
+	if strings.ContainsAny(row, "\n\t") || m.screen.cells(row) != 119 {
+		t.Fatalf("unmeasured break or displaced right edge: %q", row)
+	}
+}
+
 func TestBandSanitizesFolder(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(nil, Options{})

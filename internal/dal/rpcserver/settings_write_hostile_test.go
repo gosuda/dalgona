@@ -66,6 +66,9 @@ func TestSettingsBatchRefusesHostileEditsLeavingFileIdentical(t *testing.T) {
 		"reserve string":          {batchEdit("usage_reserve_pct", "5")},
 		"flag as string":          {batchEdit("notifications", "true")},
 		"flag as number":          {batchEdit("memory.enabled", 1)},
+		"unknown icon profile":    {batchEdit("icons", "ASCII")},
+		"motion as string":        {batchEdit("icons", "ascii"), batchEdit("reduce_motion", "true")},
+		"motion alias":            {batchEdit("reduceMotion", true)},
 		"status_hide not list":    {batchEdit("status_hide", "cost")},
 		"status_hide mixed list":  {batchEdit("status_hide", []any{"cost", 3})},
 		"status_hide model":       {batchEdit("status_hide", []any{"model"})},
@@ -175,9 +178,7 @@ func TestSettingsConcurrentVersionedWritersNeverLoseAnUpdate(t *testing.T) {
 	wins := make([]bool, writers)
 	var wg sync.WaitGroup
 	for i := range writers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			m := clients[i].call("config/batchWrite", map[string]any{
 				"expectedVersion": initial.Version,
 				"edits":           []any{batchEdit("theme", themes[i])},
@@ -186,7 +187,7 @@ func TestSettingsConcurrentVersionedWritersNeverLoseAnUpdate(t *testing.T) {
 			if m.Error != nil && m.Error.Code != rpc.CodeInvalidRequest {
 				t.Errorf("writer %d: code %d %q, want %d", i, m.Error.Code, m.Error.Message, rpc.CodeInvalidRequest)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	won := soleSettingsWinner(t, wins, initial.Version)

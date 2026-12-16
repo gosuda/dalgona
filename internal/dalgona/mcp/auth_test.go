@@ -158,10 +158,10 @@ func newOAuthEnv(t *testing.T, mcpURL string) oauthEnv {
 	return oauthEnv{options: options, store: store, resource: resource}
 }
 
-func (e oauthEnv) writeRegistration(t *testing.T, resource, tokenBase, clientID string) {
+func (e oauthEnv) writeRegistration(t *testing.T, resource, tokenBase string) {
 	t.Helper()
 	body := fmt.Sprintf(`{"web":{"resource":%q,"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"client_id":%q,"scopes":["read"]}}`,
-		resource, tokenBase, tokenBase+"/authorize", tokenBase+"/token", clientID)
+		resource, tokenBase, tokenBase+"/authorize", tokenBase+"/token", "client-1")
 	if err := os.WriteFile(filepath.Join(e.options.Home, mcp.RegistrationFile), []byte(body), 0o600); err != nil {
 		t.Fatalf("write registration: %v", err)
 	}
@@ -214,7 +214,7 @@ func checkRefreshThenRetry(t *testing.T) {
 	tokenServer, endpoint := newTokenEndpoint(t, http.StatusOK)
 	mcpURL := server.URL + "/mcp"
 	env := newOAuthEnv(t, mcpURL)
-	env.writeRegistration(t, env.resource, tokenServer.URL, "client-1")
+	env.writeRegistration(t, env.resource, tokenServer.URL)
 	env.setCredential(t, env.resource, "stale-access")
 	client, err := connectWith(t, mcpURL, env.options)
 	if err != nil {
@@ -270,7 +270,7 @@ func checkSecondUnauthorized(t *testing.T) {
 	tokenServer, endpoint := newTokenEndpoint(t, http.StatusOK)
 	mcpURL := server.URL + "/mcp"
 	env := newOAuthEnv(t, mcpURL)
-	env.writeRegistration(t, env.resource, tokenServer.URL, "client-1")
+	env.writeRegistration(t, env.resource, tokenServer.URL)
 	env.setCredential(t, env.resource, "stale-access")
 	_, err := connectWith(t, mcpURL, env.options)
 	if login, isLogin := errors.AsType[*mcp.LoginRequiredError](err); !isLogin || login.Name != "web" {
@@ -293,7 +293,7 @@ func checkFailedRefresh(t *testing.T) {
 	tokenServer, endpoint := newTokenEndpoint(t, http.StatusBadRequest)
 	mcpURL := server.URL + "/mcp"
 	env := newOAuthEnv(t, mcpURL)
-	env.writeRegistration(t, env.resource, tokenServer.URL, "client-1")
+	env.writeRegistration(t, env.resource, tokenServer.URL)
 	env.setCredential(t, env.resource, "stale-access")
 	_, err := connectWith(t, mcpURL, env.options)
 	if login, isLogin := errors.AsType[*mcp.LoginRequiredError](err); !isLogin || login.Err == nil {
@@ -389,7 +389,7 @@ func checkForeignAccount(t *testing.T) {
 	tokenServer, endpoint := newTokenEndpoint(t, http.StatusOK)
 	mcpURL := server.URL + "/mcp"
 	env := newOAuthEnv(t, mcpURL)
-	env.writeRegistration(t, env.resource, tokenServer.URL, "client-1")
+	env.writeRegistration(t, env.resource, tokenServer.URL)
 	env.setCredential(t, "http://other.example.test/mcp", "stored-access")
 	if got := mcp.AuthStatus(env.options); got != "notLoggedIn" {
 		t.Fatalf("status = %q, want notLoggedIn", got)
@@ -421,7 +421,7 @@ func checkBoundToken(t *testing.T) {
 	tokenServer, _ := newTokenEndpoint(t, http.StatusOK)
 	mcpURL := server.URL + "/mcp"
 	env := newOAuthEnv(t, mcpURL)
-	env.writeRegistration(t, env.resource, tokenServer.URL, "client-1")
+	env.writeRegistration(t, env.resource, tokenServer.URL)
 	env.setCredential(t, env.resource, "stored-access")
 	t.Setenv("MCP_WEB_API_KEY", "env-key")
 	client, err := connectWith(t, mcpURL, env.options)
@@ -445,12 +445,12 @@ func checkRegistrationBinding(t *testing.T) {
 	mcpURL := server.URL + "/mcp"
 	env := newOAuthEnv(t, mcpURL)
 	env.setCredential(t, env.resource, "stored-access")
-	env.writeRegistration(t, "http://other.example.test/mcp", tokenServer.URL, "client-1")
+	env.writeRegistration(t, "http://other.example.test/mcp", tokenServer.URL)
 	_, err := connectWith(t, mcpURL, env.options)
 	if err == nil || !strings.Contains(err.Error(), "mcp-oauth.json registration is for http://other.example.test/mcp, not "+env.resource) {
 		t.Fatalf("resource mismatch error = %v", err)
 	}
-	env.writeRegistration(t, env.resource, tokenServer.URL, "client-1")
+	env.writeRegistration(t, env.resource, tokenServer.URL)
 	env.options.OAuthClientID = "client-2"
 	_, err = connectWith(t, mcpURL, env.options)
 	if err == nil || !strings.Contains(err.Error(), "registration uses client client-1, not oauth_client_id client-2") {
@@ -502,7 +502,7 @@ func TestSessionHeadersStayOnTheirOrigin(t *testing.T) {
 	defer foreignServer.Close()
 	localSink := make(chan redirectHeaders, 4)
 	mux := http.NewServeMux()
-	answerInitialize := func(writer http.ResponseWriter, request *http.Request, message testRequest) {
+	answerInitialize := func(writer http.ResponseWriter, message testRequest) {
 		writer.Header().Set("Mcp-Session-Id", "session-123")
 		writeHTTPJSON(t, writer, message.ID, initResult)
 	}
@@ -514,7 +514,7 @@ func TestSessionHeadersStayOnTheirOrigin(t *testing.T) {
 				return
 			}
 			if message.Method == "initialize" {
-				answerInitialize(writer, request, message)
+				answerInitialize(writer, message)
 				return
 			}
 			redirect(writer, request)
@@ -579,7 +579,7 @@ func TestTokenSourceReloadsRegistration(t *testing.T) {
 	tokenServer, endpoint := newTokenEndpoint(t, http.StatusOK)
 	env := newOAuthEnv(t, server.URL+"/mcp")
 	env.setCredential(t, env.resource, "stored-access")
-	env.writeRegistration(t, env.resource, tokenServer.URL, "client-1")
+	env.writeRegistration(t, env.resource, tokenServer.URL)
 	source, err := mcp.NewTokenSource(env.options)
 	if err != nil {
 		t.Fatal(err)
@@ -587,7 +587,7 @@ func TestTokenSourceReloadsRegistration(t *testing.T) {
 	if token, tokenErr := source.Token(t.Context()); tokenErr != nil || token != "stored-access" {
 		t.Fatalf("bound token = %q, %v", token, tokenErr)
 	}
-	env.writeRegistration(t, "https://other.example/mcp", tokenServer.URL, "client-1")
+	env.writeRegistration(t, "https://other.example/mcp", tokenServer.URL)
 	if _, tokenErr := source.Token(t.Context()); tokenErr == nil {
 		t.Fatal("token load accepted changed resource")
 	}
@@ -597,7 +597,7 @@ func TestTokenSourceReloadsRegistration(t *testing.T) {
 	if got := endpoint.grants.Load(); got != 0 {
 		t.Fatalf("mismatched registration sent %d refresh grants", got)
 	}
-	env.writeRegistration(t, env.resource, tokenServer.URL, "client-1")
+	env.writeRegistration(t, env.resource, tokenServer.URL)
 	if token, refreshErr := source.Refresh(t.Context()); refreshErr != nil || token != "fresh-access" {
 		t.Fatalf("restored registration refresh = %q, %v", token, refreshErr)
 	}

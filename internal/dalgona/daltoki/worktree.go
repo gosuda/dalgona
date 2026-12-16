@@ -263,7 +263,7 @@ func (w *Worktrees) Changes(ctx context.Context, dir string) (map[string]string,
 		return nil, err
 	}
 	changes := map[string]string{}
-	for _, entry := range strings.Split(out, "\x00") {
+	for entry := range strings.SplitSeq(out, "\x00") {
 		if len(entry) < 4 {
 			continue
 		}
@@ -409,7 +409,7 @@ func (w *Worktrees) remoteBranchHead(ctx context.Context, mirror string, auth []
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[1] == ref {
 			return fields[0], nil

@@ -92,6 +92,9 @@ func TestEveryThreadHueHasLegibleInkAndVisibleFill(t *testing.T) {
 		p := name.Palette()
 		for index := range HueCount {
 			hue := name.hueAt(index)
+			if hue.Fill == p.AccentText {
+				t.Errorf("%v hue %d uses the accent as thread identity", name, index)
+			}
 			if r := wcagRatio(hue.Ink, hue.Fill); r < 4.5 {
 				t.Errorf("%v hue %d ink on fill = %.2f, want at least 4.5", name, index, r)
 			}
@@ -210,8 +213,6 @@ func TestRemOriginTokensUseTheSixteenPixelBaseline(t *testing.T) {
 		value Dp
 		rem   float32
 	}{
-		{"sidebarMinWidth", SidebarMinWidth, 16},
-		{"sidebarMaxWidth", SidebarMaxWidth, 19},
 		{"transcriptMaxWidth", TranscriptMaxWidth, 56},
 		{"shellStackWidth", ShellStackWidth, 52},
 		{"threadListStackCap", ThreadListStackCap, 18},
@@ -645,8 +646,8 @@ func goNativeOnlyScalars() map[string]float64 {
 		"windowDefaultHeight":   float64(WindowDefaultHeight),
 		"windowMinWidth":        float64(WindowMinWidth),
 		"windowMinHeight":       float64(WindowMinHeight),
-		"sidebarMinWidth":       float64(SidebarMinWidth),
-		"sidebarMaxWidth":       float64(SidebarMaxWidth),
+		"railMin":               float64(RailMin),
+		"railMax":               float64(RailMax),
 		"transcriptMaxWidth":    float64(TranscriptMaxWidth),
 		"shellStackWidth":       float64(ShellStackWidth),
 		"threadListStackCap":    float64(ThreadListStackCap),

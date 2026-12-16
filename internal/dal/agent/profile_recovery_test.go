@@ -12,12 +12,13 @@ const (
 )
 
 func TestUnobservedRangeOutputEndsWithTheSentence(t *testing.T) {
+	t.Parallel()
 	t.Run("E-02 E05 OBS-03/through the approval gate", func(t *testing.T) {
 		t.Parallel()
 		h := newProfileHarness(t, "hashline-enhanced")
 		h.write("a.txt", sourceFile)
 		events := h.runRounds(
-			calls(readCall("r1", `{"path":"a.txt","limit":1}`)),
+			calls(readCall(`{"path":"a.txt","limit":1}`)),
 			calls(patchCall("p1", "[a.txt@{ref:a.txt}]\nPUT 2-5:\n+x\n")),
 		)
 		got := completedOutputs(events)["p1"]

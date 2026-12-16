@@ -26,7 +26,7 @@ type streamRead struct {
 	err    error
 }
 
-func readStream(reader *bufio.Reader, streamID, stopMethod string) streamRead {
+func readStream(reader *bufio.Reader, stopMethod string) streamRead {
 	var out streamRead
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -39,7 +39,7 @@ func readStream(reader *bufio.Reader, streamID, stopMethod string) streamRead {
 			out.err = decodeErr
 			return out
 		}
-		event, err := ParseEvent(streamID, env.Params)
+		event, err := ParseEvent("s1", env.Params)
 		if err != nil {
 			out.err = err
 			return out
@@ -114,7 +114,7 @@ func TestOrderedStreamCutsNeverSplitCoalescedDeltas(t *testing.T) {
 	done := make(chan streamRead, 1)
 	go func() {
 		<-release
-		done <- readStream(reader, "s1", "thread/status/changed")
+		done <- readStream(reader, "thread/status/changed")
 	}()
 	for i := range 600 {
 		source.publish(t, randomDelta(r))
@@ -267,7 +267,7 @@ func TestOversizedEventMovesParamsToContentReference(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	got := readStream(bufio.NewReader(right), "s1", "warning")
+	got := readStream(bufio.NewReader(right), "warning")
 	if got.err != nil {
 		t.Fatal(got.err)
 	}
@@ -290,7 +290,7 @@ func TestPublishReturnsTheLastAssignedOrdinal(t *testing.T) {
 	server.OpenStream("s1", nil)
 	reader := bufio.NewReader(right)
 	ordinal, err := server.Publish("t1", "warning", jsontext.Value(`{"threadId":"t1","message":"first"}`))
-	first := readStream(reader, "s1", "warning")
+	first := readStream(reader, "warning")
 	if err != nil || first.err != nil || ordinal != first.events[0].Last {
 		t.Fatalf("Publish = %d, %v; wire event %+v (%v)", ordinal, err, first.events, first.err)
 	}
@@ -301,7 +301,7 @@ func TestPublishReturnsTheLastAssignedOrdinal(t *testing.T) {
 	}
 	var last uint64
 	for range 2 {
-		read := readStream(reader, "s1", "item/agentMessage/delta")
+		read := readStream(reader, "item/agentMessage/delta")
 		if read.err != nil {
 			t.Fatal(read.err)
 		}

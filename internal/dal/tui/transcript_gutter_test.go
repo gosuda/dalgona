@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,7 +61,7 @@ func TestMarkdownRowsEndInText(t *testing.T) {
 func paletteTriples(name themeName) map[string]bool {
 	allowed := map[string]bool{}
 	for _, value := range palettes[name] {
-		allowed[strings.Join(rgbCodes("38", value)[2:], ";")] = true
+		allowed[fmt.Sprintf("%d;%d;%d", value>>16, value>>8&255, value&255)] = true
 	}
 	return allowed
 }
@@ -126,7 +127,7 @@ func TestPlanRowAlignsStepsAndEndsWithBlankRow(t *testing.T) {
 	t.Parallel()
 	m := holdPrints(rowModel(t, 80))
 	m = rawUpdate(t, m, newNotification("turn/plan/updated", []byte(`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"Read the code","status":"completed"},{"step":"Write the fix","status":"inProgress"},{"step":"Run the tests","status":"pending"}]}`)))
-	want := []string{"  Plan", "  Done     Read the code", "  Working  Write the fix", "  Pending  Run the tests", ""}
+	want := []string{"  Plan", "+ Done     Read the code", "▪ Working  Write the fix", "  Pending  Run the tests", ""}
 	if got := pendingRows(m); !slices.Equal(got, want) {
 		t.Fatalf("plan row = %q, want %q", got, want)
 	}
@@ -168,7 +169,7 @@ func TestPlanStepWrapsAtTheBodyColumnWithCJK(t *testing.T) {
 	if len(rows) < 4 {
 		t.Fatalf("the long step did not wrap: %q", rows)
 	}
-	if !strings.HasPrefix(rows[1], "  Working  게임을") {
+	if !strings.HasPrefix(rows[1], "▪ Working  게임을") {
 		t.Fatalf("step row = %q, want the text at cell 11", rows[1])
 	}
 	for _, row := range rows[2 : len(rows)-1] {
@@ -185,31 +186,67 @@ func TestPlanStepWrapsAtTheBodyColumnWithCJK(t *testing.T) {
 
 func TestSingleLineRowsKeepGutter(t *testing.T) {
 	t.Parallel()
-	m := rowModel(t, 80)
-	cases := []struct {
-		name string
-		rows []string
-	}{
-		{"thinking", m.renderItem(rpc.Item{Type: "reasoning", Text: "a\nb"}, verbosityMedium)},
-		{"eval", m.renderItem(rpc.Item{Type: "dynamicToolCall", Tool: "eval", Status: "failed", Arguments: []byte(`{"code":"x"}`), Output: "boom"}, verbosityMedium)},
-		{"advisor", m.renderAdvisorCard("advisor", "warn", "check the tests")},
-		{"review", m.renderReviewRow("flagged", "lost code", []string{"a.go"}, reviewAttribution{by: "judge:m1"})},
-		{"files", m.renderItem(rpc.Item{Type: "fileChange", Status: "completed", Changes: []rpc.FileChange{{Path: "a", Kind: "add"}, {Path: "b", Kind: "add"}}}, verbosityMedium)},
-	}
-	grouped := holdPrints(rowModel(t, 80))
-	grouped.live.group = []rpc.Item{{Type: "commandExecution"}}
-	grouped.flushGroup()
-	cases = append(cases, struct {
-		name string
-		rows []string
-	}{"group", pendingText(grouped.out.pending)})
-	for _, tc := range cases {
-		plain := make([]string, len(tc.rows))
-		for i, row := range tc.rows {
-			plain[i] = ansi.Strip(row)
+	for _, profile := range []string{"ascii", "unicode", "nerd"} {
+		m := rowModel(t, 80)
+		m.screen.iconsSetting = profile
+		for _, tc := range []struct {
+			name string
+			rows []string
+		}{
+			{"thinking", m.renderItem(rpc.Item{Type: "reasoning", Text: "a\nb"}, verbosityMedium)},
+			{"advisor", m.renderAdvisorCard("advisor", "warn", "check the tests")},
+			{"review", m.renderReviewRow("flagged", "lost code", []string{"a.go"}, reviewAttribution{by: "judge:m1"})},
+		} {
+			lines := plainLines(tc.rows)
+			if leadingSpaces(lines[0]) != 2 {
+				t.Errorf("%s %s: expected a two-cell gutter: %q", profile, tc.name, lines)
+			}
+			requireGutter(t, tc.name, lines)
 		}
-		requireGutter(t, tc.name, plain)
+		for _, level := range []string{verbosityLow, verbosityMedium, verbosityHigh} {
+			m.screen.verbosity = level
+			requireToolGutters(t, &m)
+		}
 	}
+}
+
+func requireToolGutters(t *testing.T, m *model) {
+	t.Helper()
+	for _, tc := range []struct {
+		name, pair  string
+		reviewMarks int
+		item        rpc.Item
+	}{
+		{"command", "$ Done ", 1, rpc.Item{Type: "commandExecution", Command: "check", Status: "completed", Output: "result"}},
+		{"eval", "x Failed ", 1, rpc.Item{Type: "dynamicToolCall", Tool: "eval", Status: "failed", Arguments: []byte(`{"code":"x"}`), Output: "boom"}},
+		{"files", "+ Done ", 2, rpc.Item{Type: "fileChange", Status: "completed", Changes: []rpc.FileChange{{Path: "a", Kind: "add"}, {Path: "b", Kind: "add"}}}},
+	} {
+		key := m.screen.iconsSetting + ":" + m.screen.verbosity + ":" + tc.name
+		start := len(m.out.pending)
+		m.settleItem(key, tc.item, nil)
+		closed := m.out.pending[start:]
+		if len(closed) != 2 || !strings.HasPrefix(ansi.Strip(closed[0].text), tc.pair) || closed[1].text != "" {
+			t.Errorf("%s: want one closed row with %q and a blank row, got %q", key, tc.pair, pendingText(closed))
+		}
+		review := entryText(t, *m, key)
+		marked := countReviewGutters(t, review, tc.pair)
+		if marked != tc.reviewMarks {
+			t.Errorf("%s: got %d review gutters, want %d:\n%s", key, marked, tc.reviewMarks, review)
+		}
+	}
+}
+
+func countReviewGutters(t *testing.T, review, prefix string) int {
+	t.Helper()
+	marked := 0
+	for line := range strings.SplitSeq(review, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			marked++
+		} else if line != "" && !strings.HasPrefix(line, "  ") {
+			t.Errorf("%s: unexpected review gutter in %q", prefix, line)
+		}
+	}
+	return marked
 }
 
 func TestOverflowNoticeRowKeepsGutterAndErrorRole(t *testing.T) {

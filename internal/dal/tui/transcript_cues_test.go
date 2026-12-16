@@ -35,7 +35,7 @@ func TestTranscriptTextMeetsWCAGContrast(t *testing.T) {
 		samples := []string{
 			m.diffRowText(diffRow{kind: diffContext, old: 1, new: 1}, 1),
 			m.diffRowText(diffRow{kind: diffNote, text: `\ No newline at end of file`}, 0),
-			m.tailLines([]string{"a", "b", "c"}, 1)[0],
+			m.rowMeta(row{meta: "2 lines"}),
 			strings.TrimPrefix(m.renderBlock(block{code: true, fence: fenceClose, text: "```"})[0], rowGutter),
 		}
 		for _, sample := range samples {
@@ -56,19 +56,22 @@ func checkTextContrast(t *testing.T, name themeName, ground, color uint32) {
 	}
 }
 
-func TestCommandTailNamesReviewKey(t *testing.T) {
+func TestCommandOutputWaitsForReview(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
 	m.screen.width = 60
 	lines := m.renderItem(rpc.Item{Type: "commandExecution", Status: "completed", Command: "ls", Output: numberedOutput(12)}, verbosityMedium)
-	assertContains(t, stripANSI(strings.Join(lines, "\n")), "… 2 earlier lines · ctrl+o")
+	if len(lines) != 2 || strings.Contains(strings.Join(lines, "\n"), "out-") {
+		t.Fatalf("command opened its output: %q", lines)
+	}
+	assertContains(t, settledEntry(t, rpc.Item{Type: "commandExecution", Status: "completed", Command: "ls", Output: numberedOutput(12)}, verbosityMedium), "out-01", "out-12")
 }
 
 func TestDeclinedChangeKeepsProposedPath(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
 	m.screen.width = 60
-	live := liveItem{Item: rpc.Item{Type: "fileChange", Changes: []rpc.FileChange{{Path: "src/a.go", Kind: "update", Diff: "+unapplied"}}}}
+	live := liveItem{Type: "fileChange", Changes: []rpc.FileChange{{Path: "src/a.go", Kind: "update", Diff: "+unapplied"}}}
 	item := live.settle(rpc.Item{Type: "fileChange", Status: "declined", Arguments: jsontext.Value(`{"paths":["src/[masked].go"]}`), Output: "outside scope"})
 	text := stripANSI(settledText(&m, item))
 	if len(item.Changes) != 0 || strings.Contains(text, "+unapplied") {

@@ -28,6 +28,11 @@ Local clients connect through a `client.Session` built from a backend: the absol
 
 Until the session's first successful connection, `Connect` MUST run `Ensure` with the backend executable and check the daemon build identity before any other request. A build check that cannot reach the daemon MUST fail the connection attempt. After that success, `Connect` MUST only dial the trusted socket, and it MUST NOT start a daemon. `Reconnect` MUST only dial the trusted socket. `Close` MUST close every connection the session returned and MUST NOT retire the daemon. A daemon that reports a build other than the backend build MUST produce a mismatch. At every connection attempt, a native connection to the local endpoint MUST compare the backend build in the daemon capabilities with its own. A difference MUST produce a mismatch.
 
+Only a missing socket or a stale socket that refuses the connection counts as an absent daemon.
+In either case, `ProbeDaemon` MUST return `ProbeAbsent` and `Retire` MUST return `false`, both without an error.
+Both calls MUST preserve the cause of every other dial or peer verification failure without displaying system details.
+If either call fails, the restart MUST stop before `Ensure` can start a daemon.
+
 A terminal client MUST ask with this prompt:
 
 ```text

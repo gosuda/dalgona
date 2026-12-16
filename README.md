@@ -7,7 +7,7 @@ Forged on hardcore systems. Tailored by nerd, crafted for humans.
 
 [![CI](https://github.com/gosuda/dalgona/actions/workflows/ci.yml/badge.svg)](https://github.com/gosuda/dalgona/actions/workflows/ci.yml) [![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)
 
-`dal` and `dalgona` give you a coding harness that keeps thread history append-only, terminal scrollback stable, and model fallback safe before any token streams. `dal` runs in-process without a daemon for local terminal, SSH, and `tmux` work. `dalgona` adds a per-user daemon, a desktop and mobile Web UI, a native Gio desktop client, Starlark orchestration workflows, remote runners, MCP tools, an Agent Client Protocol endpoint, and the `daltoki` GitHub coordinator. Both products keep separate homes and thread journals, so you can start with `dal` and adopt `dalgona` when you need multi-client or remote threads.
+Use `dal` to work in a terminal, over SSH or in `tmux`. It runs in one process. Use `dalgona` when you need a daemon, remote runners, or a web or native desktop client. Each product has its own settings and thread history.
 
 Built on the systems engineering discipline behind [`gosuda`](https://github.com/gosuda) ([`bitcoin-rs`](https://github.com/gosuda/bitcoin-rs), [`sloplint`](https://github.com/gosuda/sloplint), [`LoGOs`](https://github.com/gosuda/LoGOs), [`portal-tunnel`](https://github.com/gosuda/portal-tunnel), [`gglint`](https://github.com/gosuda/gglint), and [`gvx-serverless-actions-runner`](https://github.com/gosuda/gvx-serverless-actions-runner)) and [`metaphoric-dev`](https://github.com/metaphoric-dev). Project home: [dalgona.si](https://dalgona.si).
 
@@ -16,6 +16,8 @@ Built on the systems engineering discipline behind [`gosuda`](https://github.com
 - **Zero idle frames:** Locks committed terminal rows, holds fixed bottom dock height per panel, enforces `44x44px` coarse touch targets, and pairs 24px static 3-state candy marks with plain status words across TUI, Web, and Gio.
 - **Append-only journal:** Records crash-safe JSONL journals with Pebble mirrors, keeps full diffs available in Ctrl+O review even when the terminal shortens the preview, runs zero LLM compaction below 80% occupancy before one `smol` pass at 80%, and restores SHA-256 snapshots via `recall_block`.
 - **Unified orchestration:** Compiles built-in `boost`, `teamwork`, and `swarm` Starlark workflows in one shared engine with compile-time disjoint `writes` checks, isolated git worktrees, and atomic `git apply --3way` merges.
+
+Example output follows. The version identifies your build. See [Quick start](#quick-start) for the commands without sample output.
 
 ```sh
 just build
@@ -45,7 +47,7 @@ Contents:
 
 Install these prerequisites before building from source:
 
-- Go toolchain `1.27.5` (`go 1.27.4` with `toolchain go1.27.5` in [go.mod](go.mod))
+- The [latest stable Go release](https://go.dev/dl/) for binaries, tests, and libraries. [go.mod](go.mod) sets the minimum version.
 - `just` to run repository tasks in [justfile](justfile)
 - For the Web UI: Node.js `26.15.0` ([ci.yml](.github/workflows/ci.yml)) and `pnpm` `12.29.0` ([web/package.json](web/package.json))
 
@@ -315,7 +317,7 @@ Dalgona-only tables such as `[daltoki]`, `[runners.<name>]`, `[remotes.<name>]`,
 
 ## Development
 
-Install Go `1.27.5`, `just`, `uv` (for Python 3.15 style and hashline model checks), Node.js `26.15.0`, and `pnpm` `12.29.0`. Run the verification suites from the repository root:
+Start with the [build prerequisites](#install) and install `uv` for the Python 3.15 checks. Run `just verify` from the repository root. It includes `just web-check`, which builds the web assets. The commands below also show the standalone build, desktop and terminal checks.
 
 ```sh
 just web
@@ -332,7 +334,7 @@ For a browser check, start `just live-up-dalgona`, run `just live-browser-dalgon
 
 Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code, [REVIEW.md](REVIEW.md) before reviewing changes, and [AGENTS.md](AGENTS.md) for repository agent rules. Report security issues privately under [SECURITY.md](SECURITY.md).
 
-Run `just hook-install` once after cloning. The pre-commit hook runs `just verify-hook` against the staged tree. Stage any edits to the hook files and `justfile` before committing. Run `just verify` before every commit, keep changes single-concern using the repository commit rules, and open pull requests targeting `main`.
+Run `just hook-install` after cloning. [The tool instructions](CONTRIBUTE.md#use-the-declared-tools) explain how the hook checks the staged tree. Run `just verify` before each commit. Keep each commit to one concern and target `main` with your pull request.
 
 ## License
 

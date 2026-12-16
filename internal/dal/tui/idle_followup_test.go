@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -89,6 +90,28 @@ func TestAltEnterReadsSlashRuleInEveryStateWithNoTurnRunning(t *testing.T) {
 			}
 			if m.confirm == nil || m.confirm.kind != confirmCompact {
 				t.Fatalf("%s alt+enter on /compact opened %#v, want the compact confirmation", state, m.confirm)
+			}
+		})
+	}
+}
+
+func TestOfflineConfirmationCannotDispatch(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{confirmNew, confirmClear, confirmCompact} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			caller := new(fakeCaller)
+			m := idleFollowupModel(caller, "")
+			m.conn.product = "dal"
+			m.conn.lost = "Connection lost. Restart dal."
+			m.executeSlash(kind, "")
+			if m.confirm == nil || m.confirm.kind != kind {
+				t.Fatalf("%s executeSlash opened %#v, want a confirmation of kind %q", kind, m.confirm, kind)
+			}
+			m.thread.state = stateDisconnected
+			cmd := m.confirmed(*m.confirm)
+			if cmd != nil || len(caller.calls) != 0 || !strings.Contains(m.notice, "Restart dal") {
+				t.Fatalf("kind %s: offline confirmation dispatched cmd non-nil=%v calls %#v notice %q, want nil cmd, no calls, and a Restart dal notice", kind, cmd != nil, caller.calls, m.notice)
 			}
 		})
 	}

@@ -220,7 +220,7 @@ func (a *actor) submitTurn(ctx context.Context, message event.UserMessage, inher
 }
 
 func (t *Thread) Interrupt() {
-	if err := t.do(context.Background(), func(a *actor) { a.interrupt() }); err != nil {
+	if err := t.do(func(a *actor) { a.interrupt() }); err != nil {
 		t.host.log.Debug("agent: interrupt after close", "thread", t.id)
 	}
 }

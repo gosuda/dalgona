@@ -9,6 +9,7 @@ import (
 
 	"gioui.org/app"
 
+	"github.com/gosuda/dalgona/internal/dalgona/gui/guitest"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/manage"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
@@ -224,10 +225,12 @@ func TestAdoptHandlesEmptyThreadsSlice(t *testing.T) {
 
 func TestChangesRouteUsesStandalonePanelInstance(t *testing.T) {
 	p := panel.New(nil, nil)
-	m := &manage.Panels{}
+	m := manage.New(manage.NewHub(t.Context(), manage.Deps{}))
+	native, rendered := panelRoutes(p, m), guitest.PanelRoutes(p, m)
+	checkWindowRoutes(t, native, rendered)
 	for name, routes := range map[string]map[string]shell.Panel{
-		"window": panelRoutes(p, m),
-		"render": renderPanelRoutes(p),
+		"window": native,
+		"render": rendered,
 	} {
 		ch := routes["changes"]
 		if ch == nil {
@@ -238,6 +241,18 @@ func TestChangesRouteUsesStandalonePanelInstance(t *testing.T) {
 		}
 		if _, ok := ch.(shell.TextInputOwner); !ok {
 			t.Fatalf("%s changes panel (%T) does not implement shell.TextInputOwner", name, ch)
+		}
+	}
+}
+
+func checkWindowRoutes(t *testing.T, native, rendered map[string]shell.Panel) {
+	t.Helper()
+	if len(native) != len(rendered) {
+		t.Fatalf("render routes = %d, window routes = %d", len(rendered), len(native))
+	}
+	for name, target := range native {
+		if name != "changes" && (target == nil || target != rendered[name]) {
+			t.Fatalf("render route %q does not use the window's panel", name)
 		}
 	}
 }

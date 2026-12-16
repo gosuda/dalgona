@@ -190,8 +190,8 @@ func assignRailPreview(turn *railTurn, r *row) {
 
 func railPreviewText(r *row) string {
 	raw := r.sheet.source
-	if raw == "" && r.entry.Kind == KindGroup {
-		raw = r.sheet.groupSummary
+	if toolKind(r.entry.Kind) {
+		raw = entryHeaderTitle(r)
 	}
 	clean := strings.Join(strings.Fields(raw), " ")
 	if clean == "" {

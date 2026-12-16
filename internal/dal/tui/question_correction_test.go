@@ -41,10 +41,10 @@ func submitTyped(t *testing.T, m model) model {
 	return m
 }
 
-func submitFreeText(t *testing.T, client caller, text string) (model, chan requestAnswer) {
+func submitFreeText(t *testing.T, client caller) (model, chan requestAnswer) {
 	t.Helper()
 	m, answer := openQuestionWith(t, client, freeTextQuestion("call-q"))
-	return submitTyped(t, typeText(t, m, text)), answer
+	return submitTyped(t, typeText(t, m, "because")), answer
 }
 
 func questionEntries(m model, header string) []entry {
@@ -85,7 +85,7 @@ func assertSentCard(t *testing.T, m model, when string) {
 func TestQuestionSubmitKeepsCardReadOnlyUntilResolved(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
-	m, answer := submitFreeText(t, caller, "because")
+	m, answer := submitFreeText(t, caller)
 	if got := answerJSON(t, answer); !strings.Contains(got, `"q1":{"answers":["because"]}`) {
 		t.Fatalf("first answer = %s", got)
 	}
@@ -112,7 +112,7 @@ func TestQuestionSubmitKeepsCardReadOnlyUntilResolved(t *testing.T) {
 
 func TestQuestionCorrectionWarningRestoresDraftUnderSameRequest(t *testing.T) {
 	t.Parallel()
-	m, answer := submitFreeText(t, new(fakeCaller), "because")
+	m, answer := submitFreeText(t, new(fakeCaller))
 	_ = answerJSON(t, answer)
 	m, _ = drive(t, m, correctionWarning("t1", "req-1", "answers.q1.answers[0]"))
 	if len(m.approvals) != 1 || !m.approvals[0].card.typing || m.approvals[0].card.index != 0 {
@@ -197,7 +197,7 @@ func TestQuestionWarningWithoutOpenSentRequestChangesNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			m, answer := submitFreeText(t, new(fakeCaller), "because")
+			m, answer := submitFreeText(t, new(fakeCaller))
 			_ = answerJSON(t, answer)
 			m, _ = drive(t, m, warning)
 			assertSentCard(t, m, "after an unrelated warning")
@@ -206,7 +206,7 @@ func TestQuestionWarningWithoutOpenSentRequestChangesNothing(t *testing.T) {
 	}
 	t.Run("resolved request", func(t *testing.T) {
 		t.Parallel()
-		m, answer := submitFreeText(t, new(fakeCaller), "because")
+		m, answer := submitFreeText(t, new(fakeCaller))
 		_ = answerJSON(t, answer)
 		m, _ = drive(t, m, requestResolved("t1", "req-1", "answered"))
 		m, _ = drive(t, m, correctionWarning("t1", "req-1", "answers.q1.answers[0]"))
@@ -245,7 +245,7 @@ func TestQuestionLocalRejectionConsumesNoAttempt(t *testing.T) {
 
 func TestQuestionTimeoutKeepsItsOwnRow(t *testing.T) {
 	t.Parallel()
-	m, answer := submitFreeText(t, new(fakeCaller), "because")
+	m, answer := submitFreeText(t, new(fakeCaller))
 	_ = answerJSON(t, answer)
 	m, _ = drive(t, m, requestResolved("t1", "req-1", "timedOut"))
 	m, _ = drive(t, m, requestResolved("t1", "req-1", "timedOut"))

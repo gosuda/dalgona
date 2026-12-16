@@ -1,4 +1,4 @@
-import { stateWords } from "./labels";
+import { stateWords } from "./language.generated";
 import type { TurnStatus } from "./types";
 
 export type AttentionKind = "waiting" | "completed" | "failed" | "interrupted";

@@ -10,6 +10,7 @@ import type {
 	TranscriptState,
 	TurnStatus,
 } from "./types";
+import { isPrivateAsk, isToolItem, type ToolItem } from "./verbosity";
 
 export type KnownChildThreads = Readonly<Record<string, readonly string[]>>;
 
@@ -236,7 +237,66 @@ function resolveItemIndex(
 	return { index: rebuilt.get(key) ?? -1, indexMap: rebuilt };
 }
 
+type CommandItem = Extract<TranscriptItem, { kind: "commandExecution" }>;
+
+const liveOutputBytes = 64 * 1024;
+
+function lastScalarBytes(text: string, end: number): number {
+	const unit = text.charCodeAt(end - 1);
+	if (unit < 128) return 1;
+	if (unit < 2048) return 2;
+	if (
+		end >= 2 &&
+		unit >= 0xdc00 &&
+		unit <= 0xdfff &&
+		(text.codePointAt(end - 2) ?? 0) > 0xffff
+	)
+		return 4;
+	return 3;
+}
+
+function tailStart(text: string): number {
+	if (text.length * 3 <= liveOutputBytes) return 0;
+	const start = Math.max(0, text.length - liveOutputBytes);
+	if (!/\P{ASCII}/u.test(text.slice(start))) return start;
+	let remaining = liveOutputBytes;
+	let cursor = text.length;
+	while (cursor > start) {
+		const size = lastScalarBytes(text, cursor);
+		if (size > remaining) break;
+		remaining -= size;
+		cursor -= size === 4 ? 2 : 1;
+	}
+	return cursor;
+}
+
+function liveCommand(item: CommandItem, output: string): CommandItem {
+	const start = tailStart(output);
+	if (start)
+		return { ...item, output: output.slice(start), outputTruncated: true };
+	return { ...item, output };
+}
+
 function placedItem(item: TranscriptItem, turnId: string): TranscriptItem {
+	if (isPrivateAsk(item)) {
+		return {
+			kind: item.kind,
+			id: item.id,
+			turnId,
+			name: item.name,
+			status: item.status,
+			durationMs: null,
+			arguments: null,
+			output: "",
+		};
+	}
+	if (
+		item.kind === "commandExecution" &&
+		item.status === "inProgress" &&
+		item.output.length * 3 > liveOutputBytes
+	) {
+		return liveCommand({ ...item, turnId }, item.output);
+	}
 	return { ...item, turnId };
 }
 
@@ -246,6 +306,18 @@ function sameThread(state: TranscriptState, threadId: string): boolean {
 
 function turnStart(state: TranscriptState, turnId: string): number | null {
 	return state.turnId === turnId ? state.turnStartedAtMs : null;
+}
+
+function mergeCommandStart(
+	existing: CommandItem,
+	started: CommandItem,
+): CommandItem {
+	if (existing.outputTruncated)
+		return { ...started, output: existing.output, outputTruncated: true };
+	if (started.output.startsWith(existing.output)) return started;
+	if (existing.output.startsWith(started.output))
+		return { ...started, output: existing.output };
+	return liveCommand(started, started.output + existing.output);
 }
 
 function mergeStartedItem(
@@ -261,19 +333,27 @@ function mergeStartedItem(
 	}
 	if (
 		existing.kind === "commandExecution" &&
-		started.kind === "commandExecution" &&
-		existing.status === "inProgress"
-	) {
-		return { ...started, output: started.output + existing.output };
-	}
+		started.kind === "commandExecution"
+	)
+		return mergeCommandStart(existing, started);
 	return started;
 }
 
 function finishedStream(item: TranscriptItem): boolean {
-	if (item.kind === "commandExecution") return item.status !== "inProgress";
+	if (isToolItem(item)) return item.status !== "inProgress";
 	return (
 		(item.kind === "agentMessage" || item.kind === "reasoning") && item.complete
 	);
+}
+
+const occurrences = new WeakMap<TranscriptItem, symbol>();
+
+export function itemOccurrence(item: TranscriptItem): symbol {
+	const known = occurrences.get(item);
+	if (known !== undefined) return known;
+	const token = Symbol();
+	occurrences.set(item, token);
+	return token;
 }
 
 function updateItem(
@@ -291,6 +371,8 @@ function updateItem(
 	if (existing === undefined || finishedStream(existing)) return null;
 	const updated =
 		event === "itemStarted" ? mergeStartedItem(existing, item) : item;
+	if (existing.kind === updated.kind)
+		occurrences.set(updated, itemOccurrence(existing));
 	return { items: state.items.with(index, updated), itemIndex: indexMap };
 }
 
@@ -300,7 +382,7 @@ function appendDelta(
 	delta: string,
 ): TranscriptItem {
 	if (channel === "command" && item.kind === "commandExecution") {
-		return { ...item, output: item.output + delta };
+		return liveCommand(item, item.output + delta);
 	}
 	if (channel === "agent" && item.kind === "agentMessage") {
 		return { ...item, text: item.text + delta };
@@ -408,6 +490,7 @@ function applyDelta(
 		notification.delta,
 	);
 	if (updated === current) return state;
+	occurrences.set(updated, itemOccurrence(current));
 	const next = replaceDelta(state.items, index, updated);
 	return { ...state, items: next, itemIndex: indexMap };
 }
@@ -423,9 +506,13 @@ function withToolReview(
 	if (current?.kind !== "fileChange") {
 		return state;
 	}
-	const next = state.items.slice();
-	next[index] = { ...current, review };
-	return { ...state, items: next, itemIndex: indexMap };
+	const updated = { ...current, review };
+	occurrences.set(updated, itemOccurrence(current));
+	return {
+		...state,
+		items: state.items.with(index, updated),
+		itemIndex: indexMap,
+	};
 }
 
 export function reduceNotification(
@@ -1021,18 +1108,21 @@ export function itemsAwaitingApproval(
 			.filter((entry) =>
 				isOpenRequest(threadId, childThreadIds, entry.threadId),
 			)
-			.map((entry) => entry.itemId),
+			.map((entry) =>
+				JSON.stringify([entry.threadId, entry.turnId, entry.itemId]),
+			),
 	);
 }
 
 export function itemDisplayStatus(
-	status: string,
-	itemId: string,
+	item: Pick<ToolItem, "id" | "turnId" | "status">,
+	threadId: string | null,
 	awaitingApproval: ReadonlySet<string>,
 ): string {
-	return status === "inProgress" && awaitingApproval.has(itemId)
-		? "awaitingApproval"
-		: status;
+	if (item.status !== "inProgress" || !awaitingApproval.size)
+		return item.status;
+	const key = JSON.stringify([threadId, item.turnId, item.id]);
+	return awaitingApproval.has(key) ? "awaitingApproval" : item.status;
 }
 
 export function acceptThreadStatus(

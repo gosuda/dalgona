@@ -45,13 +45,14 @@ func TestDecodeToolResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer func() { _ = client.Close() }()
+	t.Cleanup(func() { _ = client.Close() })
 	tools, err := client.Tools(t.Context())
 	if err != nil || len(tools) != 1 {
 		t.Fatalf("tools = %v, err = %v", tools, err)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			args, err := json.Marshal(map[string]string{"case": tc.name})
 			if err != nil {
 				t.Fatal(err)

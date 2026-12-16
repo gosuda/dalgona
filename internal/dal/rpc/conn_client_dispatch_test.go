@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -67,6 +68,39 @@ func writeLine(t *testing.T, c net.Conn, v any) {
 	if _, err := c.Write(append(line, '\n')); err != nil {
 		t.Fatal(err)
 	}
+}
+
+type delayedNotifications struct {
+	*dispatchProbe
+	unblock chan struct{}
+}
+
+func (h delayedNotifications) Notification(string, jsontext.Value) { <-h.unblock }
+
+func TestQueuedClientRequestKeepsItsWireReceipt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		left, right := net.Pipe()
+		defer left.Close()
+		probe := &dispatchProbe{entered: make(chan struct{}), release: make(chan struct{})}
+		gate := make(chan struct{})
+		client := Dial(WithOrderedRequests(t.Context()), right, delayedNotifications{dispatchProbe: probe, unblock: gate})
+		defer client.Close()
+		writeLine(t, left, envelope{JSONRPC: "2.0", Method: "turn/started", Params: jsontext.Value(`{}`)})
+		sent := time.Now()
+		writeLine(t, left, envelope{JSONRPC: "2.0", ID: jsontext.Value(`"offer"`), Method: "item/tool/requestUserInput", Params: jsontext.Value(`{}`)})
+		synctest.Wait()
+		time.Sleep(3 * time.Second)
+		close(gate)
+		<-probe.entered
+		received := ClientRequestTime(probe.reqCtx)
+		close(probe.release)
+		if !received.Equal(sent) {
+			t.Fatalf("client request receipt: got %v, want %v", received, sent)
+		}
+		if time.Since(received) != 3*time.Second {
+			t.Fatalf("elapsed queue time: got %v, want %v", time.Since(received), 3*time.Second)
+		}
+	})
 }
 
 func TestClientServerRequestsDoNotBlockNotifications(t *testing.T) {

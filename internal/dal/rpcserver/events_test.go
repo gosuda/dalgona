@@ -68,7 +68,7 @@ func (r *rig) connectNative(opts ServeOptions) *nativeClient {
 	return c
 }
 
-func (c *nativeClient) negotiate() rpc.InitializeResult {
+func (c *nativeClient) negotiate() {
 	c.t.Helper()
 	var init rpc.InitializeResult
 	c.ok("initialize", nativeInitialize(rpc.NativeVersion, rpc.NativeDelivery), &init)
@@ -78,7 +78,6 @@ func (c *nativeClient) negotiate() rpc.InitializeResult {
 	c.mu.Lock()
 	c.streamID = init.DalgonaNative.StreamID
 	c.mu.Unlock()
-	return init
 }
 
 func nativeInitialize(version int, delivery string) map[string]any {
@@ -313,7 +312,7 @@ func collectStreamedDeltas(t *testing.T, c *nativeClient) (string, rpc.ItemHeade
 	t.Helper()
 	var streamed strings.Builder
 	var completed rpc.ItemHeader
-	for _, event := range c.eventsUntil("turn/completed") {
+	for _, event := range c.eventsThroughTurnCompletion() {
 		switch event.Method {
 		case "item/agentMessage/delta":
 			_, delta := eventDelta(t, event)
@@ -503,7 +502,7 @@ func isItemDelta(t *testing.T, event rpc.Event, itemID string) bool {
 	return id == itemID
 }
 
-func (c *nativeClient) eventsUntil(method string) []rpc.Event {
+func (c *nativeClient) eventsThroughTurnCompletion() []rpc.Event {
 	c.t.Helper()
 	var seen []rpc.Event
 	deadline := time.After(waitLimit)
@@ -511,11 +510,11 @@ func (c *nativeClient) eventsUntil(method string) []rpc.Event {
 		select {
 		case event := <-c.events:
 			seen = append(seen, event)
-			if event.Method == method {
+			if event.Method == methodTurnCompleted {
 				return seen
 			}
 		case <-deadline:
-			c.t.Fatalf("no %s event after %d events", method, len(seen))
+			c.t.Fatalf("no %s event after %d events", methodTurnCompleted, len(seen))
 			return nil
 		}
 	}

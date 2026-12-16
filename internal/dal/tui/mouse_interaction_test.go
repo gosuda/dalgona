@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -163,54 +164,209 @@ func TestMousePickerAndConfirm(t *testing.T) {
 	}
 }
 
+func TestMouseCompressedConfirmUsesVisibleAction(t *testing.T) {
+	t.Parallel()
+	for _, profile := range []string{"ascii", "unicode"} {
+		for width := 9; width <= 11; width++ {
+			t.Run(fmt.Sprintf("%s/%d", profile, width), func(t *testing.T) {
+				t.Parallel()
+				checkCompressedConfirm(t, profile, width)
+			})
+		}
+	}
+}
+
+func checkCompressedConfirm(t *testing.T, profile string, width int) {
+	t.Helper()
+	m := newTestModel(new(fakeCaller), Options{})
+	m.screen.iconsSetting = profile
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: 24})
+	m, _ = drive(t, m, press(tea.KeyF6, 0, ""))
+	now := time.Unix(100, 0)
+	m.conn.clock = func() time.Time { return now }
+	m.openNewConfirm()
+	now = now.Add(499 * time.Millisecond)
+	click := clickText(t, armModel(m), "Esc keep")
+	m, _ = drive(t, m, click)
+	if m.confirm == nil || m.mousePending.key != 0 {
+		t.Fatal("click at 499 ms staged or dismissed the confirmation")
+	}
+	now = now.Add(time.Millisecond)
+	click = clickText(t, m, "Esc keep")
+	checkKeepCells(t, m, click)
+	m, _ = drive(t, m, click)
+	if m.confirm == nil || m.mousePending.key != tea.KeyEscape {
+		t.Fatal("first armed click did not stage Esc keep")
+	}
+	click.X += len("Esc keep") - 1
+	m, _ = drive(t, m, click)
+	if m.confirm != nil || m.mousePending.key != 0 {
+		t.Fatal("second click on the same action did not keep the thread")
+	}
+}
+
+func checkKeepCells(t *testing.T, m model, click tea.MouseClickMsg) {
+	t.Helper()
+	if m.screen.iconsSetting == "ascii" && click.X != m.screen.width-1-len("Esc keep") {
+		t.Fatalf("wrong compressed rail width: %d", click.X)
+	}
+	h := m.mouseLayout()
+	for x := range m.screen.width {
+		hit := h.hit(tea.Mouse{Button: tea.MouseLeft, X: x, Y: click.Y})
+		want := rune(0)
+		if x >= click.X && x < click.X+len("Esc keep") {
+			want = tea.KeyEscape
+		}
+		if hit.key != want {
+			t.Fatalf("footer cell %d: got %+v, want key %d", x, hit, want)
+		}
+	}
+}
+
 func TestMouseApproval(t *testing.T) {
 	t.Parallel()
 	for label, want := range map[string]string{"y accept": "accept", "a accept for thread": "acceptForSession", "n decline": "decline", "Esc cancel": "cancel"} {
 		t.Run(label, func(t *testing.T) {
-			answer := make(chan requestAnswer, 1)
-			m := newTestModel(&fakeCaller{}, Options{})
-			m.mouseEnabled = true
-			m, _ = drive(t, m, commandApprovalRequest(answer))
-			m, _ = drive(t, m, clickText(t, m, label))
-			m = armModel(m)
-			click := clickText(t, m, label)
-			m, _ = drive(t, m, click)
-			if len(answer) != 0 {
-				t.Fatal("disarmed or single click answered")
-			}
-			_, _ = drive(t, m, click)
-			if got := answerJSON(t, answer); got != `{"decision":"`+want+`"}` {
-				t.Fatalf("got %s want %s", got, want)
-			}
+			t.Parallel()
+			checkMouseApproval(t, label, want)
 		})
 	}
+}
+
+func checkMouseApproval(t *testing.T, label, want string) {
+	t.Helper()
+	answer := make(chan requestAnswer, 1)
+	m := newTestModel(&fakeCaller{}, Options{})
+	m.mouseEnabled = true
+	now := time.Unix(100, 0)
+	m.conn.clock = func() time.Time { return now }
+	m, _ = drive(t, m, commandApprovalRequest(answer))
+	now = now.Add(499 * time.Millisecond)
+	assertDisarmedDecision(t, m.View().Content)
+	m = checkDisarmedClick(t, m, label)
+	now = m.approvals[0].armedAt.Add(500 * time.Millisecond)
+	click := clickText(t, m, label)
+	m, _ = drive(t, m, click)
+	if len(answer) != 0 || m.mousePending.key == 0 {
+		t.Fatal("first armed click did not stage the decision")
+	}
+	now = now.Add(hintWindow)
+	m, _ = drive(t, m, click)
+	if len(answer) != 0 {
+		t.Fatal("expired click confirmed the decision")
+	}
+	_, _ = drive(t, m, click)
+	if got := answerJSON(t, answer); got != `{"decision":"`+want+`"}` {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}
+
+func checkDisarmedClick(t *testing.T, m model, label string) model {
+	t.Helper()
+	answer := m.approvals[0].answer
+	m, _ = drive(t, m, clickText(t, armModel(m), label))
+	if len(answer) != 0 || len(m.approvals) != 1 || m.mousePending.key != 0 {
+		t.Fatal("click at 499ms staged or answered the approval")
+	}
+	if m.review != nil || m.approvals[0].steer {
+		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+	}
+	return m
 }
 
 func TestMouseCompactApprovalCells(t *testing.T) {
 	t.Parallel()
 	const footer = "n decline Ctrl+O"
-	for cell := range len(footer) {
-		m := armModel(shortApprovalModel(t, 22, 4, longCommandApproval))
-		m.mouseEnabled = true
-		answer := m.approvals[0].answer
-		click := clickText(t, m, footer)
-		click.X += cell
-		m, _ = drive(t, m, click)
-		review := cell >= len("n decline ")
-		if (m.review != nil) != review || len(answer) != 0 {
-			t.Errorf("first click at cell %d: review=%t answers=%d", cell, m.review != nil, len(answer))
-		}
-		drive(t, m, click)
-		if cell < len("n decline") {
-			if len(answer) != 1 || answerJSON(t, answer) != `{"decision":"decline"}` {
-				t.Errorf("cell %d did not confirm decline", cell)
+	for _, width := range []int{17, 18, 19, 20, 22} {
+		t.Run(fmt.Sprintf("%dx4", width), func(t *testing.T) {
+			t.Parallel()
+			for cell := range len(footer) {
+				checkCompactApprovalCell(t, footer, width, cell)
 			}
-			continue
+		})
+	}
+}
+
+func checkCompactApprovalCell(t *testing.T, footer string, width, cell int) {
+	t.Helper()
+	m := shortApprovalModel(t, width, 4, longCommandApproval)
+	now := m.approvals[0].armedAt.Add(500 * time.Millisecond)
+	m.conn.clock = func() time.Time { return now }
+	m.mouseEnabled = true
+	answer := m.approvals[0].answer
+	click := clickText(t, m, footer)
+	click.X += cell
+	m, _ = drive(t, m, click)
+	review := cell >= len("n decline ")
+	if (m.review != nil) != review || len(answer) != 0 {
+		t.Errorf("first click at cell %d: review=%t answers=%d", cell, m.review != nil, len(answer))
+	}
+	if review {
+		m = checkReadOnlyReview(t, m, cell)
+	}
+	drive(t, m, click)
+	if cell < len("n decline") {
+		if len(answer) != 1 || answerJSON(t, answer) != `{"decision":"decline"}` {
+			t.Errorf("cell %d did not confirm decline", cell)
 		}
-		if len(answer) != 0 {
-			t.Errorf("cell %d answered the approval", cell)
+		return
+	}
+	if len(answer) != 0 {
+		t.Errorf("cell %d answered the approval", cell)
+	}
+}
+
+func TestMouseCompactApprovalOnlyReview(t *testing.T) {
+	t.Parallel()
+	for _, profile := range []string{"unicode", "ascii"} {
+		for _, tc := range []struct {
+			width int
+			age   time.Duration
+		}{{16, 500 * time.Millisecond}, {19, 499 * time.Millisecond}, {22, 499 * time.Millisecond}} {
+			t.Run(fmt.Sprintf("%s/%dx4", profile, tc.width), func(t *testing.T) {
+				t.Parallel()
+				m := shortApprovalModel(t, tc.width, 4, commandApprovalRequest)
+				m.mouseEnabled, m.screen.iconsSetting = true, profile
+				now := m.approvals[0].armedAt.Add(tc.age)
+				m.conn.clock = func() time.Time { return now }
+				if tc.age < 500*time.Millisecond {
+					assertDisarmedDecision(t, m.View().Content)
+				}
+				checkOnlyReviewTarget(t, m)
+			})
 		}
 	}
+}
+
+func checkOnlyReviewTarget(t *testing.T, m model) {
+	t.Helper()
+	answer := m.approvals[0].answer
+	review := clickText(t, m, "Ctrl+O")
+	for x := range m.screen.width {
+		if x >= review.X && x < review.X+len("Ctrl+O") {
+			continue
+		}
+		click := review
+		click.X = x
+		m, _ = drive(t, m, click)
+		if m.review != nil || m.mousePending.key != 0 || len(answer) != 0 {
+			t.Fatalf("cell %d outside Review activated an action", x)
+		}
+	}
+	m, _ = drive(t, m, review)
+	if m.review == nil || len(answer) != 0 {
+		t.Fatal("clicking Ctrl+O did not open a read-only Review")
+	}
+}
+
+func checkReadOnlyReview(t *testing.T, m model, cell int) model {
+	t.Helper()
+	answer := m.approvals[0].answer
+	m, _ = drive(t, m, press('n', 0, "n"))
+	if m.review == nil || len(answer) != 0 {
+		t.Fatalf("reading Review at cell %d answered or closed the approval", cell)
+	}
+	return m
 }
 
 func TestMouseQuestionOptions(t *testing.T) {
@@ -225,6 +381,30 @@ func TestMouseQuestionOptions(t *testing.T) {
 	}
 }
 
+func TestReviewCommandKeepsMouseActionsWithTheirVisibleOwner(t *testing.T) {
+	t.Parallel()
+	m, answer := openQuestion(t, questionParamsJSON)
+	m, _ = drive(t, m, press(tea.KeyF6, 0, ""))
+	m = askKeys(t, m, "down")
+	sqlite := clickText(t, m, "SQLite")
+
+	m = typeKeys(t, askKeys(t, m, "review"), "/exit")
+	m, _ = drive(t, m, sqlite)
+	if m.quitting {
+		t.Fatal("clicking SQLite ran /exit without Enter")
+	}
+	assertComposerValue(t, m.input.composer, "/exit")
+	assertQuestionUnsent(t, answer)
+
+	m = askKeys(t, m, "esc")
+	m = askKeys(t, armModel(m), "enter")
+	m, _ = drive(t, m, clickText(t, m, "Export"))
+	askKeys(t, m, "s")
+	if got := sentAnswer(t, answer); got != `{"answers":{"q1":{"answers":["Postgres"]},"q2":{"answers":["Export"]}}}` {
+		t.Fatalf("resumed selection and click sent %s, want Postgres and Export", got)
+	}
+}
+
 func TestMouseBandAndSettings(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(&fakeCaller{}, Options{Model: "sample", Approval: "ask"})
@@ -232,7 +412,7 @@ func TestMouseBandAndSettings(t *testing.T) {
 	m.input.composer.SetValue("draft")
 	m.thread.levels = map[string][]string{"sample": {"low", "high"}}
 	m.thread.effort = "high"
-	for _, label := range []string{"sample", m.effortText(m.iconSet())} {
+	for _, label := range []string{"sample", "⣿"} {
 		next, _ := drive(t, m, clickText(t, m, label))
 		if next.listSeq != m.listSeq+1 {
 			t.Fatalf("%q did not request models", label)

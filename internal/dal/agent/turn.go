@@ -133,7 +133,7 @@ func (a *actor) spawnContinuation(turnID string) {
 }
 
 func (w *worker) release() {
-	if err := w.t.do(context.Background(), func(a *actor) { a.idle() }); err != nil {
+	if err := w.t.do(func(a *actor) { a.idle() }); err != nil {
 		w.t.host.log.Debug("agent: release after close", "thread", w.t.id)
 	}
 }

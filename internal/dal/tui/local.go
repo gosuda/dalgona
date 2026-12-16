@@ -80,7 +80,10 @@ func (s *localMachine) connect() (rpc.InitializeResult, error) {
 	conn := rpc.Dial(rpc.WithOrderedRequests(s.ctx), s.read, s)
 	s.conn = conn
 	s.mu.Unlock()
-	params := rpc.InitializeParams{ClientInfo: rpc.ClientInfo{Name: "dalgona", Title: "dalgona TUI", Version: clientVersion()}}
+	params := rpc.InitializeParams{
+		ClientInfo:   rpc.ClientInfo{Name: "dalgona", Title: "dalgona TUI", Version: clientVersion()},
+		Capabilities: &rpc.InitializeCapabilities{StructuredAsk: true},
+	}
 	if err := conn.Initialize(ctx, params, &initialized); err != nil {
 		return initialized, errors.Join(err, conn.Close())
 	}

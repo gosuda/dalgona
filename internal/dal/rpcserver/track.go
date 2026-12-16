@@ -3,8 +3,10 @@ package rpcserver
 import (
 	"cmp"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"strings"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/textdiff"
+	"github.com/gosuda/dalgona/internal/dal/tool/ask"
 	"github.com/gosuda/dalgona/internal/dal/tool/patch"
 	model "github.com/gosuda/dalgona/llm"
 )
@@ -37,6 +40,11 @@ type commandLine struct {
 	cwd     string
 }
 
+type toolExecution struct {
+	started time.Time
+	carry   string
+}
+
 type sink interface {
 	turn(method string, turn rpc.Turn)
 	item(method, turnID string, it *rpc.Item)
@@ -47,6 +55,7 @@ type tracker struct {
 	threadID   string
 	created    event.SessionCreated
 	load       func(*event.BlobRef) ([]byte, error)
+	loadArgs   func(*event.BlobRef) ([]byte, error)
 	pathMasker *auth.Store
 	childCwd   func(id string) string
 	keywords   func(threadID, text string, kind agent.InputKind) []agent.KeywordMatch
@@ -62,7 +71,8 @@ type tracker struct {
 	classes    map[string]string
 	approvals  map[string]string
 	declined   map[string]bool
-	callAt     map[string]time.Time
+	settled    map[string]bool
+	executions map[string]toolExecution
 	usage      rpc.ThreadTokenUsage
 	price      func(modelID string) (model.Price, bool)
 	modelID    string
@@ -81,10 +91,10 @@ type costTally struct {
 
 func newTracker(threadID string, load func(*event.BlobRef) ([]byte, error), childCwd func(string) string, keywords func(threadID, text string, kind agent.InputKind) []agent.KeywordMatch, log *slog.Logger) *tracker {
 	return &tracker{
-		threadID: threadID, load: load, childCwd: childCwd, keywords: keywords, log: log,
+		threadID: threadID, load: load, loadArgs: load, childCwd: childCwd, keywords: keywords, log: log,
 		items: map[string]*rpc.Item{}, calls: map[string]event.ToolCall{}, classes: map[string]string{},
-		approvals: map[string]string{}, declined: map[string]bool{},
-		callAt: map[string]time.Time{}, blobs: map[string]fieldBlobs{},
+		approvals: map[string]string{}, declined: map[string]bool{}, settled: map[string]bool{},
+		executions: map[string]toolExecution{}, blobs: map[string]fieldBlobs{},
 	}
 }
 
@@ -127,7 +137,7 @@ type sourcedCollector struct {
 }
 
 func (c sourcedCollector) item(method, turnID string, it *rpc.Item) {
-	if refs := c.tracker.blobs[it.ID]; refs != nil {
+	if refs := c.tracker.blobs[it.ID]; method == methodItemCompleted && refs != nil {
 		c.kept[it.ID] = refs
 	}
 	c.collector.item(method, turnID, it)
@@ -139,6 +149,7 @@ func (t *tracker) collectSourced(events []event.Seqd) ([]rpc.Turn, map[string]fi
 	for _, e := range events {
 		t.apply(e.Seq, e.Event)
 	}
+	maps.Copy(c.kept, t.blobs)
 	return c.result(), c.kept
 }
 
@@ -156,11 +167,19 @@ func (t *tracker) text(text string, blob *event.BlobRef) string {
 	return string(data)
 }
 
-func (t *tracker) args(args jsontext.Value, blob *event.BlobRef) jsontext.Value {
-	if blob == nil {
-		return args
+func (t *tracker) args(call event.ToolCall, limit int64) jsontext.Value {
+	if call.ArgsBlob == nil {
+		return call.Args
 	}
-	return jsontext.Value(t.text(string(args), blob))
+	if call.ArgsBlob.Bytes > limit {
+		return nil
+	}
+	data, err := t.loadArgs(call.ArgsBlob)
+	if err != nil {
+		t.log.Warn("rpc: load tool arguments", "thread", t.threadID, "error", err)
+		return nil
+	}
+	return data
 }
 
 func (t *tracker) itemText(itemID, field, text string, blob *event.BlobRef) string {
@@ -173,10 +192,10 @@ func (t *tracker) itemText(itemID, field, text string, blob *event.BlobRef) stri
 
 func (t *tracker) itemArgs(call event.ToolCall) jsontext.Value {
 	if call.ArgsBlob == nil || !t.deferred {
-		return t.args(call.Args, call.ArgsBlob)
+		return maskedArguments(t.args(call, contentMaxLimit), t.maskStore())
 	}
 	t.keepBlob(call.ID, fieldArguments, call.ArgsBlob)
-	return call.Args
+	return nil
 }
 
 func (t *tracker) keepBlob(itemID, field string, blob *event.BlobRef) {
@@ -234,6 +253,7 @@ func (t *tracker) turnCompleted(_ uint64, ev event.Event) {
 func (t *tracker) beginTurn(e event.TurnStarted) {
 	t.turn, t.lastTurn, t.turnAt = e.TurnID, e.TurnID, e.StartedAt
 	t.turnEffort, t.autoEffort = nil, false
+	clear(t.settled)
 }
 
 func (t *tracker) resolvedEffort(_ uint64, ev event.Event) {
@@ -252,6 +272,11 @@ func (t *tracker) endTurn() {
 	t.turnEffort, t.autoEffort = nil, false
 	t.turnAt = time.Time{}
 	clear(t.items)
+	clear(t.calls)
+	clear(t.classes)
+	clear(t.approvals)
+	clear(t.declined)
+	clear(t.executions)
 	clear(t.blobs)
 }
 
@@ -408,13 +433,21 @@ func (t *tracker) reasoningDelta(itemID, delta string) {
 }
 
 func (t *tracker) execOutput(callID, delta string) {
-	it, open := t.items[callID]
-	if !open || it.Type != rpc.KindCommand {
+	run, started := t.executions[callID]
+	if it := t.items[callID]; !started || it == nil || it.Type != rpc.KindCommand {
+		return
+	}
+	text, carry := splitCommandDelta(run.carry + delta)
+	if carry != run.carry {
+		run.carry = carry
+		t.executions[callID] = run
+	}
+	if text == "" {
 		return
 	}
 	turnID := t.currentTurn()
 	t.sink.notify("item/commandExecution/outputDelta", func() rpc.Encoder {
-		return rpc.CommandExecutionOutputDeltaNotification{ThreadID: t.threadID, TurnID: turnID, ItemID: callID, Delta: delta}
+		return rpc.CommandExecutionOutputDeltaNotification{ThreadID: t.threadID, TurnID: turnID, ItemID: callID, Delta: text}
 	})
 }
 
@@ -437,29 +470,34 @@ func (t *tracker) sandboxChosen(_ uint64, ev event.Event) {
 
 func (t *tracker) toolItem(call event.ToolCall, class string, files []event.FileChange, line commandLine) *rpc.Item {
 	it := &rpc.Item{Type: toolKind(call.Name, class), ID: call.ID, Tool: call.Name, Status: rpc.StatusInProgress}
+	if call.Name == ask.Name {
+		it.Arguments = jsontext.Value(`{}`)
+		return it
+	}
 	if it.Type == rpc.KindFileChange {
 		it.Changes = t.fileChanges(files)
 		return it
 	}
+	if it.Type == rpc.KindCommand {
+		line = t.commandLine(call, line)
+		it.Command = t.commandField(line.command)
+		it.Cwd = t.commandField(cmp.Or(line.cwd, t.created.Cwd))
+		return it
+	}
 	it.Arguments = t.itemArgs(call)
-	switch it.Type {
-	case rpc.KindCommand:
-		line = t.commandLine(call, it.Arguments, line)
-		it.Command, it.Cwd = line.command, cmp.Or(line.cwd, t.created.Cwd)
-	case rpc.KindMCP:
+	if it.Type == rpc.KindMCP {
 		it.Server, it.Tool, _ = strings.Cut(call.Name, "__")
 	}
 	return it
 }
 
-func (t *tracker) commandLine(call event.ToolCall, shown jsontext.Value, line commandLine) commandLine {
-	if t.deferred && line.command != "" {
-		return line
+func (t *tracker) commandField(text string) string {
+	masked, err := t.maskTarget(text)
+	if err != nil {
+		t.log.Warn("rpc: mask command field", "error", err)
+		return "[redacted]"
 	}
-	if t.deferred {
-		shown = t.args(call.Args, call.ArgsBlob)
-	}
-	return commandLine{command: argString(shown, "command"), cwd: argString(shown, "cwd")}
+	return masked
 }
 
 func (t *tracker) fileChanges(files []event.FileChange) []rpc.FileChange {
@@ -524,71 +562,60 @@ func (t *tracker) openCall(callID string) *rpc.Item {
 func (t *tracker) toolStarted(_ uint64, ev event.Event) {
 	e, _ := ev.(event.ToolStarted)
 	call := event.ToolCall{ID: e.CallID, Name: e.Tool, Args: e.Args, ArgsBlob: e.ArgsBlob}
+	delete(t.blobs, e.CallID)
 	fresh := t.toolItem(call, e.Class, e.Files, commandLine{command: e.Command, cwd: e.Cwd})
-	if !e.StartedAt.IsZero() {
-		t.callAt[e.CallID] = e.StartedAt
-	}
+	t.executions[e.CallID] = toolExecution{started: e.StartedAt}
+	t.calls[e.CallID] = call
 	if it, ok := t.items[e.CallID]; ok {
 		*it = *fresh
 		return
 	}
-	t.calls[e.CallID] = call
 	t.items[e.CallID] = fresh
 	t.sink.item(methodItemStarted, e.TurnID, fresh)
 }
 
 func (t *tracker) toolCompleted(_ uint64, ev event.Event) {
 	e, _ := ev.(event.ToolCompleted)
-	it := t.openCall(e.CallID)
-	switch {
-	case e.OK:
-		it.Status = rpc.StatusCompleted
-	case t.declined[e.CallID] && (it.Type == rpc.KindCommand || it.Type == rpc.KindFileChange):
-		it.Status = rpc.StatusDeclined
-		if it.Type == rpc.KindFileChange {
-			it.Changes = nil
-			it.Arguments = t.declinedTargets(t.calls[e.CallID])
-		}
-	default:
-		it.Status = rpc.StatusFailed
+	if t.settled[e.CallID] {
+		return
 	}
-	it.Output, it.ExitCode = e.Output, e.ExitCode
-	it.Spill = outputSpill(e.Spill)
-	t.finishDuration(it, e.CallID, e.CompletedAt)
+	t.settled[e.CallID] = true
+	it := t.openCall(e.CallID)
+	run, started := t.executions[e.CallID]
+	t.setToolStatus(it, e, started)
+	if !run.started.IsZero() && !e.CompletedAt.IsZero() {
+		it.DurationMs = new(e.CompletedAt.Sub(run.started).Milliseconds())
+	}
+	projectToolResult(it, e)
 	turnID := t.currentTurn()
-	argsBlob := t.blobs[e.CallID][fieldArguments]
 	t.complete(turnID, it)
-	if it.Tool == "todo" && e.OK {
-		t.plan(turnID, t.args(it.Arguments, argsBlob))
+	if e.OK && it.Type == rpc.KindDynamic && it.Tool == "todo" {
+		t.plan(turnID, it, e.Meta)
 	}
 	delete(t.items, e.CallID)
 	delete(t.calls, e.CallID)
 	delete(t.classes, e.CallID)
 	delete(t.declined, e.CallID)
+	delete(t.executions, e.CallID)
 }
 
 func proposedPaths(raw jsontext.Value) []string {
-	var direct string
-	err := decodeParams(raw, func(name string, d *jsontext.Decoder) error {
-		if name != "path" || d.PeekKind() != jsontext.KindString {
-			return d.SkipValue()
+	if len(raw) == 0 {
+		return nil
+	}
+	if raw.Kind() == jsontext.KindBeginObject {
+		if direct := argString(raw, "path"); direct != "" {
+			if !raw.IsValid() {
+				return nil
+			}
+			return []string{direct}
 		}
-		var err error
-		direct, err = rpc.ReadString(d)
-		return err
-	})
-	if raw.Kind() == '{' && err == nil && direct != "" {
-		return []string{direct}
 	}
 	return patch.Targets(raw)
 }
 
 func (t *tracker) maskTarget(path string) (string, error) {
-	store := t.pathMasker
-	if live, ok := t.sink.(liveSink); ok {
-		store = live.s.host.Auth()
-	}
-	return maskEditText(store, path)
+	return maskEditText(t.maskStore(), path)
 }
 
 func maskEditText(store *auth.Store, path string) (string, error) {
@@ -599,8 +626,14 @@ func maskEditText(store *auth.Store, path string) (string, error) {
 	return masked, nil
 }
 
+const patchArgumentLimit = int64((8<<20)*len(`\u0000`) + len(`{"input":""}`))
+
+func validDeclinedTarget(path string) bool {
+	return len(path) <= contentMaxLimit && strings.TrimSpace(path) != "" && !strings.ContainsAny(path, "\x00\r\n")
+}
+
 func (t *tracker) declinedTargets(call event.ToolCall) jsontext.Value {
-	paths := proposedPaths(t.args(call.Args, call.ArgsBlob))
+	paths := proposedPaths(t.args(call, patchArgumentLimit))
 	if len(paths) == 0 {
 		return nil
 	}
@@ -608,10 +641,18 @@ func (t *tracker) declinedTargets(call event.ToolCall) jsontext.Value {
 	o.Open()
 	o.Key("paths")
 	o.OpenArray()
+	remaining := contentMaxLimit
 	for _, path := range paths {
+		if !validDeclinedTarget(path) {
+			return nil
+		}
 		masked, maskErr := t.maskTarget(path)
 		if maskErr != nil {
 			t.log.Warn("rpc: mask declined edit target", "call", call.ID, "error", maskErr)
+			return nil
+		}
+		remaining -= len(masked)
+		if remaining < 0 {
 			return nil
 		}
 		o.Text(masked)
@@ -621,6 +662,9 @@ func (t *tracker) declinedTargets(call event.ToolCall) jsontext.Value {
 	raw, err := o.Bytes()
 	if err != nil {
 		t.log.Warn("rpc: encode declined edit targets", "call", call.ID, "error", err)
+		return nil
+	}
+	if len(raw) > contentMaxLimit {
 		return nil
 	}
 	return raw
@@ -633,59 +677,91 @@ func durationMs(from, to time.Time) int64 {
 	return to.Sub(from).Milliseconds()
 }
 
-func (t *tracker) finishDuration(it *rpc.Item, callID string, completed time.Time) {
-	started, ok := t.callAt[callID]
-	delete(t.callAt, callID)
-	if !ok || completed.IsZero() {
-		return
+func (t *tracker) setToolStatus(it *rpc.Item, e event.ToolCompleted, started bool) {
+	switch {
+	case e.OK:
+		it.Status = rpc.StatusCompleted
+	case !started && t.declined[e.CallID] && (it.Type == rpc.KindCommand || it.Type == rpc.KindFileChange):
+		it.Status = rpc.StatusDeclined
+		if it.Type == rpc.KindFileChange {
+			it.Changes = nil
+			it.Arguments = t.declinedTargets(t.calls[e.CallID])
+		}
+	default:
+		it.Status = rpc.StatusFailed
 	}
-	ms := completed.Sub(started).Milliseconds()
-	it.DurationMs = &ms
 }
 
-func (t *tracker) plan(turnID string, args jsontext.Value) {
+func (t *tracker) plan(turnID string, it *rpc.Item, meta jsontext.Value) {
+	args := it.Arguments
+	switch {
+	case len(meta) != 0:
+		args = maskedArguments(meta, t.maskStore())
+	case len(args) == 0:
+		args = maskedArguments(t.args(t.calls[it.ID], contentMaxLimit), t.maskStore())
+	}
 	steps := todoSteps(args)
+	if steps == nil {
+		return
+	}
 	t.sink.notify("turn/plan/updated", func() rpc.Encoder {
 		return rpc.TurnPlanUpdatedNotification{ThreadID: t.threadID, TurnID: turnID, Plan: steps}
 	})
 }
 
 func todoSteps(args jsontext.Value) []rpc.TurnPlanStep {
-	steps := []rpc.TurnPlanStep{}
-	_ = decodeParams(args, func(name string, d *jsontext.Decoder) error {
-		if name != "items" {
+	var steps []rpc.TurnPlanStep
+	err := decodeParams(args, func(name string, d *jsontext.Decoder) error {
+		if name != "items" || d.PeekKind() != jsontext.KindBeginArray {
 			return d.SkipValue()
 		}
+		steps = []rpc.TurnPlanStep{}
 		return rpc.ReadArray(d, func() error {
-			var step rpc.TurnPlanStep
-			err := rpc.ReadMembers(d, func(name string, d *jsontext.Decoder) error {
-				switch name {
-				case "text":
-					v, err := rpc.ReadString(d)
-					step.Step = v
-					return err
-				case "status":
-					v, err := rpc.ReadString(d)
-					step.Status = planStatus(v)
-					return err
-				}
-				return d.SkipValue()
-			})
+			step, err := readTodoStep(d)
+			if err != nil {
+				return err
+			}
 			steps = append(steps, step)
-			return err
+			return nil
 		})
 	})
+	if err != nil {
+		return nil
+	}
 	return steps
+}
+
+func readTodoStep(d *jsontext.Decoder) (rpc.TurnPlanStep, error) {
+	var step rpc.TurnPlanStep
+	err := rpc.ReadMembers(d, func(name string, d *jsontext.Decoder) error {
+		switch name {
+		case "text":
+			v, err := rpc.ReadString(d)
+			step.Step = strings.TrimSpace(v)
+			return err
+		case "status":
+			v, err := rpc.ReadString(d)
+			step.Status = planStatus(v)
+			return err
+		}
+		return d.SkipValue()
+	})
+	if err == nil && (step.Step == "" || step.Status == "") {
+		err = errors.New("todo step requires nonblank text and a valid status")
+	}
+	return step, err
 }
 
 func planStatus(status string) string {
 	switch status {
+	case "pending":
+		return status
 	case "in_progress":
 		return rpc.StatusInProgress
 	case "done":
 		return rpc.StatusCompleted
 	}
-	return "pending"
+	return ""
 }
 
 func (t *tracker) approvalRequested(_ uint64, ev event.Event) {

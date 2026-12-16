@@ -18,6 +18,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -29,20 +30,22 @@ var historySearchPolicy = textinput.Policy{
 
 type historySearch struct {
 	open    bool
-	editor  *platform.Editor
+	editor  *editor.Editor
+	source  *platform.EditorInput
 	saved   textinput.Draft
 	matches []string
 	index   int
 }
 
-func (h *historySearch) ensure() *platform.Editor {
+func (h *historySearch) ensure() *editor.Editor {
 	if h.editor != nil {
 		return h.editor
 	}
-	ed, err := platform.NewEditor(historySearchPolicy, textinput.Draft{})
+	source := platform.NewEditorInput()
+	ed, err := editor.New(historySearchPolicy, textinput.Draft{}, source)
 	if err == nil {
 		ed.Claim(key.NameTab)
-		h.editor = ed
+		h.editor, h.source = ed, source
 	}
 	return h.editor
 }
@@ -111,7 +114,7 @@ func (h *historySearch) update(gtx layout.Context, d *Dock, env frame) {
 		h.close()
 		return
 	}
-	ed.Clipboard, ed.Wake = env.Clipboard, env.Wake
+	h.source.Clipboard, h.source.Wake = env.Clipboard, env.Wake
 	if h.pollStepKey(gtx, d, env) {
 		return
 	}
@@ -143,22 +146,22 @@ func (h *historySearch) pollStepKey(gtx layout.Context, d *Dock, env frame) bool
 	}
 }
 
-func (h *historySearch) handleEditorEvent(gtx layout.Context, d *Dock, env frame, ev platform.EditorEvent) bool {
+func (h *historySearch) handleEditorEvent(gtx layout.Context, d *Dock, env frame, ev editor.Event) bool {
 	switch ev.Kind {
-	case platform.EditorSubmit:
+	case editor.Submit:
 		h.accept(gtx, d, env)
 		return true
-	case platform.EditorCancel:
+	case editor.Cancel:
 		h.cancel(gtx, d)
 		return true
-	case platform.EditorKey:
+	case editor.Key:
 		if ev.Name == key.NameTab {
 			h.accept(gtx, d, env)
 			return true
 		}
-	case platform.EditorChange:
+	case editor.Change:
 		h.index = 0
-	case platform.EditorRejected:
+	case editor.Rejected:
 	}
 	return false
 }
@@ -221,7 +224,7 @@ func (h *historySearch) layout(gtx layout.Context, look dockLook) layout.Dimensi
 	})
 }
 
-func (h *historySearch) layoutInput(gtx layout.Context, ed *platform.Editor, look dockLook) layout.Dimensions {
+func (h *historySearch) layoutInput(gtx layout.Context, ed *editor.Editor, look dockLook) layout.Dimensions {
 	p := look.palette
 	padX, padY := chrome.Dp(gtx, theme.Space2), chrome.Dp(gtx, theme.Space1)
 	inner := gtx
@@ -231,7 +234,7 @@ func (h *historySearch) layoutInput(gtx layout.Context, ed *platform.Editor, loo
 	}
 	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 		semantic.LabelOp("Search prompt history").Add(gtx.Ops)
-		return ed.Layout(gtx, platform.EditorStyle{
+		return ed.Layout(gtx, editor.Style{
 			Shaper:          look.shaper,
 			Font:            giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
 			Size:            unit.Sp(theme.InputTextSize),

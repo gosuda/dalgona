@@ -71,7 +71,7 @@ func TestBodyTextMemoFollowsPromote(t *testing.T) {
 func TestReaderTailStaysOnItsField(t *testing.T) {
 	l := newLoader()
 	l.begin(state.Snapshot{}.View())
-	item := tailItem("u1", "i1", "output", "tail", []rpc.ContentReference{loaderRef("output", 4), loaderRef("error", 4)})
+	item := tailItem("output", "tail", []rpc.ContentReference{loaderRef("output", 4), loaderRef("error", 4)})
 	r := reader{loader: l, thread: prepareThread, item: item}
 	if got := r.text("output"); got.text != "tail" {
 		t.Fatalf("output text = %q, want the live tail", got.text)
@@ -102,7 +102,7 @@ func TestBodyProgressChangesRowSignature(t *testing.T) {
 func TestRowInputsCoverTailAndRevision(t *testing.T) {
 	tr := &Transcript{}
 	p := newPane(prepareThread)
-	r := &row{entry: Entry{Kind: KindAssistant, Item: tailItem("u1", "i1", "text", "a", nil)}}
+	r := &row{entry: Entry{Kind: KindAssistant, Item: tailItem("text", "a", nil)}}
 	before := r.inputsFor(tr, p)
 	r.entry.Item.Tail = []byte("b")
 	if r.inputsFor(tr, p) == before {
@@ -193,4 +193,18 @@ func TestSteadyFramesBuildNoEligibleSheets(t *testing.T) {
 			t.Fatalf("20 steady frames rebuilt %d unchanged sheets; want 0", got)
 		}
 	})
+}
+
+func TestCommandTailNeverStartsInsideARuneOrEscape(t *testing.T) {
+	for _, token := range []string{"한", "𝄞", "\x1b[31m", "\x1b]8;;https://example.test\x1b\\"} {
+		for cut := 1; cut < len(token); cut++ {
+			want := strings.Repeat("x", tailKeep-len(token)+cut)
+			item := tailItem("aggregatedOutput", token+want, nil)
+			read := reader{loader: newLoader(), thread: prepareThread, item: item}
+			got := read.output("aggregatedOutput")
+			if got.text != want {
+				t.Fatalf("cut %d in %q: got %d bytes starting %.20q, want %d intact bytes", cut, token, len(got.text), got.text, len(want))
+			}
+		}
+	}
 }
