@@ -49,7 +49,7 @@ type Service struct {
 	runCancel  context.CancelFunc
 	workers    sync.WaitGroup
 	closeErr   error
-	closeDone  bool
+	closing    chan struct{}
 }
 
 func New(ctx context.Context, cfg Config, deps Dependencies) (*Service, error) {
@@ -194,18 +194,39 @@ func (s *Service) start(ctx context.Context) error {
 }
 
 func (s *Service) Close(ctx context.Context) error {
+	bounded, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
 	s.mu.Lock()
-	if s.closeDone {
-		err := s.closeErr
+	if s.closed {
+		done, err := s.closing, s.closeErr
 		s.mu.Unlock()
-		return err
+		if done == nil {
+			return err
+		}
+		select {
+		case <-done:
+			return s.closeErr
+		case <-bounded.Done():
+			return bounded.Err()
+		}
 	}
 	s.closed = true
 	s.publishing = false
+	s.closing = make(chan struct{})
 	cancel := s.runCancel
 	s.mu.Unlock()
-	bounded, stop := context.WithTimeout(ctx, 10*time.Second)
-	defer stop()
+
+	err := s.shutdown(bounded, cancel)
+
+	s.mu.Lock()
+	s.closeErr = err
+	close(s.closing)
+	s.closing = nil
+	s.mu.Unlock()
+	return err
+}
+
+func (s *Service) shutdown(bounded context.Context, cancel context.CancelFunc) error {
 	barrierErr := s.recordBarrier(bounded)
 	if cancel != nil {
 		cancel()
@@ -232,12 +253,7 @@ func (s *Service) Close(ctx context.Context) error {
 			}()
 		}
 	}
-	err := errors.Join(errs...)
-	s.mu.Lock()
-	s.closeErr = err
-	s.closeDone = true
-	s.mu.Unlock()
-	return err
+	return errors.Join(errs...)
 }
 
 func (s *Service) Status() Status {
