@@ -192,6 +192,8 @@ func assertSnapshotProcess(t *testing.T, run runner.Runner, id, cwd, want string
 	}
 	var out strings.Builder
 	var offset int64
+	poll := time.NewTimer(10 * time.Millisecond)
+	defer poll.Stop()
 	for {
 		page, err := run.Read(ctx, id, offset)
 		if err != nil {
@@ -205,10 +207,11 @@ func assertSnapshotProcess(t *testing.T, run runner.Runner, id, cwd, want string
 			}
 			return
 		}
+		poll.Reset(10 * time.Millisecond)
 		select {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
-		case <-time.After(10 * time.Millisecond):
+		case <-poll.C:
 		}
 	}
 }

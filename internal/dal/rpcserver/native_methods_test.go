@@ -275,7 +275,8 @@ func (w *workspaceWindow) watchRoot(id string) workspaceWatching {
 
 func onlyWatchReports(t *testing.T, w *workspaceWindow, watchID string) {
 	t.Helper()
-	quiet := time.After(waitLimit)
+	quiet := time.NewTimer(waitLimit)
+	defer quiet.Stop()
 	for delivered := false; ; {
 		select {
 		case note := <-w.changes:
@@ -283,9 +284,10 @@ func onlyWatchReports(t *testing.T, w *workspaceWindow, watchID string) {
 				t.Fatalf("change arrived for watch %s, want only watch %s", note.WatchID, watchID)
 			}
 			if !delivered {
-				delivered, quiet = true, time.After(4*workspaceWatchPoll)
+				delivered = true
+				quiet.Reset(4 * workspaceWatchPoll)
 			}
-		case <-quiet:
+		case <-quiet.C:
 			if !delivered {
 				t.Fatal("the kept watch reported no change")
 			}

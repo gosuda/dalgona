@@ -78,10 +78,13 @@ func execText(w *workspaceWindow, workspaceID, text string) error {
 
 func awaitRunnerEntries(t *testing.T, gate *gatedRunner, count int) {
 	t.Helper()
+	timeout := time.NewTimer(waitLimit)
+	defer timeout.Stop()
 	for range count {
 		select {
 		case <-gate.entered:
-		case <-time.After(waitLimit):
+			timeout.Reset(waitLimit)
+		case <-timeout.C:
 			t.Fatalf("%d commands did not all reach the runner", count)
 		}
 	}

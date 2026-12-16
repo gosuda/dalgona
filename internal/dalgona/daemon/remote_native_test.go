@@ -124,11 +124,14 @@ func requireFailedPull(t *testing.T, peer *rpc.Conn, call rpc.RemotePullParams) 
 func receiveProgress(t *testing.T, handler progressClient, count int) []string {
 	t.Helper()
 	got := make([]string, 0, count)
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
 	for range count {
 		select {
 		case params := <-handler.progress:
 			got = append(got, params)
-		case <-time.After(10 * time.Second):
+			timeout.Reset(10 * time.Second)
+		case <-timeout.C:
 			t.Fatalf("received %d progress notifications %q, want %d", len(got), got, count)
 		}
 	}

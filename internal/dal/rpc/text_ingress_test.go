@@ -91,6 +91,8 @@ func TestMalformedTextFailsAsParseErrorBeforeDispatch(t *testing.T) {
 }
 
 func TestTextSplitAcrossReadsArrivesOnce(t *testing.T) {
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
 	for _, v := range loadTextCorpus(t).Vectors {
 		got := make(chan string, 1)
 		left, right := net.Pipe()
@@ -109,12 +111,13 @@ func TestTextSplitAcrossReadsArrivesOnce(t *testing.T) {
 		}
 		go writeByteByByte(right, append(frame, '\n'))
 		go func() { _, _ = bufio.NewReader(right).ReadBytes('\n') }()
+		timeout.Reset(5 * time.Second)
 		select {
 		case text := <-got:
 			if text != v.Text {
 				t.Errorf("%s: handler got %q, want %q", v.ID, text, v.Text)
 			}
-		case <-time.After(5 * time.Second):
+		case <-timeout.C:
 			t.Fatalf("%s: no dispatch", v.ID)
 		}
 	}

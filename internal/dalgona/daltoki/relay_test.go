@@ -211,13 +211,16 @@ func TestRelayPollAdmitsMaximumSizeWebhook(t *testing.T) {
 func awaitAckWhileRunning(t *testing.T, harness *relayHarness, stopped <-chan error) {
 	t.Helper()
 	deadline := time.After(10 * time.Second)
+	poll := time.NewTimer(5 * time.Millisecond)
+	defer poll.Stop()
 	for acked := false; !acked; {
+		poll.Reset(5 * time.Millisecond)
 		select {
 		case err := <-stopped:
 			t.Fatalf("Run stopped after a failed poll: %v", err)
 		case <-deadline:
 			t.Fatal("no acknowledgement after the failed poll")
-		case <-time.After(5 * time.Millisecond):
+		case <-poll.C:
 		}
 		harness.mu.Lock()
 		acked = len(harness.acks) > 0

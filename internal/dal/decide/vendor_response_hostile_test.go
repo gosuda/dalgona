@@ -504,13 +504,16 @@ func silentAfterHeaders(release <-chan struct{}) http.HandlerFunc {
 
 func trickleBody(body string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		delay := time.NewTimer(30 * time.Millisecond)
+		defer delay.Stop()
 		for i := range len(body) {
 			if _, err := w.Write([]byte{body[i]}); err != nil {
 				return
 			}
 			w.(http.Flusher).Flush()
+			delay.Reset(30 * time.Millisecond)
 			select {
-			case <-time.After(30 * time.Millisecond):
+			case <-delay.C:
 			case <-r.Context().Done():
 				return
 			}

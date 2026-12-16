@@ -22,10 +22,10 @@ func TestApprovalTypeaheadCannotAuthorizeAfterArming(t *testing.T) {
 				run.waitFor(t, "command approval", func(_, screen string) bool {
 					return strings.Contains(screen, "go test ./...")
 				})
-				<-time.After(time.Until(opened.Add(499 * time.Millisecond)))
+				time.Sleep(time.Until(opened.Add(499 * time.Millisecond)))
 				run.send(press('y', 0, "y"))
 				synctest.Wait()
-				<-time.After(time.Until(opened.Add(elapsed)))
+				time.Sleep(time.Until(opened.Add(elapsed)))
 				synctest.Wait()
 				select {
 				case got := <-answers:

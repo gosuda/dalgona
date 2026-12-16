@@ -285,6 +285,8 @@ func assertPacedStream(t *testing.T, deltas int, gap time.Duration) {
 func goroutinePeak(stop <-chan struct{}) <-chan int {
 	peak := make(chan int, 1)
 	go func() {
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
 		most := 0
 		for {
 			most = max(most, runtime.NumGoroutine())
@@ -292,7 +294,7 @@ func goroutinePeak(stop <-chan struct{}) <-chan int {
 			case <-stop:
 				peak <- most
 				return
-			case <-time.After(time.Millisecond):
+			case <-tick.C:
 			}
 		}
 	}()
