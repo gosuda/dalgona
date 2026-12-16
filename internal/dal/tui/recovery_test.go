@@ -237,6 +237,7 @@ func TestFirstRunDeferredLoginYieldsToSetupAndNavigation(t *testing.T) {
 		{"/resume", "threads"},
 	} {
 		t.Run(tc.op, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				m, caller := firstRunBehindHelp(t)
 				m = typeKeys(t, m, tc.command)

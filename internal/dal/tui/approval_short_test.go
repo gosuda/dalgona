@@ -168,6 +168,7 @@ func TestFourRowApprovalGuardAndDecline(t *testing.T) {
 	t.Parallel()
 	for width := 16; width <= 24; width++ {
 		t.Run(fmt.Sprintf("%dx4", width), func(t *testing.T) {
+			t.Parallel()
 			checkFourRowApproval(t, width)
 		})
 	}

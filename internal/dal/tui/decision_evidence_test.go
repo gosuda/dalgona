@@ -285,6 +285,7 @@ func TestDecisionReviewKeepsEndAfterScrollingBack(t *testing.T) {
 		{"Wheel", tea.MouseWheelMsg{Button: tea.MouseWheelDown}, tea.MouseWheelMsg{Button: tea.MouseWheelUp}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			m := armModel(shortApprovalModel(t, 40, 5, longCommandApproval))
 			m.mouseEnabled = true
 			first := m.approvals[0].answer
@@ -316,6 +317,7 @@ func TestDecisionReviewRequiresVisibleApprovalEnd(t *testing.T) {
 		{"hidden", []tea.Msg{tea.WindowSizeMsg{}, press(tea.KeyEnd, 0, "")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			m := armModel(shortApprovalModel(t, 40, 5, longCommandApproval))
 			answer := m.approvals[0].answer
 			m.commit("item:earlier", []string{"Earlier result"})

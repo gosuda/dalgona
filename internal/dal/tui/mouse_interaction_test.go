@@ -279,6 +279,7 @@ func TestMouseCompactApprovalCells(t *testing.T) {
 	const footer = "n decline Ctrl+O"
 	for _, width := range []int{17, 18, 19, 20, 22} {
 		t.Run(fmt.Sprintf("%dx4", width), func(t *testing.T) {
+			t.Parallel()
 			for cell := range len(footer) {
 				checkCompactApprovalCell(t, footer, width, cell)
 			}
@@ -323,6 +324,7 @@ func TestMouseCompactApprovalOnlyReview(t *testing.T) {
 			age   time.Duration
 		}{{16, 500 * time.Millisecond}, {19, 499 * time.Millisecond}, {22, 499 * time.Millisecond}} {
 			t.Run(fmt.Sprintf("%s/%dx4", profile, tc.width), func(t *testing.T) {
+				t.Parallel()
 				m := shortApprovalModel(t, tc.width, 4, commandApprovalRequest)
 				m.mouseEnabled, m.screen.iconsSetting = true, profile
 				now := m.approvals[0].armedAt.Add(tc.age)
