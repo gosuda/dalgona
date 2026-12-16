@@ -269,6 +269,10 @@ Spend pricing MUST use `config.ModelPrice` overrides before built-in model price
 USD totals MUST use exact integer micro-USD arithmetic formatted to four decimal places.
 The usage RPC MUST report the selected thread's cost and the total without counting inherited fork usage twice.
 
+For a nonzero thread head, usage MUST include only events through that sequence.
+The cache MUST NOT publish an incomplete read or replace a newer head with an older one.
+At journal damage or an undecodable event, the ledger MUST count only the [verified prefix](journal.md).
+
 ## Stream integrity and liveness (TTSR)
 
 Stream liveness MUST enforce four layers. `NewHTTPClient(nil)` MUST clone `http.DefaultTransport` when it is an `*http.Transport` to preserve configured TLS roots. Layer 1 MUST set dial, TLS handshake, response header, idle connection, and expect-continue timeouts while keeping `Client.Timeout` at zero. Layer 2 MUST enforce `StartGate` until the first SSE event. Layer 3 MUST enforce `IdleTimeout` on received bytes. Layer 4 MUST run a semantic progress watchdog during stream consumption to abort keepalive-only stalls. Layer 4 MUST pause while an in-band tool call executes.

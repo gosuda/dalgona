@@ -75,16 +75,14 @@ func (c *SpendCache) Stats() (hits, misses int64) {
 }
 
 func (c *SpendCache) GetOrLoad(id string, headSeq uint64, load func() ([]event.Seqd, error)) (*CachedSessionSpend, error) {
-	if c != nil && headSeq > 0 {
+	if c != nil {
 		c.mu.Lock()
-		cached, ok := c.sessions[id]
+		cached := c.sessions[id]
 		c.mu.Unlock()
-		if ok && cached.headSeq == headSeq {
+		if cached != nil && cached.headSeq == headSeq {
 			c.hits.Add(1)
 			return cached, nil
 		}
-	}
-	if c != nil {
 		c.misses.Add(1)
 	}
 	records, err := load()
@@ -92,39 +90,40 @@ func (c *SpendCache) GetOrLoad(id string, headSeq uint64, load func() ([]event.S
 		return nil, err
 	}
 	entry := SummarizeSessionEvents(records, headSeq)
-	if c != nil && headSeq > 0 {
-		c.mu.Lock()
-		c.sessions[id] = entry
-		c.mu.Unlock()
+	if c != nil && headSeq != 0 && entry.headSeq == headSeq {
+		c.publish(id, entry)
 	}
 	return entry, nil
 }
 
-func SummarizeSessionEvents(records []event.Seqd, headSeq uint64) *CachedSessionSpend {
-	forkOf, allKeys := collectAllUsageKeys(records)
-	active := collectActiveUsage(event.ActivePath(records))
-	return &CachedSessionSpend{
-		headSeq: headSeq,
-		forkOf:  forkOf,
-		allKeys: allKeys,
-		active:  active,
+func (c *SpendCache) publish(id string, entry *CachedSessionSpend) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if current := c.sessions[id]; current == nil || current.headSeq < entry.headSeq {
+		c.sessions[id] = entry
 	}
 }
 
-func collectAllUsageKeys(records []event.Seqd) (string, map[spendUsageKey]struct{}) {
-	forkOf := ""
-	keys := make(map[spendUsageKey]struct{})
-	for _, rec := range records {
+func SummarizeSessionEvents(records []event.Seqd, headSeq uint64) *CachedSessionSpend {
+	entry := &CachedSessionSpend{allKeys: make(map[spendUsageKey]struct{})}
+	for i, rec := range records {
+		if headSeq != 0 && (rec.Seq > headSeq || rec.Seq != entry.headSeq+1) {
+			records = records[:i]
+			break
+		}
+		entry.headSeq = rec.Seq
 		switch e := rec.Event.(type) {
 		case event.SessionCreated:
-			forkOf = e.ForkOf
+			entry.forkOf = e.ForkOf
 		case event.AssistantMessage:
-			if e.Usage != (event.Usage{}) && (e.TurnID != "" || e.ItemID != "") {
-				keys[spendUsageKey{turnID: e.TurnID, itemID: e.ItemID}] = struct{}{}
+			key := spendUsageKey{turnID: e.TurnID, itemID: e.ItemID}
+			if e.Usage != (event.Usage{}) && key != (spendUsageKey{}) {
+				entry.allKeys[key] = struct{}{}
 			}
 		}
 	}
-	return forkOf, keys
+	entry.active = collectActiveUsage(event.ActivePath(records))
+	return entry
 }
 
 func collectActiveUsage(path []event.Seqd) []spendActiveUsage {
@@ -310,16 +309,15 @@ func replayJournalSessionEvents(store *journal.Store, sessionID string) ([]event
 	err := store.Replay(sessionID, func(seq uint64, raw []byte) error {
 		ev, decErr := event.Decode(raw)
 		if decErr != nil {
-			return nil
+			return &journal.DamageError{Session: sessionID, Seq: seq}
 		}
 		records = append(records, event.Seqd{Seq: seq, Event: ev})
 		return nil
 	})
 	if err != nil {
-		if _, damaged := errors.AsType[*journal.DamageError](err); damaged {
-			return nil, nil
+		if _, damaged := errors.AsType[*journal.DamageError](err); !damaged {
+			return nil, fmt.Errorf("usage: replay %s: %w", sessionID, err)
 		}
-		return nil, fmt.Errorf("usage: replay %s: %w", sessionID, err)
 	}
 	return records, nil
 }
