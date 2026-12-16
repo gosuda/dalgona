@@ -728,9 +728,15 @@ That button saves the same source that Copy code copies, without the clipboard s
 
 ## D13. Distinguish terminal state from command logs
 
+At every verbosity, [command records](native-components.md#c38-command-row) and [tool records](native-components.md#c39-tool-row) MUST start collapsed.
+They MUST hide output bodies and structured tool arguments until explicit disclosure.
+A failed record MUST retain its state and compact diagnostic without opening an output tail.
+Details MUST disclose only the selected call at the chosen verbosity.
+[Open full text](native-components.md#c19-full-output-review) MUST recover the complete selected non-private row, including spilled output.
+Private `ask` content MUST stay out of generic documents, Find, and Full text.
+
 Explicit command disclosure MUST render recorded command output as document content.
-Collapsed command records MUST keep recorded output bodies hidden until explicit disclosure.
-Their output MUST NOT accept terminal input or claim an interactive session.
+That output MUST NOT accept terminal input or claim an interactive session.
 The current `command/exec` protocol explicitly lacks TTY, input streaming, and resize support.
 
 Recorded command output and recorded tool output MUST follow these safe text rules.
@@ -755,6 +761,7 @@ GUI emulators MUST suppress those replies during rendering, checkpoint import, a
 Reader attachments MUST never generate terminal replies or acquire input authority from output.
 
 The renderer MUST draw changed cells and preserve wide-cell and combining-sequence boundaries.
+Visible terminal cells MUST retain 4.5:1 text contrast after attribute resolution without revealing concealed cells or altering terminal data.
 Selection MUST support character, word, line, and rectangular modes.
 Copy MUST remove terminal control sequences and preserve the selected visible text.
 Search MUST include retained scrollback and identify its bounded scope.

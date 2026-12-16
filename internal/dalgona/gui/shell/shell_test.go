@@ -49,8 +49,8 @@ func TestWideSidebarIsAFullHeightColumnWithinItsWidths(t *testing.T) {
 	if want := image.Rect(0, 0, nav.Dx(), size.Y); nav != want {
 		t.Errorf("sidebar spans %v, want the left column %v", nav, want)
 	}
-	if w := nav.Dx(); w < int(theme.SidebarMinWidth) || w > int(theme.SidebarMaxWidth) {
-		t.Errorf("sidebar is %d wide, want between %v and %v", w, theme.SidebarMinWidth, theme.SidebarMaxWidth)
+	if w := nav.Dx(); w < int(theme.RailMin) || w > int(theme.RailMax) {
+		t.Errorf("sidebar is %d wide, want between %v and %v", w, theme.RailMin, theme.RailMax)
 	}
 }
 

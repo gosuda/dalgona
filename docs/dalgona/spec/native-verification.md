@@ -18,6 +18,7 @@ The record MUST distinguish automated checks, inspection, manual native checks, 
 T02. Tests MUST observe behavior through the relevant boundary.
 Their expected results MUST come from an independent oracle or an explicit contract.
 Source-text assertions, screenshots alone, and a successful build MUST NOT prove interaction behavior.
+Approved frame hashes MUST detect drift independently of required visibility, geometry, keyboard and native accessibility checks.
 The implementation MUST follow [CONTRIBUTE.md](../../../CONTRIBUTE.md) for mutation probes and [REVIEW.md](../../../REVIEW.md) for review evidence.
 
 ## Coverage map

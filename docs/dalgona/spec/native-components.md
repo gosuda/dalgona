@@ -103,7 +103,7 @@ Restoration MUST NOT submit input or repeat a mutation.
 The empty workspace MUST say `Pick a thread or start a new one`.
 When any endpoint is connected, it MUST explain that earlier threads appear in the list.
 When every endpoint lacks a live transport, it MUST offer endpoint recovery.
-Start thread MUST remain focusable while its operation runs and expose its busy state.
+New thread MUST remain focusable while its operation runs and expose its busy state.
 An accessibility action MUST move directly to the transcript without changing its scroll position.
 
 Each window MUST have a stable `windowId` and independent editing and navigation state.
@@ -141,9 +141,10 @@ The UI MUST preserve pending-request ownership when multiple windows or clients 
 
 The list MUST merge threads from every configured endpoint into one navigation surface.
 It MUST group threads by workspace directory under endpoint lane headers when multiple endpoints exist or an endpoint is not connected.
-The sidebar brand, Start thread action, Menu trigger, collapse button, thread filter input, and Waiting filter pill MUST remain pinned above the scrollable list.
+The sidebar brand, New thread action, Menu trigger, collapse button, thread filter input, and Waiting filter pill MUST remain pinned above the scrollable list.
 Threads needing approval or an answer, including root threads with waiting subagents, MUST never hide under search or Waiting filters.
-`Cmd/Ctrl+Shift+A` MUST jump to the next thread awaiting input across endpoints.
+Next request and `Cmd/Ctrl+Shift+A` MUST cycle through known waiting families across endpoints, selecting each family's oldest eligible request.
+Both MUST preserve navigation guards and MUST NOT present incomplete coverage as zero.
 Each lane header MUST show the endpoint label and phase word defined by [native design](native-design.md).
 The seven phases MUST remain independent, and `Idle` MUST NOT appear as a loss.
 
@@ -173,7 +174,7 @@ Its cached projections MUST remain read-only until that endpoint reconnects.
 An idle-evicted lane MUST retain its cached rows and `Idle` phase without a loss notice.
 Other lanes MUST remain live.
 A disconnected lane MUST NOT claim that no threads exist.
-An empty connected lane MUST offer Start thread.
+An empty connected lane MUST offer New thread.
 Opening a different thread MUST use the explicit queued-follow-up decision in C13.
 It MUST NOT disconnect or reconnect any endpoint.
 A disappearing focused row MUST return focus to the composer or transcript.
@@ -246,11 +247,11 @@ Rate-limit waiting, elapsed time, and reduced motion MUST follow the design cont
 ## C05: Status band
 
 The band MUST retain model, effort, approval, sandbox, folder, queue, context, and mark in that order.
-It MUST respect `statusHide`, except model MUST remain visible.
+It MUST respect `statusHide` except for model.
 Activating the model MUST open C24.
 Activating the folder item MUST open an anchored location popover showing the full working directory and a Copy path action.
-Activating another status value MUST open a compact details view containing its complete value.
-That view MUST make hidden-by-width values available without widening the shell.
+Activating another status value MUST open Status, a compact details view containing its complete value.
+Status MUST expose all width-hidden values without widening the shell, including model at minimum size with enlarged text.
 
 The band MUST omit effort when the selected model offers fewer than two choices.
 Without a turn report, effort MUST use the thread setting, then the endpoint setting, then the model default.
@@ -351,7 +352,6 @@ The [platform contract](native-platform.md) defines platform delivery and activa
 Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue, interrupt guard, recall, and `!` and `!!` shell entry. It also implements `Ctrl+G` external editing, `Shift+Tab` mode cycling, and `Ctrl+R` reverse history search. The state owner runs each command from a `RunShell` intent and reports it in `ShellRuns`.
 
 The composer MUST present a unified rounded surface card with visible placeholder text, an inline footer toolbar, and a compact help line.
-Its primary control MUST retain focus identity while its label changes.
 The inline footer MUST expose quick selectors for model, effort, approval, and sandbox.
 The effort selector and Shift+Tab MUST follow the order of the selected model's `supportedReasoningEfforts` and cycle from the setting, not the picked level.
 On an open thread, an effort change MUST set the `default` role through `dalgona/role/set` with `scope:"thread"` and the thread ID.
@@ -365,6 +365,7 @@ A start result MUST NOT replace a selection or an effective report that the thre
 Each `turn/start` MUST send the selected `sandboxPolicy` without changing global `settings.toml`.
 Without an explicit selection, the client MUST omit `sandboxPolicy`.
 While a turn runs with an empty draft, the primary button MUST become destructive Interrupt and switch to Steer once input is entered.
+The primary control MUST preserve focus identity through this switch and every other label change.
 Slash command and file completion popups MUST float above the composer card without shifting the editor vertically.
 Dragging files over the composer MUST highlight its border with the accent color.
 Every editor MUST follow the IME and accessibility rules in [native design](native-design.md).
@@ -691,7 +692,7 @@ This native wording intentionally replaces the browser's session terminology.
 
 While a command or file approval owns focus, `y`, `a`, and `n` MUST invoke its corresponding decision.
 Approval cards MUST approve on `Cmd/Ctrl+Enter` when no modal or editor claims Enter.
-Approval cards MUST animate arrival over `motionEnter`, show a details scrollbar, and offer an optional inline decline note.
+Approval cards MUST animate only eligible pointer entry over `motionEnter`, show a details scrollbar and offer an optional inline decline note.
 Submitting a decline note MUST send the wire `decline` decision and steer the thread with the entered note.
 Escape in those cards MUST cancel and interrupt immediately.
 The composer interrupt guard MUST NOT apply to a focused request.
@@ -703,11 +704,14 @@ The composer MUST yield height down to its label and one field row before shrink
 When necessary, the dock MUST scroll without losing any action.
 At 900 by 600 or larger, long approval commands MUST leave all decision actions visible before scrolling. The composer MAY scroll below the viewport to preserve those actions.
 The details region MUST NOT create its own Tab stop.
+At minimum size the primary action and More actions MUST precede the retained scrollable draft, with all secondary actions reachable on the same decision surface.
 Title or action focus MUST route arrows, PageUp, PageDown, Home, and End to details scrolling.
-Arrow and page scrolling MUST preserve the registered request step measurements.
-The card MUST take title focus on arrival unless an editor or modal owns focus.
+The arrow step MUST be 48 dp (`requestScrollStep`).
+The page step MUST equal details height minus 48 dp, with a 48-dp minimum.
+Even when the card and dock fit the window, overflowing details MUST remain scrollable.
+Under [V11](native-design.md#v11-focus-and-keyboard-ownership), the foreground card MUST take title focus on arrival unless an editor, modal, or other control owns input.
+In that case, the foreground card MUST take title focus when that owner releases input.
 The active card MUST retain its draft through local submission and restore focus after resolution.
-Card and dock fit alone MUST NOT imply every detail fits the window without scrolling.
 
 Sandbox choice MUST remain a separate request type.
 It MUST show the missing-sandbox cause and distinct Accept and Dangerously accept choices matched by option identity rather than hardcoded English copy.
@@ -889,16 +893,17 @@ The viewer MUST distinguish missing content from empty output.
 
 ## C20: Common panel
 
-Status: `internal/dalgona/gui/panel` exports `Frame`, `Content`, `Button`, `Choice`, `Check`, `ThreadContext`, and `EndpointContext`. The package implements the elevated card, pinned title, context line, `Esc` keycap, body-only scrolling, Tab trap, and unified dismiss routing. It implements the permanent Close or Cancel action and busy progress against headless tests. The shell panel host restores focus. Text fields use `platform.Editor`. The V12 composition gate stays with its hardware checks.
+Status: `internal/dalgona/gui/panel` exports `Frame`, `Content`, `Button`, `Choice`, `Check`, `ThreadContext`, and `EndpointContext`. The package implements the elevated card, pinned title, context line, `Esc` keycap, body-only scrolling, Tab trap, and unified dismiss routing. It implements the permanent Close or Cancel action and busy progress against headless tests. The shell panel host restores focus. The V12 composition gate stays with its hardware checks.
 
-Every modal panel MUST use one pinned header with title, context line, and `Esc` hint, a scrollable body, and a reachable footer.
+Text fields use `editor.Editor`.
+Every modal panel MUST use one pinned header with title and `Esc` hint, a scrollable body, context per V07 and a reachable footer.
 Standard form and picker modals MUST cap width at `statusCompactWidth` while wide review, changes, code, terminal, and management modals keep `modalMaxWidth`.
-Modal entry MUST scale from `enterScale` over `motionEnter` (instant under reduced motion) and MUST attach a visible scrollbar on body overflow.
+Modal entry and overflow MUST follow V07, including instant keyboard and reduced-motion entry.
 When embedded in the docked right inspection drawer, `panel.Frame` MUST render full-bleed without a scrim, outer modal margin, or enter-scale animation.
 Docked `panel.Frame` controls MUST NOT steal focus from the composer or claim the single solid point fill.
 Clicking the scrim backdrop outside a clean or read-only modal MUST route through the unified dismiss callback without affecting protected auth or terminal dialogs.
 Only the body MUST scroll when the panel exceeds the client area.
-Tab and Shift+Tab MUST remain inside the active panel.
+Only a modal panel MUST trap Tab and Shift+Tab.
 Escape MUST route through the panel dismiss callback unless an active composition or terminal viewport owns it.
 Every state MUST retain an explicit Close or Cancel action.
 Busy controls MUST expose progress and reject duplicate activation.
@@ -980,7 +985,7 @@ The documented control shortcuts below MUST remain available on every supported 
 | Transcript find field | Enter, Escape | Go to the next match, or close the field. |
 | Modal or full viewer | Escape | Close and restore focus. |
 | Inspection drawer | Shift+Ctrl+D | Toggle the inspection drawer. |
-| All dialogs | Tab, Shift+Tab | Traverse contained controls. |
+| Modal panels | Tab, Shift+Tab | Traverse contained controls. |
 
 The C23 key list MUST explain that navigation does not submit an answer.
 The C23 key list MUST direct users to C16 for per-question Skip and dirty-dismissal confirmation.
@@ -1004,7 +1009,7 @@ Selecting a different authenticated candidate MUST call `dalgona/decider/set`, t
 Activating the current decider MUST check it again without saving.
 The row MUST read `<selection> · <state>`.
 `<selection>` MUST be `Automatic · <label>` when nothing is saved, and `<label>` when a decider is saved.
-`<state>` MUST be `Not checked`, `Checking`, `Ready`, `Unavailable`, or `Sign in with /login <provider>`.
+`<state>` MUST be `Not checked`, `Checking`, `Ready`, `Unavailable`, or `Log in with /login <provider>`.
 `Ready` MUST follow a successful check of that exact value in this panel visit.
 For Automatic, the panel MUST wait for the paired list response to confirm the selection and resolved model before announcing `Ready`.
 `Unavailable` MUST show the check error below the row label and include it in the accessible description.
@@ -1608,7 +1613,7 @@ Failures MUST remain in the panel.
 
 ## Wave 2D and 2E surface parity
 
-- `/login` MUST group rows under `Signed in`, `Providers`, and `Runners`.
+- `/login` MUST group rows under `Logged in`, `Providers`, and `Runners`.
 - `/model` MUST select a single model and effort without duplicating Presets.
 - `/preset` MUST support `global` and `thread` scopes, with `Reset` restoring `Inherited` global values.
 - `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.

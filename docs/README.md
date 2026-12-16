@@ -144,7 +144,7 @@ Each decision file states its Invariant, Scope, and Enforcement. It MAY end with
 
 ### Batteries (dalgona)
 
-- [Native Gio client](dalgona/decisions/native-client.md): direct Go client integration, complete native scope, and web design inheritance.
+- [Native Gio client](dalgona/decisions/native-client.md): client boundaries, pane geometry, foreground decisions, and native access to every control.
 - [Ratchet](dalgona/decisions/ratchet.md): host-owned eval gate in the dalgona battery.
 - [Sandbox services](dalgona/decisions/sandbox-services.md): the Service seam, box lifecycle, and persistence contracts.
 - [Web toolchain](dalgona/decisions/web-toolchain.md): TypeScript compatibility with the Svelte tools.

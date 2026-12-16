@@ -243,7 +243,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Card|Padding 20 px. Radius 12 px. Border 1 px. Flex column.|n/a|Fill `surface`. Border `line`|
 |Approval card|Padding 24 px.|n/a|As card|
 |Card title|Margin 0.|Bricolage Grotesque, weight 600, 26 px, line height 32/26|`text`|
-|Command block|Top margin 22 px. Minimum height 112 px. Padding 18 px 20 px. Left border 4 px. Flex column, centred vertically.|n/a|Fill `tone`. Left border `text`|
+|Command block|Top margin 22 px. Minimum height 112 px. Compact native commands MUST use measured content height instead of the Board minimum. Padding 18 px 20 px. Left border 4 px. Flex column, centred vertically.|n/a|Fill `tone`. Left border `text`|
 |Command|No wrap on the board. Native approval commands MUST wrap.|Monospace, weight 600, 30 px, line height 38/30. Native approval commands MUST use `sizeBody`, `weightText`, and `leadingCode`.|`text`|
 |Working directory|Top margin 5 px.|Monospace, 13 px, line height 20/13|`dim`|
 |Reason|Top margin 18 px.|Hanken Grotesk, 15 px, line height 23/15|`text`|
@@ -254,7 +254,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Shortcut key|n/a|Monospace, 12 px|Inherits the label|
 |Label|n/a|Hanken Grotesk, weight 600, 12 px, line height 16/12|`dim`|
 |Question title|Top margin 6 px. Bottom margin 12 px.|Bricolage Grotesque, weight 600, 22 px, line height 27/22|`text`|
-|Option|Height 54 px. Border 1 px. Radius 8 px. Padding 7 px 11 px. Columns 20 px and `minmax(0,1fr)`. Rows 20 px and 17 px. Column gap 9 px.|n/a|Border `line`|
+|Option|Height 54 px. Border 1 px. Radius 8 px. Padding 7 px 11 px. Columns 20 px and `minmax(0,1fr)`. Rows 20 px and 17 px. Column gap 9 px.|n/a|Border `line` on the Board and `strong` for interactive native options.|
 |Option mark|16 px circle. Border 1 px. Top margin 5 px. Spans two rows. Centred.|n/a|Border `strong`|
 |Selected option|Fill `tone`. Leading bar 2 px wide. Radio dot 8 px inside the mark.|n/a|Fill `tone`. Bar and dot `text`|
 |Option choice|n/a|Hanken Grotesk, weight 600, 14 px, line height 19/14|`text`|
@@ -336,6 +336,9 @@ Idle ambient motion remains limited to the breathing dot and the elapsed counter
 A duration has one form. Under one second in a finished row: `<n> ms`. Under one minute: `<s>s`. Under one hour: `<m>m <ss>s`. From one hour: `<h>h <mm>m`. A ticking duration sits in a field of 7 cells, right-aligned. Token counts are not shown. There are two exceptions. The refusal text of a rate-limit wait reads `rate limited for <s> s, over the <limit> s wait limit`. The retry countdown of a rate-limit wait always shows minutes and seconds, also under one minute: `rate limited · retrying in <m>m <ss>s · esc stops`.
 
 The state words are written in sentence case. The terminal's state-word field MUST be at least 8 cells wide. It MUST fit the word and a trailing space. Both clients use the same words.
+
+Use Threads for navigation, New thread for creation, and Log in, Logged in and Log out for authentication.
+Native state marks `: Ready`, `▪ Working`, `? Waiting`, `+ Done`, `x Failed`, `- Declined`, `/ Stopped`, `~ Timed out` and `! Offline` MUST accompany their words and remain silent to assistive technology.
 
 |Word|Colour and form|
 |---|---|

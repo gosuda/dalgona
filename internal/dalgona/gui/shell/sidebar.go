@@ -30,10 +30,7 @@ import (
 
 const (
 	sidebarDefaultWidth theme.Dp = 272
-	sidebarMinResize    theme.Dp = 200
-	sidebarMaxResize    theme.Dp = 420
 	sidebarResizeEdge   theme.Dp = 4
-	narrowDrawerCap     theme.Dp = 304
 
 	sidebarToggleLabel   = "Show sidebar"
 	sidebarCollapseLabel = "Hide sidebar"
@@ -86,7 +83,7 @@ func clampSidebarWidth(w int) int {
 	if w <= 0 {
 		return int(sidebarDefaultWidth)
 	}
-	return min(max(w, int(sidebarMinResize)), int(sidebarMaxResize))
+	return min(max(w, int(theme.RailMin)), int(theme.RailMax))
 }
 
 func (st *sidebarState) ensureFilter() *platform.Editor {
@@ -187,14 +184,14 @@ func (s *Shell) updateDrawerScrim(gtx layout.Context) {
 
 func (s *Shell) sidebarLimit(gtx layout.Context) int {
 	if !s.drawerDocked() {
-		return int(sidebarMaxResize)
+		return int(theme.RailMax)
 	}
 	room := gtx.Constraints.Max.X - chrome.Dp(gtx, theme.WorkspaceMinWidth) - chrome.Dp(gtx, theme.DrawerMinWidth)
-	return min(int(sidebarMaxResize), int(float32(room)/max(gtx.Metric.PxPerDp, 0.01)))
+	return min(int(theme.RailMax), int(float32(room)/max(gtx.Metric.PxPerDp, 0.01)))
 }
 
 func (s *Shell) updateSidebarResize(gtx layout.Context) {
-	limits := dividerRange{int(sidebarMinResize), s.sidebarLimit(gtx), 1}
+	limits := dividerRange{int(theme.RailMin), s.sidebarLimit(gtx), 1}
 	current := min(s.sidebar.width, limits.upper)
 	if next := limits.width(gtx, &s.sidebar.resize, current); next != current {
 		s.setSidebarWidth(gtx, next)
@@ -498,7 +495,7 @@ func (s *Shell) layoutNarrowDrawer(gtx layout.Context, f frame) {
 	scrimStack := clip.Rect(scrim).Push(gtx.Ops)
 	s.sidebar.scrim.Add(gtx.Ops)
 	scrimStack.Pop()
-	drawerW := min(chrome.Dp(gtx, narrowDrawerCap), max(chrome.Dp(gtx, theme.SidebarMinWidth), size.X-chrome.Dp(gtx, theme.Space8)))
+	drawerW := min(chrome.Dp(gtx, theme.ThreadListStackCap), max(chrome.Dp(gtx, theme.RailMin), size.X-chrome.Dp(gtx, theme.Space8)))
 	drawerW = min(drawerW, size.X)
 	shownW := int(math.Round(float64(drawerW) * float64(progress)))
 	if shownW <= 0 {

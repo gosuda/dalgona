@@ -210,8 +210,6 @@ func TestRemOriginTokensUseTheSixteenPixelBaseline(t *testing.T) {
 		value Dp
 		rem   float32
 	}{
-		{"sidebarMinWidth", SidebarMinWidth, 16},
-		{"sidebarMaxWidth", SidebarMaxWidth, 19},
 		{"transcriptMaxWidth", TranscriptMaxWidth, 56},
 		{"shellStackWidth", ShellStackWidth, 52},
 		{"threadListStackCap", ThreadListStackCap, 18},
@@ -645,8 +643,8 @@ func goNativeOnlyScalars() map[string]float64 {
 		"windowDefaultHeight":   float64(WindowDefaultHeight),
 		"windowMinWidth":        float64(WindowMinWidth),
 		"windowMinHeight":       float64(WindowMinHeight),
-		"sidebarMinWidth":       float64(SidebarMinWidth),
-		"sidebarMaxWidth":       float64(SidebarMaxWidth),
+		"railMin":               float64(RailMin),
+		"railMax":               float64(RailMax),
 		"transcriptMaxWidth":    float64(TranscriptMaxWidth),
 		"shellStackWidth":       float64(ShellStackWidth),
 		"threadListStackCap":    float64(ThreadListStackCap),
