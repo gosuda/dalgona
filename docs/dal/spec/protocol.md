@@ -405,6 +405,13 @@ Turn objects carry `startedAt` and `completedAt` as Unix seconds, and `durationM
 
 The effort notification MUST follow successful request resolution, not `turn/started`. The server MUST ignore an effort event for a different turn. The first resolution MUST notify, including an empty effort. Unchanged resolutions in later rounds MUST NOT notify again. Turn start and completion MUST clear the resolved effort.
 
+An approval request MUST NOT start the execution clock or admit command output.
+Command deltas MUST contain complete UTF-8 scalars and belong to a running call.
+A prepared call MUST replace its proposed arguments, including any deferred reference.
+Replay MUST include a declined nested call exactly once even when no start was sent.
+Each call ID MUST produce one completion per turn. A later turn MAY reuse that ID.
+A private question MUST NOT expose arguments, answers or spill references through tool details.
+
 The tool class sets the item kind. Class `exec` gives `commandExecution`. Class `edit` gives `fileChange` with one change per file. Class `remote` gives `mcpToolCall` with the tool name `<server>__<tool>` after the MCP name rule. Any other tool gives `dynamicToolCall`. A call that completes without a start, with a `decline` or `cancel` decision, has status `declined` for `commandExecution` and `fileChange`. For other kinds, that call has status `failed`. Its output is the decline reason.
 
 A declined `fileChange` MUST report empty `changes` and the decision reason in `aggregatedOutput`. When the call identifies targets, `arguments.paths` MUST list only their masked paths in proposal order. The item MUST NOT include patch contents.

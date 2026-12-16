@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/textdiff"
+	"github.com/gosuda/dalgona/internal/dal/tool/ask"
 	"github.com/gosuda/dalgona/internal/dal/tool/patch"
 	model "github.com/gosuda/dalgona/llm"
 )
@@ -35,6 +37,11 @@ type fieldBlobs map[string]*event.BlobRef
 type commandLine struct {
 	command string
 	cwd     string
+}
+
+type toolExecution struct {
+	started time.Time
+	carry   string
 }
 
 type sink interface {
@@ -62,7 +69,8 @@ type tracker struct {
 	classes    map[string]string
 	approvals  map[string]string
 	declined   map[string]bool
-	callAt     map[string]time.Time
+	settled    map[string]bool
+	executions map[string]toolExecution
 	usage      rpc.ThreadTokenUsage
 	price      func(modelID string) (model.Price, bool)
 	modelID    string
@@ -83,8 +91,8 @@ func newTracker(threadID string, load func(*event.BlobRef) ([]byte, error), chil
 	return &tracker{
 		threadID: threadID, load: load, childCwd: childCwd, keywords: keywords, log: log,
 		items: map[string]*rpc.Item{}, calls: map[string]event.ToolCall{}, classes: map[string]string{},
-		approvals: map[string]string{}, declined: map[string]bool{},
-		callAt: map[string]time.Time{}, blobs: map[string]fieldBlobs{},
+		approvals: map[string]string{}, declined: map[string]bool{}, settled: map[string]bool{},
+		executions: map[string]toolExecution{}, blobs: map[string]fieldBlobs{},
 	}
 }
 
@@ -127,7 +135,7 @@ type sourcedCollector struct {
 }
 
 func (c sourcedCollector) item(method, turnID string, it *rpc.Item) {
-	if refs := c.tracker.blobs[it.ID]; refs != nil {
+	if refs := c.tracker.blobs[it.ID]; method == methodItemCompleted && refs != nil {
 		c.kept[it.ID] = refs
 	}
 	c.collector.item(method, turnID, it)
@@ -139,6 +147,7 @@ func (t *tracker) collectSourced(events []event.Seqd) ([]rpc.Turn, map[string]fi
 	for _, e := range events {
 		t.apply(e.Seq, e.Event)
 	}
+	maps.Copy(c.kept, t.blobs)
 	return c.result(), c.kept
 }
 
@@ -234,6 +243,7 @@ func (t *tracker) turnCompleted(_ uint64, ev event.Event) {
 func (t *tracker) beginTurn(e event.TurnStarted) {
 	t.turn, t.lastTurn, t.turnAt = e.TurnID, e.TurnID, e.StartedAt
 	t.turnEffort, t.autoEffort = nil, false
+	clear(t.settled)
 }
 
 func (t *tracker) resolvedEffort(_ uint64, ev event.Event) {
@@ -252,6 +262,11 @@ func (t *tracker) endTurn() {
 	t.turnEffort, t.autoEffort = nil, false
 	t.turnAt = time.Time{}
 	clear(t.items)
+	clear(t.calls)
+	clear(t.classes)
+	clear(t.approvals)
+	clear(t.declined)
+	clear(t.executions)
 	clear(t.blobs)
 }
 
@@ -408,13 +423,21 @@ func (t *tracker) reasoningDelta(itemID, delta string) {
 }
 
 func (t *tracker) execOutput(callID, delta string) {
-	it, open := t.items[callID]
-	if !open || it.Type != rpc.KindCommand {
+	run, started := t.executions[callID]
+	if it := t.items[callID]; !started || it == nil || it.Type != rpc.KindCommand {
+		return
+	}
+	text, carry := splitCommandDelta(run.carry + delta)
+	if carry != run.carry {
+		run.carry = carry
+		t.executions[callID] = run
+	}
+	if text == "" {
 		return
 	}
 	turnID := t.currentTurn()
 	t.sink.notify("item/commandExecution/outputDelta", func() rpc.Encoder {
-		return rpc.CommandExecutionOutputDeltaNotification{ThreadID: t.threadID, TurnID: turnID, ItemID: callID, Delta: delta}
+		return rpc.CommandExecutionOutputDeltaNotification{ThreadID: t.threadID, TurnID: turnID, ItemID: callID, Delta: text}
 	})
 }
 
@@ -437,6 +460,10 @@ func (t *tracker) sandboxChosen(_ uint64, ev event.Event) {
 
 func (t *tracker) toolItem(call event.ToolCall, class string, files []event.FileChange, line commandLine) *rpc.Item {
 	it := &rpc.Item{Type: toolKind(call.Name, class), ID: call.ID, Tool: call.Name, Status: rpc.StatusInProgress}
+	if call.Name == ask.Name {
+		it.Arguments = jsontext.Value(`{}`)
+		return it
+	}
 	if it.Type == rpc.KindFileChange {
 		it.Changes = t.fileChanges(files)
 		return it
@@ -445,11 +472,21 @@ func (t *tracker) toolItem(call event.ToolCall, class string, files []event.File
 	switch it.Type {
 	case rpc.KindCommand:
 		line = t.commandLine(call, it.Arguments, line)
-		it.Command, it.Cwd = line.command, cmp.Or(line.cwd, t.created.Cwd)
+		it.Command = t.commandField(line.command)
+		it.Cwd = t.commandField(cmp.Or(line.cwd, t.created.Cwd))
 	case rpc.KindMCP:
 		it.Server, it.Tool, _ = strings.Cut(call.Name, "__")
 	}
 	return it
+}
+
+func (t *tracker) commandField(text string) string {
+	masked, err := t.maskTarget(text)
+	if err != nil {
+		t.log.Warn("rpc: mask command field", "error", err)
+		return "[redacted]"
+	}
+	return masked
 }
 
 func (t *tracker) commandLine(call event.ToolCall, shown jsontext.Value, line commandLine) commandLine {
@@ -524,37 +561,31 @@ func (t *tracker) openCall(callID string) *rpc.Item {
 func (t *tracker) toolStarted(_ uint64, ev event.Event) {
 	e, _ := ev.(event.ToolStarted)
 	call := event.ToolCall{ID: e.CallID, Name: e.Tool, Args: e.Args, ArgsBlob: e.ArgsBlob}
+	delete(t.blobs, e.CallID)
 	fresh := t.toolItem(call, e.Class, e.Files, commandLine{command: e.Command, cwd: e.Cwd})
-	if !e.StartedAt.IsZero() {
-		t.callAt[e.CallID] = e.StartedAt
-	}
+	t.executions[e.CallID] = toolExecution{started: e.StartedAt}
+	t.calls[e.CallID] = call
 	if it, ok := t.items[e.CallID]; ok {
 		*it = *fresh
 		return
 	}
-	t.calls[e.CallID] = call
 	t.items[e.CallID] = fresh
 	t.sink.item(methodItemStarted, e.TurnID, fresh)
 }
 
 func (t *tracker) toolCompleted(_ uint64, ev event.Event) {
 	e, _ := ev.(event.ToolCompleted)
-	it := t.openCall(e.CallID)
-	switch {
-	case e.OK:
-		it.Status = rpc.StatusCompleted
-	case t.declined[e.CallID] && (it.Type == rpc.KindCommand || it.Type == rpc.KindFileChange):
-		it.Status = rpc.StatusDeclined
-		if it.Type == rpc.KindFileChange {
-			it.Changes = nil
-			it.Arguments = t.declinedTargets(t.calls[e.CallID])
-		}
-	default:
-		it.Status = rpc.StatusFailed
+	if t.settled[e.CallID] {
+		return
 	}
-	it.Output, it.ExitCode = e.Output, e.ExitCode
-	it.Spill = outputSpill(e.Spill)
-	t.finishDuration(it, e.CallID, e.CompletedAt)
+	t.settled[e.CallID] = true
+	it := t.openCall(e.CallID)
+	run, started := t.executions[e.CallID]
+	t.setToolStatus(it, e, started)
+	if !run.started.IsZero() && !e.CompletedAt.IsZero() {
+		it.DurationMs = new(e.CompletedAt.Sub(run.started).Milliseconds())
+	}
+	projectToolResult(it, e)
 	turnID := t.currentTurn()
 	argsBlob := t.blobs[e.CallID][fieldArguments]
 	t.complete(turnID, it)
@@ -565,6 +596,7 @@ func (t *tracker) toolCompleted(_ uint64, ev event.Event) {
 	delete(t.calls, e.CallID)
 	delete(t.classes, e.CallID)
 	delete(t.declined, e.CallID)
+	delete(t.executions, e.CallID)
 }
 
 func proposedPaths(raw jsontext.Value) []string {
@@ -633,14 +665,19 @@ func durationMs(from, to time.Time) int64 {
 	return to.Sub(from).Milliseconds()
 }
 
-func (t *tracker) finishDuration(it *rpc.Item, callID string, completed time.Time) {
-	started, ok := t.callAt[callID]
-	delete(t.callAt, callID)
-	if !ok || completed.IsZero() {
-		return
+func (t *tracker) setToolStatus(it *rpc.Item, e event.ToolCompleted, started bool) {
+	switch {
+	case e.OK:
+		it.Status = rpc.StatusCompleted
+	case !started && t.declined[e.CallID] && (it.Type == rpc.KindCommand || it.Type == rpc.KindFileChange):
+		it.Status = rpc.StatusDeclined
+		if it.Type == rpc.KindFileChange {
+			it.Changes = nil
+			it.Arguments = t.declinedTargets(t.calls[e.CallID])
+		}
+	default:
+		it.Status = rpc.StatusFailed
 	}
-	ms := completed.Sub(started).Milliseconds()
-	it.DurationMs = &ms
 }
 
 func (t *tracker) plan(turnID string, args jsontext.Value) {
