@@ -64,7 +64,7 @@ func sameSize(old []byte, body string) string {
 	return body[:len(old)]
 }
 
-func mutatePropertyFile(t *testing.T, rng *rand.Rand, ws, name string) {
+func mutatePropertyFile(t *testing.T, rng *rand.Rand, ws, name string) bool {
 	t.Helper()
 	path := filepath.Join(ws, filepath.FromSlash(name))
 	switch rng.IntN(6) {
@@ -74,11 +74,16 @@ func mutatePropertyFile(t *testing.T, rng *rand.Rand, ws, name string) {
 		writeBuildFiles(t, ws, map[string]string{name: propertyContent(rng)})
 	case 2:
 		removePropertyFile(t, path)
+		return false
 	case 3:
 		renamePropertyFile(t, path)
+		return false
 	case 4:
 		mutateWithRestoredMtime(t, rng, ws, name)
+	default:
+		return false
 	}
+	return true
 }
 
 func mutateSameSize(t *testing.T, rng *rand.Rand, ws, name string) {
@@ -118,15 +123,20 @@ func mutateWithRestoredMtime(t *testing.T, rng *rand.Rand, ws, name string) {
 	}
 }
 
-func mutatePropertyTree(t *testing.T, rng *rand.Rand, ws string, names []string) {
+func mutatePropertyTree(t *testing.T, rng *rand.Rand, ws string, names []string) map[string]bool {
 	t.Helper()
+	rewritten := make(map[string]bool, len(names))
 	for _, name := range names {
-		mutatePropertyFile(t, rng, ws, name)
+		if mutatePropertyFile(t, rng, ws, name) {
+			rewritten[name] = true
+		}
 		if rng.IntN(len(names)) == 0 {
 			writeBuildFiles(t, ws, map[string]string{name: propertyContent(rng)})
+			rewritten[name] = true
 		}
 	}
 	writeBuildFiles(t, ws, map[string]string{"racy/new.txt": propertyContent(rng)})
+	return rewritten
 }
 
 func propertyArgs(rng *rand.Rand) args {
@@ -164,7 +174,8 @@ func TestIndexedGrepEqualsScan(t *testing.T) {
 			start = start.Add(-time.Hour)
 		}
 		dir := buildTestIndex(t, ws, start, 1<<30)
-		mutatePropertyTree(t, rng, ws, names)
+		rewritten := mutatePropertyTree(t, rng, ws, names)
+		recordEarlierChangeTimes(t, dir, rewritten)
 		clock := clockAt(start)
 		if rng.IntN(4) == 0 {
 			clock = freshness{Now: time.Now().UnixNano(), Racy: racyWindow.Nanoseconds()}

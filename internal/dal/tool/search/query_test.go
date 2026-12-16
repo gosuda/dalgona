@@ -28,6 +28,22 @@ func clockAt(start time.Time) freshness {
 	return freshness{Now: start.UnixNano(), Racy: racyWindow.Nanoseconds()}
 }
 
+func recordEarlierChangeTimes(t *testing.T, dir string, rewritten map[string]bool) {
+	t.Helper()
+	if len(rewritten) == 0 {
+		return
+	}
+	m := readBuildManifest(t, dir)
+	for i, entry := range m.Entries {
+		if rewritten[entry.Path] {
+			m.Entries[i].CtimeNS--
+		}
+	}
+	if err := writeManifest(filepath.Join(dir, manifestFile), m); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func requireRow(t *testing.T, text, row string) {
 	t.Helper()
 	if !strings.Contains(text, row) {
@@ -49,21 +65,33 @@ func TestCoveredFileWithChangedSizeIsRead(t *testing.T) {
 	}
 }
 
-func TestCoveredFileWithRestoredMtimeIsRead(t *testing.T) {
-	requireChangeTimes(t)
-	ws := t.TempDir()
-	path := filepath.Join(ws, "a.txt")
-	writeBuildFiles(t, ws, map[string]string{"a.txt": "xxx\n"})
+func rewriteAtSameMtime(t *testing.T, path, body string) {
+	t.Helper()
 	before, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now().Add(time.Hour)
-	dir := buildTestIndex(t, ws, start, 1<<30)
-	writeBuildFiles(t, ws, map[string]string{"a.txt": "yyy\n"})
-	if err := os.Chtimes(path, time.Now(), before.ModTime()); err != nil {
+	if int64(len(body)) != before.Size() {
+		t.Fatalf("rewrite size = %d, want %d", len(body), before.Size())
+	}
+	if err = os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err = os.Chtimes(path, time.Now(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCoveredFileWithRestoredMtimeIsRead(t *testing.T) {
+	requireChangeTimes(t)
+	ws := t.TempDir()
+	path := filepath.Join(ws, "a.txt")
+	writeBuildFiles(t, ws, map[string]string{"a.txt": "xxx\n", "unchanged.txt": "xxx\n"})
+	start := time.Now().Add(time.Hour)
+	dir := buildTestIndex(t, ws, start, 1<<30)
+	requireIndexedRecords(t, readBuildManifest(t, dir), map[string]bool{"a.txt": true, "unchanged.txt": true})
+	recordEarlierChangeTimes(t, dir, map[string]bool{"a.txt": true})
+	rewriteAtSameMtime(t, path, "yyy\n")
 	out := indexedGrep(t, ws, dir, clockAt(start), "yyy")
 	requireRow(t, out.Text, "a.txt:1: yyy")
 	if out.Unindexed != 4 {
@@ -121,12 +149,16 @@ func TestChangedRejectedFileIsCounted(t *testing.T) {
 	writeBuildFiles(t, ws, map[string]string{"long.txt": "yyy" + strings.Repeat("x", 1998) + "\n"})
 	start := time.Now().Add(time.Hour)
 	dir := buildTestIndex(t, ws, start, 1<<30)
-	writeBuildFiles(t, ws, map[string]string{"long.txt": "zzz" + strings.Repeat("x", 1998) + "\n"})
-	info, err := os.Stat(filepath.Join(ws, "long.txt"))
+	requireIndexedRecords(t, readBuildManifest(t, dir), map[string]bool{"long.txt": false})
+	recordEarlierChangeTimes(t, dir, map[string]bool{"long.txt": true})
+	path := filepath.Join(ws, "long.txt")
+	rewriteAtSameMtime(t, path, "zzz"+strings.Repeat("x", 1998)+"\n")
+	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := indexedGrep(t, ws, dir, clockAt(start), "zzz")
+	requireRow(t, out.Text, "long.txt:1: zzz")
 	if out.Unindexed != int(info.Size()) {
 		t.Fatalf("Unindexed = %d, want %d for a changed rejected file", out.Unindexed, info.Size())
 	}
