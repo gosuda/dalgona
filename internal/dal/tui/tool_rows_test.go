@@ -2,12 +2,17 @@ package tui
 
 import (
 	json "encoding/json/v2"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/cvt"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -52,6 +57,75 @@ func TestHeldToolFitsResizedScreenWithoutLosingExit(t *testing.T) {
 		t.Fatalf("narrowed print must fit a single closed row: %q", cells)
 	}
 	assertContains(t, entryText(t, m, fixtureItemKey("c")), "private-tail", "8s")
+}
+
+func checkToolLinkRow(t *testing.T, m *model, state, want string) {
+	t.Helper()
+	m.screen.profile = colorprofile.TrueColor
+	chunk, ok := m.nextChunk(10)
+	cells := toolCells(t, chunk, m.screen.width, 12)
+	if !ok || len(m.out.pending) != 0 || strings.Contains(cells, "\n") || !strings.HasSuffix(cells, ansi.Strip(want)) {
+		t.Fatalf("expected one closed row ending in %q, got %q", ansi.Strip(want), cells)
+	}
+	assertContains(t, cells, state)
+	if !strings.Contains(chunk, want) || strings.Count(chunk, "\x1b]8;") != strings.Count(want, "\x1b]8;") {
+		t.Fatalf("expected only the links in %q, got %q", want, chunk)
+	}
+}
+
+func TestToolSummaryClippedURLStaysPlain(t *testing.T) {
+	t.Parallel()
+	const source = "https://example.org/reports/final"
+	m := holdPrints(rowModel(t, 48))
+	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"w","tool":"web_fetch","arguments":{"url":"`+source+`"},"status":"completed"}`)
+	checkToolLinkRow(t, &m, "Done", "https://example.org/rep...")
+	assertContains(t, entryText(t, m, fixtureItemKey("w")), source)
+}
+
+func TestHeldToolLinksOnlyWholeSubjectOrDiagnosticAfterResize(t *testing.T) {
+	t.Parallel()
+	const whole = "https://other.test/page"
+	const source = "https://example.org/reports/final"
+	const clipped = "https://example.org/rep..."
+	link := ansi.SetHyperlink(whole) + whole + ansi.ResetHyperlink()
+	for _, tc := range []struct {
+		name, subject, diagnostic, want string
+	}{
+		{"cut subject", source, whole, clipped + " · " + link},
+		{"cut diagnostic", whole, source, link + " · " + clipped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := holdPrints(rowModel(t, 100))
+			m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"w","tool":"web_fetch","arguments":{"url":"`+tc.subject+`"},"status":"failed","aggregatedOutput":"`+tc.diagnostic+`\nreview-only"}`)
+			assertContains(t, strings.Join(pendingText(m.out.pending), "\n"), tc.subject, tc.diagnostic)
+			m = rawUpdate(t, m, tea.WindowSizeMsg{Width: 74, Height: 12})
+			checkToolLinkRow(t, &m, "Failed", tc.want)
+			assertContains(t, entryText(t, m, fixtureItemKey("w")), tc.subject, tc.diagnostic, "review-only")
+		})
+	}
+}
+
+func TestToolSummaryLinksLiteralButNotSynthesizedFileName(t *testing.T) {
+	t.Parallel()
+	const literal = "./report..."
+	const original = "./report-long.txt"
+	const command = "cat " + literal + " " + original
+	files := linkFixture(t, literal)
+	m := holdPrints(rowModel(t, 45))
+	m.thread.cwd, m.screen.env = files.thread.cwd, files.screen.env
+	if err := os.WriteFile(filepath.Join(m.thread.cwd, original), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := url.URL{Scheme: "file", Host: host, Path: filepath.ToSlash(filepath.Join(m.thread.cwd, literal))}
+	m = notifyItem(t, m, "item/completed", `{"type":"commandExecution","id":"c","command":"`+command+`","status":"completed"}`)
+	want := "cat " + ansi.SetHyperlink(target.String()) + literal + ansi.ResetHyperlink() + " " + literal
+	checkToolLinkRow(t, &m, "Done", want)
+	assertContains(t, entryText(t, m, fixtureItemKey("c")), command)
 }
 
 func TestLocalShellRefitsPendingSummaryAndKeepsReviewOutput(t *testing.T) {

@@ -19,7 +19,8 @@ func (m *model) commitTool(key string, item rpc.Item, children []string) {
 }
 
 func (m *model) commitSummary(key string, summary row, full []string) {
-	lines := m.renderRow(summary)
+	head, _ := m.rowHead(summary, &summary.cuts)
+	lines := []string{head, ""}
 	if full == nil {
 		full = lines
 	}
@@ -69,16 +70,19 @@ func (m *model) rowSuffix(r row, room int) string {
 	return meta
 }
 
-func (s *screenState) rowSubject(r row, room int) string {
+func (s *screenState) rowSubject(r row, room, offset int, cuts *linkCuts) string {
 	if r.diagnostic == "" {
-		return s.fit(r.subject, room)
+		return cuts.fit(s, r.subject, room, offset)
 	}
 	if r.subject == "" || room < 8 {
-		return s.fit(r.diagnostic, room)
+		return cuts.fit(s, r.diagnostic, room, offset)
 	}
 	free := room - 3
 	target := min(s.cells(r.subject), max(free/2, free-s.cells(r.diagnostic)))
-	return s.fit(r.subject, target) + " · " + s.fit(r.diagnostic, free-target)
+	const separator = " · "
+	subject := cuts.fit(s, r.subject, target, offset)
+	diagnostic := cuts.fit(s, r.diagnostic, free-target, offset+len(subject)+len(separator))
+	return subject + separator + diagnostic
 }
 
 func firstDiagnostic(lines []string) string {

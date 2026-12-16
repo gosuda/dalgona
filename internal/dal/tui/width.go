@@ -75,15 +75,25 @@ func (s *screenState) cellsFrom(text string, col int) int {
 	return s.measure(s.expandFrom(text, col))
 }
 
+type fittedText struct {
+	text    string
+	kept    int
+	omitted string
+}
+
 func (s *screenState) fit(text string, n int) string {
+	return s.fitText(text, n).text
+}
+
+func (s *screenState) fitText(text string, n int) fittedText {
 	head := s.expand(s.head(text, n))
 	if len(head) <= n {
-		return head
+		return fittedText{text: head}
 	}
 	if n < 3 {
-		return s.truncate(head, n, "")
+		return s.clip(head, n, "")
 	}
-	return s.truncate(head, n, "...")
+	return s.clip(head, n, "...")
 }
 
 func (s *screenState) head(text string, n int) string {
@@ -109,28 +119,33 @@ func (s *screenState) fitSuffix(text string, room int) string {
 }
 
 func (s *screenState) truncate(text string, n int, tail string) string {
+	return s.clip(text, n, tail).text
+}
+
+func (s *screenState) clip(text string, n int, tail string) fittedText {
 	if s.measure(text) <= n {
-		return text
+		return fittedText{text: text}
 	}
 	keep := n - s.measure(tail)
 	var out strings.Builder
 	used := 0
-	cut := false
+	var result fittedText
 	for text != "" {
 		seq, width := s.step(text)
 		text = text[len(seq):]
-		if cut && !strings.HasPrefix(seq, "\x1b") {
+		if result.omitted != "" && !strings.HasPrefix(seq, "\x1b") {
 			continue
 		}
-		if !cut && width > 0 && used+width > keep {
-			cut = true
+		if result.omitted == "" && width > 0 && used+width > keep {
+			result.kept, result.omitted = out.Len(), seq
 			out.WriteString(tail)
 			continue
 		}
 		used += width
 		out.WriteString(seq)
 	}
-	return out.String()
+	result.text = out.String()
+	return result
 }
 
 func (s *screenState) step(text string) (string, int) {

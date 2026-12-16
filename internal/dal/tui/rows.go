@@ -725,22 +725,29 @@ type row struct {
 	detail    []string
 
 	diagnostic string
+	cuts       linkCuts
 }
 
-func (m *model) renderRow(r row) []string {
+func (m *model) rowHead(r row, cuts *linkCuts) (string, int) {
 	s := &m.screen
 	width := terminalWidth(s.width)
-	lead := s.pad(m.rowMark(r.mark), rowLeadCells) + m.rowState(r.state) + m.rowLabel(r.label)
+	lead := s.expand(s.pad(m.rowMark(r.mark), rowLeadCells) + m.rowState(r.state))
+	lead += m.rowLabel(r.label, len(lead), cuts)
 	room := max(0, width-s.cells(lead))
 	suffix := m.rowSuffix(r, room)
 	subjectWidth := max(0, room-s.cells(suffix))
-	subject := s.rowSubject(r, subjectWidth)
+	subject := s.rowSubject(r, subjectWidth, len(lead), cuts)
 	if suffix != "" {
 		subject = s.pad(subject, subjectWidth)
 	}
 	head := lead + subject + suffix
-	out := []string{strings.TrimRight(s.fit(head, width), " ")}
-	if subjectCut(s, r, subjectWidth) {
+	return strings.TrimRight(cuts.fit(s, head, width, 0), " "), subjectWidth
+}
+
+func (m *model) renderRow(r row) []string {
+	head, subjectWidth := m.rowHead(r, nil)
+	out := []string{head}
+	if subjectCut(&m.screen, r, subjectWidth) {
 		out = append(out, m.bodyRows(r.detail, false)...)
 	}
 	return append(append(out, m.bodyRows(r.body, r.dimBody)...), "")
@@ -854,11 +861,13 @@ func (m *model) rowBody(text string, indent, width int, dim bool) []string {
 	return out
 }
 
-func (m *model) rowLabel(label string) string {
+func (m *model) rowLabel(label string, offset int, cuts *linkCuts) string {
 	if label == "" {
 		return ""
 	}
-	return m.screen.theme.paintBold(roleText, m.screen.fit(label, rowLabelCells)) + " "
+	s := &m.screen
+	painted := s.theme.paintBold(roleText, s.head(label, rowLabelCells))
+	return cuts.fit(s, painted, rowLabelCells, offset) + " "
 }
 
 func (m *model) rowState(word string) string {

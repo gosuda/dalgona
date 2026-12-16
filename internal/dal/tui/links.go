@@ -75,24 +75,59 @@ type linkSpan struct {
 	open       string
 }
 
+const linkChar = `[^\s\p{Z}\p{C}"'\x60<>]`
+
 var (
-	pathLocation = regexp.MustCompile(`:[0-9]+$`)
-	linkToken    = regexp.MustCompile(`(?:^|[\s\p{Z}"'\x60<]|\x1b\[[0-9;:]*m)((?:https?://|\.{0,2}[/\\]|[A-Za-z]:[/\\]|\\\\)[^\s\p{Z}\p{C}"'\x60<>]*)`)
+	pathLocation  = regexp.MustCompile(`:[0-9]+$`)
+	linkToken     = regexp.MustCompile(`(?:^|[\s\p{Z}"'\x60<]|\x1b\[[0-9;:]*m)((?:https?://|\.{0,2}[/\\]|[A-Za-z]:[/\\]|\\\\)` + linkChar + `*)`)
+	linkContinues = regexp.MustCompile("^" + linkChar)
 )
+
+type linkCut struct {
+	at      int
+	partial bool
+}
+
+type linkCuts []linkCut
+
+func (cuts *linkCuts) fit(s *screenState, text string, width, offset int) string {
+	fit := s.fitText(text, width)
+	if cuts != nil && fit.omitted != "" && strings.ContainsAny(fit.text, `/\`) {
+		*cuts = append(*cuts, linkCut{at: offset + fit.kept, partial: linkContinues.MatchString(fit.omitted)})
+	}
+	return fit.text
+}
+
+func tokenEnd(start, end int, cuts []linkCut) int {
+	stop := end + 1
+	for _, cut := range cuts {
+		if start < cut.at && cut.at < stop {
+			stop, end = cut.at, cut.at
+			if cut.partial {
+				end = start
+			}
+		}
+	}
+	return end
+}
 
 type linkCandidate struct {
 	start, end int
 	web        bool
 }
 
-func linkCandidates(line string) []linkCandidate {
+func linkCandidates(line string, cuts ...linkCut) []linkCandidate {
 	if !strings.ContainsAny(line, `/\`) {
 		return nil
 	}
 	var found []linkCandidate
 	for _, match := range linkToken.FindAllStringSubmatchIndex(line, -1) {
-		if c, ok := classifyToken(line[match[2]:match[3]]); ok {
-			c.start, c.end = c.start+match[2], c.end+match[2]
+		start, end := match[2], tokenEnd(match[2], match[3], cuts)
+		if start == end {
+			continue
+		}
+		if c, ok := classifyToken(line[start:end]); ok {
+			c.start, c.end = start, start+c.end
 			found = append(found, c)
 		}
 	}
@@ -118,18 +153,27 @@ func networkPath(token string) bool {
 	return len(token) >= 2 && strings.ContainsRune(`/\`, rune(token[0])) && strings.ContainsRune(`/\`, rune(token[1]))
 }
 
-func findLinks(line, root string) []linkSpan {
+func (m *model) pendingLinks(row pendingRow, width int) (string, []linkSpan) {
+	var cuts linkCuts
+	if r := row.summary; r != nil {
+		if m.screen.cells(row.text) > width {
+			row.text, _ = m.rowHead(*r, &cuts)
+		} else {
+			cuts = r.cuts
+		}
+	}
+	line := m.screen.expand(row.text)
 	var spans []linkSpan
-	for _, c := range linkCandidates(line) {
+	for _, c := range linkCandidates(line, cuts...) {
 		uri := line[c.start:c.end]
 		if !c.web {
-			uri = fileTarget(root, uri)
+			uri = fileTarget(row.root, uri)
 		}
 		if uri != "" && len(uri) <= 1024 {
 			spans = append(spans, linkSpan{c.start, c.end, ansi.SetHyperlink(uri)})
 		}
 	}
-	return spans
+	return line, spans
 }
 
 func (m *model) wrapPending(width, room int) []string {
@@ -137,11 +181,7 @@ func (m *model) wrapPending(width, room int) []string {
 	var line wrappedLine
 	offset, consumed := 0, 1
 	if row.tail == nil {
-		if row.summary != nil && m.screen.cells(row.text) > width {
-			row.text = m.renderRow(*row.summary)[0]
-		}
-		line.text = m.screen.expand(row.text)
-		line.spans = findLinks(line.text, row.root)
+		line.text, line.spans = m.pendingLinks(row, width)
 		line.budget = 4096
 	} else {
 		line = *row.tail
