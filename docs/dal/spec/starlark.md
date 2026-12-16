@@ -135,6 +135,7 @@ The reply MUST be:
 | `error` | `failed` | `run` |
 | `result` | `failed` | `result` |
 
+The status, error code and stage MUST describe the same outcome, even if an interrupt arrives while formatting the error.
 `tool.Result.OK` MUST be `true` only for `completed`.
 
 ## JavaScript cells
@@ -152,6 +153,8 @@ The `ctx` surface MUST be `ctx.log(msg)`, `ctx.sleep(seconds)`, `ctx.spawn(promp
 A syntax error MUST fail with code `syntax` and stage `parse`. A source that cannot compile MUST fail the same way. The same statuses, codes, limits, `uses` checks, and `waitsForUser` denials MUST apply as for Starlark cells.
 
 A JavaScript cell MUST run with at most 5000 stack slots and 256 MiB of memory. A cell past its limits MUST fail. A JavaScript run MUST stop with status `limit_exceeded` and code `limit_exceeded` after 30 seconds of eval time.
+
+JavaScript `ctx.sleep` MUST accept both integer and fractional seconds. The eval time limit MUST apply during sleep and host calls. An earlier caller interrupt MUST retain status `cancelled`.
 
 `Math.random` MUST draw from a generator seeded with the pinned run seed. `Date.now` and a no-argument `Date` constructor MUST read the journaled `time` effect.
 

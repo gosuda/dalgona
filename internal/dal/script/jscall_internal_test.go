@@ -3,6 +3,7 @@ package script
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"testing"
 	"time"
 )
@@ -34,5 +35,27 @@ func TestJSCellEvalBudgetStopsRunawayLoop(t *testing.T) {
 	out := r.executeJS(t.Context(), jsontext.Value(`while(true){}`), nil, 1)
 	if out.Status != StatusLimitExceeded || out.Error.Code != codeLimit {
 		t.Fatalf("outcome = %+v; a runaway loop must stop as limit_exceeded", out)
+	}
+}
+
+type interruptingFailure struct {
+	error
+	interrupt context.CancelCauseFunc
+}
+
+func (e interruptingFailure) Unwrap() error {
+	e.interrupt(context.Canceled)
+	return e.error
+}
+
+func TestRuntimeFailureRetainsOneCause(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	run := newRun(stubEffects{}, "one-cause", runConfig{})
+	failure := interruptingFailure{error: errors.New("effect failed"), interrupt: cancel}
+	out := run.Finish(ctx, nil, failure)
+	if out.Status != StatusFailed || out.Error.Code != codeError || out.Error.Stage != stageRun || out.Error.Message != failure.Error() {
+		t.Fatalf("inconsistent failure: status=%s error=%+v", out.Status, out.Error)
 	}
 }

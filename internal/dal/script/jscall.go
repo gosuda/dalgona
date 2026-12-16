@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sync/atomic"
 	"time"
 
 	"go.starlark.net/starlark"
@@ -72,29 +71,23 @@ func (r *Runtime) executeJS(parent context.Context, src, data jsontext.Value, se
 	defer vm.Close()
 	vm.SetMaxStackSize(jsStackSlots)
 	vm.SetMemoryLimit(jsMemLimit)
-	hostCtx, hostCancel := context.WithCancel(ctx)
-	defer hostCancel()
-	var budgetHit atomic.Bool
-	timer := time.AfterFunc(jsEvalBudget, func() {
-		budgetHit.Store(true)
-		vm.Interrupt()
-		hostCancel()
-	})
-	defer timer.Stop()
-	stop := context.AfterFunc(ctx, vm.Interrupt)
+	limit := &stopError{status: StatusLimitExceeded, code: codeLimit, msg: "js cell exceeded the eval time budget"}
+	hostCtx, end := context.WithTimeoutCause(ctx, jsEvalBudget, limit)
+	defer end()
+	stop := context.AfterFunc(hostCtx, vm.Interrupt)
 	defer stop()
 	if bindErr := r.bindJS(vm, hostCtx); bindErr != nil {
 		return stopped(StatusFailed, codeError, "js cell: "+bindErr.Error(), stageRun)
 	}
 	if _, compileErr := vm.Compile(string(src), 0); compileErr != nil {
-		return r.finishJS(parent, nil, &parseError{err: compileErr}, false)
+		return r.finishJS(hostCtx, nil, &parseError{err: compileErr})
 	}
 	dataLit := "null"
 	if len(data) != 0 && data.Kind() != jsontext.KindNull {
 		dataLit = string(data)
 	}
 	out, err := vm.Eval(fmt.Sprintf(jsPreamble, quoteJS(dataLit), seed&0x7FFFFFFF, quoteJS(string(src))), quickjs.EvalGlobal)
-	return r.finishJS(parent, jsResult(out), err, budgetHit.Load())
+	return r.finishJS(hostCtx, jsResult(out), err)
 }
 
 func jsResult(out any) jsontext.Value {
@@ -109,13 +102,10 @@ func quoteJS(src string) string {
 	return string(quoted)
 }
 
-func (r *Runtime) finishJS(parent context.Context, value jsontext.Value, err error, budget bool) Outcome {
+func (r *Runtime) finishJS(ctx context.Context, value jsontext.Value, err error) Outcome {
 	r.inflight.Wait()
-	if budget && err != nil && r.fatalStop() == nil && parent.Err() == nil {
-		return Outcome{Status: StatusLimitExceeded, Error: Failure{Code: codeLimit, Message: "js cell exceeded the eval time budget", Stage: stageRun}, Prints: r.prints}
-	}
-	if err != nil || r.fatalStop() != nil {
-		return Outcome{Status: r.status(parent, err), Error: r.failure(parent, err), Prints: r.prints}
+	if err != nil || ctx.Err() != nil || r.fatalStop() != nil {
+		return r.failed(ctx, err)
 	}
 	if value.Kind() == jsontext.KindInvalid {
 		return stopped(StatusFailed, codeResult, "js cell result is not JSON", stageResult)
@@ -205,9 +195,21 @@ func (r *Runtime) jsToolCall(ctx context.Context, args []any) (any, error) {
 }
 
 func (r *Runtime) jsSleep(ctx context.Context, args []any) error {
-	seconds, ok := args[0].(float64)
-	if !ok || seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
-		return errors.New("ctx.sleep: seconds must be a non-negative finite number")
+	var seconds float64
+	const invalid = "ctx.sleep: seconds must be a non-negative finite number"
+	if len(args) != 1 {
+		return errors.New(invalid)
+	}
+	switch n := args[0].(type) {
+	case int:
+		seconds = float64(n)
+	case float64:
+		seconds = n
+	default:
+		return errors.New(invalid)
+	}
+	if seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return errors.New(invalid)
 	}
 	return r.sleepFor(ctx, time.Duration(seconds*float64(time.Second)))
 }
