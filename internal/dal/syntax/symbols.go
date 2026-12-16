@@ -106,11 +106,17 @@ func (p *Parser) Symbols(ctx context.Context, src []byte) ([]Symbol, Report, err
 		return nil, Report{}, fmt.Errorf("syntax: no definition query for %s", p.lang.name)
 	}
 	tree, report, err := p.parse(ctx, src)
+	defer tree.Release()
+	if interrupted := ctx.Err(); interrupted != nil {
+		return nil, report, fmt.Errorf("syntax: %w", interrupted)
+	}
 	if err != nil || tree == nil {
 		return nil, report, err
 	}
-	defer tree.Release()
 	outline, err := p.outlineTree(tree)
+	if interrupted := ctx.Err(); interrupted != nil {
+		return nil, report, fmt.Errorf("syntax: %w", interrupted)
+	}
 	if err != nil {
 		return nil, report, err
 	}

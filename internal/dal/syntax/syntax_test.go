@@ -228,6 +228,27 @@ func TestSymbolsRejectsContextCancelled(t *testing.T) {
 	}
 }
 
+func TestSymbolsCancelledDuringOutline(t *testing.T) {
+	lang, _ := ByName("go")
+	src := []byte("package p\nfunc Current() {}\n")
+	local := *lang.l
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	local.outliner = func() (*gotreesitter.Outliner, error) {
+		out, err := lang.l.outliner()
+		cancel(context.Canceled)
+		return out, err
+	}
+	symbols, _, err := newParser(&local, parseTimeout).Symbols(ctx, src)
+	if !errors.Is(err, context.Canceled) || len(symbols) != 0 {
+		t.Errorf("interrupted lookup published %v: %v", symbols, err)
+	}
+	complete, _, err := lang.NewParser().Symbols(t.Context(), src)
+	if err != nil || len(complete) != 1 || complete[0].Name != "Current" {
+		t.Fatalf("independent lookup: %v %v", complete, err)
+	}
+}
+
 func TestSymbolsStoppedWithTimeout(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 2))

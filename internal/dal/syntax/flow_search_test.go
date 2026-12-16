@@ -167,6 +167,41 @@ func requireBoundedFlowChecks(t *testing.T, root string) {
 	}
 }
 
+func crowdedFlowSource() string {
+	return "package fixture\nfunc Big() { Target(); " + strings.Repeat("x();", 50_000) + "}\n"
+}
+
+func TestQueryFlowDistinguishesEmptyAndStoppedTargets(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeWorkspaceFiles(t, root, map[string]string{
+		"empty.go":   "package fixture\n",
+		"crowded.go": crowdedFlowSource(),
+	})
+	for _, path := range []string{"empty.go", "missing.go", "crowded.go"} {
+		got, err := QueryFlow(t.Context(), FlowQuery{Root: root, TargetPath: path})
+		if err != nil || got.Truncated != (path == "crowded.go") || len(got.Symbols)+len(got.Updated)+len(got.Untouched) != 0 {
+			t.Errorf("target %s: %+v, %v", path, got, err)
+		}
+	}
+}
+
+func TestQueryFlowKeepsCallersFromCompletedFiles(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeWorkspaceFiles(t, root, map[string]string{
+		"small.go":   "package fixture\nfunc Caller() { Target() }\n",
+		"crowded.go": crowdedFlowSource(),
+	})
+	got, err := QueryFlow(t.Context(), FlowQuery{Root: root, Symbols: []string{"Target"}})
+	if err != nil || !got.Truncated || !slices.Equal(got.Symbols, []string{"Target"}) {
+		t.Fatalf("partial scan: %+v, %v", got, err)
+	}
+	if len(got.Updated) != 0 || len(got.Untouched) != 1 || got.Untouched[0].Path != "small.go" {
+		t.Fatalf("completed caller lost: %+v", got)
+	}
+}
+
 func TestQueryFlowMultiLanguageAndSafetyGuards(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
