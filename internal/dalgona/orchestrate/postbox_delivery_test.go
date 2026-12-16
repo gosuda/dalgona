@@ -2,8 +2,10 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -189,38 +191,94 @@ func (p *pausedReceive) post(t *testing.T, fx *postFixture, first routedPost) <-
 	return received
 }
 
+func requireCanceledPostboxClose(t *testing.T, svc *Postbox) {
+	t.Helper()
+	waitCtx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- svc.Close(waitCtx) }()
+	synctest.Wait()
+	if len(done) != 0 {
+		t.Error("Close returned before cancellation or recipient acknowledgement")
+	}
+	cancel()
+	synctest.Wait()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("canceled Close = %v, want context.Canceled", err)
+		}
+	default:
+		t.Error("Close did not return on cancellation during the recipient append")
+	}
+}
+
 func TestPostboxCloseCannotReleaseRecipientDuringAppend(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		pause := &pausedReceive{entered: make(chan struct{}), resume: make(chan struct{})}
-		fx := deliveryFixture(t, pause)
-		source := fx.startChildEndpoint(t, fx.idA, "run", "source")
-		target := fx.startChildEndpoint(t, fx.idA, "run", "target")
-		ctx := context.Background()
-		received := pause.post(t, fx, routedPost{ctx: ctx, senderID: source.ID(), request: PostboxRequest{OperationID: "close", To: "target", Text: "before close"}})
-		removed := make(chan struct{})
-		go func() {
-			fx.svc.Unregister(target.ID())
-			close(removed)
-		}()
-		closed := make(chan error, 1)
+	synctest.Test(t, checkPostboxDeliveryAtClose)
+}
+
+func checkPostboxDeliveryAtClose(t *testing.T) {
+	pause := &pausedReceive{entered: make(chan struct{}), resume: make(chan struct{})}
+	fx := deliveryFixture(t, pause)
+	source := fx.startChildEndpoint(t, fx.idA, "run", "source")
+	target := fx.startChildEndpoint(t, fx.idA, "run", "target")
+	ctx := t.Context()
+	var woken []string
+	fx.svc.continueForMail = func(_ context.Context, threadID string) error {
+		woken = append(woken, threadID)
+		return nil
+	}
+	resume := sync.OnceFunc(func() { close(pause.resume) })
+	defer resume()
+	request := PostboxRequest{OperationID: "close", To: "target", Text: "before close"}
+	received := pause.post(t, fx, routedPost{ctx: ctx, senderID: source.ID(), request: request})
+	removed := make(chan struct{})
+	go func() {
+		fx.svc.Unregister(target.ID())
+		close(removed)
+	}()
+	requireCanceledPostboxClose(t, fx.svc)
+	closed := make(chan error, 2)
+	for range cap(closed) {
 		go func() { closed <- fx.svc.Close(ctx) }()
-		synctest.Wait()
-		select {
-		case <-removed:
-			t.Error("unregister overtook the recipient append during close")
-		default:
-		}
-		if len(closed) != 0 || len(received) != 0 {
-			t.Error("postbox returned before recipient acknowledgement")
-		}
-		close(pause.resume)
-		<-removed
+	}
+	requireCanceledPostboxClose(t, fx.svc)
+	select {
+	case <-removed:
+		t.Error("unregister overtook the recipient append during close")
+	default:
+	}
+	if len(closed) != 0 || len(received) != 0 {
+		t.Error("postbox returned before recipient acknowledgement")
+	}
+	resume()
+	<-removed
+	for range cap(closed) {
 		if err := <-closed; err != nil {
 			t.Fatal(err)
 		}
-		if err := <-received; err != nil {
-			t.Fatal(err)
-		}
-		requirePostboxStatus(t, fx.svc, target.ID(), PostboxStatus{Pending: 1})
-	})
+	}
+	if err := <-received; err != nil {
+		t.Fatal(err)
+	}
+	requirePostboxStatus(t, fx.svc, target.ID(), PostboxStatus{Pending: 1})
+	requireSingleMailDelivery(t, target, request.Text, woken)
+}
+
+func requireSingleMailDelivery(
+	t *testing.T,
+	target *agent.Thread,
+	text string,
+	woken []string,
+) {
+	t.Helper()
+	snapshot, err := target.MailSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Pending) != 1 || snapshot.Pending[0].Text != text {
+		t.Errorf("pending mail = %+v, want one %q", snapshot.Pending, text)
+	}
+	if len(woken) != 1 || woken[0] != target.ID() {
+		t.Errorf("mail wakes = %v, want [%s]", woken, target.ID())
+	}
 }

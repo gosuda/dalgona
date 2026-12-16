@@ -152,11 +152,15 @@ func (s *Postbox) drainQueue() {
 }
 
 func (s *Postbox) Close(ctx context.Context) error {
-	if s.closed.Swap(true) {
-		return nil
+	if !s.closed.Swap(true) {
+		close(s.closing)
+		s.cancel()
 	}
-	close(s.closing)
-	s.cancel()
+	select {
+	case <-s.stopped:
+		return nil
+	default:
+	}
 	select {
 	case <-s.stopped:
 		return nil
