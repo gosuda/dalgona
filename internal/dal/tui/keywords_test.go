@@ -298,7 +298,7 @@ func TestKeywordMatchSentOncePerPause(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				client := new(keywordRecorder)
-				run := startRecordedWith(client, 100, 24, new(recordedOutput))
+				run := startRecordedWith(client, 100, new(recordedOutput))
 				defer run.stop()
 				run.send(func(m *model) { m.thread.id, m.thread.state = "t1", tc.state })
 				synctest.Wait()
@@ -322,7 +322,7 @@ func TestKeywordMatchSendsNothingForAnEmptiedDraft(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		client := new(keywordRecorder)
-		run := startRecordedWith(client, 100, 24, new(recordedOutput))
+		run := startRecordedWith(client, 100, new(recordedOutput))
 		defer run.stop()
 		typeBurst(run, "ab")
 		run.send(press(tea.KeyBackspace, 0, ""))
@@ -355,7 +355,7 @@ func TestKeywordReplyAfterPauseMarksTheDraft(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		client := &keywordRecorder{answer: func(_ int, text string) keywordReply { return wordReply(text, len("ultrathink")) }}
-		run := startRecordedWith(client, 100, 24, new(recordedOutput))
+		run := startRecordedWith(client, 100, new(recordedOutput))
 		defer run.stop()
 		run.send(func(m *model) { m.screen.theme = newTheme(themeNight, false) })
 		synctest.Wait()
@@ -386,7 +386,7 @@ func TestKeywordReplyOfAnEarlierRequestIsDropped(t *testing.T) {
 			}
 			return wordReply(text, len("ultrathink"))
 		}}
-		run := startRecordedWith(client, 100, 24, new(recordedOutput))
+		run := startRecordedWith(client, 100, new(recordedOutput))
 		defer run.stop()
 		defer release()
 		typeBurst(run, "ultrathink")
@@ -423,7 +423,7 @@ func TestKeywordMatchSkipsLargeDraft(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				client := new(keywordRecorder)
-				run := startRecordedWith(client, 100, 24, new(recordedOutput))
+				run := startRecordedWith(client, 100, new(recordedOutput))
 				defer run.stop()
 				run.send(func(m *model) { m.input.composer.SetValue(strings.Repeat("x", tc.bytes-1)) })
 				synctest.Wait()

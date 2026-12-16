@@ -33,16 +33,16 @@ func (r *recordedOutput) String() string {
 }
 
 func startRecorded(width int, out *recordedOutput) *emulatedRun {
-	return startRecordedWith(new(fakeCaller), width, 24, out)
+	return startRecordedWith(new(fakeCaller), width, out)
 }
 
-func startRecordedWith(client caller, width, height int, out io.Writer, options ...tea.ProgramOption) *emulatedRun {
+func startRecordedWith(client caller, width int, out io.Writer, options ...tea.ProgramOption) *emulatedRun {
 	var program *tea.Program
 	output := newDockOutput(out, nil, func(msg dockWrittenMsg) { program.Send(msg) })
 	options = append(options,
 		tea.WithInput(nil),
 		tea.WithOutput(output),
-		tea.WithWindowSize(width, height),
+		tea.WithWindowSize(width, 24),
 		tea.WithoutSignals(),
 		tea.WithoutSignalHandler(),
 		tea.WithFPS(framesPerSecond),
