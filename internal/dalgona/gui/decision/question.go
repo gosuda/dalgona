@@ -24,6 +24,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -42,7 +43,8 @@ type answer struct {
 }
 
 type entry struct {
-	field                 *platform.Editor
+	field                 *editor.Editor
+	fieldInput            *platform.EditorInput
 	copy                  widget.Clickable
 	fault, rejected, last string
 }
@@ -101,7 +103,8 @@ func (a *answer) prepare(q rpc.ToolRequestUserInputQuestion) {
 
 func (e *entry) prepare(value string, secret bool) {
 	e.last = value
-	field, err := platform.NewEditor(textinput.Answer, textinput.Draft{Text: value, Selection: textinput.Range{End: len(value)}})
+	source := platform.NewEditorInput()
+	field, err := editor.New(textinput.Answer, textinput.Draft{Text: value, Selection: textinput.Range{End: len(value)}}, source)
 	if err != nil {
 		e.fault = rejectionText(err, "")
 		return
@@ -109,7 +112,7 @@ func (e *entry) prepare(value string, secret bool) {
 	if secret {
 		field.Mask = secretMask
 	}
-	e.field = field
+	e.field, e.fieldInput = field, source
 }
 
 func (e *entry) prepareAskField(value string, secret bool) {
@@ -130,11 +133,11 @@ func (c *card) updateAnswers(gtx layout.Context, env shell.Env, p pending) {
 
 func (e *entry) connect(env shell.Env) {
 	if e.field != nil {
-		e.field.Clipboard, e.field.Wake = env.Clipboard, env.Wake
+		e.fieldInput.Clipboard, e.fieldInput.Wake = env.Clipboard, env.Wake
 	}
 }
 
-func (a *answer) update(gtx layout.Context, q rpc.ToolRequestUserInputQuestion, editable bool, triggers []platform.EditorEventKind) []platform.EditorEventKind {
+func (a *answer) update(gtx layout.Context, q rpc.ToolRequestUserInputQuestion, editable bool, triggers []editor.EventKind) []editor.EventKind {
 	if a.copy.Clicked(gtx) {
 		a.copyRejected(gtx)
 	}
@@ -156,19 +159,19 @@ func (a *answer) update(gtx layout.Context, q rpc.ToolRequestUserInputQuestion, 
 	return triggers
 }
 
-func (a *answer) apply(q rpc.ToolRequestUserInputQuestion, ev platform.EditorEvent, triggers []platform.EditorEventKind) []platform.EditorEventKind {
+func (a *answer) apply(q rpc.ToolRequestUserInputQuestion, ev editor.Event, triggers []editor.EventKind) []editor.EventKind {
 	switch ev.Kind {
-	case platform.EditorChange:
+	case editor.Change:
 		a.fault, a.rejected = "", ""
 		if !q.MultiSelect && a.text() != "" {
 			clear(a.picked)
 		}
-	case platform.EditorRejected:
+	case editor.Rejected:
 		a.rejected = a.field.TakeRejected()
 		a.fault = rejectionText(ev.Err, a.rejected)
-	case platform.EditorSubmit, platform.EditorCancel:
+	case editor.Submit, editor.Cancel:
 		triggers = append(triggers, ev.Kind)
-	case platform.EditorKey:
+	case editor.Key:
 	}
 	return triggers
 }
@@ -206,7 +209,7 @@ func (e *entry) copyRejected(gtx layout.Context) {
 }
 
 func rejectionText(err error, candidate string) string {
-	if errors.Is(err, platform.ErrComposing) {
+	if errors.Is(err, editor.ErrComposing) {
 		return "Finish or cancel the text composition first."
 	}
 	reason, ok := errors.AsType[textinput.Reason](err)
@@ -473,7 +476,7 @@ func (d *Dock) editorField(ps paints, a *entry, look fieldLook, editable bool, p
 			inner = inner.Disabled()
 		}
 		call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
-			return a.field.Layout(gtx, platform.EditorStyle{
+			return a.field.Layout(gtx, editor.Style{
 				Shaper: ps.shaper, Font: giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
 				Size: unit.Sp(theme.InputTextSize), Text: chrome.Material(gtx, p.Text), Selection: chrome.Material(gtx, selectionTint(p)),
 			})

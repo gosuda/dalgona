@@ -78,6 +78,9 @@ Its caller-facing operations complete a connection task without exposing its int
 Backend executable identity is explicit and never inferred from the GUI executable's bytes.
 The session worker owns protocol projections and applies ordered typed events.
 The Gio event loop owns widget, focus, and layout state.
+Each field owns one editor and one native input adapter.
+The editor owns the committed draft, selection, undo history, and layout.
+The adapter owns composition events and clipboard transfers. Both exchange values through `editinput`.
 Workers publish immutable snapshots tagged with endpoint, connection, and document identities.
 
 The document model owns selection and stable text positions across virtualized blocks.
@@ -94,6 +97,9 @@ Worker limits contain failures and resource use. They are not an operating-syste
 ## Enforcement
 
 The implementation must update `.golangci.yml` in the same change that introduces each new import boundary.
+The `editor-input` and `native-input` rules separate widget layout from native input transactions.
+The desktop check also rejects indirect imports of `platform` by `editor`.
+It rejects dependencies from `platform` to `editor`, Gio layout, and Gio widgets, including indirect imports.
 The `lifecycle-client` rule keeps `client` free of the agent core, journal, tools, server handlers, the daemon runtime, and thread runner binding.
 It also rejects provider imports from `llm`, its adapters, and `internal/dal/model`.
 Core packages must continue to reject presentation imports.

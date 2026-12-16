@@ -1,6 +1,6 @@
 //go:build gui
 
-package platform
+package editor
 
 import (
 	"testing"

@@ -1,6 +1,6 @@
 //go:build gui
 
-package platform
+package editor
 
 import (
 	"encoding/hex"
@@ -135,9 +135,9 @@ var editorCorpusPaths = map[string]func(rig *editorRig, text string) error{
 	},
 }
 
-func editorRejection(events []EditorEvent) error {
+func editorRejection(events []Event) error {
 	for _, ev := range events {
-		if ev.Kind == EditorRejected {
+		if ev.Kind == Rejected {
 			return ev.Err
 		}
 	}
@@ -272,7 +272,7 @@ func decodeInvalidUTF16(t *testing.T, input string) {
 		}
 		units = append(units, uint16(unit))
 	}
-	if text, err := decodeUnicodeText(append(units, 0)); !errors.Is(err, textinput.InvalidEncoding) || text != "" {
-		t.Fatalf("native UTF-16 clipboard text decoded to %q, %v; want %v", text, err, textinput.InvalidEncoding)
+	if text, err := textinput.DecodeUTF16(units); !errors.Is(err, textinput.InvalidEncoding) || text != "" {
+		t.Fatalf("UTF-16 corpus input decoded to %q, %v; want %v", text, err, textinput.InvalidEncoding)
 	}
 }

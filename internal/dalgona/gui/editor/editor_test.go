@@ -1,12 +1,14 @@
 //go:build gui
 
-package platform
+package editor
 
 import (
 	"context"
 	"errors"
 	"image"
 	"image/color"
+	"io"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -14,6 +16,7 @@ import (
 	"gioui.org/font/gofont"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -21,23 +24,31 @@ import (
 	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 )
 
 type editorRig struct {
 	t      *testing.T
 	router input.Router
 	editor *Editor
+	source *platform.EditorInput
 	shaper *text.Shaper
 	ime    gioIME
 }
 
 func newEditorRig(t *testing.T, policy textinput.Policy, draft textinput.Draft) *editorRig {
 	t.Helper()
-	ed, err := NewEditor(policy, draft)
+	source := platform.NewEditorInput()
+	ed, err := New(policy, draft, source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rig := &editorRig{t: t, editor: ed, shaper: text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Collection()))}
+	rig := &editorRig{
+		t:      t,
+		editor: ed,
+		source: source,
+		shaper: text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Collection())),
+	}
 	rig.ime = gioIME{router: &rig.router, compose: key.Range{Start: -1, End: -1}}
 	rig.frame()
 	rig.router.Source().Execute(key.FocusCmd{Tag: ed.Tag()})
@@ -51,7 +62,7 @@ func colorMaterial(ops *op.Ops, c color.NRGBA) op.CallOp {
 	return m.Stop()
 }
 
-func (r *editorRig) frame() []EditorEvent {
+func (r *editorRig) frame() []Event {
 	ops := new(op.Ops)
 	gtx := layout.Context{
 		Ops:         ops,
@@ -59,7 +70,7 @@ func (r *editorRig) frame() []EditorEvent {
 		Constraints: layout.Exact(image.Pt(640, 160)),
 		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 	}
-	var events []EditorEvent
+	var events []Event
 	for {
 		ev, ok := r.editor.Update(gtx)
 		if !ok {
@@ -67,7 +78,7 @@ func (r *editorRig) frame() []EditorEvent {
 		}
 		events = append(events, ev)
 	}
-	r.editor.Layout(gtx, EditorStyle{
+	r.editor.Layout(gtx, Style{
 		Shaper:    r.shaper,
 		Size:      16,
 		Text:      colorMaterial(ops, color.NRGBA{A: 0xff}),
@@ -103,15 +114,15 @@ func (r *editorRig) wantComposing(want bool) {
 	}
 }
 
-func editorEventKinds(events []EditorEvent) []EditorEventKind {
-	out := make([]EditorEventKind, 0, len(events))
+func editorEventKinds(events []Event) []EventKind {
+	out := make([]EventKind, 0, len(events))
 	for _, ev := range events {
 		out = append(out, ev.Kind)
 	}
 	return out
 }
 
-func hasEditorEvent(events []EditorEvent, kind EditorEventKind) bool {
+func hasEditorEvent(events []Event, kind EventKind) bool {
 	for _, ev := range events {
 		if ev.Kind == kind {
 			return true
@@ -338,7 +349,7 @@ func TestEditorJapaneseCancelRestoresTextAndSelection(t *testing.T) {
 	before := textinput.Draft{Text: "東京は晴れ", Selection: textinput.Range{Start: 9, End: 15}}
 	cancels := map[string]func(rig *editorRig){
 		"windows imm32": func(rig *editorRig) {
-			rig.editor.unmarkCommits = false
+			rig.source.UnmarkCommits = false
 			for _, preedit := range []string{"か", "かん", "かんじ", "漢字"} {
 				rig.ime.windowsComposition(preedit)
 				rig.frame()
@@ -346,7 +357,7 @@ func TestEditorJapaneseCancelRestoresTextAndSelection(t *testing.T) {
 			rig.ime.windowsEndComposition()
 		},
 		"macos": func(rig *editorRig) {
-			rig.editor.unmarkCommits = true
+			rig.source.UnmarkCommits = true
 			for _, marked := range []string{"かんじ", "漢字", ""} {
 				rig.ime.macSetMarkedText(marked)
 				rig.frame()
@@ -378,10 +389,10 @@ func singleLinePolicy(maxScalars int) textinput.Policy {
 	return textinput.Policy{Lines: textinput.SingleLine, Limit: textinput.Limit{Unit: textinput.Scalars, Max: maxScalars}}
 }
 
-func wantEditorRejection(t *testing.T, events []EditorEvent, want error) {
+func wantEditorRejection(t *testing.T, events []Event, want error) {
 	t.Helper()
 	for _, ev := range events {
-		if ev.Kind == EditorRejected && errors.Is(ev.Err, want) {
+		if ev.Kind == Rejected && errors.Is(ev.Err, want) {
 			return
 		}
 	}
@@ -390,7 +401,7 @@ func wantEditorRejection(t *testing.T, events []EditorEvent, want error) {
 
 func TestEditorMacUnmarkTextAcceptsTheMarkedText(t *testing.T) {
 	rig := newEditorRig(t, prompt(100), textinput.Draft{Text: "東京は晴れ", Selection: textinput.Range{Start: 9, End: 15}})
-	rig.editor.unmarkCommits = true
+	rig.source.UnmarkCommits = true
 	rig.ime.macSetMarkedText("漢字")
 	rig.frame()
 	rig.ime.macUnmarkText()
@@ -406,13 +417,13 @@ func TestEditorReturnThatEndsCompositionDoesNotSubmit(t *testing.T) {
 	rig.frame()
 	rig.ime.macInsertText("한")
 	rig.press(key.NameReturn, 0)
-	if events := rig.frame(); hasEditorEvent(events, EditorSubmit) {
+	if events := rig.frame(); hasEditorEvent(events, Submit) {
 		t.Fatalf("the Return that ended the composition submitted: %v", editorEventKinds(events))
 	}
 	rig.wantDraft(textinput.Draft{Text: "한", Selection: caretAt(3)})
 	rig.press(key.NameReturn, 0)
 	events := rig.frame()
-	if !hasEditorEvent(events, EditorSubmit) {
+	if !hasEditorEvent(events, Submit) {
 		t.Fatalf("a Return in a later frame produced %v, want a submit", editorEventKinds(events))
 	}
 	rig.wantDraft(textinput.Draft{Text: "한", Selection: caretAt(3)})
@@ -464,7 +475,7 @@ func TestEditorRejectsAnOverLimitCommitWhole(t *testing.T) {
 func TestEditorAcceptsACommitThatJoinsTheAdjacentGrapheme(t *testing.T) {
 	rig := newEditorRig(t, prompt(2), textinput.Draft{Text: "e", Selection: caretAt(1)})
 	rig.ime.macInsertText("\u0301")
-	if events := rig.frame(); hasEditorEvent(events, EditorRejected) {
+	if events := rig.frame(); hasEditorEvent(events, Rejected) {
 		t.Fatalf("the joining commit was refused: %+v", events)
 	}
 	rig.wantDraft(textinput.Draft{Text: "e\u0301", Selection: caretAt(3)})
@@ -551,15 +562,30 @@ func TestEditorPublishesCompositionBoundsWhileComposing(t *testing.T) {
 	}
 }
 
-func pasteThroughGio(rig *editorRig, data string) (*trackedStream, []EditorEvent) {
+type trackedStream struct {
+	*strings.Reader
+	closed int
+}
+
+func (s *trackedStream) Close() error {
+	s.closed++
+	return nil
+}
+
+func (r *editorRig) queuePaste(data string) *trackedStream {
+	stream := &trackedStream{Reader: strings.NewReader(data)}
+	r.router.Queue(transfer.DataEvent{Type: "application/text", Open: func() io.ReadCloser { return stream }})
+	return stream
+}
+
+func pasteThroughGio(rig *editorRig, data string) (*trackedStream, []Event) {
 	rig.t.Helper()
 	rig.press("V", key.ModShortcut)
 	rig.frame()
 	if !rig.router.ClipboardRequested() {
 		rig.t.Fatal("Ctrl+V did not request the clipboard")
 	}
-	e, stream := pasteEvent("application/text", data)
-	rig.router.Queue(e)
+	stream := rig.queuePaste(data)
 	return stream, rig.frame()
 }
 
@@ -613,9 +639,8 @@ func TestEditorDiscardsAPasteThatArrivesDuringComposition(t *testing.T) {
 	rig.frame()
 	rig.ime.windowsComposition("ㅎ")
 	rig.frame()
-	e, _ := pasteEvent("application/text", "pasted")
-	rig.router.Queue(e)
-	wantEditorRejection(t, rig.frame(), ErrPasteStale)
+	rig.queuePaste("pasted")
+	wantEditorRejection(t, rig.frame(), platform.ErrPasteStale)
 	rig.wantComposing(true)
 	rig.wantShown("aㅎ")
 	rig.wantDraft(textinput.Draft{Text: "a", Selection: caretAt(1)})
@@ -633,14 +658,13 @@ func TestEditorDiscardsAPasteThatCrossesACancelledComposition(t *testing.T) {
 	}
 	t.Run("gio text read", func(t *testing.T) {
 		rig := newEditorRig(t, prompt(100), before)
-		rig.editor.unmarkCommits = false
+		rig.source.UnmarkCommits = false
 		revision := rig.editor.Revision()
 		rig.press("V", key.ModShortcut)
 		rig.frame()
 		compose(rig)
-		e, _ := pasteEvent("application/text", "pasted")
-		rig.router.Queue(e)
-		wantEditorRejection(t, rig.frame(), ErrPasteStale)
+		rig.queuePaste("pasted")
+		wantEditorRejection(t, rig.frame(), platform.ErrPasteStale)
 		rig.wantDraft(before)
 		if rig.editor.Revision() != revision {
 			t.Fatalf("revision moved from %d to %d; the cancelled composition and the stale paste must not edit", revision, rig.editor.Revision())
@@ -648,9 +672,9 @@ func TestEditorDiscardsAPasteThatCrossesACancelledComposition(t *testing.T) {
 	})
 	t.Run("native reader", func(t *testing.T) {
 		rig := newEditorRig(t, prompt(100), before)
-		rig.editor.unmarkCommits = false
-		stale := pasteThroughReader(rig, ClipboardContent{Text: "pasted"}, func() { compose(rig) })
-		wantEditorRejection(t, stale, ErrPasteStale)
+		rig.source.UnmarkCommits = false
+		stale := pasteThroughReader(rig, platform.ClipboardContent{Text: "pasted"}, func() { compose(rig) })
+		wantEditorRejection(t, stale, platform.ErrPasteStale)
 		rig.wantDraft(before)
 	})
 }
@@ -678,31 +702,31 @@ func TestEditorCountsEachCompositionTransactionOnce(t *testing.T) {
 }
 
 type scriptedClipboard struct {
-	content ClipboardContent
+	content platform.ClipboardContent
 	release chan struct{}
 }
 
-func (c *scriptedClipboard) ReadClipboard(ctx context.Context, kind PasteKind) (ClipboardContent, error) {
-	if kind != PasteOrdinary {
-		return ClipboardContent{}, ErrUnsupportedPaste
+func (c *scriptedClipboard) ReadClipboard(ctx context.Context, kind platform.PasteKind) (platform.ClipboardContent, error) {
+	if kind != platform.PasteOrdinary {
+		return platform.ClipboardContent{}, platform.ErrUnsupportedPaste
 	}
 	select {
 	case <-c.release:
 		return c.content, nil
 	case <-ctx.Done():
-		return ClipboardContent{}, ctx.Err()
+		return platform.ClipboardContent{}, ctx.Err()
 	}
 }
 
-func pasteThroughReader(rig *editorRig, content ClipboardContent, between func()) []EditorEvent {
+func pasteThroughReader(rig *editorRig, content platform.ClipboardContent, between func()) []Event {
 	reader := &scriptedClipboard{content: content, release: make(chan struct{})}
-	rig.editor.Clipboard = func() ClipboardReader { return reader }
+	rig.source.Clipboard = func() platform.ClipboardReader { return reader }
 	return pasteFrom(rig, reader, between)
 }
 
-func pasteFrom(rig *editorRig, reader *scriptedClipboard, between func()) []EditorEvent {
+func pasteFrom(rig *editorRig, reader *scriptedClipboard, between func()) []Event {
 	woke := make(chan struct{}, 1)
-	rig.editor.Wake = func() { woke <- struct{}{} }
+	rig.source.Wake = func() { woke <- struct{}{} }
 	rig.press("V", key.ModShortcut)
 	rig.frame()
 	between()
@@ -717,11 +741,11 @@ func pasteFrom(rig *editorRig, reader *scriptedClipboard, between func()) []Edit
 
 func TestEditorAsksForTheClipboardReaderAtPasteTime(t *testing.T) {
 	rig := newEditorRig(t, prompt(100), textinput.Draft{})
-	var current ClipboardReader
-	rig.editor.Clipboard = func() ClipboardReader { return current }
+	var current platform.ClipboardReader
+	rig.source.Clipboard = func() platform.ClipboardReader { return current }
 	pasteThroughGio(rig, "g")
 	rig.wantDraft(textinput.Draft{Text: "g", Selection: caretAt(1)})
-	reader := &scriptedClipboard{content: ClipboardContent{Text: "n"}, release: make(chan struct{})}
+	reader := &scriptedClipboard{content: platform.ClipboardContent{Text: "n"}, release: make(chan struct{})}
 	current = reader
 	pasteFrom(rig, reader, func() {
 		if rig.router.ClipboardRequested() {
@@ -733,30 +757,30 @@ func TestEditorAsksForTheClipboardReaderAtPasteTime(t *testing.T) {
 
 func TestEditorNativePasteValidatesAndBindsItsTarget(t *testing.T) {
 	single := newEditorRig(t, singleLinePolicy(100), textinput.Draft{})
-	wantEditorRejection(t, pasteThroughReader(single, ClipboardContent{Text: "a\nb"}, func() {}), textinput.LineBreakNotAllowed)
+	wantEditorRejection(t, pasteThroughReader(single, platform.ClipboardContent{Text: "a\nb"}, func() {}), textinput.LineBreakNotAllowed)
 	single.wantDraft(textinput.Draft{})
 	if got := single.editor.TakeRejected(); got != "a\nb" {
 		t.Fatalf("recoverable candidate %q, want the clipboard text", got)
 	}
-	wantEditorRejection(t, pasteThroughReader(single, ClipboardContent{Image: []byte("\x89PNG"), ImageType: "image/png"}, func() {}), ErrUnsupportedPaste)
+	wantEditorRejection(t, pasteThroughReader(single, platform.ClipboardContent{Image: []byte("\x89PNG"), ImageType: "image/png"}, func() {}), platform.ErrUnsupportedPaste)
 
 	rig := newEditorRig(t, prompt(100), textinput.Draft{})
-	stale := pasteThroughReader(rig, ClipboardContent{Text: "late"}, func() {
+	stale := pasteThroughReader(rig, platform.ClipboardContent{Text: "late"}, func() {
 		rig.ime.insert("q")
 		rig.frame()
 	})
-	wantEditorRejection(t, stale, ErrPasteStale)
+	wantEditorRejection(t, stale, platform.ErrPasteStale)
 	rig.wantDraft(textinput.Draft{Text: "q", Selection: caretAt(1)})
-	pasteThroughReader(rig, ClipboardContent{Text: "z"}, func() {})
+	pasteThroughReader(rig, platform.ClipboardContent{Text: "z"}, func() {})
 	rig.wantDraft(textinput.Draft{Text: "qz", Selection: caretAt(2)})
 }
 
 func TestEditorNativePasteLosesToSameFrameInput(t *testing.T) {
 	rig := newEditorRig(t, prompt(100), textinput.Draft{Text: "a", Selection: caretAt(1)})
-	stale := pasteThroughReader(rig, ClipboardContent{Text: "late"}, func() {
+	stale := pasteThroughReader(rig, platform.ClipboardContent{Text: "late"}, func() {
 		rig.ime.insert("q")
 	})
-	wantEditorRejection(t, stale, ErrPasteStale)
+	wantEditorRejection(t, stale, platform.ErrPasteStale)
 	rig.wantDraft(textinput.Draft{Text: "aq", Selection: caretAt(2)})
 }
 
@@ -830,36 +854,36 @@ func TestEditorReportsEnterEscapeAndClaimedKeysOutsideComposition(t *testing.T) 
 	cases := []struct {
 		name key.Name
 		mods key.Modifiers
-		want EditorEventKind
+		want EventKind
 	}{
-		{key.NameReturn, 0, EditorSubmit},
-		{key.NameEnter, key.ModAlt, EditorSubmit},
-		{key.NameEscape, 0, EditorCancel},
-		{key.NameUpArrow, key.ModShift, EditorKey},
+		{key.NameReturn, 0, Submit},
+		{key.NameEnter, key.ModAlt, Submit},
+		{key.NameEscape, 0, Cancel},
+		{key.NameUpArrow, key.ModShift, Key},
 	}
 	for _, tc := range cases {
 		rig.press(tc.name, tc.mods)
 		events := rig.frame()
-		if len(events) != 1 || events[0] != (EditorEvent{Kind: tc.want, Name: tc.name, Modifiers: tc.mods}) {
+		if len(events) != 1 || events[0] != (Event{Kind: tc.want, Name: tc.name, Modifiers: tc.mods}) {
 			t.Fatalf("%s with %v produced %+v, want one %v", tc.name, tc.mods, events, tc.want)
 		}
 	}
 	rig.press(key.NameReturn, key.ModShift)
-	if events := rig.frame(); hasEditorEvent(events, EditorSubmit) {
+	if events := rig.frame(); hasEditorEvent(events, Submit) {
 		t.Fatalf("Shift+Return in a multiline field submitted: %v", editorEventKinds(events))
 	}
 	rig.wantDraft(textinput.Draft{Text: "ab\n", Selection: caretAt(3)})
 	rig.editor.Claim()
 	rig.frame()
 	rig.press(key.NameUpArrow, 0)
-	if events := rig.frame(); hasEditorEvent(events, EditorKey) {
+	if events := rig.frame(); hasEditorEvent(events, Key) {
 		t.Fatalf("an unclaimed arrow was reported: %v", editorEventKinds(events))
 	}
 
 	single := newEditorRig(t, singleLinePolicy(100), textinput.Draft{})
 	single.press(key.NameReturn, key.ModShift)
 	events := single.frame()
-	if len(events) != 1 || events[0] != (EditorEvent{Kind: EditorSubmit, Name: key.NameReturn, Modifiers: key.ModShift}) {
+	if len(events) != 1 || events[0] != (Event{Kind: Submit, Name: key.NameReturn, Modifiers: key.ModShift}) {
 		t.Fatalf("Shift+Return in a single-line field produced %+v, want a submit", events)
 	}
 }
@@ -868,7 +892,7 @@ func TestEditorValidatesEachTypedEdit(t *testing.T) {
 	rig := newEditorRig(t, singleLinePolicy(3), textinput.Draft{})
 	revision := rig.editor.Revision()
 	rig.ime.insert("a")
-	if events := rig.frame(); !hasEditorEvent(events, EditorChange) || rig.editor.Revision() == revision {
+	if events := rig.frame(); !hasEditorEvent(events, Change) || rig.editor.Revision() == revision {
 		t.Fatalf("typing produced %v at revision %d, want a change and a new revision", editorEventKinds(events), rig.editor.Revision())
 	}
 	rig.wantDraft(textinput.Draft{Text: "a", Selection: caretAt(1)})
@@ -914,7 +938,7 @@ func TestEditorPlaceholderVisibilityAndTextCursor(t *testing.T) {
 			Constraints: layout.Exact(image.Pt(640, 160)),
 			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		}
-		rig.editor.Layout(gtx, EditorStyle{
+		rig.editor.Layout(gtx, Style{
 			Shaper:          rig.shaper,
 			Size:            16,
 			Text:            colorMaterial(ops, color.NRGBA{A: 0xff}),

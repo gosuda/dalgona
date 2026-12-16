@@ -1,22 +1,19 @@
 //go:build gui
 
-package platform
+package editor
 
 import (
-	"context"
 	"errors"
 	"image"
-	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"gioui.org/font"
-	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
-	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -26,32 +23,33 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editinput"
 )
 
-const WindowCommandsKey = "dalgona.windowCommands"
-
-type WindowCommands struct {
-	Focus event.Tag
+type Input interface {
+	Drain(src input.Source, tag event.Tag, filters []event.Filter, initial editinput.State, yield func(event.Event) editinput.State)
+	RequestPaste(src input.Source, tag event.Tag, target editinput.Target)
+	PollPaste(target editinput.Target) (editinput.Paste, bool)
 }
 
-type EditorEventKind uint8
+type EventKind uint8
 
 const (
-	EditorChange EditorEventKind = iota + 1
-	EditorSubmit
-	EditorCancel
-	EditorKey
-	EditorRejected
+	Change EventKind = iota + 1
+	Submit
+	Cancel
+	Key
+	Rejected
 )
 
-type EditorEvent struct {
-	Kind      EditorEventKind
+type Event struct {
+	Kind      EventKind
 	Name      key.Name
 	Modifiers key.Modifiers
 	Err       error
 }
 
-type EditorStyle struct {
+type Style struct {
 	Shaper          *text.Shaper
 	Font            font.Font
 	Size            unit.Sp
@@ -77,37 +75,31 @@ var imeOwnedKeys = []key.Name{
 }
 
 type Editor struct {
-	Mask      rune
-	Clipboard func() ClipboardReader
-	Wake      func()
+	Mask   rune
+	source Input
 
-	widget        widget.Editor
-	policy        textinput.Policy
-	composer      *Composer
-	view          string
-	selection     key.Range
-	composition   key.Range
-	ime           imeMirror
-	published     textinput.Draft
-	revision      uint64
-	compositions  uint64
-	rejected      string
-	history       []transaction
-	applied       int
-	historyBytes  int
-	widgetEdits   int
-	widgetBytes   int
-	claimed       []key.Name
-	pending       []EditorEvent
-	snippet       key.Range
-	sentSnippet   key.Snippet
-	snippetStale  bool
-	paste         pasteRequest
-	read          *clipboardRead
-	regions       []widget.Region
-	filters       []event.Filter
-	batch         []event.Event
-	unmarkCommits bool
+	widget       widget.Editor
+	policy       textinput.Policy
+	composer     *Composer
+	view         string
+	selection    key.Range
+	composition  key.Range
+	published    textinput.Draft
+	revision     uint64
+	compositions uint64
+	rejected     string
+	history      []transaction
+	applied      int
+	historyBytes int
+	widgetEdits  int
+	widgetBytes  int
+	claimed      []key.Name
+	pending      []Event
+	snippet      key.Range
+	sentSnippet  key.Snippet
+	snippetStale bool
+	regions      []widget.Region
+	filters      []event.Filter
 }
 
 type transaction struct {
@@ -118,39 +110,12 @@ type transaction struct {
 	after    textinput.Range
 }
 
-type pasteBinding struct {
-	revision    uint64
-	composition uint64
-}
-
-type pasteRequest struct {
-	bound   pasteBinding
-	waiting bool
-}
-
-type clipboardRead struct {
-	bound  pasteBinding
-	result chan clipboardResult
-	cancel context.CancelFunc
-}
-
-type clipboardResult struct {
-	content ClipboardContent
-	err     error
-}
-
-func NewEditor(policy textinput.Policy, draft textinput.Draft) (*Editor, error) {
+func New(policy textinput.Policy, draft textinput.Draft, source Input) (*Editor, error) {
 	composer, err := NewComposer(policy, draft)
 	if err != nil {
 		return nil, err
 	}
-	e := &Editor{
-		policy:        policy,
-		composer:      composer,
-		published:     draft,
-		composition:   noRuneRange,
-		unmarkCommits: runtime.GOOS == "darwin",
-	}
+	e := &Editor{source: source, policy: policy, composer: composer, published: draft, composition: noRuneRange}
 	e.widget.SingleLine = policy.Lines == textinput.SingleLine
 	e.showCanonical()
 	return e, nil
@@ -216,19 +181,19 @@ func (e *Editor) SetDraft(d textinput.Draft) error {
 	return nil
 }
 
-func (e *Editor) Update(gtx layout.Context) (EditorEvent, bool) {
+func (e *Editor) Update(gtx layout.Context) (Event, bool) {
 	if len(e.pending) == 0 {
 		e.process(gtx)
 	}
 	if len(e.pending) == 0 {
-		return EditorEvent{}, false
+		return Event{}, false
 	}
 	ev := e.pending[0]
 	e.pending = e.pending[:copy(e.pending, e.pending[1:])]
 	return ev, true
 }
 
-func (e *Editor) Layout(gtx layout.Context, style EditorStyle) layout.Dimensions {
+func (e *Editor) Layout(gtx layout.Context, style Style) layout.Dimensions {
 	e.process(gtx)
 	macro := op.Record(gtx.Ops)
 	dims := e.widget.Layout(gtx, style.Shaper, style.Font, style.Size, style.Text, style.Selection)
@@ -253,7 +218,7 @@ func (e *Editor) showsPlaceholder(placeholder string) bool {
 	return placeholder != "" && e.view == "" && !e.composer.Composing()
 }
 
-func (e *Editor) paintPlaceholder(gtx layout.Context, style EditorStyle, visible image.Rectangle) {
+func (e *Editor) paintPlaceholder(gtx layout.Context, style Style, visible image.Rectangle) {
 	if !e.showsPlaceholder(style.Placeholder) || visible.Empty() {
 		return
 	}
@@ -272,41 +237,36 @@ func (e *Editor) paintPlaceholder(gtx layout.Context, style EditorStyle, visible
 	stack.Pop()
 }
 
+func (e *Editor) target() editinput.Target {
+	return editinput.Target{Revision: e.revision, Composition: e.compositions, Composing: e.Composing()}
+}
+
+func (e *Editor) inputState() editinput.State {
+	return editinput.State{
+		Target: e.target(), Draft: e.Draft(), Shown: e.view,
+		Selection: e.selection, Mark: e.composition,
+	}
+}
+
 func (e *Editor) process(gtx layout.Context) {
 	e.widget.Mask = e.Mask
-	e.drain(gtx)
-	if e.composer.Composing() {
+	e.source.Drain(gtx.Source, e.Tag(), e.keyFilters(), e.inputState(), func(ev event.Event) editinput.State {
+		e.handle(gtx.Source, ev)
+		return e.inputState()
+	})
+	if e.Composing() {
 		e.swallow(gtx)
 	}
 	e.runWidget(gtx)
-	e.settle()
-	e.receiveClipboard()
-}
-
-func (e *Editor) drain(gtx layout.Context) {
-	filters := e.keyFilters()
-	for {
-		ev, ok := gtx.Event(filters...)
-		if !ok {
-			break
-		}
-		e.batch = append(e.batch, ev)
+	if paste, ok := e.source.PollPaste(e.target()); ok {
+		e.paste(paste)
 	}
-	e.resetMirror()
-	e.ime.ended = false
-	for i, ev := range e.batch {
-		e.handle(gtx, ev, e.batch[i+1:])
-	}
-	e.settle()
-	clear(e.batch)
-	e.batch = e.batch[:0]
 }
 
 func (e *Editor) keyFilters() []event.Filter {
 	tag := e.Tag()
 	e.filters = append(e.filters[:0],
 		key.FocusFilter{Target: tag},
-		PasteFilter(tag),
 		key.Filter{Focus: tag, Name: key.NameReturn, Optional: anyKeyModifier},
 		key.Filter{Focus: tag, Name: key.NameEnter, Optional: anyKeyModifier},
 		key.Filter{Focus: tag, Name: key.NameEscape, Optional: anyKeyModifier},
@@ -323,6 +283,7 @@ func (e *Editor) keyFilters() []event.Filter {
 	if e.composer.Composing() {
 		e.filters = appendKeyFilters(e.filters, tag, imeOwnedKeys)
 	}
+	e.filters = slices.Grow(e.filters, 1)
 	return e.filters
 }
 
@@ -342,86 +303,42 @@ func (e *Editor) swallow(gtx layout.Context) {
 	}
 }
 
-func (e *Editor) handle(gtx layout.Context, ev event.Event, rest []event.Event) {
+func (e *Editor) handle(src input.Source, ev event.Event) {
 	switch ev := ev.(type) {
-	case key.EditEvent:
-		e.ime.edit(ev, nextComposition(rest))
-	case key.CompositionEvent:
-		e.mark(key.Range(ev))
-	case key.SelectionEvent:
-		e.ime.place(key.Range(ev))
+	case editinput.Edit:
+		e.settle(ev)
+	case editinput.Paste:
+		e.paste(ev)
 	case key.SnippetEvent:
 		e.snippet, e.snippetStale = key.Range(ev), true
 	case key.FocusEvent:
-		e.focus(gtx, ev)
-	case key.Event:
-		e.press(gtx, ev)
-	case transfer.DataEvent:
-		e.receivePaste(ev)
-	}
-}
-
-func nextComposition(rest []event.Event) key.Range {
-	for _, ev := range rest {
-		switch ev := ev.(type) {
-		case key.CompositionEvent:
-			return key.Range(ev)
-		case key.EditEvent, key.SelectionEvent:
-			return noRuneRange
+		e.sentSnippet, e.snippetStale = key.Snippet{Range: noRuneRange}, true
+		if ev.Focus {
+			src.Execute(key.SoftKeyboardCmd{Show: true})
 		}
-	}
-	return noRuneRange
-}
-
-func (e *Editor) mark(r key.Range) {
-	if r.Start >= 0 {
-		e.ime.mark(r)
-		return
-	}
-	m := &e.ime
-	m.dirty = true
-	m.ended = m.ended || m.active
-	m.active = false
-	if m.region.Start < 0 || m.region.Start == m.region.End {
-		return
-	}
-	if e.unmarkCommits {
-		m.region, m.anchor = noRuneRange, ""
-		return
-	}
-	e.settle()
-}
-
-func (e *Editor) focus(gtx layout.Context, ev key.FocusEvent) {
-	e.sentSnippet, e.snippetStale = key.Snippet{Range: noRuneRange}, true
-	if ev.Focus {
-		gtx.Execute(key.SoftKeyboardCmd{Show: true})
-		return
-	}
-	if e.ime.region.Start >= 0 {
-		e.ime.active, e.ime.dirty = false, true
-		e.settle()
+	case key.Event:
+		e.press(src, ev)
 	}
 }
 
-func (e *Editor) press(gtx layout.Context, k key.Event) {
-	if k.State != key.Press || e.ime.active {
+func (e *Editor) paste(p editinput.Paste) {
+	if p.Err != nil {
+		e.emit(Event{Kind: Rejected, Err: p.Err})
 		return
 	}
-	if e.ime.ended {
-		e.ime.ended = false
-		return
-	}
-	e.settle()
+	e.insert(p.Text)
+}
+
+func (e *Editor) press(src input.Source, k key.Event) {
 	switch {
 	case k.Name == key.NameReturn || k.Name == key.NameEnter:
 		e.enter(k)
 	case k.Name == key.NameEscape:
-		e.emit(EditorEvent{Kind: EditorCancel, Name: k.Name, Modifiers: k.Modifiers})
+		e.emit(Event{Kind: Cancel, Name: k.Name, Modifiers: k.Modifiers})
 	case slices.Contains(e.claimed, k.Name):
-		e.emit(EditorEvent{Kind: EditorKey, Name: k.Name, Modifiers: k.Modifiers})
+		e.emit(Event{Kind: Key, Name: k.Name, Modifiers: k.Modifiers})
 	case k.Modifiers.Contain(key.ModShortcut):
-		e.shortcut(gtx, k)
+		e.shortcut(src, k)
 	}
 }
 
@@ -430,13 +347,13 @@ func (e *Editor) enter(k key.Event) {
 		e.insert("\n")
 		return
 	}
-	e.emit(EditorEvent{Kind: EditorSubmit, Name: k.Name, Modifiers: k.Modifiers})
+	e.emit(Event{Kind: Submit, Name: k.Name, Modifiers: k.Modifiers})
 }
 
-func (e *Editor) shortcut(gtx layout.Context, k key.Event) {
+func (e *Editor) shortcut(src input.Source, k key.Event) {
 	switch {
 	case k.Name == "V":
-		e.requestPaste(gtx)
+		e.source.RequestPaste(src, e.Tag(), e.target())
 	case k.Name == "Z" && k.Modifiers.Contain(key.ModShift):
 		e.redo()
 	case k.Name == "Z":
@@ -444,14 +361,14 @@ func (e *Editor) shortcut(gtx layout.Context, k key.Event) {
 	}
 }
 
-func (e *Editor) emit(ev EditorEvent) {
+func (e *Editor) emit(ev Event) {
 	e.pending = append(e.pending, ev)
 }
 
 func (e *Editor) refuse(err error, candidate string) {
 	e.composer.TakeRejected()
 	e.rejected = candidate
-	e.emit(EditorEvent{Kind: EditorRejected, Err: err})
+	e.emit(Event{Kind: Rejected, Err: err})
 }
 
 func (e *Editor) publish() {
@@ -461,38 +378,19 @@ func (e *Editor) publish() {
 	}
 	e.published = d
 	e.revision++
-	e.emit(EditorEvent{Kind: EditorChange})
+	e.emit(Event{Kind: Change})
 }
 
-func (e *Editor) resetMirror() {
-	e.ime = imeMirror{
-		text:      e.view,
-		selection: e.selection,
-		region:    e.composition,
-		active:    e.composer.Composing(),
-		ended:     e.ime.ended,
-	}
-	if e.ime.active {
-		d := e.composer.Draft()
-		e.ime.anchor = d.Text[d.Selection.Start:d.Selection.End]
-	}
-}
-
-func (e *Editor) settle() {
-	if !e.ime.dirty {
-		return
-	}
-	before := e.composer.Draft()
-	candidate, at := e.ime.canonical()
+func (e *Editor) settle(edit editinput.Edit) {
+	before := e.Draft()
 	e.composer.Cancel()
-	accepted := candidate == before.Text || e.commitDiff(before, candidate)
-	if accepted && e.composer.Draft().Text == candidate {
-		e.adoptMirror(at)
+	accepted := edit.Canonical == before.Text || e.commitDiff(before, edit.Canonical)
+	if accepted && e.Draft().Text == edit.Canonical {
+		e.adoptEdit(edit)
 	} else {
 		e.showCanonical()
 	}
 	e.publish()
-	e.resetMirror()
 }
 
 func (e *Editor) commitDiff(before textinput.Draft, candidate string) bool {
@@ -511,32 +409,33 @@ func (e *Editor) commitDiff(before textinput.Draft, candidate string) bool {
 	return true
 }
 
-func (e *Editor) adoptMirror(at int) {
-	m := &e.ime
-	if m.region.Start < 0 {
-		e.adoptSelection(m.text, m.selection)
+func (e *Editor) adoptEdit(edit editinput.Edit) {
+	if edit.Mark.Start < 0 {
+		e.adoptSelection(edit.Shown, edit.Selection)
 		return
 	}
-	err := e.composer.Select(textinput.Range{Start: at, End: at + len(m.anchor)})
-	if !m.active {
+	err := e.composer.Select(edit.Anchor)
+	if !edit.Active {
 		e.showCanonical()
 		return
 	}
+	start, end := editinput.SpanBytes(edit.Shown, edit.Mark)
+	preedit := edit.Shown[start:end]
 	if err != nil {
-		e.refuse(err, m.slice(m.region))
+		e.refuse(err, preedit)
 		e.showCanonical()
 		return
 	}
 	if e.composition == noRuneRange {
 		e.compositions++
 	}
-	e.composer.Compose(m.slice(m.region))
-	e.composition = m.region
-	e.showView(m.text, m.selection)
+	e.composer.Compose(preedit)
+	e.composition = edit.Mark
+	e.showView(edit.Shown, edit.Selection)
 }
 
 func (e *Editor) adoptSelection(text string, sel key.Range) {
-	if e.composer.Select(runeRangeBytes(text, sel)) != nil {
+	if e.composer.Select(editinput.RangeBytes(text, sel)) != nil {
 		e.showCanonical()
 		return
 	}
@@ -638,7 +537,7 @@ func (e *Editor) adoptWidgetSelection() {
 		return
 	}
 	e.selection = sel
-	if e.composer.Select(runeRangeBytes(e.view, sel)) != nil {
+	if e.composer.Select(editinput.RangeBytes(e.view, sel)) != nil {
 		e.showCanonical()
 	}
 	e.publish()
@@ -646,7 +545,7 @@ func (e *Editor) adoptWidgetSelection() {
 
 func (e *Editor) insert(candidate string) {
 	if err := e.Replace(e.composer.Draft().Selection, candidate); err != nil {
-		e.emit(EditorEvent{Kind: EditorRejected, Err: err})
+		e.emit(Event{Kind: Rejected, Err: err})
 	}
 }
 
@@ -702,7 +601,7 @@ func (e *Editor) redo() {
 
 func (e *Editor) restore(d textinput.Draft) bool {
 	if err := e.adopt(d); err != nil {
-		e.emit(EditorEvent{Kind: EditorRejected, Err: err})
+		e.emit(Event{Kind: Rejected, Err: err})
 		return false
 	}
 	return true
@@ -717,91 +616,6 @@ func (e *Editor) adopt(d textinput.Draft) error {
 	e.showCanonical()
 	e.publish()
 	return nil
-}
-
-func (e *Editor) requestPaste(gtx layout.Context) {
-	var reader ClipboardReader
-	if e.Clipboard != nil {
-		reader = e.Clipboard()
-	}
-	if reader != nil {
-		e.startClipboardRead(reader)
-		return
-	}
-	e.paste = pasteRequest{bound: e.pasteBinding(), waiting: true}
-	gtx.Execute(clipboard.ReadCmd{Tag: e.Tag()})
-}
-
-func (e *Editor) receivePaste(ev transfer.DataEvent) {
-	if !e.paste.waiting {
-		return
-	}
-	e.paste.waiting = false
-	text, err := ReadPaste(ev)
-	e.settle()
-	e.applyPaste(e.paste.bound, text, err)
-}
-
-func (e *Editor) startClipboardRead(reader ClipboardReader) {
-	e.stopClipboardRead()
-	ctx, cancel := context.WithCancel(context.Background())
-	read := &clipboardRead{bound: e.pasteBinding(), result: make(chan clipboardResult, 1), cancel: cancel}
-	e.read = read
-	go readNativeClipboard(ctx, reader, e.Wake, read.result)
-}
-
-func readNativeClipboard(ctx context.Context, reader ClipboardReader, wake func(), result chan<- clipboardResult) {
-	content, err := reader.ReadClipboard(ctx, PasteOrdinary)
-	result <- clipboardResult{content: content, err: err}
-	if wake != nil {
-		wake()
-	}
-}
-
-func (e *Editor) stopClipboardRead() {
-	if e.read != nil {
-		e.read.cancel()
-		e.read = nil
-	}
-}
-
-func (e *Editor) receiveClipboard() {
-	if e.read == nil {
-		return
-	}
-	select {
-	case res := <-e.read.result:
-		bound := e.read.bound
-		e.stopClipboardRead()
-		text, err := nativePasteText(res)
-		e.applyPaste(bound, text, err)
-	default:
-	}
-}
-
-func nativePasteText(res clipboardResult) (string, error) {
-	if res.err != nil {
-		return "", res.err
-	}
-	if len(res.content.Image) > 0 || len(res.content.Files) > 0 {
-		return "", ErrUnsupportedPaste
-	}
-	return res.content.Text, nil
-}
-
-func (e *Editor) pasteBinding() pasteBinding {
-	return pasteBinding{revision: e.revision, composition: e.compositions}
-}
-
-func (e *Editor) applyPaste(bound pasteBinding, text string, err error) {
-	switch {
-	case err != nil:
-		e.emit(EditorEvent{Kind: EditorRejected, Err: err})
-	case e.composer.Composing() || bound != e.pasteBinding():
-		e.emit(EditorEvent{Kind: EditorRejected, Err: ErrPasteStale})
-	default:
-		e.insert(text)
-	}
 }
 
 func (e *Editor) publishSelection(gtx layout.Context, visible image.Rectangle) {
@@ -870,152 +684,9 @@ func (e *Editor) publishSnippet(gtx layout.Context) {
 }
 
 func editorSnippet(text string, r key.Range) key.Snippet {
-	r = clampRuneRange(r, utf8.RuneCountInString(text))
-	start, end := runeSpanBytes(text, r)
+	r = editinput.Clamp(r, utf8.RuneCountInString(text))
+	start, end := editinput.SpanBytes(text, r)
 	return key.Snippet{Range: r, Text: text[start:end]}
-}
-
-type editKind uint8
-
-const (
-	plainEdit editKind = iota
-	preeditEdit
-	clearEdit
-	commitEdit
-)
-
-type imeMirror struct {
-	text      string
-	selection key.Range
-	region    key.Range
-	anchor    string
-	active    bool
-	dirty     bool
-	ended     bool
-}
-
-func (m *imeMirror) edit(ev key.EditEvent, next key.Range) {
-	m.dirty = true
-	r := clampRuneRange(ev.Range, utf8.RuneCountInString(m.text))
-	inserted := key.Range{Start: r.Start, End: r.Start + utf8.RuneCountInString(ev.Text)}
-	kind := m.classify(r, inserted, next)
-	if kind != plainEdit {
-		m.enclose(r)
-	}
-	m.splice(r, ev.Text, inserted.End)
-	switch kind {
-	case commitEdit:
-		m.region, m.anchor, m.active, m.ended = noRuneRange, "", false, true
-	case plainEdit:
-		m.ended = false
-	case preeditEdit, clearEdit:
-	}
-}
-
-func (m *imeMirror) classify(r, inserted, next key.Range) editKind {
-	switch {
-	case next.Start >= 0 && rangesTouch(next, inserted):
-		return preeditEdit
-	case m.region.Start < 0 || !rangesTouch(r, m.region):
-		return plainEdit
-	case inserted.Start == inserted.End && rangeWithin(r, m.region):
-		return clearEdit
-	}
-	return commitEdit
-}
-
-func (m *imeMirror) mark(r key.Range) {
-	m.dirty = true
-	m.enclose(clampRuneRange(r, utf8.RuneCountInString(m.text)))
-	m.active = true
-}
-
-func (m *imeMirror) place(r key.Range) {
-	m.dirty = true
-	m.selection = r
-}
-
-func (m *imeMirror) enclose(r key.Range) {
-	if m.region.Start < 0 {
-		m.region, m.anchor = r, m.slice(r)
-		return
-	}
-	lo, hi := min(r.Start, m.region.Start), max(r.End, m.region.End)
-	m.anchor = m.slice(key.Range{Start: lo, End: m.region.Start}) + m.anchor + m.slice(key.Range{Start: m.region.End, End: hi})
-	m.region = key.Range{Start: lo, End: hi}
-}
-
-func (m *imeMirror) splice(r key.Range, replacement string, newEnd int) {
-	start, end := runeSpanBytes(m.text, r)
-	m.text = m.text[:start] + replacement + m.text[end:]
-	m.selection = key.Range{Start: shiftRuneOffset(m.selection.Start, r, newEnd), End: shiftRuneOffset(m.selection.End, r, newEnd)}
-	delta := newEnd - r.End
-	switch {
-	case m.region.Start < 0:
-	case rangeWithin(r, m.region):
-		m.region.End += delta
-	case r.End <= m.region.Start:
-		m.region.Start += delta
-		m.region.End += delta
-	}
-}
-
-func (m *imeMirror) slice(r key.Range) string {
-	start, end := runeSpanBytes(m.text, r)
-	return m.text[start:end]
-}
-
-func (m *imeMirror) canonical() (string, int) {
-	if m.region.Start < 0 {
-		return m.text, 0
-	}
-	start, end := runeSpanBytes(m.text, m.region)
-	return m.text[:start] + m.anchor + m.text[end:], start
-}
-
-func shiftRuneOffset(pos int, r key.Range, newEnd int) int {
-	switch {
-	case newEnd < pos && pos <= r.End:
-		return newEnd
-	case r.End < pos:
-		return pos + newEnd - r.End
-	}
-	return pos
-}
-
-func rangesTouch(a, b key.Range) bool {
-	return a.Start <= b.End && b.Start <= a.End
-}
-
-func rangeWithin(inner, outer key.Range) bool {
-	return outer.Start <= inner.Start && inner.End <= outer.End
-}
-
-func clampRuneRange(r key.Range, length int) key.Range {
-	if r.Start > r.End {
-		r.Start, r.End = r.End, r.Start
-	}
-	return key.Range{Start: min(max(r.Start, 0), length), End: min(max(r.End, 0), length)}
-}
-
-func runeSpanBytes(s string, r key.Range) (start, end int) {
-	start = runeByteOffset(s, r.Start)
-	return start, start + runeByteOffset(s[start:], r.End-r.Start)
-}
-
-func runeRangeBytes(s string, r key.Range) textinput.Range {
-	start, end := runeSpanBytes(s, clampRuneRange(r, utf8.RuneCountInString(s)))
-	return textinput.Range{Start: start, End: end}
-}
-
-func runeByteOffset(s string, runes int) int {
-	for i := range s {
-		if runes <= 0 {
-			return i
-		}
-		runes--
-	}
-	return len(s)
 }
 
 func sharedPrefixLen(a, b string) int {

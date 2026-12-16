@@ -61,6 +61,8 @@ func TestUnicodeTextRefusesMalformedBlocks(t *testing.T) {
 		{"text in the last unit after a NUL", []uint16{'a', 0, 'b'}, textinput.DisallowedControl},
 		{"no terminator", []uint16{'a', 'b'}, textinput.InvalidEncoding},
 		{"no code units", nil, textinput.InvalidEncoding},
+		{"unpaired high surrogate", []uint16{0xD800, 0}, textinput.InvalidEncoding},
+		{"unpaired low surrogate", []uint16{0xDC00, 0}, textinput.InvalidEncoding},
 		{"high surrogate before a letter", []uint16{0xD83D, 'a', 0}, textinput.InvalidEncoding},
 		{"high surrogate before the terminator", []uint16{'a', 0xD83D, 0}, textinput.InvalidEncoding},
 		{"lone low surrogate", []uint16{0xDE00, 'a', 0}, textinput.InvalidEncoding},

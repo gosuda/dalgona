@@ -23,6 +23,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -131,14 +132,15 @@ func (s *Shell) startInlineRename(f frame) {
 		return
 	}
 	if s.renameEd == nil {
-		ed, err := platform.NewEditor(textinput.Policy{
+		source := platform.NewEditorInput()
+		ed, err := editor.New(textinput.Policy{
 			Lines: textinput.SingleLine,
 			Limit: textinput.Limit{Unit: textinput.Bytes, Max: filterByteLimit},
-		}, textinput.Draft{})
+		}, textinput.Draft{}, source)
 		if err != nil {
 			return
 		}
-		s.renameEd = ed
+		s.renameEd, s.renameInput = ed, source
 	}
 	full := s.openTitle(f)
 	_ = s.renameEd.SetDraft(textinput.Draft{Text: full, Selection: textinput.Range{Start: 0, End: len(full)}})
@@ -158,7 +160,7 @@ func (s *Shell) updateInlineRename(gtx layout.Context, f frame) {
 	if !s.renaming || s.renameEd == nil {
 		return
 	}
-	s.renameEd.Clipboard, s.renameEd.Wake = s.clipboard, s.wake
+	s.renameInput.Clipboard, s.renameInput.Wake = s.clipboard, s.wake
 	s.drainRenameEditor(gtx)
 }
 
@@ -169,14 +171,14 @@ func (s *Shell) drainRenameEditor(gtx layout.Context) {
 			return
 		}
 		switch ev.Kind {
-		case platform.EditorCancel:
+		case editor.Cancel:
 			s.renaming = false
 			s.focus.request(s.restoreTarget())
 			return
-		case platform.EditorSubmit:
+		case editor.Submit:
 			s.commitInlineRename()
 			return
-		case platform.EditorChange, platform.EditorKey, platform.EditorRejected:
+		case editor.Change, editor.Key, editor.Rejected:
 		}
 	}
 }
@@ -407,7 +409,7 @@ func (s *Shell) inlineRenameField(gtx layout.Context, p theme.Palette) layout.Di
 		Max: image.Pt(max(0, gtx.Constraints.Max.X-2*padX), gtx.Constraints.Max.Y),
 	}
 	call, edDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
-		return s.renameEd.Layout(gtx, platform.EditorStyle{
+		return s.renameEd.Layout(gtx, editor.Style{
 			Shaper:    s.shaper,
 			Font:      font(platform.TitleFace, theme.WeightControl),
 			Size:      unit.Sp(theme.SizeHeading),

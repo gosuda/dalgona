@@ -352,6 +352,16 @@ desktop-check-static:
     set -euo pipefail
     tags=$("{{just_executable()}}" --justfile "{{justfile()}}" desktop-tags)
     echo "desktop-check-static: tags $tags"
+    editor_deps=$(go list -tags "$tags" -deps ./internal/dalgona/gui/editor)
+    if grep -Eq '^github\.com/gosuda/dalgona/internal/dalgona/gui/platform(/|$)' <<<"$editor_deps"; then
+        echo "desktop-check-static: editor depends on a native platform adapter" >&2
+        exit 1
+    fi
+    native_deps=$(go list -tags "$tags" -deps ./internal/dalgona/gui/platform)
+    if grep -Eq '^(github\.com/gosuda/dalgona/internal/dalgona/gui/editor|gioui\.org/(layout|widget))(/|$)' <<<"$native_deps"; then
+        echo "desktop-check-static: native input depends on widget layout" >&2
+        exit 1
+    fi
     go tool golangci-lint fmt --diff
     go vet -tags "$tags" ./...
     go tool golangci-lint run --build-tags "$tags" ./...

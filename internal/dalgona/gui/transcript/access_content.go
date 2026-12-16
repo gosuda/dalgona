@@ -395,7 +395,8 @@ func (t *Transcript) releaseWindowSources() {
 	l.wanted, l.resident = nil, 0
 	if r := t.review; r != nil {
 		r.opened = false
-		r.fields, r.pane, r.find, r.spill = nil, nil, nil, nil
+		r.fields, r.pane, r.spill = nil, nil, nil
+		r.find, r.findInput = nil, nil
 		r.tags, r.opener, r.mount = nil, nil, nil
 	}
 	l.holdMu.Lock()

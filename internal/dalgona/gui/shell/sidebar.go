@@ -23,6 +23,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -59,7 +60,8 @@ type sidebarState struct {
 	collapseTip chrome.Tooltip
 	waitingBtn  widget.Clickable
 	waitingOnly bool
-	filter      *platform.Editor
+	filter      *editor.Editor
+	filterInput *platform.EditorInput
 	onChange    func(width int, collapsed bool)
 }
 
@@ -86,16 +88,17 @@ func clampSidebarWidth(w int) int {
 	return min(max(w, int(theme.RailMin)), int(theme.RailMax))
 }
 
-func (st *sidebarState) ensureFilter() *platform.Editor {
+func (st *sidebarState) ensureFilter() *editor.Editor {
 	if st.filter != nil {
 		return st.filter
 	}
-	ed, err := platform.NewEditor(textinput.Policy{
+	source := platform.NewEditorInput()
+	ed, err := editor.New(textinput.Policy{
 		Lines: textinput.SingleLine,
 		Limit: textinput.Limit{Unit: textinput.Bytes, Max: filterByteLimit},
-	}, textinput.Draft{})
+	}, textinput.Draft{}, source)
 	if err == nil {
-		st.filter = ed
+		st.filter, st.filterInput = ed, source
 	}
 	return st.filter
 }
@@ -156,13 +159,13 @@ func (s *Shell) updateFilterEditor(gtx layout.Context) {
 	if ed == nil {
 		return
 	}
-	ed.Clipboard, ed.Wake = s.clipboard, s.wake
+	s.sidebar.filterInput.Clipboard, s.sidebar.filterInput.Wake = s.clipboard, s.wake
 	for {
 		ev, ok := ed.Update(gtx)
 		if !ok {
 			return
 		}
-		if ev.Kind == platform.EditorCancel {
+		if ev.Kind == editor.Cancel {
 			_ = ed.SetDraft(textinput.Draft{})
 			s.focus.request(s.restoreTarget())
 		}
@@ -360,7 +363,7 @@ func (s *Shell) filterField(gtx layout.Context, p theme.Palette) layout.Dimensio
 		Max: image.Pt(max(0, gtx.Constraints.Max.X-2*padX), gtx.Constraints.Max.Y),
 	}
 	call, edDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
-		return ed.Layout(gtx, platform.EditorStyle{
+		return ed.Layout(gtx, editor.Style{
 			Shaper:          s.shaper,
 			Font:            font(platform.ProseFace, theme.WeightText),
 			Size:            unit.Sp(theme.SizeSmall),

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
@@ -29,7 +30,7 @@ type action struct {
 	variant variant
 	reply   func(*card) jsontext.Value
 	gate    gate
-	trigger platform.EditorEventKind
+	trigger editor.EventKind
 	reason  string
 }
 
@@ -50,14 +51,15 @@ type card struct {
 	declineToggle widget.Clickable
 	declineSend   widget.Clickable
 	declineOpen   bool
-	declineEd     *platform.Editor
+	declineEd     *editor.Editor
+	declineInput  *platform.EditorInput
 	ask           *askPages
 	answers       []answer
 	changes       []rpc.FileChange
 	diffs         []fileDiff
 	loaded        bool
 	asked         []rpc.ToolRequestUserInputQuestion
-	triggers      []platform.EditorEventKind
+	triggers      []editor.EventKind
 	locked        string
 	endpoint      string
 	serial        uint64
@@ -253,9 +255,9 @@ func template(d details) []action {
 	case kindQuestion:
 	}
 	dismiss := with(escape, "Dismiss", (*card).dismissal)
-	dismiss.trigger = platform.EditorCancel
+	dismiss.trigger = editor.Cancel
 	return []action{
-		{label: "Submit", variant: variantPoint, reply: (*card).submission, gate: gateDetails, trigger: platform.EditorSubmit},
+		{label: "Submit", variant: variantPoint, reply: (*card).submission, gate: gateDetails, trigger: editor.Submit},
 		{label: "Skip", variant: variantQuiet, reply: (*card).skipping, gate: gateDetails},
 		dismiss,
 	}

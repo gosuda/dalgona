@@ -259,6 +259,25 @@ linters:
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
             - "github.com/gosuda/dalgona/internal/dal/svgrender$"
             - "github.com/gosuda/dalgona/internal/dalgona/gui"
+        editor-input:
+          files:
+            - "**/internal/dalgona/gui/editor/**"
+            - "**/internal/dalgona/gui/editinput/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: "github.com/gosuda/dalgona/internal/dalgona/gui/platform"
+              desc: the editor consumes input events, not operating system bridges
+        native-input:
+          files:
+            - "**/internal/dalgona/gui/platform/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: "gioui.org/layout"
+              desc: native input transactions must not draw widgets
+            - pkg: "gioui.org/widget"
+              desc: native input transactions must not draw widgets
+            - pkg: "github.com/gosuda/dalgona/internal/dalgona/gui/editor"
+              desc: platform supplies input transactions without depending on the editor
         gui-terminal-imports:
           list-mode: lax
           files:

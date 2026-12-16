@@ -16,6 +16,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -50,7 +51,8 @@ func unitName(u textinput.Unit) string {
 }
 
 type field struct {
-	editor *platform.Editor
+	editor *editor.Editor
+	source *platform.EditorInput
 	label  string
 	hint   string
 	policy textinput.Policy
@@ -66,20 +68,21 @@ func newField(label string, policy textinput.Policy) field {
 	return field{label: label, policy: policy}
 }
 
-func (f *field) ensure() *platform.Editor {
+func (f *field) ensure() *editor.Editor {
 	if f.editor != nil {
 		return f.editor
 	}
-	editor, err := platform.NewEditor(f.policy, textinput.Draft{})
+	source := platform.NewEditorInput()
+	ed, err := editor.New(f.policy, textinput.Draft{}, source)
 	if err != nil {
 		f.fault = err.Error()
 		return nil
 	}
 	if f.secret {
-		editor.Mask = secretMask
+		ed.Mask = secretMask
 	}
-	f.editor = editor
-	return editor
+	f.editor, f.source = ed, source
+	return ed
 }
 
 func (f *field) focused(gtx layout.Context) bool {
@@ -98,7 +101,7 @@ func (f *field) clear() {
 		return
 	}
 	if err := f.editor.SetDraft(textinput.Draft{}); err != nil {
-		f.editor = nil
+		f.editor, f.source = nil, nil
 	}
 	f.fault = ""
 }
@@ -115,16 +118,16 @@ func (f *field) update(gtx layout.Context, frame *Frame) fieldEvents {
 			return out
 		}
 		switch ev.Kind {
-		case platform.EditorChange:
+		case editor.Change:
 			f.fault, out.changed = "", true
-		case platform.EditorRejected:
+		case editor.Rejected:
 			e.TakeRejected()
 			f.fault = faultNotice(ev.Err, f.policy)
-		case platform.EditorSubmit:
+		case editor.Submit:
 			out.submit = true
-		case platform.EditorCancel:
+		case editor.Cancel:
 			frame.RequestDismiss()
-		case platform.EditorKey:
+		case editor.Key:
 		}
 	}
 }
@@ -134,7 +137,7 @@ func (f *field) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	p := s.env.Theme.Palette()
 	children := []layout.FlexChild{layout.Rigid(s.legend(f.label))}
 	if e != nil {
-		e.Clipboard, e.Wake = s.env.Clipboard, s.env.Wake
+		f.source.Clipboard, f.source.Wake = s.env.Clipboard, s.env.Wake
 		s.frame.Focusable(e.Tag())
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return f.box(gtx, s, e) }))
 	}
@@ -151,7 +154,7 @@ func (f *field) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
-func (f *field) box(gtx layout.Context, s *scene, e *platform.Editor) layout.Dimensions {
+func (f *field) box(gtx layout.Context, s *scene, e *editor.Editor) layout.Dimensions {
 	p := s.env.Theme.Palette()
 	padX, padY := chrome.Dp(gtx, theme.Space3), chrome.Dp(gtx, theme.Space2)
 	inner := gtx
@@ -162,7 +165,7 @@ func (f *field) box(gtx layout.Context, s *scene, e *platform.Editor) layout.Dim
 		if f.hint != "" {
 			semantic.DescriptionOp(f.hint).Add(gtx.Ops)
 		}
-		return e.Layout(gtx, platform.EditorStyle{
+		return e.Layout(gtx, editor.Style{
 			Shaper: s.env.Shaper, Font: giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
 			Size: unit.Sp(theme.InputTextSize), Text: chrome.Material(gtx, p.Text), Selection: chrome.Material(gtx, selectionTint(p)),
 		})
@@ -186,7 +189,7 @@ func (f *field) box(gtx layout.Context, s *scene, e *platform.Editor) layout.Dim
 
 func (f *field) semanticID() string { return access.Path("field", f.label) }
 
-func (f *field) recordField(gtx layout.Context, size image.Point, e *platform.Editor) {
+func (f *field) recordField(gtx layout.Context, size image.Point, e *editor.Editor) {
 	role := platform.RoleTextField
 	if f.secret {
 		role = platform.RoleSecureField

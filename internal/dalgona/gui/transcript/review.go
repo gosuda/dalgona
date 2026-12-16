@@ -24,6 +24,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -51,7 +52,8 @@ type reviewer struct {
 	copyAll   widget.Clickable
 	export    widget.Clickable
 	search    widget.Clickable
-	find      *platform.Editor
+	find      *editor.Editor
+	findInput *platform.EditorInput
 	tags      []event.Tag
 	lastFocus event.Tag
 	refocus   bool
@@ -96,10 +98,11 @@ func (t *Transcript) openReview(gtx layout.Context, target *row, opener event.Ta
 	if target.entry.privateAsk() {
 		return
 	}
-	find, err := platform.NewEditor(textinput.Policy{
+	source := platform.NewEditorInput()
+	find, err := editor.New(textinput.Policy{
 		Lines: textinput.SingleLine,
 		Limit: textinput.Limit{Unit: textinput.Bytes, Max: document.PageBytes},
-	}, textinput.Draft{})
+	}, textinput.Draft{}, source)
 	if err != nil {
 		t.notice = "Full text could not open: " + err.Error()
 		return
@@ -117,7 +120,8 @@ func (t *Transcript) openReview(gtx layout.Context, target *row, opener event.Ta
 	r.mu.Unlock()
 	r.opened, r.opener, r.thread = true, opener, target.entry.Thread
 	r.spill = nil
-	r.find, r.refocus, r.lastFocus = find, false, nil
+	r.find, r.findInput = find, source
+	r.refocus, r.lastFocus = false, nil
 	r.pane = newPane(target.entry.Thread)
 	r.pane.pinTop = true
 	r.fields = t.viewFields(target.entry)
@@ -147,7 +151,8 @@ func (r *reviewer) shut(gtx layout.Context) {
 	}
 	r.opened, r.refocus, r.lastFocus = false, true, nil
 	r.mount = nil
-	r.fields, r.pane, r.find = nil, nil, nil
+	r.fields, r.pane = nil, nil
+	r.find, r.findInput = nil, nil
 	clear(r.tags)
 	r.tags = r.tags[:0]
 	gtx.Execute(key.FocusCmd{Tag: r.opener})
@@ -314,7 +319,7 @@ func (r *reviewer) editor(gtx layout.Context, env shell.Env) layout.Dimensions {
 	return r.t.ctrl.findEditor(gtx, r.find, "query", "Find in full text")
 }
 
-func (c control) findEditor(gtx layout.Context, ed *platform.Editor, id platform.NodeID, name string) layout.Dimensions {
+func (c control) findEditor(gtx layout.Context, ed *editor.Editor, id platform.NodeID, name string) layout.Dimensions {
 	p := c.palette
 	sel := p.AccentText
 	sel.A = 0x48
@@ -323,7 +328,7 @@ func (c control) findEditor(gtx layout.Context, ed *platform.Editor, id platform
 	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(unit.Dp(theme.Space2)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			semantic.LabelOp(name).Add(gtx.Ops)
-			return ed.Layout(gtx, platform.EditorStyle{
+			return ed.Layout(gtx, editor.Style{
 				Shaper: c.shaper, Font: giofont.Font{Typeface: platform.ProseFace}, Size: unit.Sp(theme.SizeSmall),
 				Text: textMaterial, Selection: selectMaterial,
 			})
@@ -456,24 +461,24 @@ func (r *reviewer) tab(gtx layout.Context, mods key.Modifiers) {
 }
 
 func (r *reviewer) updateFind(gtx layout.Context) bool {
-	r.find.Clipboard, r.find.Wake = r.t.env.Clipboard, r.t.env.Wake
+	r.findInput.Clipboard, r.findInput.Wake = r.t.env.Clipboard, r.t.env.Wake
 	for {
 		ev, ok := r.find.Update(gtx)
 		if !ok {
 			return true
 		}
 		switch ev.Kind {
-		case platform.EditorCancel:
+		case editor.Cancel:
 			r.shut(gtx)
 			return false
-		case platform.EditorSubmit:
+		case editor.Submit:
 			if !r.running("find") {
 				r.startFind()
 			}
-		case platform.EditorRejected:
+		case editor.Rejected:
 			r.find.TakeRejected()
 			r.setStatus(ev.Err.Error())
-		case platform.EditorChange, platform.EditorKey:
+		case editor.Change, editor.Key:
 		}
 	}
 }

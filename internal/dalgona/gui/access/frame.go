@@ -20,6 +20,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 )
 
@@ -29,10 +30,16 @@ const (
 	root         = "window"
 )
 
+const WindowCommandsKey = "dalgona.windowCommands"
+
+type WindowCommands struct {
+	Focus event.Tag
+}
+
 type Actions struct {
 	Tag            event.Tag
 	Click          *widget.Clickable
-	Editor         *platform.Editor
+	Editor         *editor.Editor
 	Activate       func()
 	ActivationKey  string
 	Scroll         func()
@@ -152,7 +159,7 @@ func Parent(gtx layout.Context) platform.NodeID {
 }
 
 func (a Actions) trackFocus(gtx layout.Context) {
-	commands, ok := gtx.Values[platform.WindowCommandsKey].(*platform.WindowCommands)
+	commands, ok := gtx.Values[WindowCommandsKey].(*WindowCommands)
 	if !ok || a.Editor != nil {
 		return
 	}

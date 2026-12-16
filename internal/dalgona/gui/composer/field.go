@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
@@ -86,19 +87,19 @@ func (d *Dock) handleEditor(gtx layout.Context, env frame) {
 	}
 }
 
-func (d *Dock) handleEvent(gtx layout.Context, env frame, ev platform.EditorEvent) {
+func (d *Dock) handleEvent(gtx layout.Context, env frame, ev editor.Event) {
 	switch ev.Kind {
-	case platform.EditorSubmit:
+	case editor.Submit:
 		d.observeText(env)
 		d.enter(gtx, env, ev.Modifiers)
-	case platform.EditorCancel:
+	case editor.Cancel:
 		d.escape(gtx, env)
-	case platform.EditorKey:
+	case editor.Key:
 		d.observeText(env)
 		d.claimedKey(gtx, env, ev)
-	case platform.EditorRejected:
+	case editor.Rejected:
 		d.notice.reject(rejectionText(ev.Err), d.editor.TakeRejected())
-	case platform.EditorChange:
+	case editor.Change:
 	}
 }
 
@@ -153,7 +154,7 @@ func (d *Dock) interrupt(env frame) {
 	env.Submit(state.Interrupt{Window: env.Window, Thread: env.Thread})
 }
 
-func (d *Dock) claimedKey(gtx layout.Context, env frame, ev platform.EditorEvent) {
+func (d *Dock) claimedKey(gtx layout.Context, env frame, ev editor.Event) {
 	switch {
 	case ev.Name == pasteKey && ev.Modifiers.Contain(key.ModShortcut):
 		d.paste(gtx, env, ev)
@@ -166,7 +167,7 @@ func (d *Dock) claimedKey(gtx layout.Context, env frame, ev platform.EditorEvent
 	}
 }
 
-func (d *Dock) paste(gtx layout.Context, env frame, ev platform.EditorEvent) {
+func (d *Dock) paste(gtx layout.Context, env frame, ev editor.Event) {
 	if ev.Modifiers.Contain(key.ModShift) {
 		d.attach.paste(gtx, d, env, platform.PasteImage)
 		return
@@ -252,7 +253,7 @@ func rejectionText(err error) string {
 		return "The text contains a NUL character, which a message cannot carry; remove it."
 	case errors.Is(err, textinput.InvalidEncoding):
 		return "The text is not valid UTF-8; copy it again from its source."
-	case errors.Is(err, platform.ErrComposing):
+	case errors.Is(err, editor.ErrComposing):
 		return "Finish or cancel the text composition first."
 	}
 	return err.Error()

@@ -13,6 +13,7 @@ import (
 	"gioui.org/op"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -22,7 +23,7 @@ const arrivalQueue = 8
 
 type Dock struct {
 	host          Host
-	editor        *platform.Editor
+	editor        *editor.Editor
 	key           state.DraftKey
 	bound         bool
 	draft         localDraft
@@ -61,7 +62,7 @@ type pendingSubmit struct {
 }
 
 func New(host Host) (*Dock, error) {
-	ed, err := platform.NewEditor(messagePolicy, textinput.Draft{})
+	ed, err := editor.New(messagePolicy, textinput.Draft{}, platform.NewEditorInput())
 	if err != nil {
 		return nil, err
 	}

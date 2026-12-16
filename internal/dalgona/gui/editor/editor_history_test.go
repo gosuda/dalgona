@@ -1,6 +1,6 @@
 //go:build gui
 
-package platform
+package editor
 
 import (
 	"reflect"
@@ -11,6 +11,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 )
 
 const (
@@ -103,7 +104,7 @@ func TestEditorUndoHistoryKeepsANewestStepLargerThan32MiB(t *testing.T) {
 
 func TestEditorBoundsGioHistoryBytes(t *testing.T) {
 	const block = 3 << 20
-	ed, err := NewEditor(prompt(block), textinput.Draft{})
+	ed, err := New(prompt(block), textinput.Draft{}, platform.NewEditorInput())
 	if err != nil {
 		t.Fatal(err)
 	}

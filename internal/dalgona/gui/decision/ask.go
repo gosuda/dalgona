@@ -18,6 +18,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -334,24 +335,24 @@ func (e *entry) update(gtx layout.Context, env shell.Env, f frame) {
 	}
 }
 
-func (e *entry) applyEdit(ev platform.EditorEvent, c *card) {
+func (e *entry) applyEdit(ev editor.Event, c *card) {
 	s := c.ask
 	a, q := &c.answers[s.page], c.asked[s.page]
 	switch ev.Kind {
-	case platform.EditorChange:
+	case editor.Change:
 		if e.last != e.text() {
 			a.recordEdit(q, e)
 			s.dirty, s.message = true, ""
 		}
-	case platform.EditorRejected:
+	case editor.Rejected:
 		e.rejected = e.field.TakeRejected()
 		e.fault = rejectionText(ev.Err, e.rejected)
 		s.dirty = true
-	case platform.EditorCancel:
+	case editor.Cancel:
 		s.target = &c.title
-	case platform.EditorKey:
+	case editor.Key:
 		s.traverse(e.field.Tag(), ev.Modifiers)
-	case platform.EditorSubmit:
+	case editor.Submit:
 		if ev.Modifiers == 0 {
 			e.newline(q, a)
 		}

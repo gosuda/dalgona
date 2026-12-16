@@ -24,6 +24,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -59,7 +60,8 @@ type commandPalette struct {
 	open      bool
 	focus     bool
 	opener    event.Tag
-	editor    *platform.Editor
+	editor    *editor.Editor
+	input     *platform.EditorInput
 	list      layout.List
 	bar       chrome.Scrollbar
 	enter     chrome.EnterMotion
@@ -87,17 +89,18 @@ var commandShortcuts = map[string]string{
 	changesRoute:  "Mod+Shift+D",
 }
 
-func (p *commandPalette) ensureEditor() *platform.Editor {
+func (p *commandPalette) ensureEditor() *editor.Editor {
 	if p.editor != nil {
 		return p.editor
 	}
-	ed, err := platform.NewEditor(textinput.Policy{
+	source := platform.NewEditorInput()
+	ed, err := editor.New(textinput.Policy{
 		Lines: textinput.SingleLine,
 		Limit: textinput.Limit{Unit: textinput.Bytes, Max: paletteQueryLimit},
-	}, textinput.Draft{})
+	}, textinput.Draft{}, source)
 	if err == nil {
 		ed.Claim(key.NameUpArrow, key.NameDownArrow, key.NamePageUp, key.NamePageDown, key.NameTab)
-		p.editor = ed
+		p.editor, p.input = ed, source
 	}
 	return p.editor
 }
@@ -268,7 +271,7 @@ func (s *Shell) pollPaletteEditor(gtx layout.Context, f frame, rows []paletteIte
 	if ed == nil {
 		return rows
 	}
-	ed.Clipboard, ed.Wake = s.clipboard, s.wake
+	s.palette.input.Clipboard, s.palette.input.Wake = s.clipboard, s.wake
 	for {
 		ev, ok := ed.Update(gtx)
 		if !ok {
@@ -281,23 +284,23 @@ func (s *Shell) pollPaletteEditor(gtx layout.Context, f frame, rows []paletteIte
 	}
 }
 
-func (s *Shell) handlePaletteEvent(gtx layout.Context, f frame, rows []paletteItem, ev platform.EditorEvent) []paletteItem {
+func (s *Shell) handlePaletteEvent(gtx layout.Context, f frame, rows []paletteItem, ev editor.Event) []paletteItem {
 	if s.palette.query() != s.palette.lastQuery {
 		rows = s.paletteRows(f, s.palette.query())
 		s.syncPaletteSelection(rows)
 	}
 	switch ev.Kind {
-	case platform.EditorCancel:
+	case editor.Cancel:
 		s.closePalette()
 		gtx.Execute(op.InvalidateCmd{})
-	case platform.EditorSubmit:
+	case editor.Submit:
 		s.runPaletteRow(gtx, rows, s.palette.active)
-	case platform.EditorKey:
+	case editor.Key:
 		s.handlePaletteKey(rows, ev.Name)
-	case platform.EditorChange:
+	case editor.Change:
 		rows = s.paletteRows(f, s.palette.query())
 		s.syncPaletteSelection(rows)
-	case platform.EditorRejected:
+	case editor.Rejected:
 	}
 	return rows
 }
@@ -588,7 +591,7 @@ func (s *Shell) paletteSearchRow(gtx layout.Context, p theme.Palette) layout.Dim
 	return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				dims := ed.Layout(gtx, platform.EditorStyle{
+				dims := ed.Layout(gtx, editor.Style{
 					Shaper:          s.shaper,
 					Font:            font(platform.ProseFace, theme.WeightText),
 					Size:            unit.Sp(theme.SizeBody),

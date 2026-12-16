@@ -13,6 +13,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 )
 
@@ -83,17 +84,17 @@ func checkQueuedReplacement(t *testing.T, role platform.Role) {
 	t.Helper()
 	ax := accesstest.New()
 	policy := textinput.Policy{Lines: textinput.SingleLine, Limit: textinput.Limit{Unit: textinput.Scalars, Max: 80}}
-	editor, err := platform.NewEditor(policy, textinput.Draft{Text: "first"})
+	ed, err := editor.New(policy, textinput.Draft{Text: "first"}, platform.NewEditorInput())
 	if err != nil {
 		t.Fatal(err)
 	}
 	register := func(gtx layout.Context) {
 		n := platform.SemanticNode{ID: "edit", Role: role, Name: "Edit", Action: "edit"}
-		access.Add(gtx, image.Rect(0, 0, 80, 30), n, access.Actions{Editor: editor})
+		access.Add(gtx, image.Rect(0, 0, 80, 30), n, access.Actions{Editor: ed})
 	}
 	draw(t, ax, register, nil)
 	old := ax.Find(t, "Edit", role)
-	if err = editor.SetDraft(textinput.Draft{Text: "new typing"}); err != nil {
+	if err = ed.SetDraft(textinput.Draft{Text: "new typing"}); err != nil {
 		t.Fatal(err)
 	}
 	draw(t, ax, register, func() {
@@ -103,7 +104,7 @@ func checkQueuedReplacement(t *testing.T, role platform.Role) {
 		}
 	})
 	draw(t, ax, register, nil)
-	if editor.Draft().Text != "new typing" {
+	if ed.Draft().Text != "new typing" {
 		t.Fatal("stale replacement took effect")
 	}
 	i := platform.AccessibilityIntent{Node: old.ID, Revision: ax.Tree.Snapshot().Revision(), Action: platform.ActionSetValue, Value: "fresh replacement"}
@@ -111,7 +112,7 @@ func checkQueuedReplacement(t *testing.T, role platform.Role) {
 		t.Fatal(err)
 	}
 	draw(t, ax, register, nil)
-	if editor.Draft().Text != i.Value {
+	if ed.Draft().Text != i.Value {
 		t.Fatal("replacement against the current field did not take effect")
 	}
 }

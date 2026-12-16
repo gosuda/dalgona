@@ -20,7 +20,7 @@ var formPackages = []string{"composer", "decision", "manage", "panel"}
 
 func editorStyleSize(n ast.Node) (string, bool) {
 	lit, ok := n.(*ast.CompositeLit)
-	if !ok || lit.Type == nil || types.ExprString(lit.Type) != "platform.EditorStyle" {
+	if !ok || lit.Type == nil || types.ExprString(lit.Type) != "editor.Style" {
 		return "", false
 	}
 	size := ""
@@ -65,7 +65,7 @@ func TestV05EditableFormTextUsesInputTextSize(t *testing.T) {
 	for _, dir := range formPackages {
 		sizes := editorSizes(t, dir)
 		if len(sizes) == 0 {
-			t.Errorf("%s lays out no platform.EditorStyle; the scan proves nothing there", dir)
+			t.Errorf("%s lays out no editor.Style; the scan proves nothing there", dir)
 		}
 		for at, size := range sizes {
 			if size != inputSize {

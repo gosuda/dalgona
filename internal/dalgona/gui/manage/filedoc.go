@@ -21,6 +21,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 )
@@ -299,7 +300,7 @@ func (d *document) find() {
 	}
 }
 
-func selectNext(e *platform.Editor, text, query string, from int) bool {
+func selectNext(e *editor.Editor, text, query string, from int) bool {
 	for at := from; at <= len(text); {
 		i := strings.Index(text[at:], query)
 		if i < 0 {
