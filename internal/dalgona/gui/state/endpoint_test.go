@@ -19,10 +19,10 @@ func row(id string, updated int64) rpc.Thread {
 	return rpc.Thread{ID: id, UpdatedAt: updated, Turns: []rpc.Turn{}}
 }
 
-func rowIDs(rows []rpc.Thread) []string {
+func rowIDs(rows []ThreadSummary) []string {
 	ids := make([]string, 0, len(rows))
-	for _, r := range rows {
-		ids = append(ids, r.ID+"/"+r.Name)
+	for i := range rows {
+		ids = append(ids, rows[i].ID+"/"+rows[i].Name)
 	}
 	return ids
 }
@@ -83,8 +83,43 @@ func TestLanePagesRetryTheFailedCursorAndReconcileOverlap(t *testing.T) {
 		expectLane(t, settled(p).Lane("local"), []string{"d/", "b/", "c/renamed"}, false)
 		p.event(link, "a", "thread/unarchived", rpc.ThreadUnarchivedNotification{ThreadID: "a"})
 		expectLane(t, settled(p).Lane("local"), []string{"d/", "a/", "b/", "c/renamed"}, false)
+		expectLane(t, lane, []string{"d/", "a/", "b/", "c/"}, false)
 		if summary, ok := settled(p).Summary(ThreadKey{Endpoint: "local", Thread: "c"}); !ok || summary.Name != "renamed" {
 			t.Fatalf("summary of c is %+v, %v", summary, ok)
+		}
+	})
+}
+
+func TestLaneKeepsPublishedWaitsAcrossStatusAndArchive(t *testing.T) {
+	withOwner(t, func(t *testing.T, p *fakePort) {
+		server := &laneServer{}
+		p.handle(methodThreadList, server.list)
+		p.owner.Submit(LoadThreads{Endpoint: "local"})
+		listed := settled(p).Lane("local")
+		link := p.link("local")
+		thread := row("c", 40)
+		thread.Status = rpc.ThreadStatus{Type: "active", ActiveFlags: []string{"waitingOnApproval"}}
+		p.event(link, "c", "thread/started", rpc.ThreadStartedNotification{Thread: thread})
+		started := settled(p).Lane("local")
+		p.event(link, "c", methodStatus, rpc.ThreadStatusChangedNotification{
+			ThreadID: "c", Seq: 1, Status: rpc.ThreadStatus{Type: "active", ActiveFlags: []string{"waitingOnUserInput"}},
+		})
+		waiting := settled(p).Lane("local")
+		p.event(link, "c", "thread/archived", rpc.ThreadArchivedNotification{ThreadID: "c"})
+		archived := settled(p).Lane("local")
+		p.event(link, "c", "thread/unarchived", rpc.ThreadUnarchivedNotification{ThreadID: "c"})
+		restored := settled(p).Lane("local")
+
+		expectLane(t, listed, []string{"a/", "b/"}, false)
+		expectLane(t, archived, []string{"a/", "b/"}, false)
+		for _, step := range []struct {
+			lane LaneView
+			wait WaitReason
+		}{{started, ApprovalWait}, {waiting, AnswerWait}, {restored, AnswerWait}} {
+			expectLane(t, step.lane, []string{"c/", "a/", "b/"}, false)
+			if got := step.lane.Rows[0].Status; got != (ThreadStatus{Type: "active", Wait: step.wait}) {
+				t.Fatalf("c status %+v, want active with wait %v", got, step.wait)
+			}
 		}
 	})
 }

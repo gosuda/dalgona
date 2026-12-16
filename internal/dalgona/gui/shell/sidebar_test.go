@@ -11,7 +11,6 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -109,7 +108,7 @@ func waitingFilterSnapshot() state.Snapshot {
 	plain.Cwd = "/work/alpha"
 	waiting := summary("t-wait", "Deploy server", "")
 	waiting.Cwd = "/work/beta"
-	waiting.Status = rpc.ThreadStatus{Type: "active", ActiveFlags: []string{"waitingOnApproval"}}
+	waiting.Status = state.ThreadStatus{Type: "active", Wait: state.ApprovalWait}
 	root := summary("t-root", "Coordinate tasks", "")
 	root.Cwd = "/work/alpha"
 	rootKey := state.ThreadKey{Endpoint: local, Thread: "t-root"}
@@ -158,12 +157,32 @@ func TestSidebarFilterNeverHidesWaitingOrSubagentWaitingThreads(t *testing.T) {
 	assertButtons(t, h, true, "Deploy server", "Coordinate tasks")
 }
 
+func TestWaitingFilterUsesTheReloadedLaneWhileTheThreadReconnects(t *testing.T) {
+	h := newHarness(t)
+	fresh := summary("compile", "Current build", "")
+	fresh.Status = state.ThreadStatus{Type: "active", Wait: state.AnswerWait}
+	s := connectedView(fresh)
+	s.Endpoints[0].Link.Generation++
+	key := state.ThreadKey{Endpoint: local, Thread: fresh.ID}
+	stale := openThread(key, "Previous build", state.TurnView{ID: "old", Status: "completed"})
+	stale.Thread.Status = state.ThreadStatus{Type: "idle"}
+	s.Threads = []*state.ThreadView{stale}
+	v := s.View()
+	h.settle(v)
+	h.click(v, waitingFilterLabel)
+	h.settle(v)
+	assertButtons(t, h, true, "Current build")
+	assertButtons(t, h, false, "Previous build")
+	assertButtonDescription(t, h, "Current build", "needs an answer")
+	pressNextFamily(t, h, v, key, "Current build")
+}
+
 func TestShortcutShiftAJumpsBetweenWaitingThreads(t *testing.T) {
 	h := newHarness(t)
 	first := summary("t-1", "First wait", "")
-	first.Status = rpc.ThreadStatus{Type: "active", ActiveFlags: []string{"waitingOnApproval"}}
+	first.Status = state.ThreadStatus{Type: "active", Wait: state.ApprovalWait}
 	second := summary("t-2", "Second wait", "")
-	second.Status = rpc.ThreadStatus{Type: "active", ActiveFlags: []string{"waitingOnUserInput"}}
+	second.Status = state.ThreadStatus{Type: "active", Wait: state.AnswerWait}
 	idle := summary("t-3", "Idle thread", "")
 	snap := connectedView(idle, first, second)
 	snap.Threads = []*state.ThreadView{

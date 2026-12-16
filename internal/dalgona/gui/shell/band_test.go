@@ -265,7 +265,7 @@ func TestSandboxInspectorModes(t *testing.T) {
 		thread        *state.ThreadView
 		configured    string
 		draft         string
-		backend       *rpc.SandboxCapabilities
+		backend       state.SandboxFacts
 		wantEffective string
 		wantRequested string
 		wantOuter     string
@@ -273,7 +273,7 @@ func TestSandboxInspectorModes(t *testing.T) {
 		{
 			name: "configured_fallback", configured: "workspace-write",
 			thread:        &state.ThreadView{EffectiveSandbox: "off"},
-			backend:       &rpc.SandboxCapabilities{Available: true},
+			backend:       state.SandboxFacts{Reported: true, Available: true},
 			wantEffective: "off", wantRequested: "workspace-write", wantOuter: "no",
 		},
 		{
@@ -287,18 +287,18 @@ func TestSandboxInspectorModes(t *testing.T) {
 			wantEffective: "unknown", wantRequested: "workspace-write", wantOuter: "no",
 		},
 		{
-			name: "unavailable_backend", backend: &rpc.SandboxCapabilities{Available: false},
+			name: "unavailable_backend", backend: state.SandboxFacts{Reported: true, Available: false},
 			wantEffective: "off", wantOuter: "no",
 		},
 		{
 			name:          "matching_modes",
 			thread:        &state.ThreadView{Sandbox: "read-only", EffectiveSandbox: "read-only"},
-			backend:       &rpc.SandboxCapabilities{Available: true, OuterSandbox: true, OuterSandboxReason: "container"},
+			backend:       state.SandboxFacts{Reported: true, Available: true, OuterSandbox: true, OuterSandboxReason: "container"},
 			wantEffective: "read-only", wantRequested: "read-only", wantOuter: "yes (container)",
 		},
 		{
 			name: "draft_over_config", draft: "read-only", configured: "workspace-write",
-			backend:       &rpc.SandboxCapabilities{Available: true},
+			backend:       state.SandboxFacts{Reported: true, Available: true},
 			wantEffective: "unknown", wantRequested: "read-only", wantOuter: "no",
 		},
 		{
@@ -308,13 +308,13 @@ func TestSandboxInspectorModes(t *testing.T) {
 		{
 			name: "unselected_thread_ignores_draft", draft: "read-only",
 			thread:        &state.ThreadView{EffectiveSandbox: "workspace-write", OuterSandbox: true},
-			backend:       &rpc.SandboxCapabilities{Available: true},
+			backend:       state.SandboxFacts{Reported: true, Available: true},
 			wantEffective: "workspace-write", wantOuter: "yes",
 		},
 		{
 			name:          "both_report_outer",
 			thread:        &state.ThreadView{EffectiveSandbox: "off", OuterSandbox: true},
-			backend:       &rpc.SandboxCapabilities{Available: true, OuterSandbox: true, OuterSandboxReason: "container"},
+			backend:       state.SandboxFacts{Reported: true, Available: true, OuterSandbox: true, OuterSandboxReason: "container"},
 			wantEffective: "off", wantOuter: "yes (container)",
 		},
 	}

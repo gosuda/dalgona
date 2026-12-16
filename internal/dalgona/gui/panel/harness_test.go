@@ -24,7 +24,6 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -117,7 +116,14 @@ func endpointOf(id client.EndpointID, label string, phase client.Phase) state.En
 	if id == local {
 		kind = client.EndpointLocal
 	}
-	return state.EndpointView{ID: id, Label: label, Kind: kind, Phase: phase, Live: phase == client.PhaseConnected}
+	return state.EndpointView{
+		ID:    id,
+		Label: label,
+		Kind:  kind,
+		Phase: phase,
+		Live:  phase == client.PhaseConnected,
+		Link:  client.Link{Endpoint: id, Generation: 1},
+	}
 }
 
 func (h *harness) view() *state.View {
@@ -391,7 +397,14 @@ func rawParams(t *testing.T, c state.Call) map[string]any {
 }
 
 func idleThread(key state.ThreadKey, title string) *state.ThreadView {
-	return &state.ThreadView{Key: key, Live: true, HistoryID: "h-" + key.Thread, Thread: rpc.Thread{ID: key.Thread, Name: title}}
+	return &state.ThreadView{
+		Key:       key,
+		Phase:     client.PhaseConnected,
+		Live:      true,
+		Link:      client.Link{Endpoint: key.Endpoint, Generation: 1},
+		HistoryID: "h-" + key.Thread,
+		Thread:    state.ThreadSummary{ID: key.Thread, Name: title},
+	}
 }
 
 func runningThread(key state.ThreadKey, title, turn string) *state.ThreadView {

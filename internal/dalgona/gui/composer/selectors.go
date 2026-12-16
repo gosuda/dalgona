@@ -427,8 +427,8 @@ func (q *quickSelectors) widgets(env frame, look dockLook) []layout.Widget {
 		return nil
 	}
 	out := q.selectorPills(st, env.Modal, look)
-	if sb := st.ep.Capabilities.Sandbox; sb != nil && sb.OuterSandbox {
-		out = append(out, outerSandboxIndicator(sb, look))
+	if sb := st.ep.Capabilities.Sandbox; sb.Reported && sb.OuterSandbox {
+		out = append(out, outerSandboxIndicator(sb.OuterSandboxReason, look))
 	}
 	return out
 }
@@ -460,9 +460,9 @@ func (q *quickSelectors) selectorPills(st selectorState, modal bool, look dockLo
 	return out
 }
 
-func outerSandboxIndicator(sb *rpc.SandboxCapabilities, look dockLook) layout.Widget {
+func outerSandboxIndicator(reason string, look dockLook) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		n := platform.SemanticNode{Role: platform.RoleStatus, Name: "Outer sandbox", Description: sb.OuterSandboxReason}
+		n := platform.SemanticNode{Role: platform.RoleStatus, Name: "Outer sandbox", Description: reason}
 		n.Add(gtx.Ops)
 		padX := chrome.Dp(gtx, theme.Space2)
 		padY := chrome.Dp(gtx, theme.Space1)

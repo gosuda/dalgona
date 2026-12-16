@@ -16,7 +16,6 @@ import (
 	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
-	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -294,6 +293,18 @@ func TestDockedDrawerTerminalRebindsIdleAndProtectsLiveSessionOnSwitch(t *testin
 	})
 }
 
+func missingRemoteSnapshot(r *rig) state.Snapshot {
+	r.t.Helper()
+	ep, ok := r.owner.View().Endpoint(remoteEndpoint)
+	if !ok || !ep.Live {
+		r.t.Fatal("expected a live remote endpoint before removing the thread")
+	}
+	return state.Snapshot{
+		Endpoints: []state.EndpointView{ep},
+		Threads:   []*state.ThreadView{{Key: remoteThread, Link: ep.Link, Missing: true, Thread: state.ThreadSummary{ID: remoteThread.Thread, Name: "Remote name"}}},
+	}
+}
+
 func TestDockedDrawerClearMissingClosesCleanFilesAndGuardsDirtyFiles(t *testing.T) {
 	t.Run("cleanFiles", func(t *testing.T) {
 		r, p, _ := filesRig(t)
@@ -302,10 +313,7 @@ func TestDockedDrawerClearMissingClosesCleanFilesAndGuardsDirtyFiles(t *testing.
 		s.OpenDrawer("files")
 		renderShellDocked(r, s, r.owner.View())
 
-		missingSnap := state.Snapshot{
-			Endpoints: []state.EndpointView{{ID: remoteEndpoint, Label: "builder", Kind: client.EndpointDaemon, Phase: client.PhaseConnected, Live: true}},
-			Threads:   []*state.ThreadView{{Key: remoteThread, Missing: true, Thread: rpc.Thread{ID: remoteThread.Thread, Name: "Remote name"}}},
-		}
+		missingSnap := missingRemoteSnapshot(r)
 		renderShellDocked(r, s, missingSnap.View())
 		if s.DrawerOpen() {
 			t.Fatal("clearMissing left clean docked Files drawer open")
@@ -325,10 +333,7 @@ func TestDockedDrawerClearMissingClosesCleanFilesAndGuardsDirtyFiles(t *testing.
 		s.OpenDrawer("files")
 		renderShellDocked(r, s, r.owner.View())
 
-		missingSnap := state.Snapshot{
-			Endpoints: []state.EndpointView{{ID: remoteEndpoint, Label: "builder", Kind: client.EndpointDaemon, Phase: client.PhaseConnected, Live: true}},
-			Threads:   []*state.ThreadView{{Key: remoteThread, Missing: true, Thread: rpc.Thread{ID: remoteThread.Thread, Name: "Remote name"}}},
-		}
+		missingSnap := missingRemoteSnapshot(r)
 		renderShellDocked(r, s, missingSnap.View())
 		renderShellDocked(r, s, missingSnap.View())
 		if !s.DrawerOpen() {

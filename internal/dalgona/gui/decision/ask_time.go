@@ -68,12 +68,21 @@ func (d *Dock) waitingAsks(ps paints) layout.Widget {
 	}
 }
 
-func resolvedNotice(r state.ResolvedRequest, p pending) string {
-	if p.view.Method == methodQuestion && (p.view.Params == nil || !p.view.ReceivedAt.IsZero()) {
-		if outcome, ok := questionOutcomes[r.Resolution]; ok {
-			return outcome.here + " on " + p.endpoint
-		}
-		return "Question resolved on " + p.endpoint
+type resolutionLabel struct {
+	endpoint string
+	neutral  bool
+}
+
+func (p pending) resolutionLabel() resolutionLabel {
+	return resolutionLabel{endpoint: p.endpoint, neutral: p.view.Params == nil || !p.view.ReceivedAt.IsZero()}
+}
+
+func (label resolutionLabel) text(r state.ResolvedRequest) string {
+	if r.Method != methodQuestion || !label.neutral {
+		return resolutionText(r, label.endpoint)
 	}
-	return resolutionText(r, p.endpoint)
+	if outcome, ok := questionOutcomes[r.Resolution]; ok {
+		return outcome.here + " on " + label.endpoint
+	}
+	return "Question resolved on " + label.endpoint
 }

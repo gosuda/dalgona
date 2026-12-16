@@ -55,18 +55,20 @@ type menu struct {
 	bounds image.Rectangle
 }
 
-func (s *Shell) openTitle(f frame) string {
-	if f.open != nil && f.open.Thread.ID != "" {
-		return threadTitle(f.open.Thread)
-	}
-	for _, l := range f.lanes {
-		for _, r := range l.rows {
-			if r.key == s.open {
-				return r.title
-			}
+func (f frame) navigationTitle(key state.ThreadKey, fallback string) string {
+	for _, t := range f.view.Navigation(key.Endpoint) {
+		if t.ID == key.Thread {
+			return t.Title()
 		}
 	}
-	return s.open.Thread
+	return fallback
+}
+
+func (s *Shell) openTitle(f frame) string {
+	if f.open != nil && f.open.Thread.ID != "" {
+		return f.open.Thread.Title()
+	}
+	return f.navigationTitle(s.open, s.open.Thread)
 }
 
 func (s *Shell) headerTag(f frame) (Tag, bool) {
@@ -339,19 +341,12 @@ func findParentByChildren(v *state.View, child state.ThreadKey) (state.ThreadKey
 
 func (s *Shell) backTitle(f frame, parent state.ThreadKey) string {
 	if tv, ok := f.view.Thread(parent); ok && tv.Thread.ID != "" {
-		return threadTitle(tv.Thread)
+		return tv.Thread.Title()
 	}
 	if sum, ok := f.view.Summary(parent); ok {
-		return threadTitle(sum)
+		return sum.Title()
 	}
-	for _, l := range f.lanes {
-		for _, r := range l.rows {
-			if r.key == parent {
-				return r.title
-			}
-		}
-	}
-	return cmp.Or(parent.Thread, "parent thread")
+	return f.navigationTitle(parent, cmp.Or(parent.Thread, "parent thread"))
 }
 
 func (s *Shell) titleText(gtx layout.Context, f frame) layout.Dimensions {
@@ -448,7 +443,7 @@ func (s *Shell) stateLine(gtx layout.Context, f frame) layout.Dimensions {
 func endpointLine(f frame) string {
 	label := cmp.Or(f.endpoint.Label, string(f.endpoint.ID))
 	if f.endpoint.Phase != client.PhaseConnected {
-		return label + " · " + phaseWord(f.endpoint.Phase)
+		return label + " · " + state.PhaseName(f.endpoint.Phase)
 	}
 	if len(f.view.Endpoints()) > 1 {
 		return label

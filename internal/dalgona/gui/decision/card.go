@@ -44,7 +44,7 @@ type card struct {
 	acts          []action
 	sent          bool
 	sentWarning   *state.AnswerWarning
-	announced     bool
+	announced     cardNotice
 	title         int
 	clicks        [4]widget.Clickable
 	retry         widget.Clickable

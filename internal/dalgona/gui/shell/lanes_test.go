@@ -4,12 +4,15 @@ package shell
 
 import (
 	"errors"
+	"image"
 	"testing"
 
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
@@ -76,6 +79,22 @@ func TestIdleLaneShowsNoLoss(t *testing.T) {
 	}
 }
 
+func TestIdleLaneOffersLoadOnlyWithoutRetainedRows(t *testing.T) {
+	h := newHarness(t)
+	partial := state.LaneView{Rows: []state.ThreadSummary{summary("early", "Early thread", "")}}
+	h.settle(twoLanes(loaded(), partial, client.PhaseIdle).View())
+	if !h.has("Early thread") || h.has(loadLabel) {
+		t.Fatalf("idle endpoint with a retained row: %v", h.labels())
+	}
+	empty := twoLanes(loaded(), state.LaneView{}, client.PhaseIdle).View()
+	h.settle(empty)
+	h.take()
+	h.click(empty, loadLabel)
+	if got := submitted[state.LoadThreads](h.take()); len(got) != 1 || got[0].Endpoint != remote {
+		t.Fatalf("empty idle endpoint submitted %v, want one remote load", got)
+	}
+}
+
 func TestEmptyConnectedLaneOffersStartOnThatEndpoint(t *testing.T) {
 	h := newHarness(t)
 	v := twoLanes(loaded(summary("l1", "Local one", "")), loaded(), client.PhaseConnected).View()
@@ -135,6 +154,68 @@ func TestFailedPageKeepsRowsAndRetriesOnItsEndpoint(t *testing.T) {
 	}
 }
 
+func TestPageRetryKeepsTheSameViewportAcrossDeliveryOrders(t *testing.T) {
+	for _, lane := range []state.LaneView{{Loaded: true, More: true}, {Loaded: true}} {
+		direct := retriedRowBounds(t, lane, 0)
+		for _, frames := range []int{1, 3} {
+			if got := retriedRowBounds(t, lane, frames); got != direct {
+				t.Errorf("more=%t row after %d loading frames: %v, want the immediate reply position %v", lane.More, frames, got, direct)
+			}
+		}
+	}
+}
+
+func retriedRowBounds(t *testing.T, lane state.LaneView, loadingFrames int) image.Rectangle {
+	t.Helper()
+	h := newHarness(t)
+	h.ax = accesstest.New()
+	h.size = image.Pt(320, 320)
+	snap := connectedView(summary("plan", "Plan", ""))
+	lane.Rows = snap.Lanes[local].Rows
+	lane.Err = errors.New("thread page unavailable")
+	snap.Lanes[local] = lane
+	failed := snap.View()
+	activateVisibleRetry(t, h, failed)
+	pending := connectedView(lane.Rows...)
+	lane.Err, lane.Loading = nil, true
+	pending.Lanes[local] = lane
+	loading := pending.View()
+	for range loadingFrames {
+		h.frame(loading)
+		if h.has("Could not load threads: thread page unavailable") || h.has(retryLabel) {
+			t.Fatal("retry kept the failure visible while loading")
+		}
+	}
+	h.settle(connectedView(lane.Rows[0], summary("release", "Publish notes", "")).View())
+	row := h.ax.Find(t, "Publish notes", platform.RoleButton)
+	viewport := image.Rectangle{Max: h.size}
+	if row.Bounds.Empty() || !row.Bounds.In(viewport) {
+		t.Fatalf("newly loaded thread at %v is not visible in %v", row.Bounds, viewport)
+	}
+	return row.Bounds
+}
+
+func activateVisibleRetry(t *testing.T, h *harness, failed *state.View) {
+	t.Helper()
+	h.settle(failed)
+	h.press(failed, "B", key.ModShortcut)
+	h.settle(failed)
+	retry := h.ax.Find(t, retryLabel, platform.RoleButton)
+	h.ax.Request(t, retry, platform.ActionScrollIntoView)
+	h.frame(failed)
+	h.take()
+	retry = h.ax.Find(t, retryLabel, platform.RoleButton)
+	viewport := image.Rectangle{Max: h.size}
+	if retry.Bounds.Empty() || !retry.Bounds.In(viewport) || retry.Disabled {
+		t.Fatalf("retry is not actionable in %v: bounds %v, disabled %v", viewport, retry.Bounds, retry.Disabled)
+	}
+	h.ax.Request(t, retry, platform.ActionActivate)
+	h.frame(failed)
+	if got := submitted[state.LoadThreads](h.take()); len(got) != 1 || got[0].Endpoint != local {
+		t.Fatalf("retry submitted %v, want one local request", got)
+	}
+}
+
 func TestTitleFallsBackToPreviewThenUntitled(t *testing.T) {
 	h := newHarness(t)
 	h.settle(connectedView(summary("a", "", "first prompt text"), summary("b", "", "")).View())
@@ -178,9 +259,9 @@ func TestOnlyTheLocalLaneLoadsAtLaunchAndOnlyOnce(t *testing.T) {
 func TestRowStateWordsFollowThreadStatus(t *testing.T) {
 	h := newHarness(t)
 	waiting := summary("w", "Needs input", "")
-	waiting.Status = rpc.ThreadStatus{Type: "active", ActiveFlags: []string{"waitingOnUserInput"}}
+	waiting.Status = state.ThreadStatus{Type: "active", Wait: state.AnswerWait}
 	broken := summary("f", "Broke", "")
-	broken.Status = rpc.ThreadStatus{Type: "systemError"}
+	broken.Status = state.ThreadStatus{Type: "systemError"}
 	h.settle(connectedView(waiting, broken, summary("r", "Fresh", "")).View())
 	for _, want := range []string{"Waiting · needs an answer", "Failed", "Ready"} {
 		if !h.has(want) {

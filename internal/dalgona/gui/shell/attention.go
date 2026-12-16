@@ -5,7 +5,6 @@ package shell
 import (
 	"cmp"
 	"context"
-	"slices"
 	"strings"
 	"sync"
 
@@ -52,8 +51,9 @@ type Attention struct {
 	problem    string
 
 	observing sync.Mutex
-	seen      map[string]bool
-	running   map[string]bool
+	seen      map[attentionEvent]bool
+	running   map[attentionTurn]bool
+	requests  map[state.RequestKey]noticedRequest
 }
 type NotificationRow struct {
 	attention *Attention
@@ -63,7 +63,11 @@ type NotificationRow struct {
 }
 
 func NewAttention(n Notifier, enabled bool, saved func(bool), wake func()) *Attention {
-	a := &Attention{notifier: n, saved: saved, wake: wake, enabled: enabled, jobs: make(chan attentionJob, sendQueue), seen: map[string]bool{}, running: map[string]bool{}}
+	a := &Attention{
+		notifier: n, saved: saved, wake: wake, enabled: enabled, jobs: make(chan attentionJob, sendQueue),
+		seen: make(map[attentionEvent]bool), running: make(map[attentionTurn]bool),
+		requests: make(map[state.RequestKey]noticedRequest),
+	}
 	a.permission = platform.PermissionUnavailable
 	if n != nil {
 		a.permission = n.Permission()
@@ -157,9 +161,21 @@ func (a *Attention) queue(job attentionJob) bool {
 	}
 }
 
+type attentionTurn struct {
+	thread state.ThreadKey
+	id     string
+}
+
 type attentionEvent struct {
-	id   string
+	turn attentionTurn
 	kind platform.TurnEvent
+}
+
+type noticedRequest struct {
+	arrival uint64
+	holder  state.ThreadKey
+	sentOn  client.Link
+	current bool
 }
 
 var outcomeEvents = map[string]platform.TurnEvent{
@@ -168,86 +184,138 @@ var outcomeEvents = map[string]platform.TurnEvent{
 	"interrupted": platform.TurnInterrupted,
 }
 
-func (a *Attention) events(key state.ThreadKey, tv *state.ThreadView) []attentionEvent {
-	prefix := notificationTag(key) + tagSeparator
-	var out []attentionEvent
-	for _, r := range tv.Requests {
-		if !r.Answered && r.Actionable {
-			out = append(out, attentionEvent{id: prefix + "request" + tagSeparator + r.Key.Request, kind: platform.TurnWaiting})
+func (a *Attention) Observe(v *state.View, visible func(state.ThreadKey) bool) {
+	a.observing.Lock()
+	defer a.observing.Unlock()
+	a.markPendingRequests(v)
+	families := v.WaitingFamilies()
+	for i := range families {
+		d := families[i].Head
+		if !a.waitingNoticeDue(d) {
+			continue
+		}
+		if a.notify(v, platform.TurnWaiting, d.Key.Thread, requestVisible(v, d.Key.Thread, visible)) {
+			a.requests[d.Key] = noticedRequest{arrival: d.Arrival, holder: d.Holder, current: true}
 		}
 	}
+	for _, key := range v.Threads() {
+		if tv, ok := v.Thread(key); ok {
+			a.observeTurns(v, tv, visible)
+		}
+	}
+	a.prune(v)
+}
+
+func (a *Attention) waitingNoticeDue(d *state.Decision) bool {
+	if d == nil || d.Answered || d.Loading || !d.Actionable {
+		return false
+	}
+	previous := a.requests[d.Key]
+	if !previous.current {
+		return true
+	}
+	return previous.sentOn == d.Link && d.Warning != nil && (d.Warning.Field != "" || d.Warning.Reason != "")
+}
+
+func (a *Attention) markPendingRequests(v *state.View) {
+	pending := v.PendingDecisions()
+	for i := range pending {
+		d := &pending[i]
+		previous, seen := a.requests[d.Key]
+		if !seen {
+			continue
+		}
+		if previous.arrival != d.Arrival {
+			delete(a.requests, d.Key)
+			continue
+		}
+		if d.Answered {
+			previous.sentOn = d.Link
+		}
+		previous.holder, previous.current = d.Holder, true
+		a.requests[d.Key] = previous
+	}
+}
+
+func requestVisible(v *state.View, source state.ThreadKey, visible func(state.ThreadKey) bool) bool {
+	if visible == nil {
+		return false
+	}
+	for key := source; key.Thread != ""; key = v.Parent(key) {
+		if visible(key) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Attention) observeTurns(v *state.View, tv *state.ThreadView, visible func(state.ThreadKey) bool) {
 	for _, t := range tv.Turns {
-		turn := prefix + "turn" + tagSeparator + t.ID
+		turn := attentionTurn{thread: tv.Key, id: t.ID}
 		if t.Status == "inProgress" {
 			a.running[turn] = true
 			continue
 		}
-		if kind, ok := outcomeEvents[t.Status]; ok && a.running[turn] {
-			out = append(out, attentionEvent{id: turn + tagSeparator + t.Status, kind: kind})
-		}
-	}
-	return out
-}
-
-func (a *Attention) Observe(v *state.View, visible func(state.ThreadKey) bool) {
-	a.observing.Lock()
-	defer a.observing.Unlock()
-	a.prune(v)
-	for _, key := range v.Threads() {
-		tv, ok := v.Thread(key)
-		if !ok {
+		kind, done := outcomeEvents[t.Status]
+		ev := attentionEvent{turn: turn, kind: kind}
+		if !done || !a.running[turn] || a.seen[ev] {
 			continue
 		}
-		ep, _ := endpointOf(v, key.Endpoint)
-		name := cmp.Or(tv.Thread.Name, "Untitled thread") + " · " + cmp.Or(ep.Label, string(ep.ID))
-		for _, ev := range a.events(key, tv) {
-			a.notify(ev, key, name, visible != nil && visible(key))
+		if a.notify(v, kind, tv.Key, visible != nil && visible(tv.Key)) {
+			a.seen[ev] = true
+			delete(a.running, turn)
 		}
 	}
 }
 
 func (a *Attention) prune(v *state.View) {
-	var live []string
-	for _, key := range v.Threads() {
-		live = append(live, notificationTag(key)+tagSeparator)
-	}
-	for id := range a.seen {
-		if !taggedWith(id, live) {
-			delete(a.seen, id)
+	for ev := range a.seen {
+		if _, open := v.Thread(ev.turn.thread); !open {
+			delete(a.seen, ev)
 		}
 	}
-	for id := range a.running {
-		if !taggedWith(id, live) {
-			delete(a.running, id)
+	for turn := range a.running {
+		if _, open := v.Thread(turn.thread); !open {
+			delete(a.running, turn)
+		}
+	}
+	for key, r := range a.requests {
+		if r.current {
+			r.current = false
+			a.requests[key] = r
+		} else if !awaitingProjection(v, r.holder) && !awaitingProjection(v, key.Thread) {
+			delete(a.requests, key)
 		}
 	}
 }
 
-func taggedWith(id string, prefixes []string) bool {
-	return slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(id, prefix) })
+func awaitingProjection(v *state.View, key state.ThreadKey) bool {
+	if tv, current := v.CurrentThread(key); current {
+		return tv.Opening
+	}
+	_, open := v.Thread(key)
+	_, known := v.Endpoint(key.Endpoint)
+	return open && known
 }
 
-func (a *Attention) notify(ev attentionEvent, key state.ThreadKey, name string, visible bool) {
-	if a.seen[ev.id] {
-		return
-	}
+func (a *Attention) notify(v *state.View, kind platform.TurnEvent, key state.ThreadKey, visible bool) bool {
 	a.mu.Lock()
 	st := platform.NotificationState{Permission: a.permission, Enabled: a.enabled, Focused: visible}
 	a.mu.Unlock()
-	n, ok := st.Notice(ev.kind, notificationTag(key), name)
-	if !ok {
-		a.seen[ev.id] = true
-		return
-	}
-	if !a.queue(attentionJob{note: n}) {
-		return
-	}
-	a.seen[ev.id] = true
-	for id := range a.running {
-		if strings.HasPrefix(ev.id, id+tagSeparator) {
-			delete(a.running, id)
+	var name string
+	if kind == platform.TurnWaiting {
+		if listed, ok := v.Summary(key); ok {
+			name = listed.Name
+		} else if tv, ok := v.CurrentThread(key); ok {
+			name = tv.Thread.Name
 		}
+	} else if tv, ok := v.Thread(key); ok {
+		name = tv.Thread.Name
 	}
+	ep, _ := v.Endpoint(key.Endpoint)
+	body := cmp.Or(name, "Untitled thread") + " · " + cmp.Or(ep.Label, string(key.Endpoint))
+	n, ok := st.Notice(kind, notificationTag(key), body)
+	return !ok || a.queue(attentionJob{note: n})
 }
 
 type rowAction uint8

@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
@@ -179,19 +180,13 @@ func (s *Shell) switchSpec(f frame) cardSpec {
 	ask := s.switching.ask
 	target := ask.to.Thread
 	if tv, ok := f.view.Thread(ask.to); ok && tv.Thread.ID != "" {
-		target = threadTitle(tv.Thread)
+		target = tv.Thread.Title()
 	}
-	for _, l := range f.lanes {
-		for _, r := range l.rows {
-			if r.key == ask.to {
-				target = r.title
-			}
-		}
-	}
+	target = f.navigationTitle(ask.to, target)
 	body := fmt.Sprintf("%s has %s. Opening %s discards them after it opens. Choose Keep thread to keep its queue.", s.openTitle(f), queuedPhrase(ask.count), target)
 	return cardSpec{
 		title: "Discard queued follow-ups?",
-		lines: []string{body},
+		lines: []string{textinput.Escaped(body)},
 		buttons: []button{
 			{click: &s.switching.discard, label: discardLabel, variant: destructive},
 			{click: &s.switching.cancel, label: cancelLabel, variant: pointed, hue: f.theme.Point(s.open.Thread)},

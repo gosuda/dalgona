@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -170,41 +169,15 @@ func endpointView(v *state.View, id client.EndpointID) (state.EndpointView, bool
 	if v == nil {
 		return state.EndpointView{}, false
 	}
-	for _, e := range v.Endpoints() {
-		if e.ID == id {
-			return e, true
-		}
-	}
-	return state.EndpointView{}, false
-}
-
-func phaseWord(p client.Phase) string {
-	switch p {
-	case client.PhaseIdle:
-		return "Idle"
-	case client.PhaseConnecting:
-		return "Connecting"
-	case client.PhaseConnected:
-		return "Connected"
-	case client.PhaseReconnecting:
-		return "Reconnecting"
-	case client.PhaseOffline:
-		return "Offline"
-	case client.PhaseIncompatible:
-		return "Incompatible"
-	case client.PhaseFailed:
-		return "Failed"
-	}
-	return "Unknown"
+	return v.Endpoint(id)
 }
 
 type binding struct {
-	endpoint client.EndpointID
-	link     client.Link
-	live     bool
-	phase    client.Phase
-	features map[string]int
-	receipts []string
+	endpoint     client.EndpointID
+	link         client.Link
+	live         bool
+	phase        client.Phase
+	capabilities state.Capabilities
 }
 
 func bind(env *state.View, id client.EndpointID) binding {
@@ -212,14 +185,14 @@ func bind(env *state.View, id client.EndpointID) binding {
 	if !ok {
 		return binding{endpoint: id, phase: client.PhaseOffline}
 	}
-	return binding{endpoint: id, link: e.Link, live: e.Live, phase: e.Phase, features: e.Capabilities.Features, receipts: e.Capabilities.ReceiptMethods}
+	return binding{endpoint: id, link: e.Link, live: e.Live, phase: e.Phase, capabilities: e.Capabilities}
 }
 
 func (b binding) gate(feature, operation string) string {
 	if !b.live {
-		return fmt.Sprintf("%s is %s; connect it to %s.", b.endpoint, phaseWord(b.phase), operation)
+		return fmt.Sprintf("%s is %s; connect it to %s.", b.endpoint, state.PhaseName(b.phase), operation)
 	}
-	if b.features[feature] < 1 {
+	if !b.capabilities.Offers(feature) {
 		return fmt.Sprintf("The daemon on %s does not offer %s (%s:1); upgrade that daemon to %s.", b.endpoint, operation, feature, operation)
 	}
 	return ""
@@ -247,7 +220,7 @@ func (h *Hub) callContext(ctx context.Context, req operationRequest) error {
 }
 
 func (h *Hub) mutate(req operationRequest) error {
-	if !slices.Contains(req.binding.receipts, req.method) {
+	if !req.binding.capabilities.Records(req.method) {
 		return h.call(req.binding, req.deadline, req.method, req.params, req.result)
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, req.deadline)
@@ -278,7 +251,7 @@ type mutation struct {
 
 func (m *mutation) begin(method string, b binding, native bool) string {
 	m.method, m.id, m.endpoint, m.state, m.err, m.checking = method, rpc.NewOperationID(), b.endpoint, outcomeRunning, nil, false
-	m.checkable = b.features[rpc.FeatureMutationReceipts] >= 1 && (native || slices.Contains(b.receipts, method))
+	m.checkable = b.capabilities.Offers(rpc.FeatureMutationReceipts) && (native || b.capabilities.Records(method))
 	return m.id
 }
 

@@ -12,6 +12,7 @@ import (
 )
 
 type View struct {
+	display   displayFacts
 	endpoints []EndpointView
 	lanes     map[client.EndpointID]LaneView
 	threads   map[ThreadKey]*ThreadView
@@ -49,7 +50,7 @@ type EndpointView struct {
 	Live         bool
 	Offline      bool
 	Err          error
-	Capabilities rpc.Capabilities
+	Capabilities Capabilities
 	Threads      int
 	Models       []rpc.Model
 	Config       rpc.ConfigValues
@@ -111,7 +112,7 @@ type ThreadView struct {
 	OlderErr        error
 	Link            client.Link
 	HistoryID       string
-	Thread          rpc.Thread
+	Thread          ThreadSummary
 	ActiveTurn      string
 	Turns           []TurnView
 	Requests        []RequestView
@@ -193,7 +194,7 @@ type RequestView struct {
 	Turn          string
 	Item          string
 	QuestionCount int
-	Details       rpc.ContentSummary
+	Details       DetailIdentity
 	Params        jsontext.Value
 	Loading       bool
 	Err           error
@@ -215,12 +216,6 @@ type MutationView struct {
 	Receipt     bool
 }
 
-type Decision struct {
-	Request  RequestKey
-	Method   string
-	Answered bool
-}
-
 type cachedThread struct {
 	version  uint64
 	endpoint uint64
@@ -239,6 +234,7 @@ func (s Snapshot) View() *View {
 		v.threads[t.Key] = t
 		v.order = append(v.order, t.Key)
 	}
+	v.projectDisplay()
 	return v
 }
 
@@ -299,25 +295,16 @@ func (v *View) FileSearch(key DraftKey) FileSearch { return v.searches[key] }
 
 func (v *View) ShellRuns(key DraftKey) []ShellRun { return v.shells[key] }
 
-func (v *View) Summary(key ThreadKey) (rpc.Thread, bool) {
-	rows := v.lanes[key.Endpoint].Rows
-	at := slices.IndexFunc(rows, func(t rpc.Thread) bool { return t.ID == key.Thread })
-	if at < 0 {
-		return rpc.Thread{}, false
-	}
-	return rows[at], true
-}
-
 func (v *View) AcceptsImages(key ThreadKey) (accepts, known bool) {
-	at := slices.IndexFunc(v.endpoints, func(e EndpointView) bool { return e.ID == key.Endpoint })
-	if at < 0 {
+	ep, ok := v.Endpoint(key.Endpoint)
+	if !ok {
 		return false, false
 	}
-	model := v.endpoints[at].Config.Model
+	model := ep.Config.Model
 	if t, ok := v.threads[key]; ok && t.Model != "" {
 		model = t.Model
 	}
-	models := v.endpoints[at].Models
+	models := ep.Models
 	found := slices.IndexFunc(models, func(m rpc.Model) bool { return m.Model == model || m.ID == model })
 	if model == "" || found < 0 {
 		return false, false
@@ -354,16 +341,6 @@ func (t *ThreadView) promptText(item ItemView) (string, bool) {
 	return "", false
 }
 
-func (v *View) PendingDecisions() []Decision {
-	var out []Decision
-	for _, key := range v.order {
-		for _, r := range v.threads[key].Requests {
-			out = append(out, Decision{Request: r.Key, Method: r.Method, Answered: r.Answered})
-		}
-	}
-	return out
-}
-
 func (m *machine) view() *View {
 	v := &View{
 		lanes:     map[client.EndpointID]LaneView{},
@@ -398,6 +375,7 @@ func (m *machine) view() *View {
 		v.calls[id] = s.view
 	}
 	m.composerViews(v)
+	v.projectDisplay()
 	return v
 }
 
@@ -449,7 +427,7 @@ func applyProjectionView(ep *endpointState, ts *threadState, t *ThreadView, live
 	if live {
 		t.Link = ep.link
 	}
-	t.HistoryID, t.Thread, t.ActiveTurn, t.Usage, t.Cost = p.historyID, p.thread, p.activeTurn, p.usage, costOf(p.usage)
+	t.HistoryID, t.Thread, t.ActiveTurn, t.Usage, t.Cost = p.historyID, Summarize(p.thread), p.activeTurn, p.usage, costOf(p.usage)
 	t.TurnEffort = p.turnEffort
 	t.HistoryComplete, t.Cut, t.Applied = p.complete, p.cut, p.applied
 	t.Turns = turnViews(p)
@@ -470,7 +448,7 @@ func (m *machine) describe(ep *endpointState, ts *threadState, t *ThreadView) {
 	t.TurnEffort = meta.turnEffort
 	t.Sandbox = meta.requestedSandbox
 	t.EffectiveSandbox, t.OuterSandbox = meta.reportedSandbox, meta.outerSandbox
-	if caps := ep.caps.Sandbox; meta.approval == "yolo" || meta.approval == "never" || caps != nil && !caps.Available {
+	if caps := ep.caps.Sandbox; meta.approval == "yolo" || meta.approval == "never" || caps.Reported && !caps.Available {
 		t.EffectiveSandbox = "off"
 	}
 }
@@ -517,7 +495,7 @@ func requestViews(ep *endpointState, ts *threadState, live bool) []RequestView {
 		answered := r.answeredBy(to)
 		out = append(out, RequestView{
 			Key: RequestKey{Thread: ThreadKey{Endpoint: ep.id, Thread: r.owner(ts.key.Thread)}, Request: r.id}, Method: r.method,
-			Turn: r.target.Turn, Item: r.target.Item, QuestionCount: r.questions, Details: r.details,
+			Turn: r.target.Turn, Item: r.target.Item, QuestionCount: r.questions, Details: DetailIdentity{Total: r.details.Total, Digest: r.details.Digest},
 			Params: r.params, Loading: r.read != 0, Err: r.err, Answered: answered,
 			Actionable: live && waiting && !answered && r.params != nil, Warning: r.warning, Arrival: r.arrival,
 			ReceivedAt: r.receipt(to),

@@ -18,6 +18,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
@@ -208,7 +209,7 @@ func (f *Failures) endpointChoice(env scene) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		items := make([]layout.Widget, len(eps))
 		for i, e := range eps {
-			label := fmt.Sprintf("Failures on %s · %s", e.ID, phaseWord(e.Phase))
+			label := fmt.Sprintf("Failures on %s · %s", e.ID, state.PhaseName(e.Phase))
 			items[i] = func(gtx layout.Context) layout.Dimensions {
 				return option(gtx, env, optionSpec{click: &f.pick.clicks[i], label: label, selected: e.ID == f.endpoint, content: sayer(env, toneBody, label)})
 			}

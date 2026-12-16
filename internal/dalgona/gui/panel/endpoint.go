@@ -36,11 +36,7 @@ func (e *endpointPicker) choices(s *scene, legend string, current client.Endpoin
 	}
 	out := []layout.Widget{s.legend(legend)}
 	for i, ep := range eps {
-		label := ep.Label
-		if label == "" {
-			label = string(ep.ID)
-		}
-		o := Option{Label: label, Marker: phaseWord(ep.Phase), Selected: ep.ID == current}
+		o := Option{Label: endpointLabel(ep), Marker: state.PhaseName(ep.Phase), Selected: ep.ID == current}
 		out = append(out, func(gtx layout.Context) layout.Dimensions { return e.options[i].Layout(gtx, s.frame, s.env, o) })
 	}
 	return out

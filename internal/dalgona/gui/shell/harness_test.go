@@ -20,7 +20,6 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -162,7 +161,7 @@ func newHarness(t *testing.T) *harness {
 	return h
 }
 
-func (h *harness) frame(v *state.View) bool {
+func (h *harness) frame(v *state.View, activateBeforePublish ...platform.SemanticNode) bool {
 	h.t.Helper()
 	h.now = h.now.Add(16 * time.Millisecond)
 	ops := new(op.Ops)
@@ -176,6 +175,9 @@ func (h *harness) frame(v *state.View) bool {
 	gtx = h.ax.Begin(gtx)
 	confirmed := h.shell.Layout(gtx, Frame{Theme: h.theme, View: v, Still: !h.moving, Inactive: h.inactive})
 	h.router.Frame(ops)
+	for _, node := range activateBeforePublish {
+		h.ax.Request(h.t, node, platform.ActionActivate)
+	}
 	h.wake, h.woke = h.router.WakeupTime()
 	h.ax.End(h.t, gtx)
 	h.nodes = h.router.AppendSemantics(nil)
@@ -293,22 +295,22 @@ func endpoint(id client.EndpointID, label string, phase client.Phase) state.Endp
 	if id == local {
 		kind = client.EndpointLocal
 	}
-	return state.EndpointView{ID: id, Label: label, Kind: kind, Phase: phase, Live: phase == client.PhaseConnected}
+	return state.EndpointView{ID: id, Link: client.Link{Endpoint: id, Generation: 1}, Label: label, Kind: kind, Phase: phase, Live: phase == client.PhaseConnected}
 }
 
-func summary(id, name, preview string) rpc.Thread {
-	return rpc.Thread{ID: id, Name: name, Preview: preview, Model: "gpt-test", UpdatedAt: 1_790_000_000, Status: rpc.ThreadStatus{Type: "idle"}}
+func summary(id, name, preview string) state.ThreadSummary {
+	return state.ThreadSummary{ID: id, Name: name, Preview: preview, Model: "gpt-test", UpdatedAt: 1_790_000_000, Status: state.ThreadStatus{Type: "idle"}}
 }
 
-func loaded(rows ...rpc.Thread) state.LaneView {
+func loaded(rows ...state.ThreadSummary) state.LaneView {
 	return state.LaneView{Rows: rows, Loaded: true}
 }
 
 func openThread(key state.ThreadKey, title string, turns ...state.TurnView) *state.ThreadView {
-	return &state.ThreadView{Key: key, Live: true, HistoryID: "h-" + key.Thread, Thread: rpc.Thread{ID: key.Thread, Name: title}, Turns: turns}
+	return &state.ThreadView{Key: key, Link: client.Link{Endpoint: key.Endpoint, Generation: 1}, Live: true, HistoryID: "h-" + key.Thread, Thread: state.ThreadSummary{ID: key.Thread, Name: title}, Turns: turns}
 }
 
-func connectedView(rows ...rpc.Thread) state.Snapshot {
+func connectedView(rows ...state.ThreadSummary) state.Snapshot {
 	return state.Snapshot{
 		Endpoints: []state.EndpointView{endpoint(local, "local", client.PhaseConnected)},
 		Lanes:     map[client.EndpointID]state.LaneView{local: loaded(rows...)},

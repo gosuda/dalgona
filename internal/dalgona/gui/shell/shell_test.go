@@ -11,14 +11,13 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-func manyRows(n int) []rpc.Thread {
-	rows := make([]rpc.Thread, n)
+func manyRows(n int) []state.ThreadSummary {
+	rows := make([]state.ThreadSummary, n)
 	for i := range rows {
 		rows[i] = summary("thread-"+strconv.Itoa(i), "Thread "+strconv.Itoa(i), "")
 	}

@@ -98,6 +98,8 @@ The executable belongs at `cmd/dalgona-gui`.
 Application code belongs under `internal/dalgona/gui`.
 Its `document`, `figure`, `terminal`, and `platform` children own their named rendering or operating system decisions.
 The platform adapter owns native input transactions, the editor owns widget layout and committed selection, and drawing consumes immutable display facts instead of transport records.
+The state owner MUST project endpoint capabilities, lane summaries, and pending requests before publishing each view.
+Reading these facts MUST NOT start a remote call or rebuild an unchanged document.
 `internal/dalgona/gui/state` owns validated keyword spans (`Span`, `Spans`, `Label`) and typed `dalgona/*` `Call` builders.
 There is no separate `internal/dalgona/gui/keyword` package.
 

@@ -277,14 +277,12 @@ func resolveSubagentWord(v *state.View, key state.ThreadKey) Word {
 	return Ready
 }
 
-func subagentStatusWord(status rpc.ThreadStatus) Word {
-	for _, flag := range status.ActiveFlags {
-		if status.Type == "active" && (flag == "waitingOnApproval" || flag == "waitingOnUserInput") {
-			return Waiting
-		}
-	}
+func subagentStatusWord(status state.ThreadStatus) Word {
 	switch status.Type {
 	case "active":
+		if status.Wait != state.NoWait {
+			return Waiting
+		}
 		return Working
 	case "systemError":
 		return Failed

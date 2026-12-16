@@ -295,7 +295,7 @@ func (r *rig) connect(ids ...client.EndpointID) {
 		if err := r.daemon.Connect(id); err != nil {
 			r.t.Fatal(err)
 		}
-		r.await(func(v *state.View) bool { b := bind(v, id); return b.live })
+		r.await(func(v *state.View) bool { ep, ok := v.Endpoint(id); return ok && ep.Live })
 	}
 }
 

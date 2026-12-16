@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/color"
 	"maps"
-	"slices"
 	"time"
 
 	"gioui.org/gesture"
@@ -18,7 +17,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/widget"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
@@ -60,97 +58,48 @@ type lane struct {
 }
 
 func endpointOf(v *state.View, id client.EndpointID) (state.EndpointView, bool) {
-	eps := v.Endpoints()
-	i := slices.IndexFunc(eps, func(e state.EndpointView) bool { return e.ID == id })
-	if i < 0 {
-		return state.EndpointView{ID: id, Label: string(id)}, false
+	ep, ok := v.Endpoint(id)
+	if !ok {
+		ep.ID = id
 	}
-	ep := eps[i]
-	ep.Label = textinput.Escaped(ep.Label)
-	return ep, true
+	ep.Label = textinput.Escaped(cmp.Or(ep.Label, string(id)))
+	return ep, ok
 }
 
 func projectLanes(v *state.View) []lane {
 	eps := v.Endpoints()
-	lanes := make([]lane, 0, len(eps))
-	for _, ep := range eps {
-		ep.Label = textinput.Escaped(ep.Label)
-		l := lane{endpoint: ep, list: v.Lane(ep.ID)}
-		listed := make(map[string]bool, len(l.list.Rows))
-		for _, t := range l.list.Rows {
-			listed[t.ID] = true
-		}
-		for _, key := range v.Threads() {
-			if key.Endpoint == ep.ID && !listed[key.Thread] {
-				tv, _ := v.Thread(key)
-				l.rows = append(l.rows, rowOf(v, key, tv.Thread, tv, ep.Phase))
-			}
-		}
-		for _, t := range l.list.Rows {
+	lanes := make([]lane, len(eps))
+	for i, ep := range eps {
+		ep.Label = textinput.Escaped(cmp.Or(ep.Label, string(ep.ID)))
+		rows := v.Navigation(ep.ID)
+		l := lane{endpoint: ep, list: v.Lane(ep.ID), rows: make([]laneRow, len(rows))}
+		for j, t := range rows {
 			key := state.ThreadKey{Endpoint: ep.ID, Thread: t.ID}
-			tv, _ := v.Thread(key)
-			l.rows = append(l.rows, rowOf(v, key, t, tv, ep.Phase))
+			l.rows[j] = rowOf(v, key, t, ep.Phase)
 		}
-		lanes = append(lanes, l)
+		lanes[i] = l
 	}
 	return lanes
 }
 
-func rowOf(v *state.View, key state.ThreadKey, t rpc.Thread, tv *state.ThreadView, phase client.Phase) laneRow {
-	if tv != nil && tv.Thread.ID != "" {
-		t = mergeSummary(t, tv.Thread)
+func rowOf(v *state.View, key state.ThreadKey, t state.ThreadSummary, phase client.Phase) laneRow {
+	tv, _ := v.CurrentThread(key)
+	if phase != client.PhaseConnected {
+		tv, _ = v.Thread(key)
 	}
 	tag := rowTag(t, tv, phase)
-	attention := tag.Word == Waiting
-	childWait := ""
-	if !attention {
-		if reason, ok := childWaitingReason(v, tv, phase, nil); ok {
-			attention = true
-			childWait = "Subagent waiting · " + reason
-		}
+	row := laneRow{
+		key: key, title: textinput.Escaped(t.Title()), preview: textinput.Escaped(t.Preview), model: textinput.Escaped(t.Model),
+		cwd: t.Cwd, updated: t.UpdatedAt, tag: tag, attention: tag.Word == Waiting,
 	}
-	return laneRow{
-		key: key, title: threadTitle(t), preview: textinput.Escaped(t.Preview), model: textinput.Escaped(t.Model),
-		cwd: t.Cwd, updated: t.UpdatedAt, tag: tag, attention: attention, childWait: childWait,
+	if row.attention {
+		return row
 	}
-}
-
-func childWaitingReason(v *state.View, tv *state.ThreadView, phase client.Phase, seen map[state.ThreadKey]bool) (string, bool) {
-	if tv == nil || len(tv.Children) == 0 {
-		return "", false
+	if reason := v.ChildWait(key); reason != state.NoWait {
+		row.attention = true
+		row.childWait = "Subagent waiting · " + waitText(reason)
 	}
-	if seen == nil {
-		seen = map[state.ThreadKey]bool{tv.Key: true}
-	}
-	for _, ch := range tv.Children {
-		if seen[ch.Thread] {
-			continue
-		}
-		seen[ch.Thread] = true
-		ctv, ok := v.Thread(ch.Thread)
-		if !ok {
-			continue
-		}
-		if tag := rowTag(ctv.Thread, ctv, phase); tag.Word == Waiting {
-			return cmp.Or(tag.Reason, reasonApproval), true
-		}
-		if reason, ok := childWaitingReason(v, ctv, phase, seen); ok {
-			return reason, true
-		}
-	}
-	return "", false
-}
-
-func mergeSummary(listed, live rpc.Thread) rpc.Thread {
-	listed.Name = cmp.Or(live.Name, listed.Name)
-	listed.Preview = cmp.Or(listed.Preview, live.Preview)
-	listed.Model = cmp.Or(live.Model, listed.Model)
-	listed.Cwd = cmp.Or(live.Cwd, listed.Cwd)
-	listed.UpdatedAt = max(listed.UpdatedAt, live.UpdatedAt)
-	if live.Status.Type != "" {
-		listed.Status = live.Status
-	}
-	return listed
+	return row
 }
 
 func unavailable(p client.Phase) bool {
@@ -162,13 +111,16 @@ func reconnectable(p client.Phase) bool {
 }
 
 type laneControls struct {
-	more    widget.Clickable
-	load    widget.Clickable
-	connect widget.Clickable
-	start   widget.Clickable
+	more      widget.Clickable
+	load      widget.Clickable
+	connect   widget.Clickable
+	start     widget.Clickable
+	retrySize image.Point
 }
 
 type navigator struct {
+	source   *state.View
+	prepared []lane
 	list     layout.List
 	bar      chrome.Scrollbar
 	rows     map[state.ThreadKey]*widget.Clickable
@@ -261,21 +213,29 @@ func (s *Shell) pollLaneButtons(gtx layout.Context, c *laneControls, l lane) {
 	}
 }
 
-func (s *Shell) prune(lanes []lane) {
-	keep := map[state.ThreadKey]bool{}
-	ids := map[client.EndpointID]bool{}
+func (n *navigator) prune() {
+	maps.DeleteFunc(n.rows, func(k state.ThreadKey, _ *widget.Clickable) bool {
+		if _, listed := n.source.Summary(k); listed {
+			return false
+		}
+		if _, open := n.source.Thread(k); !open {
+			return true
+		}
+		_, present := n.source.Endpoint(k.Endpoint)
+		return !present
+	})
+	maps.DeleteFunc(n.lanes, func(id client.EndpointID, _ *laneControls) bool {
+		_, present := n.source.Endpoint(id)
+		return !present
+	})
 	cwds := map[string]bool{}
-	for _, l := range lanes {
-		ids[l.endpoint.ID] = true
+	for _, l := range n.prepared {
 		for _, r := range l.rows {
-			keep[r.key] = true
 			cwds[r.cwd] = true
 		}
 	}
-	maps.DeleteFunc(s.nav.rows, func(k state.ThreadKey, _ *widget.Clickable) bool { return !keep[k] })
-	maps.DeleteFunc(s.nav.lanes, func(id client.EndpointID, _ *laneControls) bool { return !ids[id] })
-	maps.DeleteFunc(s.nav.wsHovers, func(cwd string, _ *gesture.Click) bool { return !cwds[cwd] })
-	maps.DeleteFunc(s.nav.wsTips, func(cwd string, _ *chrome.Tooltip) bool { return !cwds[cwd] })
+	maps.DeleteFunc(n.wsHovers, func(cwd string, _ *gesture.Click) bool { return !cwds[cwd] })
+	maps.DeleteFunc(n.wsTips, func(cwd string, _ *chrome.Tooltip) bool { return !cwds[cwd] })
 }
 
 func (s *Shell) navigation(gtx layout.Context, f frame, listCap int) layout.Dimensions {
@@ -348,8 +308,8 @@ func (s *Shell) laneHeader(f frame, l lane) layout.Widget {
 		p := f.palette
 		label := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: p.Text, MaxLines: 1}
 		phase := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: phaseColor(p, l.endpoint.Phase), MaxLines: 1}
-		name := cmp.Or(l.endpoint.Label, string(l.endpoint.ID))
-		word := phaseWord(l.endpoint.Phase)
+		name := l.endpoint.Label
+		word := state.PhaseName(l.endpoint.Phase)
 		dims := labelled(gtx, name+", "+word, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: logical(theme.Space4), Bottom: logical(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
@@ -466,7 +426,7 @@ func (s *Shell) laneUnavailable(f frame, l lane) layout.Widget {
 		}}
 		if reconnectable(l.endpoint.Phase) {
 			items = append(items, func(gtx layout.Context) layout.Dimensions {
-				return s.control(gtx, p, button{click: &c.connect, label: connectLabel, note: "Connect to " + cmp.Or(l.endpoint.Label, string(l.endpoint.ID))})
+				return s.control(gtx, p, button{click: &c.connect, label: connectLabel, note: "Connect to " + l.endpoint.Label})
 			})
 		}
 		return wrapRow(gtx, theme.Space2, items...)
@@ -475,26 +435,45 @@ func (s *Shell) laneUnavailable(f frame, l lane) layout.Widget {
 
 func (s *Shell) laneFooter(f frame, l lane) layout.Widget {
 	c := s.nav.controls(l.endpoint.ID)
-	switch {
-	case l.list.Err != nil:
-		return s.laneMessage(f, "Could not load threads: "+l.list.Err.Error(), button{click: &c.load, label: retryLabel, busy: l.list.Loading})
-	case l.list.More:
-		return s.laneMessage(f, "", button{click: &c.more, label: loadMoreLabel, busy: laneBusy(l), note: busyNote(l.list.Loading)})
-	case l.list.Loading && len(l.rows) == 0:
-		return s.laneMessage(f, "Loading threads…", button{})
+	if !l.list.Loading {
+		c.retrySize = image.Point{}
 	}
-	return s.laneEmptyFooter(f, l, c)
+	content := s.laneFooterContent(f, l, c)
+	failed := l.list.Err != nil
+	if !failed && c.retrySize.Y == 0 {
+		return content
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		var dims layout.Dimensions
+		if content != nil {
+			dims = content(gtx)
+		}
+		if failed {
+			c.retrySize = image.Pt(gtx.Constraints.Max.X, dims.Size.Y)
+		} else if gtx.Constraints.Max.X == c.retrySize.X {
+			dims.Size.Y = max(dims.Size.Y, c.retrySize.Y)
+		}
+		return dims
+	}
 }
 
 func laneBusy(l lane) bool {
 	return l.list.Loading || l.endpoint.Phase != client.PhaseConnected
 }
 
-func (s *Shell) laneEmptyFooter(f frame, l lane, c *laneControls) layout.Widget {
+func (s *Shell) laneFooterContent(f frame, l lane, c *laneControls) layout.Widget {
 	switch {
-	case l.list.Loaded && len(l.rows) == 0 && l.endpoint.Phase == client.PhaseConnected:
-		return s.laneMessage(f, "No threads yet", button{click: &c.start, label: startLabel, note: "on " + cmp.Or(l.endpoint.Label, string(l.endpoint.ID))})
-	case !l.list.Loaded && len(l.rows) == 0 && l.endpoint.Phase == client.PhaseIdle:
+	case l.list.Err != nil:
+		return s.laneMessage(f, "Could not load threads: "+l.list.Err.Error(), button{click: &c.load, label: retryLabel, busy: l.list.Loading})
+	case l.list.More:
+		return s.laneMessage(f, "", button{click: &c.more, label: loadMoreLabel, busy: laneBusy(l), note: busyNote(l.list.Loading)})
+	case len(l.rows) != 0:
+		return nil
+	case l.list.Loading:
+		return s.laneMessage(f, "Loading threads…", button{})
+	case l.list.Loaded && l.endpoint.Phase == client.PhaseConnected:
+		return s.laneMessage(f, "No threads yet", button{click: &c.start, label: startLabel, note: "on " + l.endpoint.Label})
+	case !l.list.Loaded && l.endpoint.Phase == client.PhaseIdle:
 		return s.laneMessage(f, "", button{click: &c.load, label: loadLabel})
 	}
 	return nil
@@ -527,7 +506,7 @@ func (s *Shell) laneMessage(f frame, message string, action button) layout.Widge
 func (s *Shell) groupedRowsBlock(f frame, l lane, rows []laneRow) layout.Widget {
 	groups, hasCwd := groupByWorkspace(rows)
 	return func(gtx layout.Context) layout.Dimensions {
-		return landmark(gtx, threadListLabel+" on "+cmp.Or(l.endpoint.Label, string(l.endpoint.ID)), color.NRGBA{}, func(gtx layout.Context) layout.Dimensions {
+		return landmark(gtx, threadListLabel+" on "+l.endpoint.Label, color.NRGBA{}, func(gtx layout.Context) layout.Dimensions {
 			children := make([]layout.FlexChild, 0, len(rows)+len(groups))
 			for _, g := range groups {
 				if hasCwd {
@@ -543,7 +522,6 @@ func (s *Shell) groupedRowsBlock(f frame, l lane, rows []laneRow) layout.Widget 
 }
 
 func (s *Shell) threadRow(gtx layout.Context, f frame, r laneRow) layout.Dimensions {
-	r.title = textinput.Escaped(r.title)
 	p := f.palette
 	click := s.nav.row(r.key)
 	selected := r.key == s.open

@@ -119,8 +119,8 @@ func (m *machine) watch(ep *endpointState, window WindowID, key ThreadKey) *thre
 }
 
 func subscriptionLimit(ep *endpointState) int {
-	if ep.caps.Limits.Subscriptions > 0 {
-		return ep.caps.Limits.Subscriptions
+	if ep.caps.subscriptions > 0 {
+		return ep.caps.subscriptions
 	}
 	return defaultSubscriptions
 }

@@ -117,6 +117,15 @@ func discloseOutput(t *testing.T, r *guitest.Rig) func() {
 func waitReview(t *testing.T, r *guitest.Rig, want string) {
 	t.Helper()
 	require(t, r.Wait("Find in full text", "Copy all", "Export", want))
+	doc := r.Access.Find(t, "Review text", platform.RoleDocument)
+	require(t, r.Until("command bytes in the review document", func() bool {
+		for _, node := range r.Access.Nodes {
+			if node.Parent == doc.ID && node.Role == platform.RoleCode && strings.TrimSpace(node.Value) == "cat results.txt" {
+				return true
+			}
+		}
+		return false
+	}))
 }
 
 func checkReview(t *testing.T, r *guitest.Rig) {

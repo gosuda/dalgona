@@ -224,35 +224,23 @@ func childLinks(prev []*childLink, children []state.Child, v *state.View) []*chi
 		}
 		link.title, link.state = child.Thread.Thread, "Ready"
 		if summary, found := childSummary(v, child.Thread); found {
-			link.title, link.state = threadTitle(summary), threadState(summary.Status)
+			link.title, link.state = summary.Title(), threadState(summary.Status)
 		}
 		out = append(out, link)
 	}
 	return out
 }
 
-func childSummary(v *state.View, key state.ThreadKey) (rpc.Thread, bool) {
+func childSummary(v *state.View, key state.ThreadKey) (state.ThreadSummary, bool) {
 	if tv, ok := v.Thread(key); ok && tv.Thread.ID != "" {
 		return tv.Thread, true
 	}
 	return v.Summary(key)
 }
 
-func threadTitle(t rpc.Thread) string {
-	switch {
-	case t.Name != "":
-		return t.Name
-	case t.Preview != "":
-		return t.Preview
-	}
-	return "Untitled thread"
-}
-
-func threadState(s rpc.ThreadStatus) string {
-	for _, flag := range s.ActiveFlags {
-		if s.Type == "active" && (flag == "waitingOnApproval" || flag == "waitingOnUserInput") {
-			return "Waiting"
-		}
+func threadState(s state.ThreadStatus) string {
+	if s.Type == "active" && s.Wait != state.NoWait {
+		return "Waiting"
 	}
 	return stateWord(s.Type)
 }

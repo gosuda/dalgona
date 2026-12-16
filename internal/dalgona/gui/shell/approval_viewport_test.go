@@ -15,7 +15,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/composer"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/decision"
@@ -54,9 +53,10 @@ func checkApprovalViewport(t *testing.T, window image.Rectangle, command string)
 		Key: state.RequestKey{Thread: key, Request: "r1"}, Method: "item/commandExecution/requestApproval", Actionable: true,
 		Params: jsontext.Value(`{"threadId":"t1","turnId":"u1","itemId":"c1","startedAtMs":1,"command":"` + command + `","cwd":"/work/repo"}`),
 	}
+	link := client.Link{Endpoint: key.Endpoint, Generation: 1}
 	view := state.Snapshot{
-		Endpoints: []state.EndpointView{{ID: key.Endpoint, Label: "local", Kind: client.EndpointLocal, Phase: client.PhaseConnected, Live: true}},
-		Threads:   []*state.ThreadView{{Key: key, Live: true, Thread: rpc.Thread{ID: key.Thread, Name: "Build"}, Requests: []state.RequestView{request}}},
+		Endpoints: []state.EndpointView{{ID: key.Endpoint, Link: link, Label: "local", Kind: client.EndpointLocal, Phase: client.PhaseConnected, Live: true}},
+		Threads:   []*state.ThreadView{{Key: key, Link: link, Live: true, Thread: state.ThreadSummary{ID: key.Thread, Name: "Build"}, Requests: []state.RequestView{request}}},
 	}
 	app := shell.New(shell.Config{Shaper: shaper, Window: "main", SidebarWidth: 360, Parts: shell.Parts{Composer: dock, Request: decision.NewDock()}})
 	app.Adopt(key)

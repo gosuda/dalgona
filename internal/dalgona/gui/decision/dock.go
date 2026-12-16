@@ -19,6 +19,11 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
+type cardNotice struct {
+	answered bool
+	warning  *state.AnswerWarning
+}
+
 type Dock struct {
 	cards      map[state.RequestKey]*card
 	recent     []state.RequestKey
@@ -81,11 +86,18 @@ func (d *Dock) layoutScene(gtx layout.Context, env shell.Env, sc scene) layout.D
 		return d.layoutUnsupported(gtx, env, sc.unknown)
 	}
 	p := d.active(sc.queue)
-	c := d.cardFor(gtx, env, p)
+	c, fresh := d.cardFor(gtx, env, p)
 	c.refresh(p)
 	d.trim(p.view.Key)
 	d.lock(c)
-	d.arrive(env, p, c)
+	if p.view.Key != d.shownID || fresh {
+		d.shownID, d.wantFocus = p.view.Key, !env.TextInputFocused
+		d.details.Position, d.outer.Position = layout.Position{}, layout.Position{}
+		d.enter.Trigger()
+	}
+	if fresh || c.hasNewNotice(p) {
+		c.announceArrival(env, p)
+	}
 	ps := paints{shaper: env.Shaper, theme: env.Theme, palette: env.Theme.Palette(), point: env.Theme.Point(env.Thread.Thread), still: env.Still}
 	if c.ask != nil {
 		return d.layoutAsk(gtx, env, ps, frame{pending: p, card: c, total: len(sc.queue), unknown: sc.unknown, focus: !env.Modal})
@@ -108,12 +120,22 @@ func (d *Dock) semanticCard(gtx layout.Context, ps paints, f frame) layout.Dimen
 }
 
 func (d *Dock) announceResolved(env shell.Env, sc scene) {
+	if len(sc.resolved) == 0 {
+		return
+	}
+	for _, key := range d.recent {
+		c := d.cards[key]
+		if r, ok := sc.finished(key, c.link); ok {
+			label := resolutionLabel{endpoint: c.endpoint, neutral: c.params == nil || c.ask != nil}
+			env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: label.text(r)})
+		}
+	}
 	for _, p := range d.queued {
-		if sc.queued(p.view.Key) {
+		if d.cards[p.view.Key] != nil {
 			continue
 		}
-		if r, ok := sc.resolution(p.view.Key); ok {
-			env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: resolvedNotice(r, p)})
+		if r, ok := sc.finished(p.view.Key, p.link); ok {
+			env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: p.resolutionLabel().text(r)})
 		}
 	}
 }
@@ -138,13 +160,13 @@ func (d *Dock) drop(key state.RequestKey) {
 	d.recent = slices.DeleteFunc(d.recent, func(k state.RequestKey) bool { return k == key })
 }
 
-func (d *Dock) cardFor(gtx layout.Context, env shell.Env, p pending) *card {
+func (d *Dock) cardFor(gtx layout.Context, env shell.Env, p pending) (*card, bool) {
 	keyID := p.view.Key
 	d.recent = slices.DeleteFunc(d.recent, func(k state.RequestKey) bool { return k == keyID })
 	d.recent = append(d.recent, keyID)
 	old := d.cards[keyID]
 	if old != nil && old.link == p.link && old.arrival == p.view.Arrival {
-		return old
+		return old, false
 	}
 	d.serial++
 	c := &card{key: keyID, link: p.link, arrival: p.view.Arrival, serial: d.serial}
@@ -152,11 +174,11 @@ func (d *Dock) cardFor(gtx layout.Context, env shell.Env, p pending) *card {
 	if old != nil && keyID == d.shownID && !env.Modal && (!env.TextInputFocused || old.textInputFocused(gtx)) {
 		gtx.Execute(key.FocusCmd{Tag: &c.title})
 	}
-	return c
+	return c, true
 }
 
 func (d *Dock) active(queue []pending) pending {
-	if d.shownID != (state.RequestKey{}) {
+	if !queue[0].view.Answered && d.shownID != (state.RequestKey{}) {
 		for _, p := range queue {
 			if p.view.Key == d.shownID {
 				return p
@@ -173,16 +195,23 @@ func (d *Dock) hide() {
 	d.showing, d.held, d.shownID, d.wantFocus = false, false, state.RequestKey{}, false
 }
 
-func (d *Dock) arrive(env shell.Env, p pending, c *card) {
-	if p.view.Key != d.shownID || !c.announced {
-		d.shownID, d.wantFocus = p.view.Key, !env.TextInputFocused
-		d.details.Position, d.outer.Position = layout.Position{}, layout.Position{}
-		d.enter.Trigger()
+func (c *card) hasNewNotice(p pending) bool {
+	if p.view.Answered {
+		return !c.announced.answered
 	}
-	if !c.announced {
-		c.announced = true
-		env.Announce(platform.Announcement{Kind: platform.AnnounceDecision, Text: c.details.kicker() + " on " + p.endpoint})
+	return c.open(p) && (c.announced.answered || p.view.Warning != c.announced.warning)
+}
+
+func (c *card) announceArrival(env shell.Env, p pending) {
+	c.announced = cardNotice{answered: p.view.Answered, warning: p.view.Warning}
+	if p.view.Answered {
+		env.Announce(platform.Announcement{Kind: platform.AnnounceProgress, Text: p.endpoint + ": " + c.sentStatus()})
+		return
 	}
+	if c.ask != nil && p.view.Warning != nil {
+		return
+	}
+	env.Announce(platform.Announcement{Kind: platform.AnnounceDecision, Text: c.details.kicker() + " on " + p.endpoint})
 }
 
 func (d *Dock) handle(gtx layout.Context, env shell.Env, p pending, c *card, acts []action) {

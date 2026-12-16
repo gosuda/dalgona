@@ -228,19 +228,15 @@ func request(id, method string, arrival uint64, params string) state.RequestView
 }
 
 func thread(requests ...state.RequestView) *state.ThreadView {
-	return &state.ThreadView{Key: openThread, Live: true, Link: liveLink, Requests: requests}
+	return &state.ThreadView{Key: openThread, Phase: client.PhaseConnected, Live: true, Link: liveLink, Requests: requests}
 }
 
 func sceneWith(tv *state.ThreadView, others ...*state.ThreadView) scene {
-	lookup := func(k state.ThreadKey) (*state.ThreadView, bool) {
-		for _, o := range append([]*state.ThreadView{tv}, others...) {
-			if o.Key == k {
-				return o, true
-			}
-		}
-		return nil, false
-	}
-	return collect(tv, lookup, "box")
+	v := state.Snapshot{
+		Endpoints: []state.EndpointView{{ID: tv.Key.Endpoint, Label: "box", Link: tv.Link, Phase: client.PhaseConnected, Live: true}},
+		Threads:   append([]*state.ThreadView{tv}, others...),
+	}.View()
+	return sceneOf(v, tv.Key)
 }
 
 const commandParams = `{"threadId":"t1","turnId":"u1","itemId":"c1","startedAtMs":1,"command":"git  commit -m \"fix: a  b\" && rm -rf build","cwd":"/work/repo","reason":"commit the staged fix"}`

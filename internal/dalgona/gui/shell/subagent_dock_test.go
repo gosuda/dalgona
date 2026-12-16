@@ -12,7 +12,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-func childSnap(parentKey, childKey state.ThreadKey, childStatus rpc.ThreadStatus) *state.View {
+func childSnap(parentKey, childKey state.ThreadKey, childStatus state.ThreadStatus) *state.View {
 	parent := openThread(parentKey, "Parent")
 	parent.Children = []state.Child{{Thread: childKey}}
 	child := openThread(childKey, "Worker 1")
@@ -22,7 +22,7 @@ func childSnap(parentKey, childKey state.ThreadKey, childStatus rpc.ThreadStatus
 	return snap.View()
 }
 
-func multiChildSnap(parentKey state.ThreadKey, statuses []rpc.ThreadStatus) *state.View {
+func multiChildSnap(parentKey state.ThreadKey, statuses []state.ThreadStatus) *state.View {
 	parent := openThread(parentKey, "Parent")
 	threads := []*state.ThreadView{parent}
 	for i, st := range statuses {
@@ -42,7 +42,7 @@ func TestSubagentDockCoalescesAt150msPromotesWaitingAndIdlesAtZeroFPS(t *testing
 	h.moving = false
 	parentKey := state.ThreadKey{Endpoint: local, Thread: "parent-1"}
 	childKey := state.ThreadKey{Endpoint: local, Thread: "worker-1"}
-	v1 := childSnap(parentKey, childKey, rpc.ThreadStatus{Type: "active"})
+	v1 := childSnap(parentKey, childKey, state.ThreadStatus{Type: "active"})
 	h.shell.Adopt(parentKey)
 	h.settle(v1)
 	if !h.has("Agents · 0 waiting · 1 working") {
@@ -57,7 +57,7 @@ func TestSubagentDockCoalescesAt150msPromotesWaitingAndIdlesAtZeroFPS(t *testing
 	}
 	assertQuiescentFrames(t, h, v1, "settled working subagent capsule")
 
-	vDone := childSnap(parentKey, childKey, rpc.ThreadStatus{Type: "idle"})
+	vDone := childSnap(parentKey, childKey, state.ThreadStatus{Type: "idle"})
 	h.now = h.now.Add(40 * time.Millisecond)
 	h.frame(vDone)
 	if !h.has("Agents · 0 waiting · 1 working") {
@@ -79,7 +79,7 @@ func TestSubagentDockCoalescesAt150msPromotesWaitingAndIdlesAtZeroFPS(t *testing
 
 func checkSubagentWaitPromotion(t *testing.T, h *harness, parentKey, childKey state.ThreadKey, wantHeight int) {
 	t.Helper()
-	vWait := childSnap(parentKey, childKey, rpc.ThreadStatus{Type: "active", ActiveFlags: []string{"waitingOnApproval"}})
+	vWait := childSnap(parentKey, childKey, state.ThreadStatus{Type: "active", Wait: state.ApprovalWait})
 	h.now = h.now.Add(20 * time.Millisecond)
 	h.frame(vWait)
 	const wantLabel = "Agents · 1 waiting · 0 working"
@@ -100,13 +100,13 @@ func checkSubagentWaitPromotion(t *testing.T, h *harness, parentKey, childKey st
 func TestSubagentCapsuleFixedHeightAcrossAgentCountsAndFailedStyling(t *testing.T) {
 	h := newHarness(t)
 	parentKey := state.ThreadKey{Endpoint: local, Thread: "parent-2"}
-	vOne := multiChildSnap(parentKey, []rpc.ThreadStatus{{Type: "active"}})
+	vOne := multiChildSnap(parentKey, []state.ThreadStatus{{Type: "active"}})
 	h.shell.Adopt(parentKey)
 	h.settle(vOne)
 	hOne := h.region("Agents · 0 waiting · 1 working").Dy()
 
-	vMany := multiChildSnap(parentKey, []rpc.ThreadStatus{
-		{Type: "active", ActiveFlags: []string{"waitingOnApproval"}},
+	vMany := multiChildSnap(parentKey, []state.ThreadStatus{
+		{Type: "active", Wait: state.ApprovalWait},
 		{Type: "active"},
 		{Type: "active"},
 		{Type: "systemError"},
@@ -136,6 +136,27 @@ func assertCapsulePaletteTokens(t *testing.T) {
 	}
 	if segs[3].color != p.FailedText || segs[3].weight != theme.WeightStrong {
 		t.Fatalf("failed segment = %+v, want bold failed-text", segs[3])
+	}
+}
+
+func TestSubagentCapsuleCountsOnlyActiveWaitsInListedChildren(t *testing.T) {
+	h := newHarness(t)
+	key := state.ThreadKey{Endpoint: local, Thread: "parent"}
+	parent := openThread(key, "Parent")
+	question := summary("question", "Question", "")
+	question.Status = state.ThreadStatus{Type: "active", Wait: state.AnswerWait}
+	failed := summary("failed", "Failed", "")
+	failed.Status = state.ThreadStatus{Type: "systemError", Wait: state.ApprovalWait}
+	parent.Children = []state.Child{
+		{Thread: state.ThreadKey{Endpoint: local, Thread: question.ID}},
+		{Thread: state.ThreadKey{Endpoint: local, Thread: failed.ID}},
+	}
+	snap := connectedView(summary(key.Thread, "Parent", ""), question, failed)
+	snap.Threads = []*state.ThreadView{parent}
+	h.shell.Adopt(key)
+	h.settle(snap.View())
+	if !h.has("Agents · 1 waiting · 0 working · 1 failed") {
+		t.Fatalf("listed child outcomes miscounted: %v", h.labels())
 	}
 }
 

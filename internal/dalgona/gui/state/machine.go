@@ -52,7 +52,7 @@ type endpointState struct {
 	phase      client.Phase
 	link       client.Link
 	stream     string
-	caps       rpc.Capabilities
+	caps       Capabilities
 	err        error
 	lost       bool
 	live       bool
@@ -193,7 +193,7 @@ func (m *machine) phase(c client.PhaseChange) {
 
 func (m *machine) connected(ep *endpointState, c client.PhaseChange) {
 	m.retire(ep)
-	ep.phase, ep.link, ep.stream, ep.caps = client.PhaseConnected, c.Link, c.Native.StreamID, c.Capabilities
+	ep.phase, ep.link, ep.stream, ep.caps = client.PhaseConnected, c.Link, c.Native.StreamID, capabilitiesOf(c.Capabilities)
 	ep.err, ep.lost, ep.live = nil, false, true
 	ep.seq, ep.statuses = newSequencer(), map[string]uint64{}
 	for _, ts := range m.sortedThreads(ep) {

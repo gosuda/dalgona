@@ -3,6 +3,7 @@
 package panel
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"errors"
 	"slices"
@@ -131,19 +132,18 @@ func failure(v state.CallView) string {
 }
 
 func endpointView(v *state.View, id client.EndpointID) (state.EndpointView, bool) {
-	eps := v.Endpoints()
-	at := slices.IndexFunc(eps, func(e state.EndpointView) bool { return e.ID == id })
-	if at < 0 {
+	ep, ok := v.Endpoint(id)
+	if !ok {
 		return state.EndpointView{ID: id}, false
 	}
-	return eps[at], true
+	return ep, true
 }
 
+func endpointLabel(ep state.EndpointView) string { return cmp.Or(ep.Label, string(ep.ID)) }
+
 func endpointName(v *state.View, id client.EndpointID) string {
-	if ep, _ := endpointView(v, id); ep.Label != "" {
-		return ep.Label
-	}
-	return string(id)
+	ep, _ := endpointView(v, id)
+	return endpointLabel(ep)
 }
 
 func defaultEndpoint(env shell.Env, preferred client.EndpointID) client.EndpointID {
@@ -163,33 +163,11 @@ func defaultEndpoint(env shell.Env, preferred client.EndpointID) client.Endpoint
 	return ""
 }
 
-var phaseWords = [...]string{
-	client.PhaseIdle:         "Idle",
-	client.PhaseConnecting:   "Connecting",
-	client.PhaseConnected:    "Connected",
-	client.PhaseReconnecting: "Reconnecting",
-	client.PhaseOffline:      "Offline",
-	client.PhaseIncompatible: "Incompatible",
-	client.PhaseFailed:       "Failed",
-}
-
-func phaseWord(p client.Phase) string {
-	if int(p) < len(phaseWords) {
-		return phaseWords[p]
-	}
-	return p.String()
-}
-
 func threadTitle(t *state.ThreadView) string {
-	switch {
-	case t == nil:
+	if t == nil {
 		return "this thread"
-	case t.Thread.Name != "":
-		return t.Thread.Name
-	case t.Thread.Preview != "":
-		return t.Thread.Preview
 	}
-	return "Untitled thread"
+	return t.Thread.Title()
 }
 
 func ThreadContext(v *state.View, thread state.ThreadKey) string {
@@ -205,11 +183,11 @@ func EndpointContext(v *state.View, id client.EndpointID) string {
 		return ""
 	}
 	ep, ok := endpointView(v, id)
-	name := endpointName(v, id)
+	name := endpointLabel(ep)
 	if !ok || ep.Phase == client.PhaseConnected {
 		return "Endpoint: " + name
 	}
-	return "Endpoint: " + name + " · " + phaseWord(ep.Phase)
+	return "Endpoint: " + name + " · " + state.PhaseName(ep.Phase)
 }
 
 func decodeCall[T any](v state.CallView) (T, error) {

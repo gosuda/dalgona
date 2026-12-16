@@ -4,10 +4,8 @@ package shell
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
@@ -97,32 +95,30 @@ var turnWords = map[string]Word{
 	"interrupted": Stopped,
 }
 
-func requestReason(method string) string {
-	if strings.HasSuffix(method, "requestUserInput") {
+func waitText(reason state.WaitReason) string {
+	switch reason {
+	case state.ApprovalWait:
+		return reasonApproval
+	case state.AnswerWait:
 		return reasonAnswer
+	case state.NoWait:
 	}
-	return reasonApproval
+	return ""
 }
 
 func pendingReason(tv *state.ThreadView) (string, bool) {
-	for _, r := range tv.Requests {
-		if !r.Answered {
-			return requestReason(r.Method), true
+	var fallback string
+	for i := range tv.Requests {
+		r := &tv.Requests[i]
+		if r.Answered {
+			continue
 		}
-	}
-	return "", false
-}
-
-func flagReason(flags []string) (string, bool) {
-	for _, f := range flags {
-		switch f {
-		case "waitingOnApproval":
-			return reasonApproval, true
-		case "waitingOnUserInput":
-			return reasonAnswer, true
+		if reason := waitText(state.RequestWait(r.Method)); reason != "" {
+			return reason, true
 		}
+		fallback = reasonApproval
 	}
-	return "", false
+	return fallback, fallback != ""
 }
 
 func threadTag(tv *state.ThreadView, phase client.Phase) Tag {
@@ -156,7 +152,7 @@ func recordedOutcome(tv *state.ThreadView) Word {
 }
 
 func workingTag(tv *state.ThreadView, last state.TurnView) Tag {
-	if reason, ok := flagReason(tv.Thread.Status.ActiveFlags); ok {
+	if reason := waitText(tv.Thread.Status.Wait); reason != "" {
 		return Tag{Word: Waiting, Reason: reason}
 	}
 	t := Tag{Word: Working}
@@ -169,10 +165,10 @@ func workingTag(tv *state.ThreadView, last state.TurnView) Tag {
 	return t
 }
 
-func summaryTag(status rpc.ThreadStatus) Tag {
+func summaryTag(status state.ThreadStatus) Tag {
 	switch status.Type {
 	case "active":
-		if reason, ok := flagReason(status.ActiveFlags); ok {
+		if reason := waitText(status.Wait); reason != "" {
 			return Tag{Word: Waiting, Reason: reason}
 		}
 		return Tag{Word: Working}
@@ -184,7 +180,7 @@ func summaryTag(status rpc.ThreadStatus) Tag {
 	return Tag{Text: status.Type}
 }
 
-func rowTag(t rpc.Thread, tv *state.ThreadView, phase client.Phase) Tag {
+func rowTag(t state.ThreadSummary, tv *state.ThreadView, phase client.Phase) Tag {
 	if tv != nil && (len(tv.Turns) > 0 || len(tv.Requests) > 0) {
 		tag := threadTag(tv, phase)
 		tag.Started, tag.Retry = time.Time{}, time.Time{}
@@ -209,31 +205,4 @@ func formatDuration(d time.Duration) string {
 func formatRetry(d time.Duration) string {
 	ms := max(0, d.Milliseconds())
 	return fmt.Sprintf("rate limited · retrying in %dm %02ds · esc stops", ms/60000, ms/1000%60)
-}
-
-func threadTitle(t rpc.Thread) string {
-	switch {
-	case t.Name != "":
-		return t.Name
-	case t.Preview != "":
-		return t.Preview
-	}
-	return "Untitled thread"
-}
-
-var phaseWords = [...]string{
-	client.PhaseIdle:         "Idle",
-	client.PhaseConnecting:   "Connecting",
-	client.PhaseConnected:    "Connected",
-	client.PhaseReconnecting: "Reconnecting",
-	client.PhaseOffline:      "Offline",
-	client.PhaseIncompatible: "Incompatible",
-	client.PhaseFailed:       "Failed",
-}
-
-func phaseWord(p client.Phase) string {
-	if int(p) < len(phaseWords) {
-		return phaseWords[p]
-	}
-	return p.String()
 }

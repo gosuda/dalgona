@@ -4,6 +4,7 @@ package shell
 
 import (
 	"cmp"
+	"fmt"
 	"image"
 	"runtime"
 	"slices"
@@ -41,6 +42,7 @@ const (
 	paletteTitleLabel           = "Command palette"
 	palettePlaceholder          = "Search commands and threads…"
 	paletteEmptyText            = "No matching commands or threads"
+	paletteMovedText            = "The command list changed. Choose a command or thread again."
 	paletteButtonLabel          = "Command palette"
 )
 
@@ -53,7 +55,42 @@ type paletteItem struct {
 	reason   string
 	recent   bool
 	hits     []completion.Span
+	waiting  *waitingTarget
 	run      func()
+}
+
+type paletteTarget struct {
+	id      string
+	waiting waitingTarget
+}
+
+func (r *paletteItem) target() paletteTarget {
+	if r.reason != "" {
+		return paletteTarget{}
+	}
+	t := paletteTarget{id: r.id}
+	if r.waiting != nil {
+		t.waiting = *r.waiting
+	}
+	return t
+}
+
+func (t paletteTarget) activationKey() string {
+	w := t.waiting
+	if w == (waitingTarget{}) {
+		return t.id
+	}
+	return fmt.Sprintf("%s:%q:%q:%d:%q:%q:%q:%d", t.id, w.thread.Endpoint, w.thread.Thread,
+		w.generation, w.request.Thread.Endpoint, w.request.Thread.Thread, w.request.Request, w.arrival)
+}
+
+func (t paletteTarget) index(rows []paletteItem) int {
+	for i := range rows {
+		if rows[i].id == t.id && rows[i].target() == t {
+			return i
+		}
+	}
+	return -1
 }
 
 type commandPalette struct {
@@ -68,6 +105,9 @@ type commandPalette struct {
 	scrim     gesture.Click
 	guard     int
 	clicks    []widget.Clickable
+	shown     []paletteItem
+	selected  paletteTarget
+	feedback  string
 	active    int
 	lastQuery string
 	recent    []string
@@ -150,6 +190,13 @@ func (s *Shell) openPalette(query string, opener event.Tag) {
 	s.palette.bar = chrome.Scrollbar{}
 	s.palette.enter.Trigger()
 	s.palette.scrim = gesture.Click{}
+	s.resetPaletteRows()
+}
+
+func (s *Shell) resetPaletteRows() {
+	s.palette.clicks, s.palette.shown = nil, nil
+	s.palette.selected = paletteTarget{}
+	s.clearPaletteFeedback()
 }
 
 func (s *Shell) closePalette() {
@@ -160,6 +207,7 @@ func (s *Shell) closePalette() {
 	s.palette.open = false
 	s.palette.focus = false
 	s.palette.opener = nil
+	s.resetPaletteRows()
 	s.focus.restore(opener)
 }
 
@@ -193,15 +241,22 @@ func (s *Shell) updatePalette(gtx layout.Context, f frame) {
 }
 
 func (s *Shell) syncPaletteSelection(rows []paletteItem) {
-	q := s.palette.query()
-	if q != s.palette.lastQuery {
-		s.palette.lastQuery = q
-		s.palette.active = firstEnabledRow(rows)
-		s.palette.list.Position = layout.Position{}
+	p := &s.palette
+	q := p.query()
+	if q == p.lastQuery {
 		return
 	}
-	if s.palette.active < 0 || s.palette.active >= len(rows) || rows[s.palette.active].reason != "" {
-		s.palette.active = firstEnabledRow(rows)
+	p.lastQuery = q
+	p.selectRow(rows, firstEnabledRow(rows))
+	p.list.Position = layout.Position{}
+	s.clearPaletteFeedback()
+}
+
+func (p *commandPalette) selectRow(rows []paletteItem, i int) {
+	p.active = i
+	p.selected = paletteTarget{}
+	if i >= 0 {
+		p.selected = rows[i].target()
 	}
 }
 
@@ -221,7 +276,12 @@ func stepEnabledRow(rows []paletteItem, cur, delta int) int {
 	if len(rows) == 0 {
 		return -1
 	}
-	cur = max(cur, 0)
+	if cur < 0 {
+		if delta > 0 {
+			return wrapEnabledRow(rows, -1, 1)
+		}
+		return wrapEnabledRow(rows, 0, -1)
+	}
 	if delta == 1 || delta == -1 {
 		return wrapEnabledRow(rows, cur, delta)
 	}
@@ -294,13 +354,10 @@ func (s *Shell) handlePaletteEvent(gtx layout.Context, f frame, rows []paletteIt
 		s.closePalette()
 		gtx.Execute(op.InvalidateCmd{})
 	case editor.Submit:
-		s.runPaletteRow(gtx, rows, s.palette.active)
+		s.runPaletteRow(gtx, rows, s.palette.selected)
 	case editor.Key:
 		s.handlePaletteKey(rows, ev.Name)
-	case editor.Change:
-		rows = s.paletteRows(f, s.palette.query())
-		s.syncPaletteSelection(rows)
-	case editor.Rejected:
+	case editor.Change, editor.Rejected:
 	}
 	return rows
 }
@@ -320,23 +377,30 @@ func (s *Shell) handlePaletteKey(rows []paletteItem, name key.Name) {
 	if delta == 0 {
 		return
 	}
-	if next := stepEnabledRow(rows, s.palette.active, delta); next >= 0 {
-		s.palette.active = next
+	if next := stepEnabledRow(rows, s.palette.selected.index(rows), delta); next >= 0 {
+		s.palette.selectRow(rows, next)
 		s.palette.list.ScrollTo(next)
+		s.clearPaletteFeedback()
 	}
 }
 
 func (s *Shell) pollPaletteClicks(gtx layout.Context, rows []paletteItem) {
 	for i := range s.palette.clicks {
-		if i < len(rows) && s.palette.clicks[i].Clicked(gtx) {
-			s.runPaletteRow(gtx, rows, i)
+		if s.palette.clicks[i].Clicked(gtx) {
+			s.runPaletteRow(gtx, rows, s.palette.shown[i].target())
 			return
 		}
 	}
 }
 
-func (s *Shell) runPaletteRow(gtx layout.Context, rows []paletteItem, idx int) {
-	if idx < 0 || idx >= len(rows) || rows[idx].reason != "" {
+func (s *Shell) runPaletteRow(gtx layout.Context, rows []paletteItem, shown paletteTarget) {
+	if shown.id == "" {
+		return
+	}
+	idx := shown.index(rows)
+	if idx < 0 {
+		s.paletteChanged(shown)
+		gtx.Execute(op.InvalidateCmd{})
 		return
 	}
 	row := rows[idx]
@@ -346,6 +410,26 @@ func (s *Shell) runPaletteRow(gtx layout.Context, rows []paletteItem, idx int) {
 		row.run()
 	}
 	gtx.Execute(op.InvalidateCmd{})
+}
+
+func (s *Shell) paletteChanged(shown paletteTarget) {
+	p := &s.palette
+	if p.selected == shown {
+		p.selected = paletteTarget{}
+	}
+	p.focus = true
+	p.feedback = paletteMovedText
+	if shown.waiting != (waitingTarget{}) {
+		p.feedback = waitingMovedText
+	}
+	s.announce(platform.Announcement{Kind: platform.AnnounceDecision, Text: p.feedback})
+}
+
+func (s *Shell) clearPaletteFeedback() {
+	if s.channels.status == s.palette.feedback {
+		s.channels.status = ""
+	}
+	s.palette.feedback = ""
 }
 
 func (s *Shell) paletteRows(f frame, q string) []paletteItem {
@@ -446,11 +530,7 @@ func (s *Shell) paletteShellActions(f frame, hasOpen bool) []paletteItem {
 	if !hasOpen {
 		findReason = ReasonNeedsThread
 	}
-	waitingCount := countWaitingRows(f.lanes)
-	waitReason := ""
-	if waitingCount == 0 {
-		waitReason = "No threads waiting"
-	}
+	next, waitReason := nextWaiting(f.view, s.open)
 	return []paletteItem{
 		{
 			id: "act:sidebar", label: "Toggle sidebar", detail: "Show or hide thread navigation",
@@ -465,7 +545,8 @@ func (s *Shell) paletteShellActions(f frame, hasOpen bool) []paletteItem {
 		{
 			id: "act:waiting", label: "Next waiting thread", detail: "Jump to the next thread needing approval or an answer",
 			keywords: []string{"approval", "question", "attention", "triage"},
-			shortcut: shortcutText("Mod+Shift+A"), reason: waitReason, run: func() { s.jumpNextWaiting(f) },
+			shortcut: shortcutText("Mod+Shift+A"), reason: waitReason, waiting: &next,
+			run: func() { s.jumpNextWaiting(next, waitReason) },
 		},
 		{
 			id: "act:find", label: "Find in transcript", detail: "Search messages in the open thread",
@@ -492,7 +573,7 @@ func (s *Shell) paletteThreads(f frame) []paletteItem {
 			key := r.key
 			detail := paletteThreadDetail(r, epName, multi)
 			out = append(out, paletteItem{
-				id:       "thread:" + string(key.Endpoint) + ":" + key.Thread,
+				id:       access.Path("thread", string(key.Endpoint), key.Thread),
 				label:    r.title,
 				detail:   detail,
 				keywords: []string{r.cwd, r.model, r.preview, epName},
@@ -530,6 +611,30 @@ func (s *Shell) layoutPalette(gtx layout.Context, f frame) {
 	})
 }
 
+func (s *Shell) displayedPaletteRows(f frame) []paletteItem {
+	p := &s.palette
+	for i := range p.clicks {
+		if p.clicks[i].Pressed() {
+			return p.shown
+		}
+	}
+	rows := s.paletteRows(f, p.query())
+	s.syncPaletteSelection(rows)
+	if p.selected.id == "" {
+		p.selectRow(rows, firstEnabledRow(rows))
+	} else if i := p.selected.index(rows); i != p.active {
+		p.active = i
+		if i >= 0 {
+			p.list.ScrollTo(i)
+		}
+	}
+	if len(p.clicks) != len(rows) {
+		p.clicks = make([]widget.Clickable, len(rows))
+	}
+	p.shown = rows
+	return rows
+}
+
 func (s *Shell) layoutPaletteCard(gtx layout.Context, f frame) {
 	p := f.palette
 	size := gtx.Constraints.Max
@@ -537,11 +642,7 @@ func (s *Shell) layoutPaletteCard(gtx layout.Context, f frame) {
 	width := min(chrome.Dp(gtx, paletteMaxWidth), max(0, size.X-2*margin))
 	top := min(chrome.Dp(gtx, paletteTopOffset), max(margin, size.Y/8))
 	maxCardH := max(0, size.Y-top-margin)
-	rows := s.paletteRows(f, s.palette.query())
-	s.syncPaletteSelection(rows)
-	if len(s.palette.clicks) != len(rows) {
-		s.palette.clicks = make([]widget.Clickable, len(rows))
-	}
+	rows := s.displayedPaletteRows(f)
 	inner := gtx
 	inner.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, maxCardH)}
 	searchCall, searchDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
@@ -670,7 +771,7 @@ func (s *Shell) paletteRow(gtx layout.Context, p theme.Palette, r paletteItem, i
 			ID: platform.NodeID(access.Path("palette-row", r.id)), Role: platform.RoleMenuItem,
 			Name: r.label, Description: paletteRowDesc(r), Reason: r.reason, Disabled: disabled,
 			Selectable: true, Selected: active, Action: "activate",
-		}, access.Actions{Click: click})
+		}, access.Actions{Click: click, ActivationKey: r.target().activationKey()})
 		return layout.Dimensions{Size: size}
 	})
 }
@@ -804,6 +905,14 @@ func (s *Shell) paletteFooter(gtx layout.Context, p theme.Palette) layout.Dimens
 	}
 	inset := layout.Inset{Top: logical(theme.Space2), Bottom: logical(theme.Space2), Left: logical(theme.Space4), Right: logical(theme.Space4)}
 	return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if msg := s.palette.feedback; msg != "" {
+			st.Color, st.MaxLines = p.Text, 0
+			dims := chrome.DrawText(gtx, s.shaper, st, msg)
+			access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{
+				ID: "palette-feedback", Role: platform.RoleStatus, Name: msg,
+			}, access.Actions{})
+			return dims
+		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.Keycap(gtx, s.shaper, p, "↑↓") }),
 			layout.Rigid(layout.Spacer{Width: logical(theme.Space1)}.Layout),

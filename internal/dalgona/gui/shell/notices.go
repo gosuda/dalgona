@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
@@ -112,12 +113,13 @@ func (n *noticeStack) addLocal(text string, failure bool, expires time.Time) {
 	}
 }
 
-func (n *noticeStack) pruneExpired(now time.Time) {
-	if now.IsZero() {
-		return
+func (n *noticeStack) prune(now time.Time, s *Shell, v *state.View) {
+	emptyStale := v.Incomplete() || len(v.WaitingFamilies()) != 0
+	if emptyStale && s.channels.status == noWaitingText {
+		s.channels.status = ""
 	}
 	n.locals = slices.DeleteFunc(n.locals, func(l localNotice) bool {
-		return !l.expires.IsZero() && !now.Before(l.expires)
+		return emptyStale && l.text == noWaitingText || !l.expires.IsZero() && !now.Before(l.expires)
 	})
 }
 
@@ -180,28 +182,32 @@ func boundNotices(entries []noticeEntry) []noticeEntry {
 }
 
 func waitingEntry(s *Shell, f frame) []noticeEntry {
-	var first state.ThreadKey
+	families := f.view.WaitingFamilies()
+	var first *state.WaitingFamily
 	count := 0
-	for _, key := range f.view.Threads() {
-		if key == s.open {
+	for i := range families {
+		family := &families[i]
+		if family.Head == nil {
+			break
+		}
+		if f.view.InBranch(s.open, family.Head.Key.Thread) || family.Head.Answered || !family.Head.Actionable {
 			continue
 		}
-		tv, _ := f.view.Thread(key)
-		for _, r := range tv.Requests {
-			if !r.Answered && r.Actionable {
-				count++
-				first = cmpKey(first, key)
-			}
+		if first == nil {
+			first = family
 		}
+		count += family.ActionableCount
 	}
-	if count == 0 {
+	if first == nil {
 		return nil
 	}
-	tv, _ := f.view.Thread(first)
-	ep, _ := endpointOf(f.view, first.Endpoint)
-	where := threadTitle(tv.Thread) + " on " + cmp.Or(ep.Label, string(ep.ID))
+	ep, _ := f.view.Endpoint(first.Target.Endpoint)
+	where := threadName(f.view, first.Target) + " on " + cmp.Or(ep.Label, string(ep.ID))
 	text := fmt.Sprintf("%s waiting on another thread: %s.", requestPhrase(count), where)
-	return []noticeEntry{{id: "waiting", text: text, actions: []noticeAction{actOpen}, thread: first}}
+	head := first.Head
+	id := fmt.Sprintf("waiting:%q:%q:%d:%q:%q:%d", first.Target.Endpoint, first.Target.Thread,
+		head.Link.Generation, head.Key.Thread.Thread, head.Key.Request, head.Arrival)
+	return []noticeEntry{{id: id, text: text, actions: []noticeAction{actOpen}, thread: first.Target}}
 }
 
 func (s *Shell) openFailureEntry(f frame) []noticeEntry {
@@ -219,13 +225,6 @@ func (s *Shell) olderFailureEntry(f frame) []noticeEntry {
 	retry := choose(f.endpoint.Phase == client.PhaseConnected, actReread, actReconnect)
 	text := fmt.Sprintf("Could not load older history of %s on %s: %v", s.openTitle(f), cmp.Or(f.endpoint.Label, string(s.open.Endpoint)), f.open.OlderErr)
 	return []noticeEntry{{id: "older:" + string(s.open.Endpoint) + ":" + s.open.Thread, text: text, failure: true, actions: []noticeAction{retry}, endpoint: s.open.Endpoint, thread: s.open, reread: state.LoadOlder{Thread: s.open}}}
-}
-
-func cmpKey(current, next state.ThreadKey) state.ThreadKey {
-	if current.Thread == "" {
-		return next
-	}
-	return current
 }
 
 func requestPhrase(n int) string {
@@ -358,7 +357,7 @@ func (n *noticeStack) controls(id string) *[actionCount]widget.Clickable {
 }
 
 func (n *noticeStack) update(gtx layout.Context, s *Shell, f frame) {
-	n.pruneExpired(gtx.Now)
+	n.prune(gtx.Now, s, f.view)
 	n.entries = s.buildNotices(f)
 	live := map[string]bool{}
 	for _, e := range n.entries {
@@ -372,15 +371,24 @@ func (n *noticeStack) update(gtx layout.Context, s *Shell, f frame) {
 		}
 		n.announce(s, e)
 	}
-	for id := range n.clicks {
-		if !live[id] {
-			delete(n.clicks, id)
-		}
-	}
+	n.retireControls(gtx, live)
 	for id := range n.announced {
 		if !live[id] {
 			delete(n.announced, id)
 		}
+	}
+}
+
+func (n *noticeStack) retireControls(gtx layout.Context, live map[string]bool) {
+	for id, buttons := range n.clicks {
+		if live[id] {
+			continue
+		}
+		if open := &buttons[actOpen]; open.Clicked(gtx) || open.Pressed() {
+			n.transient(waitingMovedText, gtx.Now)
+			gtx.Execute(op.InvalidateCmd{})
+		}
+		delete(n.clicks, id)
 	}
 }
 
@@ -394,7 +402,7 @@ func (n *noticeStack) announce(s *Shell, e noticeEntry) {
 	switch {
 	case e.failure:
 		kind = platform.AnnounceFailure
-	case e.id == "waiting":
+	case slices.Contains(e.actions, actOpen):
 		kind = platform.AnnounceDecision
 	}
 	s.announce(platform.Announcement{Kind: kind, Text: e.text})

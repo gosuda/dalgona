@@ -19,6 +19,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
@@ -119,7 +120,7 @@ func (d *Diagnostics) blocked(env scene, b binding) string {
 	case d.local(env):
 		return ""
 	}
-	return fmt.Sprintf("%s is %s. Remote diagnostics need that endpoint connected; local results never stand in for it.", d.endpoint, phaseWord(b.phase))
+	return fmt.Sprintf("%s is %s. Remote diagnostics need that endpoint connected; local results never stand in for it.", d.endpoint, state.PhaseName(b.phase))
 }
 
 func (d *Diagnostics) start(env scene, b binding, online bool) {
@@ -189,7 +190,7 @@ func (d *Diagnostics) endpointChoice(env scene) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		items := make([]layout.Widget, len(eps))
 		for i, e := range eps {
-			label := fmt.Sprintf("Diagnose %s · %s", e.ID, phaseWord(e.Phase))
+			label := fmt.Sprintf("Diagnose %s · %s", e.ID, state.PhaseName(e.Phase))
 			items[i] = func(gtx layout.Context) layout.Dimensions {
 				return option(gtx, env, optionSpec{click: &d.pick.clicks[i], label: label, selected: e.ID == d.endpoint, content: sayer(env, toneBody, label)})
 			}
