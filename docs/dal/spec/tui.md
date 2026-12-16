@@ -1164,7 +1164,8 @@ A `data:` URL MUST NOT print.
 ## Motion
 
 The client MUST run one tick chain for motion.
-The chain MUST run only while a turn is live, a rate-limit wait is open, or a structured Ask card is open.
+The chain MUST run only for a live turn, an active retry wait, or a question with time left.
+An expired question MUST stay open without scheduling more ticks of its own.
 Stale spinner ticks MUST NOT advance animation or alter active tick tracking. Environment motion updates MUST reset active tick tracking.
 Ending a turn, failing without retry, returning to idle, switching threads, losing a connection, or exiting MUST clear turn, retry, and spinner timers.
 The live dot MUST alternate between U+25AA and U+25AB every 500 milliseconds.

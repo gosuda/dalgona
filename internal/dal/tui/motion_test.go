@@ -3,8 +3,10 @@ package tui
 import (
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -62,6 +64,45 @@ func TestRetryWaitCountdownShowsOverRetryNotice(t *testing.T) {
 	if !strings.Contains(got, "Working") {
 		t.Fatalf("live row after the zero report = %q, want the live working row", got)
 	}
+}
+
+func TestExpiredAskDoesNotKeepAnIdleTerminalTicking(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		m := timedAskModel(t, &now)
+		m.thread.id = "foreground"
+		first, second := make(chan requestAnswer, 1), make(chan requestAnswer, 1)
+		offer := questionRequest(first, askVerdicts)
+		offer.receivedAt = now.Add(-298 * time.Second)
+		m, start := drive(t, m, offer)
+		askScreen(t, m, "0:01", "Remove the old format?")
+		offer.requestID, offer.answer = "req-2", second
+		offer.receivedAt = now.Add(-297 * time.Second)
+		m, _ = drive(t, m, offer)
+		now = now.Add(time.Second)
+		m, remaining := drive(t, m, askClockTick(t, start))
+		assertAskWaiting(t, m)
+		now = now.Add(time.Second)
+		m, next := drive(t, m, askClockTick(t, remaining))
+		assertAskWaiting(t, m)
+		assertQuestionUnsent(t, first)
+		assertQuestionUnsent(t, second)
+		if hasMsg[spinner.TickMsg](commandMsgs(next)) {
+			t.Fatal("expired questions scheduled another tick while the foreground thread was idle")
+		}
+	})
+}
+
+func askClockTick(t *testing.T, cmd tea.Cmd) spinner.TickMsg {
+	t.Helper()
+	for _, msg := range commandMsgs(cmd) {
+		if tick, ok := msg.(spinner.TickMsg); ok {
+			return tick
+		}
+	}
+	t.Fatal("the unexpired question did not schedule its countdown")
+	return spinner.TickMsg{}
 }
 
 func TestTickRunsOnlyWhileLive(t *testing.T) {

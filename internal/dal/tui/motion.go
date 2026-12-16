@@ -52,14 +52,15 @@ func (m *model) turnLive() bool {
 }
 
 func (m *model) needsTick() bool {
-	if m.leaving {
-		return false
-	}
-	if m.turnActiveState() {
+	if m.turnLive() {
 		return true
 	}
-	for _, open := range m.approvals {
-		if open.card != nil && open.card.ask != nil {
+	if m.leaving || len(m.approvals) == 0 {
+		return false
+	}
+	now := m.now()
+	for i := range m.approvals {
+		if card := m.approvals[i].card; card != nil && card.deadline.After(now) {
 			return true
 		}
 	}
