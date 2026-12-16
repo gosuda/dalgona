@@ -308,16 +308,17 @@ func modelMentionItems(models []rpc.Model, query string, floor, limit int) []lis
 		if (textinput.Field{Name: "path"}).Check(item.ID) != nil {
 			continue
 		}
-		items = append(items, listItem{id: item.ID, label: item.Fields[0], detail: modelMentionDetail(item.Fields[0], item.Fields[1]), match: match})
+		lead, detail := modelMentionDetail(item.Fields[0], item.Fields[1])
+		items = append(items, listItem{id: item.ID, label: item.Fields[0], lead: lead, detail: detail, match: match})
 	}
 	return items
 }
 
-func modelMentionDetail(label, name string) string {
+func modelMentionDetail(label, name string) (lead, detail string) {
 	if name == "" || name == label {
-		return "model"
+		return "", "model"
 	}
-	return "model · " + name
+	return "model", name
 }
 
 func (m *model) refreshFilePopup(query string) tea.Cmd {
@@ -581,11 +582,12 @@ func appendSymbolItems(symbols []rpc.SymbolMatch, query string, add func(listIte
 			continue
 		}
 		label := sanitizeText(sym.Name)
-		add(listItem{id: sym.Name, label: label, detail: symbolHitDetail(sym), match: ranker.FileMatch(query, label, "")})
+		lead, detail := symbolHitDetail(sym)
+		add(listItem{id: sym.Name, label: label, lead: lead, detail: detail, match: ranker.FileMatch(query, label, "")})
 	}
 }
 
-func symbolHitDetail(sym rpc.SymbolMatch) string {
+func symbolHitDetail(sym rpc.SymbolMatch) (lead, detail string) {
 	loc := sanitizeText(sym.Path)
 	if sym.Line > 0 {
 		if sym.EndLine > sym.Line {
@@ -595,9 +597,9 @@ func symbolHitDetail(sym rpc.SymbolMatch) string {
 		}
 	}
 	if sym.Kind != "" && loc != "" {
-		return sanitizeText(sym.Kind) + " · " + loc
+		return sanitizeText(sym.Kind), loc
 	}
-	return cmp.Or(sanitizeText(sym.Kind), loc)
+	return "", cmp.Or(sanitizeText(sym.Kind), loc)
 }
 
 func (m *model) fileSearchFailed(popup *completion, err error) {
@@ -747,7 +749,7 @@ func (m *model) popupFooter(rows int) (preview, actions []string) {
 	}
 	item := popup.items[popup.cursor]
 	if item.detail != "" && rows >= 3 {
-		preview = []string{m.screen.dockTheme().popupDetail(item)}
+		preview = []string{m.screen.dockTheme().popupDetail(item, m.iconSet().separator)}
 	}
 	return preview, []string{m.screen.compactHint("Esc close · ↑/↓ move · Tab complete")}
 }
@@ -763,7 +765,7 @@ func (m *model) popupLines() []string {
 	if len(actions) > 0 && items > 1 && first+items < len(popup.items) {
 		items--
 		first = max(0, popup.cursor+1-items)
-		cue = []string{fmt.Sprintf("↓ %d more", len(popup.items)-first-items)}
+		cue = []string{fmt.Sprintf("%s %d more", m.iconSet().overflow, len(popup.items)-first-items)}
 	}
 	labelCells := m.popupLabelCells()
 	lines := make([]string, 0, rows)
@@ -782,7 +784,7 @@ func (m *model) popupRow(row, i, labelCells, width int) string {
 		if i == len(popup.items) {
 			line = th.paint(roleDim, m.screen.fit(m.popupHint(), panelBodyWidth(&m.screen)))
 		}
-		return m.screen.fit(panelRowPrefix(th, false)+line, width)
+		return m.screen.fit(panelRowPrefix(&m.screen, false)+line, width)
 	}
 	if h := m.screen.hits; h != nil {
 		h.item(row, i)
@@ -791,9 +793,9 @@ func (m *model) popupRow(row, i, labelCells, width int) string {
 	selected := i == popup.cursor
 	label := th.popupText(item, selected)
 	if labelCells > 0 && item.detail != "" {
-		label = m.screen.pad(m.screen.fit(label, labelCells), labelCells) + "  " + th.popupDetail(item)
+		label = m.screen.pad(m.screen.fit(label, labelCells), labelCells) + "  " + th.popupDetail(item, m.iconSet().separator)
 	}
-	return m.screen.fit(panelRowPrefix(th, selected)+label, width)
+	return m.screen.fit(panelRowPrefix(&m.screen, selected)+label, width)
 }
 
 func typedText(msg tea.Msg) bool {

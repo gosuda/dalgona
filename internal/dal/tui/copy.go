@@ -69,8 +69,9 @@ func (m *model) applyCopy(msg resultMsg) tea.Cmd {
 		return nil
 	}
 	list := &listPanel{kind: copyKind, title: copyTitle, copies: targets}
+	separator := m.iconSet().separator
 	for i, target := range targets {
-		list.items = append(list.items, listItem{id: strconv.Itoa(i), label: target.label, detail: pluralText(len(textLines(target.text)), "line")})
+		list.items = append(list.items, listItem{id: strconv.Itoa(i), label: copyLabel(target.label, target.text, separator), detail: pluralText(len(textLines(target.text)), "line")})
 	}
 	m.openList(list)
 	return nil
@@ -105,7 +106,7 @@ func (m *model) sendToClipboard(target copyTarget) tea.Cmd {
 		m.errorf("%s is %s; clipboard limit: 1 MiB; ask the agent to write it to a file", target.what, overLimitSize(len(target.text), copyLimit))
 		return nil
 	}
-	m.noticef("sent %s to the terminal clipboard · %s", target.what, pluralText(len(textLines(target.text)), "line"))
+	m.noticef("sent %s to the terminal clipboard%s%s", target.what, m.iconSet().separator, pluralText(len(textLines(target.text)), "line"))
 	return tea.SetClipboard(target.text)
 }
 
@@ -123,25 +124,25 @@ func copyTargets(turns []rpc.Turn) []copyTarget {
 func itemCopyTargets(item rpc.Item) []copyTarget {
 	switch {
 	case item.Type == rpc.KindAgent && !textinput.Blank(item.Text):
-		targets := []copyTarget{{what: copiedAnswer, label: copyLabel("Answer", item.Text), text: item.Text}}
+		targets := []copyTarget{{what: copiedAnswer, label: "Answer", text: item.Text}}
 		for _, block := range codeBlocks(item.Text) {
 			head := "Code"
 			if block.lang != "" {
 				head += " " + singleLine(block.lang)
 			}
-			targets = append(targets, copyTarget{what: copiedCode, label: copyLabel(head, block.text), text: block.text})
+			targets = append(targets, copyTarget{what: copiedCode, label: head, text: block.text})
 		}
 		return targets
 	case item.Type == rpc.KindCommand && !textinput.Blank(item.Command):
-		return []copyTarget{{what: copiedCommand, label: copyLabel("Command", item.Command), text: item.Command}}
+		return []copyTarget{{what: copiedCommand, label: "Command", text: item.Command}}
 	}
 	return nil
 }
 
-func copyLabel(head, text string) string {
+func copyLabel(head, text, separator string) string {
 	for line := range strings.SplitSeq(text, "\n") {
 		if !textinput.Blank(line) {
-			return head + " · " + singleLine(line)
+			return head + separator + singleLine(line)
 		}
 	}
 	return head

@@ -39,7 +39,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 func (m *model) handlePassiveMsg(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case machineRefresh:
-		return nil
+		return m.requestKittyFont()
 	case hintExpiredMsg:
 		m.expireHint(msg)
 		return nil
@@ -78,9 +78,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	entered := m.now()
 	m.anchorState().revision++
 	command := m.reduce(msg)
+	tick := m.scheduleTick()
 	settle := m.settle()
 	printCommand := m.drain()
-	tick := m.scheduleTick()
 	arm := m.scheduleApprovalArm()
 	anchor := m.anchorDock()
 	quit := m.finishQuit()
@@ -594,7 +594,7 @@ func (m *model) exitKey() tea.Cmd {
 	}
 	m.input.composer.SetValue("")
 	m.clearWorkspaceDraft()
-	return m.setHint(hint, "exit")
+	return m.setHint(m.iconSet().hint(hint), "exit")
 }
 
 func (m *model) recallOlder() bool {
@@ -681,7 +681,7 @@ func (m *model) exitLine() string {
 	} else if m.conn.machine != "" {
 		command = "dalgona --local"
 	}
-	return fmt.Sprintf("Thread %s saved · resume with %s --resume %s", sanitizeText(m.thread.title), command, sanitizeText(m.thread.id))
+	return fmt.Sprintf("Thread %s saved%sresume with %s --resume %s", sanitizeText(m.thread.title), m.iconSet().separator, command, sanitizeText(m.thread.id))
 }
 
 func (m *model) dockInFlight() bool {

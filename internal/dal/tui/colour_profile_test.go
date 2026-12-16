@@ -155,7 +155,7 @@ func checkThreadInks(t *testing.T, m *model, ref referenceInks) {
 	t.Helper()
 	th := m.screen.theme
 	for hue, token := range ref.fills {
-		em := colourCells(t, m.screen.emit(th.liveTag(hue, "W")+th.promptMark(hue)+th.paintBold(roleFailedText, "F")))
+		em := colourCells(t, m.screen.emit(th.liveTag(hue, "W")+th.hueText(hue, m.iconSet().prompt)+th.paintBold(roleFailedText, "F")))
 		point := renderedStyleAt(em, 0, 0)
 		if fault := pointCellFault(point, ref.colour(token), ref.colour(ref.ink)); fault != "" {
 			t.Fatalf("hue %d: %s", hue, fault)
@@ -188,7 +188,7 @@ func TestANSI16OnlyColoursRedundantMarks(t *testing.T) {
 		th := m.screen.theme
 		var row string
 		for hue := range 4 {
-			row += th.promptMark(hue)
+			row += th.hueText(hue, m.iconSet().prompt)
 		}
 		row += diffBodyPaint(th, diffRow{kind: diffAdded, text: "+new"}) + diffBodyPaint(th, diffRow{kind: diffRemoved, text: "-old"})
 		row += th.liveTag(0, "W") + th.paint(roleDim, "D") + th.paint(roleWarningText, "Offline") + th.paintBold(roleFailedText, "Failed")
@@ -241,7 +241,7 @@ func TestColourFallbackUsesMeasuredGround(t *testing.T) {
 		m.applyBackground(tea.BackgroundColorMsg{Color: ref.colour(ground)})
 		checkRoleInks(t, &m, ref)
 		th := m.screen.theme
-		em := colourCells(t, m.screen.emit(th.liveTag(0, "W")+th.promptMark(0)))
+		em := colourCells(t, m.screen.emit(th.liveTag(0, "W")+th.hueText(0, m.iconSet().prompt)))
 		checkCellInk(t, em, "›", nil)
 		fill, ink := ref.colour(0xB4A1ED), ref.colour(0x100F0F)
 		if inkRatio(ground, 0xB4A1ED) < 3 {

@@ -241,6 +241,46 @@ func TestSettingsUnversionedWriteKeepsAnotherHostsChange(t *testing.T) {
 	expectVerbosityAndTheme(t, r.connect(), "low", "night")
 }
 
+func TestTerminalSettingsPersistInOrderAcrossHosts(t *testing.T) {
+	for _, product := range []config.Product{config.ProductDal, config.ProductDalgona} {
+		t.Run(string(product), func(t *testing.T) {
+			r := newRig(t, config.ApprovalAuto)
+			r.cfg.Config.Product = product
+			setDefaultSettings(t, r)
+			writer := r.connect()
+			var initial settingsReadResult
+			writer.ok("dalgona/settings/read", map[string]any{}, &initial)
+			r.openHost()
+			peer := r.connect()
+			var saved batchWriteResult
+
+			writer.ok("config/batchWrite", map[string]any{"expectedVersion": initial.Version, "edits": []any{
+				batchEdit("icons", "nerd"),
+				batchEdit("reduce_motion", false),
+				batchEdit("icons", "ascii"),
+				batchEdit("reduce_motion", true),
+			}}, &saved)
+
+			peer.fails("config/batchWrite", map[string]any{
+				"expectedVersion": initial.Version,
+				"edits":           []any{batchEdit("reduce_motion", false)},
+			}, rpc.CodeInvalidRequest, "settings.toml changed; expected version "+initial.Version)
+			requireSettingValues(t, readSettings(t, peer), map[string]any{"icons": "ascii", "reduce_motion": true})
+
+			peer.ok("config/batchWrite", map[string]any{
+				"expectedVersion": saved.Version,
+				"edits":           []any{batchEdit("notifications", false)},
+			}, nil)
+			requireSettingValues(t, readSettings(t, writer), map[string]any{
+				"icons": "ascii", "reduce_motion": true, "notifications": false,
+			})
+
+			writer.ok("config/value/write", batchEdit("reduce_motion", false), nil)
+			requireSettingValues(t, readSettings(t, peer), map[string]any{"icons": "ascii", "reduce_motion": false})
+		})
+	}
+}
+
 func TestSettingsReadListsInteractiveSettings(t *testing.T) {
 	r := newRig(t, config.ApprovalAsk)
 	r.cfg.Config.Product = config.ProductDalgona
@@ -267,12 +307,13 @@ func TestSettingsReadListsInteractiveSettings(t *testing.T) {
 		{Key: "usage_reserve_pct", Value: float64(10), DefaultValue: float64(10), Options: []any{float64(0), float64(5), float64(10), float64(15), float64(20), float64(25), float64(30), float64(50)}},
 		{Key: "verbosity", Value: "medium", DefaultValue: "medium", Options: []any{"low", "medium", "high"}},
 		{Key: "theme", Value: "auto", DefaultValue: "auto", Options: []any{"auto", "auto-soft", "night", "soft-night", "day", "soft-day"}},
-		{Key: "icons", Value: "auto", DefaultValue: "auto", Options: []any{"auto", "unicode", "nerd"}},
+		{Key: "icons", Value: "auto", DefaultValue: "auto", Options: []any{"auto", "unicode", "nerd", "ascii"}},
 		{Key: "statusHide", Value: []any{}, DefaultValue: []any{}, Options: []any{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark"}},
 		{Key: "editReview", Value: false, DefaultValue: false, Options: []any{true, false}},
 		{Key: "memory.enabled", Value: true, DefaultValue: true, Options: []any{true, false}},
 		{Key: "lsp.enabled", Value: false, DefaultValue: false, Options: []any{true, false}},
 		{Key: "notifications", Value: true, DefaultValue: true, Options: []any{true, false}},
+		{Key: "reduce_motion", Value: false, DefaultValue: false, Options: []any{true, false}},
 	}
 	if len(result.Settings) != len(want) {
 		t.Fatalf("settings = %d entries, want %d", len(result.Settings), len(want))
@@ -406,12 +447,13 @@ func TestSettingsWriteAcceptsAllInteractiveKeysAndAliases(t *testing.T) {
 		batchEdit("memory.enabled", false),
 		batchEdit("lsp.enabled", true),
 		batchEdit("notifications", false),
+		batchEdit("reduce_motion", true),
 	}}, nil)
 	requireSettingValues(t, readSettings(t, c), map[string]any{
 		"approval": "yolo", "sandbox.mode": "off", "tool_mode": "eval-only", "edit_style": "magic",
 		"shell_env": "inherit", "usage_reserve_pct": float64(37), "verbosity": "low", "theme": "night",
 		"icons": "nerd", "statusHide": []any{"cost"}, "editReview": true, "memory.enabled": false,
-		"lsp.enabled": true, "notifications": false,
+		"lsp.enabled": true, "notifications": false, "reduce_motion": true,
 		"sandbox.writable_roots": []any{r.cwd}, "sandbox.network": "deny", "sandbox.on_unavailable": "fail",
 	})
 	verifyPersistedExpandedSettings(t, r.cwd)

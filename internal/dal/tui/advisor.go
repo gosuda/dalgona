@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -24,7 +25,7 @@ func (m *model) applyAdvisorResult(msg resultMsg) tea.Cmd {
 		if states == nil {
 			return m.unexpectedResult("advisor status")
 		}
-		m.noticef("%s", advisorStatusText(*states))
+		m.noticef("%s", advisorStatusText(*states, m.iconSet().separator))
 	case "advisorSet":
 		m.advisorToggled(msg.text == "true")
 	case "advisorReset":
@@ -42,7 +43,7 @@ func (m *model) applyAdvisorPanel(msg resultMsg, states *[]rpc.AdvisorState) tea
 		return m.unexpectedResult("advisor status")
 	}
 	if len(*states) == 0 {
-		m.noticef("%s", advisorStatusText(*states))
+		m.noticef("%s", advisorStatusText(*states, m.iconSet().separator))
 		return nil
 	}
 	m.openAdvisorList(*states)
@@ -73,14 +74,13 @@ func advisorFailure(err error) string {
 	return sanitizeText(fmt.Sprintf("Advisor request failed: %s. Retry the /advisor command.", failureCause(err)))
 }
 
-func advisorStatusText(states []rpc.AdvisorState) string {
+func advisorStatusText(states []rpc.AdvisorState, separator string) string {
 	if len(states) == 0 {
 		return "no advisors configured; add [advisor] to config.toml"
 	}
 	lines := make([]string, 0, len(states))
 	for _, state := range states {
-		lines = append(lines, fmt.Sprintf("advisor %s · %s · %s · %d notes",
-			state.Name, state.Status, cmp.Or(state.Model, "default model"), state.Notes))
+		lines = append(lines, "advisor "+state.Name+separator+state.Status+separator+cmp.Or(state.Model, "default model")+separator+strconv.Itoa(state.Notes)+" notes")
 	}
 	return strings.Join(lines, "\n")
 }

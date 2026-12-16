@@ -166,7 +166,7 @@ func wrapDrawFunc(draw drawFunc) func(context.Context, diagram.Request, uint32) 
 }
 
 func (m *model) commitDiagram(key string, b block) {
-	placeholder := diagramSourceCard("diagram "+b.diagram+" · drawing", b)
+	placeholder := diagramSourceCard("diagram "+b.diagram+m.iconSet().separator+"drawing", b)
 	if !m.keepEntry(key, placeholder) {
 		return
 	}
@@ -204,13 +204,14 @@ func (m *model) diagramRequest(b block) diagram.Request {
 func (m *model) renderDiagramBlock(key string, b block) tea.Cmd {
 	renderer := m.diagramRenderer()
 	req := m.diagramRequest(b)
+	separator := m.iconSet().separator
 	return m.conn.link.scope(func() tea.Msg {
-		lines, diag := renderDiagramResult(renderer, req, b)
+		lines, diag := renderDiagramResult(renderer, req, b, separator)
 		return renderedMsg{key: key, lines: lines, diagram: diag}
 	})
 }
 
-func renderDiagramResult(renderer *diagram.Renderer, req diagram.Request, b block) ([]string, *diagramEntry) {
+func renderDiagramResult(renderer *diagram.Renderer, req diagram.Request, b block, separator string) ([]string, *diagramEntry) {
 	res, err := renderer.Render(context.Background(), req)
 	imageLines, itermSeq := splitDiagramImage(req.Proto, res.ImageLines)
 	diag := &diagramEntry{
@@ -224,17 +225,17 @@ func renderDiagramResult(renderer *diagram.Renderer, req diagram.Request, b bloc
 	}
 	switch {
 	case errors.Is(err, diagram.ErrTooLarge):
-		diag.sourceLines = diagramSourceCard("diagram "+b.diagram+": too large to draw · source shown", b)
+		diag.sourceLines = diagramSourceCard("diagram "+b.diagram+": too large to draw"+separator+"source shown", b)
 		diag.mode = diagramModeSource
 		return diag.sourceLines, diag
 	case err != nil || res.BoxArt == "":
-		diag.sourceLines = diagramSourceCard("diagram "+b.diagram+": render failed · source shown", b)
+		diag.sourceLines = diagramSourceCard("diagram "+b.diagram+": render failed"+separator+"source shown", b)
 		diag.mode = diagramModeSource
 		return diag.sourceLines, diag
 	}
 	artLines := strings.Split(strings.TrimRight(res.BoxArt, "\n"), "\n")
-	diag.boxLines = gutterCard(append([]string{"diagram " + b.diagram + " · " + strconv.Itoa(len(artLines)) + " rows"}, artLines...))
-	diag.sourceLines = diagramSourceCard("diagram "+b.diagram+" · source", b)
+	diag.boxLines = gutterCard(append([]string{"diagram " + b.diagram + separator + strconv.Itoa(len(artLines)) + " rows"}, artLines...))
+	diag.sourceLines = diagramSourceCard("diagram "+b.diagram+separator+"source", b)
 	diag.mode = diagramModeBoxArt
 	return diag.boxLines, diag
 }

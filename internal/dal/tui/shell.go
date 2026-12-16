@@ -90,7 +90,7 @@ func (m *model) applyShell(msg shellResultMsg) {
 	}
 	detail := textLines(sanitizeText(textinput.DisplayBlock(msg.command)))
 	if msg.err != nil {
-		r := row{label: rowMark, subject: command, state: "Failed", duration: durationText(&ms), body: textLines(sanitizeText(msg.err.Error())), dimBody: true}
+		r := row{label: rowMark, subject: command, state: rpc.StatusFailed, duration: durationText(&ms), body: textLines(sanitizeText(msg.err.Error())), dimBody: true}
 		full := r
 		full.detail = detail
 		m.commitFull(key, m.renderRow(r), m.renderRow(full))

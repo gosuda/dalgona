@@ -45,7 +45,7 @@ func TestUsageStripsRawTokensAndUsesNarrowQuotaBar(t *testing.T) {
 		{40, "▪▪▪▪▫▫▫▫▫▫"},
 		{100, "▪▪▪▪▪▪▪▪▪▪"},
 	} {
-		got := quotaBar(tc.pct)
+		got := unicodeIcons.quotaBar(tc.pct)
 		if got != tc.want {
 			t.Fatalf("quotaBar(%v) = %q, want %q", tc.pct, got, tc.want)
 		}
@@ -69,11 +69,11 @@ func TestAdvisorStripsRawTokens(t *testing.T) {
 		Notes:  2,
 		Usage:  rpc.AdvisorUsage{InputTokens: 900, OutputTokens: 120},
 	}
-	detail := advisorDetail(state)
+	detail := unicodeIcons.advisorDetail(state)
 	if detail != "gpt-test · 2 notes" {
 		t.Fatalf("advisorDetail = %q, want %q", detail, "gpt-test · 2 notes")
 	}
-	status := advisorStatusText([]rpc.AdvisorState{state})
+	status := advisorStatusText([]rpc.AdvisorState{state}, unicodeIcons.separator)
 	if status != "advisor advisor · idle · gpt-test · 2 notes" {
 		t.Fatalf("advisorStatusText = %q, want %q", status, "advisor advisor · idle · gpt-test · 2 notes")
 	}

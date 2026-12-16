@@ -522,7 +522,8 @@ func (m *model) recordCandyItem(item rpc.Item) {
 func (m *model) turnDoneCmd(notify tea.Cmd) tea.Cmd {
 	if m.thread.state != stateIdle {
 		if len(m.queue) > 0 {
-			m.noticef("Held · %d · Enter on an empty prompt sends the next", len(m.queue))
+			separator := m.iconSet().separator
+			m.noticef("Held%s%d%sEnter on an empty prompt sends the next", separator, len(m.queue), separator)
 		}
 		return notify
 	}

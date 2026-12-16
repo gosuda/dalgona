@@ -121,26 +121,26 @@ func (m *model) listPreview(items []listItem, body []string, cursor int) []strin
 }
 
 func (m *model) listActions(items []listItem) []string {
-	p := m.list
-	hint := p.hint(items)
-	if m.screen.width > compactPanelColumns {
-		return []string{hint}
-	}
-	escape := "Esc close"
-	switch {
-	case p.pending != "":
-		escape = "Esc back"
-	case m.input.field.value() != "":
-		escape = "Esc clear filter"
-	case p.kind == deciderKind:
-		escape = "Esc back"
-	}
+	p, icons := m.list, m.iconSet()
+	compact := m.screen.width <= compactPanelColumns
 	if p.err != "" {
-		return []string{p.err, escape}
+		if compact {
+			return []string{p.err, m.listEscape()}
+		}
+		return []string{p.err}
 	}
 	if p.search != nil && p.search.err != "" {
-		return []string{strings.TrimPrefix(hint, "Tab retry · "), "Tab retry · " + escape}
+		status := "Search failed: " + p.search.err
+		if compact {
+			return []string{status, "Tab retry" + icons.separator + m.listEscape()}
+		}
+		return []string{"Tab retry" + icons.separator + status}
 	}
+	hint := p.hint(items)
+	if !compact {
+		return []string{icons.hint(hint)}
+	}
+	escape := m.listEscape()
 	if status, _, ok := strings.Cut(hint, " Esc clears the filter."); ok {
 		return []string{status, escape}
 	}
@@ -148,10 +148,19 @@ func (m *model) listActions(items []listItem) []string {
 	return []string{strings.Replace(hint, "↑/↓ choose", "↑/↓ move", 1) + panelHintSeparator + escape}
 }
 
-func (p *listPanel) hint(items []listItem) string {
-	if p.err != "" {
-		return p.err
+func (m *model) listEscape() string {
+	switch {
+	case m.list.pending != "":
+		return "Esc back"
+	case m.input.field.value() != "":
+		return "Esc clear filter"
+	case m.list.kind == deciderKind:
+		return "Esc back"
 	}
+	return "Esc close"
+}
+
+func (p *listPanel) hint(items []listItem) string {
 	switch p.kind {
 	case "model":
 		if p.cursor < 0 || p.cursor >= len(items) {
@@ -590,7 +599,7 @@ func (m *model) applyTree(op string, value any) tea.Cmd {
 	kind, title := treeKind(op)
 	var items []listItem
 	if op == "tree" {
-		items = branchItems(response.Turns)
+		items = m.iconSet().branchItems(response.Turns)
 	} else {
 		items = activeTurnItems(response.Turns)
 	}
@@ -619,21 +628,28 @@ func activeTurnItems(turns []rpc.TreeTurn) []listItem {
 	return items
 }
 
-const (
-	branchNext = "├─ "
-	branchLast = "└─ "
-	branchPass = "│  "
-	branchGap  = "   "
-)
+func (icons *iconSet) branch(last bool) string {
+	if icons.ascii {
+		if last {
+			return "`- "
+		}
+		return icons.topRail
+	}
+	if last {
+		return "└─ "
+	}
+	return "├─ "
+}
 
 type branchWalk struct {
+	icons    *iconSet
 	turns    []rpc.TreeTurn
 	children map[int][]int
 	items    []listItem
 }
 
-func branchItems(turns []rpc.TreeTurn) []listItem {
-	walk := branchWalk{turns: turns, children: map[int][]int{}, items: make([]listItem, 0, len(turns))}
+func (icons *iconSet) branchItems(turns []rpc.TreeTurn) []listItem {
+	walk := branchWalk{icons: icons, turns: turns, children: map[int][]int{}, items: make([]listItem, 0, len(turns))}
 	for i, parent := range turnParents(turns) {
 		walk.children[parent] = append(walk.children[parent], i)
 	}
@@ -681,26 +697,21 @@ func turnParents(turns []rpc.TreeTurn) []int {
 
 func (w *branchWalk) siblings(turns []int, lead string) {
 	if len(turns) == 1 {
-		w.chain(turns[0], lead, "")
+		w.chain(turns[0], lead, lead)
 		return
 	}
 	for n, turn := range turns {
-		connector := branchNext
-		if n == len(turns)-1 {
-			connector = branchLast
+		last := n == len(turns)-1
+		continuation := w.icons.sideRail + " "
+		if last {
+			continuation = "   "
 		}
-		w.chain(turn, lead, connector)
+		w.chain(turn, lead+w.icons.branch(last), lead+continuation)
 	}
 }
 
-func (w *branchWalk) chain(turn int, lead, connector string) {
-	w.items = append(w.items, treeRow(w.turns[turn], lead+connector))
-	switch connector {
-	case branchNext:
-		lead += branchPass
-	case branchLast:
-		lead += branchGap
-	}
+func (w *branchWalk) chain(turn int, first, lead string) {
+	w.items = append(w.items, treeRow(w.turns[turn], first))
 	for len(w.children[turn]) == 1 {
 		turn = w.children[turn][0]
 		w.items = append(w.items, treeRow(w.turns[turn], lead))
@@ -759,15 +770,16 @@ func (m *model) listQuery() string {
 }
 
 func (m *model) openAdvisorList(states []rpc.AdvisorState) {
+	icons := m.iconSet()
 	items := make([]listItem, 0, len(states))
 	for _, state := range states {
-		items = append(items, listItem{id: sanitizeText(state.Name), label: sanitizeText(state.Name) + " · " + sanitizeText(state.Status), detail: advisorDetail(state), active: state.Status != "disabled"})
+		items = append(items, listItem{id: sanitizeText(state.Name), label: sanitizeText(state.Name) + icons.separator + sanitizeText(state.Status), detail: icons.advisorDetail(state), active: state.Status != "disabled"})
 	}
 	m.openList(&listPanel{kind: "advisor", title: "Advisor", items: items, efforts: map[string]effortPick{}})
 }
 
-func advisorDetail(state rpc.AdvisorState) string {
-	return fmt.Sprintf("%s · %d notes", cmp.Or(sanitizeText(state.Model), "default model"), state.Notes)
+func (icons *iconSet) advisorDetail(state rpc.AdvisorState) string {
+	return fmt.Sprintf("%s%s%d notes", cmp.Or(sanitizeText(state.Model), "default model"), icons.separator, state.Notes)
 }
 
 func (m *model) toggleAdvisor(item listItem) tea.Cmd {

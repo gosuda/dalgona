@@ -415,11 +415,11 @@ func cardTitle(s *screenState, text string, width int) string {
 }
 
 func cardRail(s *screenState) string {
-	return panelRowPrefix(s.dockTheme(), false)
+	return panelRowPrefix(s, false)
 }
 
 func cursorRail(s *screenState) string {
-	return panelRowPrefix(s.dockTheme(), true)
+	return panelRowPrefix(s, true)
 }
 
 func (c *questionCard) reviewTitle() string {

@@ -527,7 +527,7 @@ func TestInvI8TickChangesOnlyFixedFields(t *testing.T) {
 	if before == after {
 		t.Fatal("the tick changed nothing, but the elapsed field should move")
 	}
-	normalize := strings.NewReplacer(liveOnGlyph, "D", liveOffGlyph, "D", "2s", "E", "3s", "E")
+	normalize := strings.NewReplacer(unicodeIcons.solid, "D", unicodeIcons.hollow, "D", "2s", "E", "3s", "E")
 	if normalize.Replace(before) != normalize.Replace(after) {
 		t.Fatalf("a tick changed more than the dot and the elapsed field:\nbefore:\n%s\nafter:\n%s", before, after)
 	}

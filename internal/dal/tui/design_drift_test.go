@@ -50,7 +50,7 @@ func TestNerdFontNameBranches(t *testing.T) {
 		{"Hack NFX", false},
 	}
 	for _, tc := range cases {
-		m := newTestModel(nil, Options{})
+		m := probingKittyModel(t)
 		m.applyCapability(tea.CapabilityMsg{Content: kittyFontQuery + "=" + tc.name})
 		if m.screen.kittyNerd != tc.nerd {
 			t.Errorf("font %q: nerd %v, want %v", tc.name, m.screen.kittyNerd, tc.nerd)
@@ -182,7 +182,7 @@ func assertCommandAndFileRhythm(t *testing.T, m *model, th theme) {
 	if !strings.Contains(full[3], th.paint(roleDim, "out-03")) {
 		t.Fatalf("command review body line not dim: %q", full[3])
 	}
-	fileLines := m.renderRow(m.changeRow(rpc.FileChange{Kind: "update", Path: "a.go", Additions: 3, Deletions: 2, Diff: "@@ -1 +1 @@\n-a\n+b\n"}, "Done"))
+	fileLines := m.renderRow(m.changeRow(rpc.FileChange{Kind: "update", Path: "a.go", Additions: 3, Deletions: 2, Diff: "@@ -1 +1 @@\n-a\n+b\n"}, rpc.StatusCompleted))
 	if !strings.Contains(fileLines[0], th.paintBold(roleAddedText, "+3")+" "+th.paint(roleFailedText, "−2")) {
 		t.Fatalf("file counts = %q, want bold added +3 and normal failed −2", fileLines[0])
 	}

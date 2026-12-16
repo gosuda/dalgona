@@ -291,7 +291,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Tool row|Height 1 row. Columns: a mark or two blank cells, a state-word field of at least 8 cells ending with a space, verb, target in the free column, meta, time.|Mark and verb bold|Status word `dim`. Mark and verb `text`. Target `text`. Meta `dim`, tabular numbers (failed non-zero exit bold `failed-text`; file counts bold `added-text` and normal `failed-text`). Output body and `… N earlier lines · ctrl+o` summary `dim`. Time `dim`, right aligned, tabular numbers|
 |Failed word|In the state-word field.|Bold|`failed-text`. No fill|
 |Live tag|Width 10 cells: the dot, one space, and the state word in 8 cells. Height 1 row.|Bold|Point fill while a turn runs and no decision is open. Dot and label point ink. No fill in every other state|
-|Live dot|The first cell of the live tag. Alternates between U+25AA and U+25AB every 500 ms. Under `DAL_NO_MOTION` it stays on U+25AA.|n/a|Point ink|
+|Live dot|The first cell of the live tag. Only Working alternates every 500 ms, between U+25AA and U+25AB or ASCII `*` and `o`. Reduced motion keeps the mark solid.|n/a|Point ink|
 |Diff line|Columns: the old line number, the new line number, the sign, then the code in the free column. Each number column is as wide as the largest line number of the file, with one space after it. A diff without line numbers has no number columns.|Monospace; hunk header bold|Hunk header `dim`. Line numbers and no-newline notes `dim`. Context `dim`. Added `added-text`. Removed `failed-text`, normal weight|
 |Hint line|Shown in the live row when no turn runs.|n/a|`dim`|
 |Dock|The last rows of the screen, from the top: a horizontal hairline (`─`) when height allows, the composer, the open panel when there is one, the live row, and the status band. The hairline drops before the status band and live row on short viewports. The dock changes height only on a key press, a paste, or the open or close of a panel.|n/a|Hairline `faint` (`dim` without colour). No background|
@@ -322,12 +322,12 @@ The live tag and the Working rows each carry one breathing dot. The elapsed time
 |Property|Browser|Terminal|
 |---|---|---|
 |Dot size|6 px|One cell|
-|Animation|`breathe`, 1.8 s, ease-in-out, infinite|U+25AA and U+25AB, switched every 500 ms|
+|Animation|`breathe`, 1.8 s, ease-in-out, infinite|Working alternates U+25AA and U+25AB (ASCII `*` and `o`) every 500 ms|
 |Opacity at 50 %|0.4|n/a|
 |Colour|`currentColor`|`currentColor`|
-|Stopped by|`prefers-reduced-motion: reduce`|`DAL_NO_MOTION`, which stops the dot only|
+|Stopped by|`prefers-reduced-motion: reduce`|`reduce_motion=true`, nonempty `DAL_NO_MOTION` or nonempty `NO_MOTION`, dot only|
 
-In the browser, reduced motion stops the dot and the elapsed time. In the terminal, `DAL_NO_MOTION` stops only the dot, and the elapsed time still updates once a second. The elapsed time keeps its tabular figures so that digits do not change width.
+In the browser, reduced motion stops the dot and the elapsed time. In the terminal, reduced motion freezes only the Working mark. Elapsed time still updates once per second. The elapsed time keeps its tabular figures so that digits do not change width.
 
 Idle ambient motion remains limited to the breathing dot and the elapsed counter. Discrete tactile and entrance transitions obey three preconditions:
 
@@ -384,9 +384,9 @@ Browser layout: the thread header has the title at the left. A right-aligned mar
 
 ## Icons
 
-The setting `icons` takes `auto` (default), `unicode` or `nerd`. The browser always draws Nerd glyphs from its own subset font, `symbols-nerd-subset.woff2`. The subset comes from Symbols Nerd Font Mono 3.5.1. Its licences are MIT for the font, Apache-2.0 for Material Design Icons and SIL OFL 1.1 for Weather Icons. The browser ignores the `icons` setting.
+The setting `icons` takes `auto` (default), `unicode`, `nerd` or `ascii`, independently of colour. The browser always draws Nerd glyphs from its own subset font, `symbols-nerd-subset.woff2`. The subset comes from Symbols Nerd Font Mono 3.5.1. Its licences are MIT for the font, Apache-2.0 for Material Design Icons and SIL OFL 1.1 for Weather Icons. The browser ignores the `icons` setting.
 
-In the terminal, `auto` starts with `unicode`. When `KITTY_WINDOW_ID` is set, the client sends the capability request `kitty-query-font_family` once at start. When a reply names `kitty-query-font_family`, the client reads the value after `kitty-query-font_family=`. When the value matches `(?i)nerd ?font` or `NF[MP]?(-|$)`, the client switches to `nerd`. A reply that does not name `kitty-query-font_family` leaves the glyphs unchanged. With no reply, `unicode` stays. The client sends no other probe and sets no timeout.
+The terminal uses ASCII chrome for explicit `ascii`, a `linux` or `dumb` terminal, or a non-UTF-8 locale. This takes precedence over probing. Otherwise `auto` starts with `unicode`. In eligible auto mode, when `KITTY_WINDOW_ID` is set, the client sends the capability request `kitty-query-font_family` once at start. When a reply names `kitty-query-font_family`, the client reads the value after `kitty-query-font_family=`. When the value matches `(?i)nerd ?font` or `NF[MP]?(-|$)`, the client switches to `nerd`. A reply that does not name `kitty-query-font_family` leaves the glyphs unchanged. With no reply, `unicode` stays. The client sends no other probe and sets no timeout.
 
 |Item|Value|Nerd glyph|Code point|Unicode glyph|Code point|
 |---|---|---|---|---|---|
@@ -454,7 +454,7 @@ The name 고나 appears only in this file and in image alternative text. The int
 |Focus|Every focusable control draws a 2 px solid `text` ring with a 2 px offset. No rule sets `outline: 0` without drawing this ring.|
 |Reflow|The browser reflows at 320 px width without two-dimensional scrolling.|
 |Live regions|A live region exists in the page before its text changes.|
-|Reduced motion|In the browser, with `@media (prefers-reduced-motion: reduce)`, the breathing dot and the elapsed-time tick stop, `--motion-breath`, `--motion-quick`, and `--motion-enter` reset to `0s`, and `--press-scale` and `--enter-scale` reset to `1`. In the terminal, `DAL_NO_MOTION` stops only the dot.|
+|Reduced motion|In the browser, with `@media (prefers-reduced-motion: reduce)`, the breathing dot and the elapsed-time tick stop, `--motion-breath`, `--motion-quick`, and `--motion-enter` reset to `0s`, and `--press-scale` and `--enter-scale` reset to `1`. In the terminal, reduced motion stops only the Working mark.|
 |Reduced transparency|In the browser, under `@media (prefers-reduced-transparency: reduce)`, translucent chrome and scrims fall back to opaque surfaces (`--chrome-opacity: 1`, `--chrome-blur: 0px`, `--scrim-opacity: 1`).|
 |Increased contrast|Under `@media (prefers-contrast: more)` in the browser and `WithHighContrast()` in the native client, `line` and `strong` promote to `text` and translucent chrome falls back to opaque (`--chrome-opacity: 1`, `--chrome-blur: 0px`, `--scrim-opacity: 1`), preserving 4.5:1 body text and 3:1 interactive boundaries across all four concrete themes.|
 |Forced colours|Under `@media (forced-colors: active)`, controls, state tags, and active thread rows keep visible borders in system colour keywords (`ButtonText`, `CanvasText`, `Highlight`), focus rings remain visible, and translucent chrome falls back to opaque (`--chrome-opacity: 1`, `--chrome-blur: 0px`, `--scrim-opacity: 1`).|

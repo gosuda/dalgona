@@ -142,7 +142,7 @@ func (m *model) liveEntry() *entry {
 			return &snapshot
 		}
 		item := sanitizeItem(live.snapshot())
-		snapshot := newEntry("live:"+item.ID, withAttachments(item, m.renderSettled(item, live.children, verbosityFull)))
+		snapshot := newEntry("live:"+item.ID, m.withAttachments(item, m.renderSettled(item, live.children, verbosityFull)))
 		return &snapshot
 	}
 	return nil
@@ -154,7 +154,7 @@ func (m *model) liveToolEntry(live *liveItem) entry {
 	if isAskItem(item) {
 		return newEntry(key, m.renderRow(m.askRow(key, item)))
 	}
-	return newEntry(key, withAttachments(item, m.renderSettled(item, live.children, verbosityFull)))
+	return newEntry(key, m.withAttachments(item, m.renderSettled(item, live.children, verbosityFull)))
 }
 
 func (m *model) refreshToolReview(live *liveItem) {
@@ -476,19 +476,20 @@ func (m *model) reviewView() string {
 		if len(r.lines) > 0 {
 			pos = fmt.Sprintf("%d/%d", r.top.line+1, len(r.lines))
 		}
-		rows = append(rows, m.screen.emit(m.screen.theme.paint(roleDim, alignFooterMeta(&m.screen, footer, pos, width))))
+		rows = append(rows, m.screen.emit(m.screen.theme.paint(roleDim, alignFooterMeta(&m.screen, m.iconSet().hint(footer), pos, width))))
 	}
 	return strings.Join(rows, "\n")
 }
 
 func (m *model) reviewHeader(current entry, pos, total int) string {
 	title := cmp.Or(m.screen.fit(current.title, reviewTitleCells), "row")
-	head := fmt.Sprintf("Review · %s · %d/%d", title, pos, total)
+	sep := m.iconSet().separator
+	head := "Review" + sep + title + sep + fmt.Sprintf("%d/%d", pos, total)
 	if current.diagram != nil {
-		head += " · " + current.diagram.mode.label()
+		head += sep + current.diagram.mode.label()
 	}
 	if n := len(m.out.pending) + m.heldLines(); n > 0 {
-		head += fmt.Sprintf(" · %d waiting", n)
+		head += sep + fmt.Sprintf("%d waiting", n)
 	}
 	return head
 }

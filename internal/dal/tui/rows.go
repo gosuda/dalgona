@@ -137,7 +137,7 @@ func (l *liveItem) snapshot() rpc.Item {
 	return item
 }
 
-func (l *liveItem) activity() string {
+func (l *liveItem) activity(separator string) string {
 	if isAskItem(l.Item) {
 		return "Ask"
 	}
@@ -145,7 +145,7 @@ func (l *liveItem) activity() string {
 	if l.Type != rpc.KindCommand {
 		return cmp.Or(tail, activityLabel(l.Item))
 	}
-	return strings.Join(slices.DeleteFunc([]string{activityLabel(l.Item), tail}, func(s string) bool { return s == "" }), " · ")
+	return strings.Join(slices.DeleteFunc([]string{activityLabel(l.Item), tail}, func(s string) bool { return s == "" }), separator)
 }
 
 func lastLine(text string) string {
@@ -243,11 +243,11 @@ func (m *model) settleItem(key string, item rpc.Item, children []string) {
 	if item.Type != rpc.KindAgent && item.Type != rpc.KindUser {
 		full = m.renderSettled(item, children, verbosityFull)
 	}
-	m.commitFull(key, printed, withAttachments(item, full))
+	m.commitFull(key, printed, m.withAttachments(item, full))
 }
 
-func withAttachments(item rpc.Item, lines []string) []string {
-	attached := attachmentLines(item)
+func (m *model) withAttachments(item rpc.Item, lines []string) []string {
+	attached := attachmentLines(item, m.iconSet().separator)
 	if len(attached) == 0 {
 		return lines
 	}
@@ -257,25 +257,25 @@ func withAttachments(item rpc.Item, lines []string) []string {
 	return slices.Concat(lines, attached, []string{""})
 }
 
-func attachmentLines(item rpc.Item) []string {
+func attachmentLines(item rpc.Item, separator string) []string {
 	var out []string
 	for _, image := range item.Images {
-		out = append(out, rowGutter+imageText(image))
+		out = append(out, rowGutter+imageText(image, separator))
 	}
 	if spill := item.Spill; spill != nil {
 		out = append(out, rowGutter+"Full output unavailable in this review")
-		out = append(out, rowGutter+"full output spilled to "+sanitizeText(spill.Path)+" · "+byteText(spill.Bytes)+" · sha256 "+sanitizeText(spill.SHA256))
+		out = append(out, rowGutter+"full output spilled to "+sanitizeText(spill.Path)+separator+byteText(spill.Bytes)+separator+"sha256 "+sanitizeText(spill.SHA256))
 	}
 	return out
 }
 
-func imageText(image rpc.ItemImage) string {
+func imageText(image rpc.ItemImage, separator string) string {
 	url := image.URL
 	if strings.HasPrefix(url, "data:") {
 		url = ""
 	}
 	parts := []string{"image " + cmp.Or(image.Name, image.AltText, "attachment"), image.Mime, byteText(image.Bytes), cmp.Or(image.Path, url)}
-	return sanitizeText(strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " · "))
+	return sanitizeText(strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), separator))
 }
 
 func byteText(n int64) string {
@@ -329,20 +329,23 @@ func (m *model) askFact(key string) askRecord {
 
 func (m *model) askRow(key string, item rpc.Item) row {
 	fact := m.askFact(key)
-	r := row{label: "Ask", state: cmp.Or(statusWords[item.Status], "Unknown")}
+	r := row{label: "Ask", state: item.Status}
+	if statusWords[item.Status] == "" {
+		r.state = "Unknown"
+	}
 	if fact.count > 0 {
 		r.subject = pluralText(fact.count, "question")
 		if fact.resolution == "" && item.Status == rpc.StatusInProgress {
-			r.state = "Waiting"
+			r.state = "awaitingApproval"
 		}
 	}
 	switch fact.resolution {
 	case "answered":
-		r.subject += " · answered"
+		r.subject += m.iconSet().separator + "answered"
 	case "cancelled":
-		r.subject += " · dismissed"
+		r.subject += m.iconSet().separator + "dismissed"
 	case "interrupted", "timedOut", "declined":
-		r.state = statusWord(fact.resolution)
+		r.state = fact.resolution
 	}
 	return r
 }
@@ -602,7 +605,7 @@ func (m *model) renderAdvisorCard(advisor, severity, note string) []string {
 	if advisor != "" && advisor != label {
 		label += " " + advisor
 	}
-	return append(m.gutterRows(label+" · "+severity+": "+note, m.dimText), "")
+	return append(m.gutterRows(label+m.iconSet().separator+severity+": "+note, m.dimText), "")
 }
 
 const rowGutter = "  "
@@ -731,7 +734,13 @@ type row struct {
 func (m *model) rowHead(r row, cuts *linkCuts) (string, int) {
 	s := &m.screen
 	width := terminalWidth(s.width)
-	lead := s.expand(s.pad(m.rowMark(r.mark), rowLeadCells) + m.rowState(r.state))
+	if word := statusWords[r.state]; word != "" {
+		r.state = word
+		if r.mark == "" {
+			r.mark = s.iconSet().statusMark(word)
+		}
+	}
+	lead := s.expand(m.rowMark(r.mark) + m.rowState(r.state))
 	lead += m.rowLabel(r.label, len(lead), cuts)
 	room := max(0, width-s.cells(lead))
 	suffix := m.rowSuffix(r, room)
@@ -779,15 +788,19 @@ func (m *model) stateRows(word string, text []string) []string {
 	if len(rows) == 0 {
 		rows = []string{""}
 	}
-	rows[0] = strings.TrimRight(rowGutter+m.rowState(word)+strings.TrimPrefix(rows[0], bodyIndent), " ")
+	mark := m.rowMark(m.iconSet().statusMark(word))
+	rows[0] = strings.TrimRight(mark+m.rowState(word)+strings.TrimPrefix(rows[0], bodyIndent), " ")
 	return rows
 }
 
 func (m *model) rowMark(mark string) string {
-	if mark == "" || !m.screen.theme.known {
-		return mark
+	if mark == "" {
+		return rowGutter
 	}
-	return m.screen.theme.paintBold(roleText, mark)
+	if m.screen.theme.known {
+		mark = m.screen.theme.paintBold(roleText, mark)
+	}
+	return m.screen.pad(mark, rowLeadCells)
 }
 
 func (m *model) rowMeta(r row) string {
@@ -803,9 +816,13 @@ func (m *model) rowMeta(r row) string {
 
 func (m *model) rowCounts(additions, deletions int) string {
 	s := &m.screen
-	added, removed := "+"+strconv.Itoa(additions), "−"+strconv.Itoa(deletions)
+	minus := "−"
+	if s.iconSet().ascii {
+		minus = "-"
+	}
+	added, removed := "+"+strconv.Itoa(additions), minus+strconv.Itoa(deletions)
 	if s.cells(added+" "+removed) > rowMetaCells {
-		added, removed = "+"+compactCount(additions), "−"+compactCount(deletions)
+		added, removed = "+"+compactCount(additions), minus+compactCount(deletions)
 	}
 	if !s.theme.known {
 		return s.theme.paint(roleDim, added+" "+removed)
@@ -831,7 +848,7 @@ func (m *model) lineCountText(n int) string {
 func (m *model) renderPrompt(text string) []string {
 	s := &m.screen
 	bold := sgr(append([]string{"1"}, s.theme.codes(roleText)...))
-	lead := s.theme.promptMark(threadHue(m.thread.id)) + " "
+	lead := s.pad(s.theme.hueText(threadHue(m.thread.id), s.iconSet().prompt), rowLeadCells)
 	var out []string
 	for _, line := range textLines(text) {
 		for _, part := range s.wrap(line, max(1, terminalWidth(s.width)-rowLeadCells)) {
@@ -899,10 +916,6 @@ var statusWords = map[string]string{
 	"disconnected":     "Offline",
 }
 
-func statusWord(status string) string {
-	return cmp.Or(statusWords[status], status)
-}
-
 func textLines(text string) []string {
 	if text == "" {
 		return nil
@@ -927,7 +940,8 @@ func (m *model) thinkingLine(text string) []string {
 	if len(lines) == 0 {
 		return nil
 	}
-	return append(m.gutterRows("Thinking · "+pluralText(len(lines), "line")+" · ctrl+o", m.dimText), "")
+	separator := m.iconSet().separator
+	return append(m.gutterRows("Thinking"+separator+pluralText(len(lines), "line")+separator+"ctrl+o", m.dimText), "")
 }
 
 func terminalWidth(width int) int {

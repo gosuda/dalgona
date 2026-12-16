@@ -87,7 +87,7 @@ func (m *model) uncertainPrompt(msg resultMsg) bool {
 	return true
 }
 
-func providerRecovery(cause, stage string) recovery {
+func (m *model) providerRecovery(cause, stage string) recovery {
 	login := recovery{detail: "Use /login to sign in.", action: "/login to sign in"}
 	if stage == "signin" {
 		return login
@@ -99,7 +99,7 @@ func providerRecovery(cause, stage string) recovery {
 		"insufficient quota", "exceeded your current quota", "usage credits are required",
 	} {
 		if strings.Contains(text, marker) {
-			return recovery{detail: "Restore quota or use /model to switch to a funded model.", action: "/model to switch · quota exhausted"}
+			return recovery{detail: "Restore quota or use /model to switch to a funded model.", action: m.iconSet().hint("/model to switch · quota exhausted")}
 		}
 	}
 	for _, marker := range []string{
@@ -116,7 +116,7 @@ func providerRecovery(cause, stage string) recovery {
 }
 
 func (m *model) promptRecovery(label, cause, stage string) recovery {
-	r := providerRecovery(cause, stage)
+	r := m.providerRecovery(cause, stage)
 	if stage == "signin" {
 		if provider, _, ok := strings.Cut(m.thread.modelName, "/"); ok {
 			r.detail = "Use /login " + singleLine(provider) + " to sign in."
@@ -136,11 +136,11 @@ func (m *model) promptRecovery(label, cause, stage string) recovery {
 func (m *model) recallRecovery(held int) (recovery, int) {
 	switch {
 	case held > 0 && m.input.composer.empty() && !m.turnLive():
-		action := fmt.Sprintf("Enter sends next · %d held", held)
+		action := fmt.Sprintf("Enter sends next%s%d held", m.iconSet().separator, held)
 		return recovery{detail: action + ".", action: action}, 0
 	case m.turnLive():
-		return recovery{detail: "Inspect your draft, then press Enter to steer.", action: "Ctrl+R to recall · steer failed"}, held
+		return recovery{detail: "Inspect your draft, then press Enter to steer.", action: m.iconSet().hint("Ctrl+R to recall · steer failed")}, held
 	default:
-		return recovery{detail: "Use Ctrl+R to recall the prompt. Inspect it, then press Enter to send.", action: "Ctrl+R to recall · turn failed"}, held
+		return recovery{detail: "Use Ctrl+R to recall the prompt. Inspect it, then press Enter to send.", action: m.iconSet().hint("Ctrl+R to recall · turn failed")}, held
 	}
 }

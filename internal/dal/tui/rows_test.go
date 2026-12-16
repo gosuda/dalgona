@@ -124,14 +124,14 @@ type rowStateCase struct {
 }
 
 func rowStateCases() []rowStateCase {
-	statuses := []struct{ status, word string }{{"completed", "Done"}, {"failed", "Failed"}, {"declined", "Declined"}, {"inProgress", "Working"}}
+	statuses := []struct{ status, word, mark string }{{"completed", "Done", "+"}, {"failed", "Failed", "x"}, {"declined", "Declined", "-"}, {"inProgress", "Working", "▪"}}
 	var cases []rowStateCase
 	for _, s := range statuses {
 		command := rpc.Item{Type: "commandExecution", Command: strings.Repeat("a", 200), Status: s.status}
 		change := rpc.Item{Type: "fileChange", Status: s.status, Changes: []rpc.FileChange{{Path: "a.go", Kind: "update", Additions: 1, Deletions: 1}}}
 		cases = append(cases,
 			rowStateCase{"command " + s.word, command, []string{"$", s.word, "Shell", "a"}},
-			rowStateCase{"file change " + s.word, change, []string{s.word, "Edited", "a.go"}},
+			rowStateCase{"file change " + s.word, change, []string{s.mark, s.word, "Edited", "a.go"}},
 		)
 	}
 	return cases
@@ -302,7 +302,7 @@ func TestEvalRowAtMediumIsOneLine(t *testing.T) {
 	m := holdPrints(rowModel(t, 100))
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"a\nb\nc"},"status":"completed"}`)
 	text := strings.TrimSpace(stripANSI(strings.Join(pendingText(m.out.pending), "\n")))
-	if text != "Done     Eval 3 lines of code" {
+	if text != "+ Done     Eval 3 lines of code" {
 		t.Fatalf("eval row = %q, want one line", text)
 	}
 }
@@ -347,11 +347,13 @@ func TestFailedEvalTranscript(t *testing.T) {
 			}
 			m := notifyItem(t, holdPrints(rowModel(t, 100)), "item/completed", string(raw))
 			got := strings.TrimSpace(stripANSI(strings.Join(pendingText(m.out.pending), "\n")))
-			if strings.Contains(got, "\n") || !strings.Contains(got, "Failed") || !strings.Contains(got, firstLine(tc.body)) {
-				t.Fatalf("failed eval summary = %q", got)
+			want := "x Failed   Eval 1 line of code · " + firstLine(tc.body)
+			if got != want {
+				t.Fatalf("failed eval summary = %q, want %q", got, want)
 			}
 			full := entryText(t, m, fixtureItemKey("e1"))
-			assertContains(t, full, strings.ReplaceAll(tc.body, "\n", "\n           "))
+			indent := "\n" + strings.Repeat(" ", bodyColumn)
+			assertContains(t, full, "x Failed   Eval lookup()"+indent+strings.ReplaceAll(tc.body, "\n", indent))
 			if strings.Contains(full, "invocation_id") {
 				t.Fatalf("eval review leaked a wire envelope: %q", full)
 			}
@@ -382,7 +384,7 @@ func TestEvalWithUndecodableArgumentsOmitsCount(t *testing.T) {
 	m.screen.width = 100
 	item := rpc.Item{Type: "dynamicToolCall", Tool: "eval", Status: "completed", Arguments: []byte(`[1]`)}
 	text := strings.TrimRight(stripANSI(settledText(&m, item)), "\n")
-	if text != "  Done     Eval" {
+	if text != "+ Done     Eval" {
 		t.Fatalf("eval row = %q, want the count omitted", text)
 	}
 }
@@ -545,7 +547,7 @@ func shapeItems() []rpc.Item {
 func requireBodyColumn(t *testing.T, width int, item rpc.Item, lines []string) {
 	t.Helper()
 	header := lines[0]
-	if len(header) <= bodyColumn || header[bodyColumn-1] != ' ' || header[bodyColumn] == ' ' {
+	if edge := ansi.Cut(header, bodyColumn-1, bodyColumn+1); len(edge) < 2 || edge[0] != ' ' || edge[1] == ' ' {
 		t.Fatalf("%d columns, %s %s: the label or subject does not start at cell %d: %q", width, item.Type, item.Status, bodyColumn, header)
 	}
 	bodies := 0

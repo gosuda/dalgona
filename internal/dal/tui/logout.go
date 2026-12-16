@@ -84,7 +84,7 @@ func (m *model) syncLoginAfterLogout(panel *loginPanel, u logoutUpdate, stillSig
 	} else {
 		applyLogoutToDescriptor(&panel.provider, u)
 	}
-	panel.methods = loginMethodsFor(panel.provider)
+	panel.methods = m.iconSet().loginMethodsFor(panel.provider)
 	panel.cursor = min(panel.cursor, max(0, len(panel.methods)-1))
 }
 

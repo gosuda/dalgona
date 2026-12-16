@@ -122,8 +122,9 @@ func childBackHeaderRow(s *screenState, parent string, width int) string {
 		return ""
 	}
 	th := s.dockTheme()
-	label := "Back to " + sanitizeText(parent) + " · Alt+B"
-	lead := strings.Repeat(dockHairlineChar, 2) + " "
+	icons := s.iconSet()
+	label := "Back to " + sanitizeText(parent) + icons.separator + "Alt+B"
+	lead := strings.Repeat(icons.rule, 2) + " "
 	leadCells := s.cells(lead)
 	if width <= leadCells+2 {
 		return s.fit(th.paint(roleDim, s.fit(label, width)), width)
@@ -131,8 +132,8 @@ func childBackHeaderRow(s *screenState, parent string, width int) string {
 	shown := s.fit(label, width-leadCells)
 	tail := ""
 	if rem := width - leadCells - s.cells(shown); rem >= 2 {
-		unit := max(1, s.cells(dockHairlineChar))
-		tail = " " + th.paintHairline(strings.Repeat(dockHairlineChar, (rem-1)/unit))
+		unit := max(1, s.cells(icons.rule))
+		tail = " " + th.paintHairline(strings.Repeat(icons.rule, (rem-1)/unit))
 	}
 	return s.fit(th.paintHairline(lead)+th.paint(roleDim, shown)+tail, width)
 }
@@ -204,9 +205,9 @@ func (m *model) promptGlyph() string {
 		if m.input.shellExcluded {
 			return "!!"
 		}
-		return inputLabel(inputShell)
+		return m.iconSet().inputLabel(inputShell)
 	}
-	return promptText
+	return m.iconSet().inputLabel(inputPrompt)
 }
 
 func (m *model) panelInputLine(width int) (string, int) {
@@ -253,7 +254,7 @@ func (m *model) fieldLabel(mode inputMode) string {
 	if mode == inputInfo && m.info != nil && m.info.inputLabel != "" {
 		return m.info.inputLabel
 	}
-	return inputLabel(mode)
+	return m.iconSet().inputLabel(mode)
 }
 
 type fieldClusters struct {
@@ -433,9 +434,9 @@ func (m *model) liveDiagnostic() (string, role) {
 	switch m.candyState() {
 	case candyHairlineCrack:
 		if m.highContext() {
-			return "High context · 85%+", roleWarningText
+			return "High context" + m.iconSet().separator + "85%+", roleWarningText
 		}
-		return fmt.Sprintf("Stuck · %d fails", m.thread.candyFails), roleWarningText
+		return fmt.Sprintf("Stuck%s%d fails", m.iconSet().separator, m.thread.candyFails), roleWarningText
 	case candyStampedClean:
 		return "Verified", roleDim
 	case candyIntact:
@@ -544,13 +545,14 @@ func (m *model) liveTag() string {
 	if m.thread.state == stateRunning && len(m.approvals) == 0 {
 		return th.liveTag(threadHue(m.thread.id), m.screen.spin.View()+" "+padded)
 	}
+	prefix := m.screen.pad(m.iconSet().statusMark(word), 2)
 	switch m.thread.state {
 	case stateFailed:
-		return "  " + th.paintBold(roleFailedText, padded)
+		return prefix + th.paintBold(roleFailedText, padded)
 	case stateDisconnected:
-		return "  " + th.paint(roleWarningText, padded)
+		return prefix + th.paint(roleWarningText, padded)
 	default:
-		return "  " + th.paint(roleDim, padded)
+		return prefix + th.paint(roleDim, padded)
 	}
 }
 
@@ -649,7 +651,7 @@ func (m *model) liveText() string {
 	case coverSettingsError:
 		return m.screen.dockTheme().paintBold(roleFailedText, m.settings.saveErr)
 	case coverRetryWait:
-		return retryLine(left)
+		return m.iconSet().hint(retryLine(left))
 	case coverNone:
 	}
 	if m.notice != "" {
@@ -671,7 +673,7 @@ func (m *model) visibleNotice() string {
 }
 
 func (m *model) noticeLine() string {
-	return strings.ReplaceAll(m.notice, "\n", " · ")
+	return strings.ReplaceAll(m.notice, "\n", m.iconSet().separator)
 }
 
 func (m *model) decisionActivity() string {
@@ -702,7 +704,7 @@ func (m *model) activity() string {
 		return "Waiting for an answer"
 	}
 	if left, ok := m.retryRemaining(); ok {
-		return retryLine(left)
+		return m.iconSet().hint(retryLine(left))
 	}
 	return cmp.Or(m.toolActivity(), m.currentPlanStepText(), m.streamActivity())
 }
@@ -712,7 +714,7 @@ func (m *model) toolActivity() string {
 		if !isToolItem(m.live.items[i].Item) {
 			continue
 		}
-		if text := m.live.items[i].activity(); text != "" {
+		if text := m.live.items[i].activity(m.iconSet().separator); text != "" {
 			return text
 		}
 	}
@@ -733,7 +735,7 @@ func (m *model) currentPlanStepText() string {
 func (m *model) streamActivity() string {
 	for i := len(m.live.items) - 1; i >= 0; i-- {
 		if !isAdvisorItem(m.live.items[i].Item) {
-			return m.live.items[i].activity()
+			return m.live.items[i].activity(m.iconSet().separator)
 		}
 	}
 	return ""

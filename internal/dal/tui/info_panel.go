@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -70,15 +69,19 @@ func (m *model) closeInfo() {
 
 func (m *model) infoView() panelView {
 	p := m.info
+	icons := m.iconSet()
 	body := p.body
 	if p.loading && len(body) == 0 {
-		body = []string{m.screen.dockTheme().paint(roleDim, "Loading…")}
+		body = []string{m.screen.dockTheme().paint(roleDim, "Loading"+icons.ellipsis)}
 	}
-	actions := slices.Clone(p.actions)
+	actions := make([]string, 0, len(p.actions)+1)
 	if p.err != "" {
-		actions = append([]string{m.screen.dockTheme().paintBold(roleFailedText, p.err)}, actions...)
+		actions = append(actions, m.screen.dockTheme().paintBold(roleFailedText, p.err))
 	} else if p.status != "" {
-		actions = append([]string{m.screen.dockTheme().paint(roleDim, p.status)}, actions...)
+		actions = append(actions, m.screen.dockTheme().paint(roleDim, p.status))
+	}
+	for _, action := range p.actions {
+		actions = append(actions, icons.hint(action))
 	}
 	return panelView{
 		kind:    infoPanelName(p.kind),

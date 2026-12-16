@@ -41,7 +41,7 @@ func expanded(level string) bool {
 
 func (m *model) commandRow(item rpc.Item, level string) row {
 	command := textinput.ApprovalText(item.Command)
-	r := row{mark: "$", label: "Shell", subject: firstLine(command), state: statusWord(item.Status), duration: durationText(item.DurationMs)}
+	r := row{mark: "$", label: "Shell", subject: firstLine(command), state: item.Status, duration: durationText(item.DurationMs)}
 	if level == verbosityFull {
 		r.detail = textLines(command)
 		if item.Cwd != "" {
@@ -136,21 +136,20 @@ func (m *model) declinedEdit(item rpc.Item) []string {
 
 func (m *model) renderFileChange(item rpc.Item, level string) []string {
 	if level != verbosityFull {
-		return m.renderRow(fileSummary(item))
+		return m.renderRow(m.fileSummary(item))
 	}
-	state := statusWord(item.Status)
 	if item.Status == rpc.StatusDeclined {
 		return m.declinedEdit(item)
 	}
 	if len(item.Changes) == 0 {
-		return m.renderRow(row{label: "Change", state: state, body: itemBody(item)})
+		return m.renderRow(row{label: "Change", state: item.Status, body: itemBody(item)})
 	}
 	var out []string
 	if len(item.Changes) > 1 {
 		out = append(out, rowGutter+"Changed "+pluralText(len(item.Changes), "file"))
 	}
 	for _, change := range item.Changes {
-		out = append(out, m.renderRow(m.changeRow(change, state))...)
+		out = append(out, m.renderRow(m.changeRow(change, item.Status))...)
 	}
 	return append(out, m.bodyRows(itemBody(item), true)...)
 }
@@ -210,7 +209,7 @@ func (m *model) evalRow(item rpc.Item, level string) row {
 		Code    *string `json:"code"`
 		Omitted string  `json:"omitted"`
 	}
-	r := row{label: "Eval", state: statusWord(item.Status), duration: durationText(item.DurationMs)}
+	r := row{label: "Eval", state: item.Status, duration: durationText(item.DurationMs)}
 	r.output(itemBody(item), level)
 	if json.Unmarshal(item.Arguments, &args) == nil {
 		switch {
@@ -227,7 +226,7 @@ func (m *model) evalRow(item rpc.Item, level string) row {
 }
 
 func (m *model) toolRow(item rpc.Item, level string) row {
-	r := row{label: toolLabel(item.Tool), subject: toolSubject(item), state: statusWord(item.Status), duration: durationText(item.DurationMs)}
+	r := row{label: toolLabel(item.Tool), subject: toolSubject(item), state: item.Status, duration: durationText(item.DurationMs)}
 	body := itemBody(item)
 	r.output(body, level)
 	if level == verbosityFull {
@@ -348,14 +347,15 @@ func (m *model) renderSettled(item rpc.Item, children []string, level string) []
 }
 
 func (m *model) subagentRow(item rpc.Item, children []string, level string) row {
-	r := row{label: "Subagent", subject: toolSubject(item), state: statusWord(item.Status), duration: durationText(item.DurationMs)}
+	r := row{label: "Subagent", subject: toolSubject(item), state: item.Status, duration: durationText(item.DurationMs)}
 	result, hasError := subagentResult(item)
 	r.output(result, level)
 	if level == verbosityFull {
 		r.detail = argumentLines(item.Arguments)
+		separator := m.iconSet().separator
 		for _, id := range children {
 			id = textinput.DisplayLine(id)
-			r.detail = append(r.detail, "child "+id+" · /resume "+id)
+			r.detail = append(r.detail, "child "+id+separator+"/resume "+id)
 		}
 	} else if hasError {
 		r.diagnostic = firstDiagnostic(result)
@@ -401,7 +401,7 @@ func (m *model) renderOtherItem(item rpc.Item, level string) []string {
 	case "contextCompaction":
 		return m.renderRow(row{label: "Compacted context", body: textLines(item.Text), dimBody: true})
 	}
-	return m.renderRow(row{label: item.Type, state: statusWord(item.Status), body: m.fallbackBody(item, level), dimBody: true})
+	return m.renderRow(row{label: item.Type, state: item.Status, body: m.fallbackBody(item, level), dimBody: true})
 }
 
 func (m *model) fallbackBody(item rpc.Item, level string) []string {
@@ -412,11 +412,13 @@ func (m *model) fallbackBody(item rpc.Item, level string) []string {
 	}
 	if item.Status == rpc.StatusFailed {
 		if extra := len(lines) - tail; extra >= 2 {
+			icons := m.iconSet()
 			lines = lines[extra-1:]
-			lines[0] = m.subtleText("… " + pluralText(extra, "earlier line") + " · ctrl+o")
+			lines[0] = m.subtleText(icons.ellipsis + " " + pluralText(extra, "earlier line") + icons.separator + "ctrl+o")
 		}
 	} else if extra := len(lines) - head; level != verbosityHigh && extra >= 2 {
-		lines[head] = m.dimText("… " + pluralText(extra, "more line") + " · ctrl+o")
+		icons := m.iconSet()
+		lines[head] = m.dimText(icons.ellipsis + " " + pluralText(extra, "more line") + icons.separator + "ctrl+o")
 		lines = lines[:head+1]
 	}
 	return lines
@@ -424,12 +426,12 @@ func (m *model) fallbackBody(item rpc.Item, level string) []string {
 
 func (m *model) mcpRow(item rpc.Item, level string) row {
 	name := textinput.ApprovalText(item.Server + "/" + item.Tool)
-	r := row{label: "Called", subject: firstLine(name), state: statusWord(item.Status), duration: durationText(item.DurationMs)}
+	r := row{label: "Called", subject: firstLine(name), state: item.Status, duration: durationText(item.DurationMs)}
 	r.output(itemBody(item), level)
 	if level == verbosityFull {
 		r.detail = append(textLines(name), keyedLines(decodedArguments(item.Arguments))...)
 	} else if toolSubject(item) == argumentsUnavailable {
-		r.subject += " · " + argumentsUnavailable
+		r.subject += m.iconSet().separator + argumentsUnavailable
 	}
 	return r
 }

@@ -44,12 +44,13 @@ var settingRows = []settingRow{
 	{key: "usage_reserve_pct", label: "Usage reserve"},
 	{key: "verbosity", label: "Verbosity", options: []string{"low", "medium", "high"}},
 	{key: "theme", label: "Theme", options: []string{"auto", "auto-soft", "day", "soft-day", "night", "soft-night"}},
-	{key: "icons", label: "Icons", options: []string{"auto", "unicode", "nerd"}},
+	{key: "icons", label: "Icons", options: []string{"auto", "unicode", "nerd", "ascii"}},
 	{key: "statusHide", label: "Status"},
 	{key: "editReview", label: "Edit review", options: []string{"off", "on"}},
 	{key: "memory.enabled", label: "Memory", options: []string{"on", "off"}},
 	{key: "lsp.enabled", label: "LSP", options: []string{"off", "on"}},
 	{key: "notifications", label: "Notifications", options: []string{"on", "off"}},
+	{key: "reduce_motion", label: "Reduce motion", options: []string{"off", "on"}},
 }
 
 type settingsLoad uint8
@@ -210,7 +211,7 @@ func wireSettingValue(key, text string) any {
 		return hiddenIDs(text)
 	case "usage_reserve_pct":
 		return parseReservePct(text)
-	case "editReview", "memory.enabled", "lsp.enabled", "notifications":
+	case "editReview", "memory.enabled", "lsp.enabled", "notifications", "reduce_motion":
 		return text == "on"
 	}
 	return text
@@ -236,6 +237,7 @@ func (m *model) savedSettings() map[string]string {
 		"memory.enabled":    cmp.Or(m.prefs["memory.enabled"], "on"),
 		"lsp.enabled":       cmp.Or(m.prefs["lsp.enabled"], "off"),
 		"notifications":     cmp.Or(m.prefs["notifications"], "on"),
+		"reduce_motion":     flagText(m.screen.reduceMotion),
 	}
 }
 
@@ -324,6 +326,8 @@ func (m *model) showSetting(key, text string) {
 		m.screen.verbosity = text
 	case "icons":
 		m.screen.iconsSetting = text
+	case "reduce_motion":
+		m.screen.reduceMotion = text == "on"
 	case "statusHide":
 		m.screen.statusHide = hiddenIDs(text)
 	}
@@ -365,7 +369,7 @@ func (m *model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
 	default:
 		m.editSetting(msg)
 	}
-	return nil
+	return m.requestKittyFont()
 }
 
 func (m *model) editSetting(msg tea.KeyPressMsg) {
@@ -572,7 +576,7 @@ func (m *model) applySettingsSaved(msg resultMsg) tea.Cmd {
 	if m.settings == saved && maps.Equal(saved.preview, saved.saved) {
 		m.settings = nil
 	}
-	return nil
+	return m.requestKittyFont()
 }
 
 func (m *model) reportSettingsSave(submitted map[string]string, path string) {
@@ -598,7 +602,7 @@ func (m *model) commitSetting(saved *settingsPanel, key, text string) {
 		p.rebase(key, text)
 	}
 	switch key {
-	case "theme", "verbosity", "icons", "statusHide":
+	case "theme", "verbosity", "icons", "statusHide", "reduce_motion":
 		if p != nil {
 			text = p.preview[key]
 		}
@@ -686,7 +690,7 @@ func (m *model) settingsView() panelView {
 	if m.focusedRow().key == sandboxRootsKey {
 		hint = "Tab separate paths · Ctrl+U clear · Enter save · Esc close"
 	}
-	return panelView{kind: "settings", layout: panelSettings, title: "Settings", body: body, preview: preview, actions: []string{hint}, cursor: p.focus}
+	return panelView{kind: "settings", layout: panelSettings, title: "Settings", body: body, preview: preview, actions: []string{m.iconSet().hint(hint)}, cursor: p.focus}
 }
 
 func (m *model) settingValue(row settingRow) string {
@@ -712,20 +716,24 @@ func (m *model) writableRootsValue() string {
 	if !focused && len(field.text) == 0 {
 		return "none"
 	}
+	divider, newline, caret := '│', '↵', '▏'
+	if m.iconSet().ascii {
+		divider, newline, caret = '|', '+', '_'
+	}
 	text := make([]rune, len(field.text), len(field.text)+1)
 	for i, r := range field.text {
 		switch r {
 		case 0:
-			r = '│'
+			r = divider
 		case '\n':
-			r = '↵'
+			r = newline
 		}
 		text[i] = r
 	}
 	cursor := 0
 	if focused {
 		cursor = field.cursor
-		text = slices.Insert(text, cursor, '▏')
+		text = slices.Insert(text, cursor, caret)
 	}
 	window, _ := fieldWindow(&m.screen, text, cursor, panelBodyWidth(&m.screen)-settingsLabelCells)
 	return window
@@ -757,28 +765,45 @@ func (m *model) settingLine(row settingRow, focused, changed bool) string {
 func (m *model) settingsDetail() []string {
 	switch m.focusedRow().key {
 	case "icons":
-		return iconDetail()
+		return m.screen.iconDetail()
 	case "statusHide":
 		return m.statusDetail()
 	case "editReview":
 		return []string{"Sends each edit's masked diff to the decider model."}
 	case "usage_reserve_pct":
-		return []string{"Reserve percentage of usage quota (0-100). Use ←/→ or digits 0-9."}
+		return []string{m.iconSet().hint("Reserve percentage of usage quota (0-100). Use ←/→ or digits 0-9.")}
 	}
 	return nil
 }
 
-func iconDetail() []string {
-	rows := []string{fmt.Sprintf("%-15s%-18s%s", "", "Unicode", "Nerd")}
-	rows = append(rows,
-		fmt.Sprintf("%-15s%-18s%s", "Effort", strings.Join(unicodeIcons.effort[:], " "), strings.Join(nerdIcons.effort[:], " ")),
-		fmt.Sprintf("%-15s%-18s%s", "Approval", unicodeIcons.approval["ask"]+" "+unicodeIcons.approval["auto"]+" "+unicodeIcons.approval["yolo"], nerdIcons.approval["ask"]+" "+nerdIcons.approval["auto"]+" "+nerdIcons.approval["yolo"]),
-		fmt.Sprintf("%-15s%-18s%s", "Sandbox", unicodeIcons.sandbox["read-only"]+" "+unicodeIcons.sandbox["workspace-write"]+" "+unicodeIcons.sandbox["off"], nerdIcons.sandbox["read-only"]+" "+nerdIcons.sandbox["workspace-write"]+" "+nerdIcons.sandbox["off"]),
-		fmt.Sprintf("%-15s%-18s%s", "Folder", unicodeIcons.folder, nerdIcons.folder),
-		fmt.Sprintf("%-15s%-18s%s", "Queue", unicodeIcons.queue+"N", nerdIcons.queue+" N"),
-		fmt.Sprintf("%-15s%-18s%s", "Context", "25%", string(moonGlyphs[int(0.25*moonSteps+0.5)])+" 25%"),
-	)
+func (s *screenState) iconDetail() []string {
+	rows := []string{"", "Effort", "Approval", "Sandbox", "Folder", "Queue", "Context"}
+	if !s.iconSet().ascii {
+		s.addIconColumn(rows, "Unicode", unicodeIcons)
+		s.addIconColumn(rows, "Nerd", nerdIcons)
+	}
+	s.addIconColumn(rows, "ASCII", asciiIcons)
 	return rows
+}
+
+func (s *screenState) addIconColumn(rows []string, name string, icons *iconSet) {
+	start := 0
+	for _, row := range rows {
+		start = max(start, s.cells(row)+1)
+	}
+	queue, context := icons.queue+"N", "25%"
+	if icons.nerd {
+		queue, context = icons.queue+" N", icons.context(0.25)+" 25%"
+	}
+	examples := [detailRows]string{
+		name, strings.Join(icons.effort[:], " "),
+		icons.approval["ask"] + " " + icons.approval["auto"] + " " + icons.approval["yolo"],
+		icons.sandbox["read-only"] + " " + icons.sandbox["workspace-write"] + " " + icons.sandbox["off"],
+		icons.folder, queue, context,
+	}
+	for i, value := range examples {
+		rows[i] = s.pad(rows[i], start) + value
+	}
 }
 
 func (m *model) statusDetail() []string {

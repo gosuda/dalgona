@@ -186,15 +186,16 @@ func (m *machineModel) updateMachineRows() {
 	p.machines = m.set.Endpoints()
 	p.cursor = min(p.cursor, max(0, len(p.machines)-1))
 	p.rows = p.rows[:0]
+	sep := m.active.model.iconSet().separator
 	for _, machine := range p.machines {
 		phase := machine.Phase
 		if session := m.sessions[machine.ID]; session != nil && len(session.model.approvals) > 0 {
-			phase = fmt.Sprintf("%s · %s", phase, pluralText(len(session.model.approvals), "decision"))
+			phase += sep + pluralText(len(session.model.approvals), "decision")
 		}
 		if machine.ID == m.active.model.conn.link.Endpoint {
-			phase += " · selected"
+			phase += sep + "selected"
 		}
-		p.rows = append(p.rows, sanitizeText(machine.Label)+" · "+phase+" · "+machine.Kind)
+		p.rows = append(p.rows, sanitizeText(machine.Label)+sep+phase+sep+machine.Kind)
 	}
 }
 
@@ -274,7 +275,7 @@ func (m *machineModel) setupKey(key string) tea.Cmd {
 		if stop := m.panel.stopSetup; stop != nil {
 			stop()
 			m.panel.stopSetup = nil
-			m.panel.err = "Canceling setup…"
+			m.panel.err = "Canceling setup" + m.active.model.iconSet().ellipsis
 		}
 	}
 	return nil
@@ -440,20 +441,22 @@ func (p *machinePanel) view(screen *screenState) panelView {
 	if p.form != nil {
 		return p.form.view(screen, p.working, p.err)
 	}
-	actions := []string{"↑/↓ choose · Enter select · C connect · D disconnect", "A add SSH · P pair device · Esc close"}
+	icons := screen.iconSet()
+	actions := []string{icons.hint("↑/↓ choose · Enter select · C connect · D disconnect"), icons.hint("A add SSH · P pair device · Esc close")}
 	if p.err != "" {
-		actions = append(screen.wrap(p.err, max(1, panelRowWidth(screen)-3)), actions...)
+		actions = append(screen.wrap(p.err, max(1, panelRowWidth(screen)-screen.cells(icons.bottomRail))), actions...)
 	}
 	return panelView{kind: "machines", layout: panelSettings, title: "Machines", body: p.rows, actions: actions, cursor: p.cursor}
 }
 
 func (f *machineForm) view(screen *screenState, working bool, notice string) panelView {
+	icons := screen.iconSet()
 	view := panelView{kind: "machine-form", layout: panelSettings, title: "Add SSH machine", cursor: -1}
 	if f.kind == "pair" {
 		view.title = "Pair this device"
 	}
 	if working {
-		view.body = []string{cmp.Or(notice, "Adding machine…")}
+		view.body = []string{cmp.Or(notice, "Adding machine"+icons.ellipsis)}
 		if notice == "" {
 			view.actions = []string{"Esc stop setup"}
 		}
@@ -465,14 +468,14 @@ func (f *machineForm) view(screen *screenState, working bool, notice string) pan
 	}
 	if f.step < len(f.fields()) {
 		view.body = []string{f.fields()[f.step]}
-		view.actions = []string{"Enter continue · " + escape}
+		view.actions = []string{"Enter continue" + icons.separator + escape}
 		if notice != "" {
 			view.body = append(view.body, notice)
 		}
 		return view
 	}
 	view.body = f.consentLines(screen)
-	view.actions = []string{"Enter confirm · " + escape}
+	view.actions = []string{"Enter confirm" + icons.separator + escape}
 	if !f.consentVisible(screen) {
 		view.body = []string{"Enlarge the terminal to review and confirm"}
 		view.actions = []string{"Esc stop setup"}
@@ -536,13 +539,13 @@ func (m *model) threadReady() bool {
 	}
 	switch m.conn.startup {
 	case startupInitial, startupOpening:
-		m.noticef("Starting thread · draft kept")
+		m.noticef("Starting thread%sdraft kept", m.iconSet().separator)
 	case startupSignIn:
 		m.noticef("/login to sign in")
 	case startupModel:
 		m.noticef("/model or /preset to choose a model")
 	case startupFailed:
-		m.noticef("/new to try again · thread did not start")
+		m.noticef("/new to try again%sthread did not start", m.iconSet().separator)
 	case startupNone:
 		m.noticef("thread is not ready; wait for startup or use /new to retry")
 	}

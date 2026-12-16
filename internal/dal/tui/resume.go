@@ -271,7 +271,8 @@ func threadKey(threadID string, load int) string {
 }
 
 func (m *model) threadSeparator() string {
-	return m.screen.fit("── "+m.thread.title+" ──", terminalWidth(m.screen.width))
+	rule := strings.Repeat(m.iconSet().rule, 2)
+	return m.screen.fit(rule+" "+m.thread.title+" "+rule, terminalWidth(m.screen.width))
 }
 
 func serverSandbox(serverType, fallback string) string {

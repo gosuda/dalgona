@@ -30,43 +30,19 @@ type segment struct {
 	rank     int
 }
 
-type iconSet struct {
-	nerd     bool
-	effort   [4]string
-	approval map[string]string
-	sandbox  map[string]string
-	folder   string
-	queue    string
+func (m *model) iconSet() *iconSet {
+	return m.screen.iconSet()
 }
 
-var unicodeIcons = iconSet{
-	effort:   [4]string{"\u28c0", "\u28e4", "\u28f6", "\u28ff"},
-	approval: map[string]string{"ask": "?", "auto": "\u2713", "yolo": "!"},
-	sandbox:  map[string]string{"read-only": "\u22a0", "workspace-write": "\u22a1", "off": "\u2298"},
-	folder:   "\u25b8",
-	queue:    "+",
-}
-
-var nerdIcons = iconSet{
-	nerd:     true,
-	effort:   [4]string{"\U000f0873", "\U000f0875", "\U000f029a", "\U000f0874"},
-	approval: map[string]string{"ask": "\U000f0e47", "auto": "\U000f167a", "yolo": "\U000f0238"},
-	sandbox:  map[string]string{"read-only": "\U000f0341", "workspace-write": "\U000f03d7", "off": "\U000f002a"},
-	folder:   "\U000f0256",
-	queue:    "\U000f051f",
-}
-
-func (m *model) iconSet() iconSet {
-	switch m.screen.iconsSetting {
-	case "nerd":
+func (s *screenState) iconSet() *iconSet {
+	switch {
+	case s.asciiOnly || s.iconsSetting == "ascii":
+		return asciiIcons
+	case s.iconsSetting == "nerd" || s.kittyNerd && s.kittyAuto():
 		return nerdIcons
-	case "unicode":
+	default:
 		return unicodeIcons
 	}
-	if m.screen.kittyNerd {
-		return nerdIcons
-	}
-	return unicodeIcons
 }
 
 func (m *model) bandRow() string {
@@ -134,7 +110,7 @@ func (m model) candyState() candyState {
 	return m.thread.candy
 }
 
-func (m *model) effortText(icons iconSet) string {
+func (m *model) effortText(icons *iconSet) string {
 	levels := m.thread.levels[m.thread.modelName]
 	if len(levels) == 0 {
 		return ""
@@ -153,12 +129,12 @@ func (m *model) effortText(icons iconSet) string {
 	case glyph == "":
 		return autoEffort
 	}
-	return autoEffort + " · " + glyph
+	return autoEffort + icons.separator + glyph
 }
 
 const autoEffort = "auto"
 
-func effortGlyph(icons iconSet, supported []string, effort string) string {
+func effortGlyph(icons *iconSet, supported []string, effort string) string {
 	levels := supported
 	if len(levels) > 0 && levels[0] == autoEffort {
 		levels = levels[1:]
@@ -170,7 +146,7 @@ func effortGlyph(icons iconSet, supported []string, effort string) string {
 	return icons.effort[int(math.Round(float64(rank*3)/float64(len(levels)-1)))]
 }
 
-func (m *model) sandboxText(icons iconSet) string {
+func (m *model) sandboxText(icons *iconSet) string {
 	glyph := icons.sandbox[m.sandboxStatus()]
 	if glyph == "" {
 		return ""
@@ -181,7 +157,7 @@ func (m *model) sandboxText(icons iconSet) string {
 	return glyph
 }
 
-func (m *model) folderText(icons iconSet) string {
+func (m *model) folderText(icons *iconSet) string {
 	dir := m.workDir()
 	if dir == "" {
 		return ""
@@ -189,14 +165,14 @@ func (m *model) folderText(icons iconSet) string {
 	return icons.folder + " " + m.screen.fit(sanitizeText(filepath.Base(dir)), folderNameCells)
 }
 
-func queueText(icons iconSet, n int) string {
+func queueText(icons *iconSet, n int) string {
 	if n == 0 {
 		return ""
 	}
 	if icons.nerd {
 		return fmt.Sprintf("%s %3d", icons.queue, n)
 	}
-	return fmt.Sprintf("+%3d", n)
+	return fmt.Sprintf("%s%3d", icons.queue, n)
 }
 
 func (m *model) costText() string {
@@ -225,16 +201,16 @@ func formatCost(micros int64, partial bool) string {
 	return text
 }
 
-func (m *model) contextText(icons iconSet) string {
+func (m *model) contextText(icons *iconSet) string {
 	fraction, ok := contextFraction(m.thread.usage)
 	if !ok {
 		return ""
 	}
 	field := fmt.Sprintf("%3d%%", int(math.Round(fraction*100)))
-	if !icons.nerd {
-		return field
+	if glyph := icons.context(fraction); glyph != "" {
+		return glyph + " " + field
 	}
-	return string(moonGlyphs[int(math.Round(fraction*moonSteps))]) + " " + field
+	return field
 }
 
 func renderBand(s *screenState, left, right []segment, width int) string {
@@ -335,15 +311,39 @@ func (m *model) setStatusHide(value any) {
 	m.screen.statusHide = hide
 }
 
+func asciiTerminal(msg tea.EnvMsg) bool {
+	switch msg.Getenv("TERM") {
+	case "linux", "dumb":
+		return true
+	}
+	locale := cmp.Or(msg.Getenv("LC_ALL"), msg.Getenv("LC_CTYPE"), msg.Getenv("LANG"))
+	if locale == "" {
+		return false
+	}
+	locale, _, _ = strings.Cut(locale, "@")
+	if _, encoding, ok := strings.Cut(locale, "."); ok {
+		locale = encoding
+	}
+	return !strings.EqualFold(locale, "UTF-8") && !strings.EqualFold(locale, "UTF8")
+}
+
+func (s *screenState) kittyAuto() bool {
+	return s.kittyWindow && s.iconsSetting == "auto" && !s.asciiOnly
+}
+
 func (m *model) applyEnvMsg(msg tea.EnvMsg) tea.Cmd {
-	m.applyEnv(msg)
+	m.screen.asciiOnly = asciiTerminal(msg)
 	m.screen.kittyWindow = msg.Getenv("KITTY_WINDOW_ID") != ""
+	m.applyEnv(msg)
 	m.screen.imgProto = detectImageProto(msg.Getenv)
 	return m.requestKittyFont()
 }
 
 func (m *model) requestKittyFont() tea.Cmd {
-	if !m.screen.kittyWindow || m.screen.iconsSetting != "auto" || m.screen.kittyAsked {
+	if m.conn.link.Endpoint != "" && !m.conn.foreground {
+		return nil
+	}
+	if !m.screen.kittyAuto() || m.screen.kittyAsked {
 		return nil
 	}
 	m.screen.kittyAsked = true
@@ -351,6 +351,9 @@ func (m *model) requestKittyFont() tea.Cmd {
 }
 
 func (m *model) applyCapability(msg tea.CapabilityMsg) {
+	if !m.screen.kittyAsked || !m.screen.kittyAuto() {
+		return
+	}
 	if value, ok := kittyFontValue(msg.Content); ok {
 		m.screen.kittyNerd = nerdFontName.MatchString(value)
 	}

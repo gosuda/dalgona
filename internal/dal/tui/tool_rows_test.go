@@ -42,16 +42,16 @@ func TestUnknownItemCompletionLimitsOnlyScrollback(t *testing.T) {
 	short := head + "\nlast"
 	briefFailure := "first\n" + tail
 	for _, tc := range []struct {
-		name, level, status, output, want string
+		name, level, status, icons, output, want string
 	}{
-		{"short success", verbosityMedium, rpc.StatusCompleted, short, short},
-		{"low success", verbosityLow, rpc.StatusCompleted, head + "\nextra\nlast", head + "\n… 2 more lines · ctrl+o"},
-		{"medium success", verbosityMedium, rpc.StatusCompleted, full, head + "\n… 10 more lines · ctrl+o"},
-		{"high success", verbosityHigh, rpc.StatusCompleted, full, full},
-		{"short failure", verbosityLow, rpc.StatusFailed, briefFailure, briefFailure},
-		{"low failure", verbosityLow, rpc.StatusFailed, "first\nextra\n" + tail, "… 2 earlier lines · ctrl+o\n" + tail},
-		{"medium failure", verbosityMedium, rpc.StatusFailed, full, "… 3 earlier lines · ctrl+o\n" + tail},
-		{"high failure", verbosityHigh, rpc.StatusFailed, full, "… 3 earlier lines · ctrl+o\n" + tail},
+		{"short success", verbosityMedium, rpc.StatusCompleted, "unicode", short, short},
+		{"low success", verbosityLow, rpc.StatusCompleted, "ascii", head + "\nextra\nlast", head + "\n... 2 more lines : ctrl+o"},
+		{"medium success", verbosityMedium, rpc.StatusCompleted, "unicode", full, head + "\n… 10 more lines · ctrl+o"},
+		{"high success", verbosityHigh, rpc.StatusCompleted, "unicode", full, full},
+		{"short failure", verbosityLow, rpc.StatusFailed, "unicode", briefFailure, briefFailure},
+		{"low failure", verbosityLow, rpc.StatusFailed, "ascii", "first\nextra\n" + tail, "... 2 earlier lines : ctrl+o\n" + tail},
+		{"medium failure", verbosityMedium, rpc.StatusFailed, "unicode", full, "… 3 earlier lines · ctrl+o\n" + tail},
+		{"high failure", verbosityHigh, rpc.StatusFailed, "unicode", full, "… 3 earlier lines · ctrl+o\n" + tail},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -60,6 +60,7 @@ func TestUnknownItemCompletionLimitsOnlyScrollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			m := verbosityModel(t, tc.level)
+			m.screen.iconsSetting = tc.icons
 			m = notifyItem(t, m, "item/completed", `{"type":"futureReport","id":"report","status":"`+tc.status+`","aggregatedOutput":`+string(encoded)+`}`)
 			chunk, _ := m.nextChunk(24)
 			title, body, _ := strings.Cut(toolCells(t, chunk, 80, 24), "\n")

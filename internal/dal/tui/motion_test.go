@@ -121,36 +121,58 @@ func TestTickRunsOnlyWhileLive(t *testing.T) {
 
 func TestTickRunsInAwaitingInput(t *testing.T) {
 	t.Parallel()
-	m := newTestModel(nil, Options{})
-	m.thread.state = "awaiting input"
-	if m.scheduleTick() == nil {
-		t.Fatal("awaiting input did not schedule the tick chain")
+	for _, state := range []string{stateAwaitingInput, stateAwaitingApproval} {
+		checkWaitingClock(t, state)
 	}
-	m, _ = drive(t, m, tea.EnvMsg([]string{"DAL_NO_MOTION=1"}))
-	m.screen.ticking = false
-	if m.scheduleTick() == nil || m.screen.spin.Spinner.FPS != time.Second {
-		t.Fatalf("awaiting input with motion off: FPS %v", m.screen.spin.Spinner.FPS)
-	}
+}
+
+func checkWaitingClock(t *testing.T, state string) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		m := runningModel(nil)
+		m.thread.state = state
+		m.thread.turnStartedAt = time.Now()
+		cmd := m.scheduleTick()
+		for _, env := range []tea.EnvMsg{nil, {"NO_MOTION=1"}, {"DAL_NO_MOTION=1"}} {
+			m.applyEnvMsg(env)
+			if m.scheduleTick() != nil {
+				t.Fatalf("%s started a second clock for %v", state, env)
+			}
+			tick := motionTickAfter(t, cmd, time.Second)
+			cmd = m.updateTick(tick)
+			if cmd == nil || m.screen.spin.View() != "▪" {
+				t.Fatalf("%s stopped the clock or animated its mark: %q", state, m.liveRow())
+			}
+			assertContains(t, stripANSI(m.liveRow()), "Waiting")
+		}
+	})
 }
 
 func TestNoMotionTicksOncePerSecond(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
-	m := liveModel(t, &now)
-	m, _ = drive(t, m, tea.EnvMsg([]string{"DAL_NO_MOTION=1"}))
-	if m.screen.spin.Spinner.FPS != time.Second {
-		t.Fatalf("motion off ticks every %v, want 1s", m.screen.spin.Spinner.FPS)
-	}
-	now = now.Add(12 * time.Second)
-	before := stripANSI(m.liveRow())
-	now = now.Add(time.Second)
-	m, _ = drive(t, m, m.screen.spin.Tick())
-	after := stripANSI(m.liveRow())
-	if !strings.Contains(before, "\u25aa") || !strings.Contains(after, "\u25aa") {
-		t.Fatalf("the dot left its first frame: %q then %q", before, after)
-	}
-	if !strings.Contains(before, "12s") || !strings.Contains(after, "13s") {
-		t.Fatalf("elapsed did not tick: %q then %q", before, after)
+	for _, tc := range []struct {
+		name  string
+		env   tea.EnvMsg
+		saved bool
+	}{{"product", tea.EnvMsg{"DAL_NO_MOTION=0"}, false}, {"generic", tea.EnvMsg{"NO_MOTION=false"}, false}, {"both", tea.EnvMsg{"DAL_NO_MOTION=1", "NO_MOTION=1"}, false}, {"saved", tea.EnvMsg{"DAL_NO_MOTION=", "NO_MOTION="}, true}, {"all", tea.EnvMsg{"NO_MOTION= ", "DAL_NO_MOTION=x"}, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := runningModel(nil)
+				m.screen.width = 120
+				m.thread.turnStartedAt = time.Now().Add(-12 * time.Second)
+				m.live.retryUntil = time.Now().Add(125 * time.Second)
+				m.applyEnvMsg(tc.env)
+				m.applySettings(&settingsReply{Settings: []settingValue{{Key: "reduce_motion", Value: tc.saved}}})
+				assertContains(t, stripANSI(m.liveRow()), "▪ Working", "12s", "2m 05s")
+				cmd := m.scheduleTick()
+				for _, want := range []string{"2m 04s", "2m 03s"} {
+					cmd = m.updateTick(motionTickAfter(t, cmd, time.Second))
+					assertContains(t, stripANSI(m.liveRow()), "▪ Working", want)
+				}
+				assertContains(t, stripANSI(m.liveRow()), "14s")
+			})
+		})
 	}
 }
 

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -22,31 +23,32 @@ func (s *screenState) compactActions(p *panelView, rows int) {
 	if p.kind == "machines" && last > 0 {
 		last--
 	}
-	hints := strings.Join(p.actions[last:], panelHintSeparator)
-	if !strings.Contains(hints, "Esc ") {
-		return
-	}
-	if p.kind == "model" && last > 0 {
-		p.actions = []string{s.compactSaveHint(p, hints, rows)}
+	hints := strings.Join(p.actions[last:], s.iconSet().separator)
+	if !strings.HasPrefix(hints, "Esc ") && !strings.Contains(hints, panelHintSeparator+"Esc ") && !strings.Contains(hints, s.iconSet().separator+"Esc ") {
 		return
 	}
 	if last > 0 {
+		if p.kind == "model" {
+			p.actions = []string{s.compactSaveHint(p, hints, rows)}
+			return
+		}
 		p.preview = append(p.actions[:last:last], p.preview...)
 	}
 	p.actions = []string{s.compactHint(hints)}
 }
 
 func (s *screenState) compactSaveHint(p *panelView, escape string, rows int) string {
+	icons := s.iconSet()
 	width := panelRowWidth(s)
-	line := escape + panelHintSeparator + p.actions[0]
-	if strings.Contains(panelFooterLine(s, panelBottomRail, line, width), modelSaveFailure) {
+	line := escape + icons.separator + p.actions[0]
+	if strings.Contains(panelFooterLine(s, icons.bottomRail, line, width), modelSaveFailure) {
 		return line
 	}
 	if rows >= 4 {
 		p.preview = append(p.actions[:1:1], p.preview...)
 		return escape
 	}
-	summary := escape + panelHintSeparator + modelSaveFailure
+	summary := escape + icons.separator + modelSaveFailure
 	if s.cells(summary) <= width {
 		return summary
 	}
@@ -54,47 +56,64 @@ func (s *screenState) compactSaveHint(p *panelView, escape string, rows int) str
 		p.title = modelSaveFailure
 		return escape
 	}
-	return strings.TrimSuffix(escape, " filter") + strings.TrimSpace(panelHintSeparator) + modelSaveFailure
+	return strings.TrimSuffix(escape, " filter") + strings.TrimSpace(icons.separator) + modelSaveFailure
 }
 
-func panelPrimaryHints(text string) (escape, move, enter string) {
-	for hint := range strings.SplitSeq(text, panelHintSeparator) {
+func (icons *iconSet) panelPrimaryHints(text string) (escape, move, action string) {
+	for hint := range strings.SplitSeq(text, icons.separator) {
 		key, _, _ := strings.Cut(hint, " ")
 		switch key {
 		case "Esc":
 			escape = hint
-		case "↑/↓":
+		case icons.upDown:
 			move = hint
 		case "Enter":
-			enter = hint
+			action = hint
+		case "Space", "Tab":
+			if action == "" {
+				action = hint
+			}
 		}
 	}
-	return escape, move, enter
+	return escape, move, action
 }
 
 func (s *screenState) compactHint(text string) string {
-	escape, move, enter := panelPrimaryHints(text)
-	line := escape
-	room := panelRowWidth(s) - s.cells(panelBottomRail) - s.cells(line)
-	if strings.HasPrefix(text, autoHint) {
-		move = strings.TrimSuffix(autoHint, panelHintSeparator)
-		room += s.cells(panelBottomRail) - 1
+	icons := s.iconSet()
+	text = icons.hint(text)
+	escape, first, second := icons.panelPrimaryHints(text)
+	room := panelRowWidth(s) - s.cells(escape)
+	if room < 0 || escape == "" {
+		return ""
 	}
-	sepCells := s.cells(panelHintSeparator)
-	if s.cells(move)+s.cells(enter)+2*sepCells > room {
-		move, enter = enter, move
+	rail := s.cells(icons.bottomRail)
+	if auto := strings.TrimSuffix(autoHint, panelHintSeparator); strings.HasPrefix(text, auto) {
+		first, rail = auto, 1
 	}
+	sep := s.cells(icons.separator)
+	if second != "" && s.cells(first)+s.cells(second)+2*sep > room-rail {
+		first, second = second, first
+	}
+	if need := sep + s.cells(first); need <= room {
+		rail = min(rail, room-need)
+	}
+	return s.packCompactHints(text, [3]string{escape, first, second}, room-rail, icons.separator)
+}
+
+func (s *screenState) packCompactHints(text string, priority [3]string, room int, separator string) string {
+	line := priority[0]
+	sep := s.cells(separator)
 	add := func(hint string) {
-		size := sepCells + s.cells(hint)
+		size := sep + s.cells(hint)
 		if hint != "" && size <= room {
-			line += panelHintSeparator + hint
+			line += separator + hint
 			room -= size
 		}
 	}
-	add(move)
-	add(enter)
-	for hint := range strings.SplitSeq(text, panelHintSeparator) {
-		if hint != escape && hint != move && hint != enter {
+	add(priority[1])
+	add(priority[2])
+	for hint := range strings.SplitSeq(text, separator) {
+		if !slices.Contains(priority[:], hint) {
 			add(hint)
 		}
 	}
@@ -113,7 +132,7 @@ func (s *screenState) shortSelection(p panelView, rows, width int) []string {
 			h.item(0, index)
 		}
 	}
-	line := panelRowPrefix(s.dockTheme(), true) + p.body[p.cursor]
+	line := panelRowPrefix(s, true) + p.body[p.cursor]
 	lines := []string{s.fit(line, width)}
 	if rows == 2 {
 		lines = s.appendPanelFooter(lines, nil, p.actions, width)
@@ -121,7 +140,7 @@ func (s *screenState) shortSelection(p panelView, rows, width int) []string {
 	return lines
 }
 
-func compactWindow(p panelView, rows int) (int, []string, []string) {
+func (icons *iconSet) compactWindow(p panelView, rows int) (int, []string, []string) {
 	if rows <= 0 {
 		return 0, nil, nil
 	}
@@ -130,9 +149,9 @@ func compactWindow(p panelView, rows int) (int, []string, []string) {
 		return start, p.body[start:end], nil
 	}
 	start, end = bodySpan(p, rows-1)
-	cue := fmt.Sprintf("↓ %d more", len(p.body)-end)
+	cue := fmt.Sprintf("%s %d more", icons.overflow, len(p.body)-end)
 	if p.layout == panelLogin && p.cursor < 0 {
-		cue += " lines · Ctrl+O full view"
+		cue += " lines" + icons.separator + "Ctrl+O full view"
 	}
 	return start, p.body[start:end], []string{cue}
 }

@@ -84,21 +84,22 @@ func (m *model) renderCallerSection(label string, tone role, callers []rpc.FlowC
 	}
 	th := m.screen.dockTheme()
 	lines := []string{th.paintBold(tone, fmt.Sprintf("%s (%d)", label, len(callers)))}
+	separator := m.iconSet().separator
 	for _, c := range callers {
 		loc := fmt.Sprintf("%s:%d", sanitizeText(c.Path), c.Line)
 		row := "  " + th.paint(roleText, loc)
 		if c.Symbol != "" {
-			row += " · " + th.paint(roleDim, sanitizeText(c.Symbol))
+			row += separator + th.paint(roleDim, sanitizeText(c.Symbol))
 		}
 		if c.Snippet != "" {
-			row += " · " + th.paint(roleDim, singleLine(c.Snippet))
+			row += separator + th.paint(roleDim, singleLine(c.Snippet))
 		}
 		lines = append(lines, row)
 	}
 	return lines
 }
 
-func formatASTDiffHeader(summary rpc.ASTDiffSummary) string {
+func formatASTDiffHeader(summary rpc.ASTDiffSummary, separator string) string {
 	var parts []string
 	parts = append(parts, formatASTSymbolCounts(summary.Symbols)...)
 	if n := len(summary.ImportsAdded); n > 0 {
@@ -114,9 +115,9 @@ func formatASTDiffHeader(summary rpc.ASTDiffSummary) string {
 		return ""
 	}
 	if len(parts) == 0 {
-		return sanitizeText(summary.Language) + " · " + pluralText(summary.ChangedLines, "changed line")
+		return sanitizeText(summary.Language) + separator + pluralText(summary.ChangedLines, "changed line")
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, separator)
 }
 
 func formatASTSymbolCounts(symbols []rpc.ASTSymbolDelta) []string {
@@ -153,19 +154,20 @@ func astSymbolBucket(change string) int {
 }
 
 func (m *model) astHeaderLines(summary rpc.ASTDiffSummary, collapsed bool) []string {
-	header := formatASTDiffHeader(summary)
+	icons := m.iconSet()
+	header := formatASTDiffHeader(summary, icons.separator)
 	if header == "" {
 		return nil
 	}
 	t := m.screen.theme
-	lines := []string{t.paint(roleAccentText, "AST · "+header)}
+	lines := []string{t.paint(roleAccentText, "AST"+icons.separator+header)}
 	if !collapsed {
 		return lines
 	}
 	for _, sym := range summary.Symbols {
 		lines = append(lines, t.paint(roleDim, formatASTSymbolLine(sym)))
 	}
-	lines = append(lines, t.paint(roleDim, "… "+pluralText(summary.ChangedLines, "changed line")+" collapsed · ctrl+o full diff"))
+	lines = append(lines, t.paint(roleDim, icons.ellipsis+" "+pluralText(summary.ChangedLines, "changed line")+" collapsed"+icons.separator+"ctrl+o full diff"))
 	return lines
 }
 

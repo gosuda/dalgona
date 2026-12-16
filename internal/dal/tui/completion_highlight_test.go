@@ -15,9 +15,11 @@ func TestModelPopupMarksOnlyVisibleMatch(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("expected one visible match, got %v", items)
 	}
-	want := th.paint(roleDim, "model · red ") + th.mark("x") + th.paint(roleDim, "yzabcd")
-	if got := th.popupDetail(items[0]); got != want {
-		t.Errorf("expected only x marked, got %q, want %q", got, want)
+	for _, sep := range []string{" · ", " : "} {
+		want := th.paint(roleDim, "model"+sep+"red ") + th.mark("x") + th.paint(roleDim, "yzabcd")
+		if got := th.popupDetail(items[0], sep); got != want {
+			t.Errorf("expected only x marked, got %q, want %q", got, want)
+		}
 	}
 	if got := th.popupText(items[0], false); got != th.paint(roleText, "other") {
 		t.Errorf("unexpected label mark: %q", got)

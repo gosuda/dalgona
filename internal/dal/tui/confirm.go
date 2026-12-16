@@ -82,7 +82,7 @@ func (m *model) confirmPanel() panelView {
 		decision: true,
 		title:    c.title,
 		body:     m.confirmBody(c),
-		actions:  []string{c.action},
+		actions:  []string{m.iconSet().hint(c.action)},
 		cursor:   -1,
 		scroll:   c.scroll,
 	}

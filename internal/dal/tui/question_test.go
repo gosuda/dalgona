@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -185,6 +186,7 @@ func TestStructuredAskValidationKeepsFocusedChoice(t *testing.T) {
 	t.Parallel()
 	for _, height := range []int{5, 6, 7, 8} {
 		t.Run(fmt.Sprintf("40x%d", height), func(t *testing.T) {
+			t.Parallel()
 			now := time.Unix(2_000_000_000, 0)
 			m := timedAskModel(t, &now)
 			m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: height})
@@ -876,48 +878,54 @@ func TestQuestionPreviewRowKeepsReviewEndingForWideText(t *testing.T) {
 
 func TestQuestionCardPaintsPanelRows(t *testing.T) {
 	t.Parallel()
-	const (
-		faint      = "\x1b[38;2;111;110;105m"
-		textBold   = "\x1b[1;38;2;206;205;195m"
-		accentBold = "\x1b[1;38;2;218;112;44m"
-		dim        = "\x1b[38;2;159;157;150m"
-		end        = "\x1b[0m"
-	)
 	m, _ := openQuestion(t, questionParamsJSON)
 	m.screen.theme = newTheme(themeNight, true)
-	lines := m.questionLines(80, 12)
-	find := func(text string) string {
-		t.Helper()
-		for _, line := range lines {
-			if strings.Contains(ansi.Strip(line), text) {
-				return line
-			}
-		}
-		t.Fatalf("no row holds %q:\n%q", text, lines)
-		return ""
-	}
-	for _, want := range []struct{ text, prefix, what string }{
-		{"Question 1 of 2", faint + "╭─ " + end + textBold + "Question 1 of 2 · Database", "a faint rail and a bold title"},
-		{"Which database?", faint + "│ " + end, "a faint rail"},
-		{"SQLite", textBold + "┃ " + end + accentBold + "● " + end, "a bold ┃ and a bold accent ●"},
-		{"Postgres", faint + "│ " + end, "a faint rail"},
-		{"One file.", faint + "│ " + end + "  " + dim + "One file.", "a faint rail, the marker column and dim text"},
+	em := colourCells(t, strings.Join(m.questionLines(80, 12), "\n"))
+	for _, want := range []struct {
+		text string
+		x    int
+		ink  uint32
+		bold bool
+	}{
+		{"╭─ Question 1 of 2 · Database", 0, 0x6F6E69, false},
+		{"Question 1 of 2 · Database", 3, 0xCECDC3, true},
+		{"│   Which database?", 0, 0x6F6E69, false},
+		{"┃ ● ", 0, 0xCECDC3, true},
+		{"● ", 2, 0xDA702C, true},
+		{"│   ( ) 2. Postgres", 0, 0x6F6E69, false},
+		{"│   One file.", 0, 0x6F6E69, false},
+		{"One file.", 4, 0x9F9D96, false},
 	} {
-		if row := find(want.text); !strings.HasPrefix(row, want.prefix) {
-			t.Fatalf("row %q, want %s", row, want.what)
+		y, x := markerPosition(t, em, want.text)
+		style := renderedStyleAt(em, x, y)
+		if x != want.x || style.bold != want.bold || cellRGB(t, style.fg) != want.ink {
+			t.Errorf("%q at column %d has style %+v, want column %d, ink %06x, bold %t", want.text, x, style, want.x, want.ink, want.bold)
 		}
 	}
-	if strings.Contains(ansi.Strip(strings.Join(lines, "\n")), "Recommended") {
-		t.Fatal("an offer without defaults implied a recommendation")
-	}
-	if plain := ansi.Strip(strings.Join(lines, "\n")); strings.Contains(plain, "›") {
-		t.Fatalf("question card still marks the cursor with ›:\n%s", plain)
-	}
+	checkQuestionFocus(t, em)
 	m, _ = openQuestion(t, askBatchInput(t))
 	m.screen.theme = newTheme(themeNight, true)
-	lines = m.questionLines(80, 12)
-	if selected := find("Disk"); !strings.Contains(selected, accentBold+"Recommended"+end) {
-		t.Fatalf("explicitly recommended option lacks the bold accent: %q", selected)
+	em = colourCells(t, strings.Join(m.questionLines(80, 12), "\n"))
+	disk, _ := markerPosition(t, em, "Disk")
+	y, x := markerPosition(t, em, "Recommended")
+	style := renderedStyleAt(em, x, y)
+	if y != disk || !style.bold || cellRGB(t, style.fg) != 0xDA702C {
+		t.Fatalf("recommendation must appear in bold accent beside Disk: %s", em.String())
+	}
+}
+
+func checkQuestionFocus(t *testing.T, em *cvt.Emulator) {
+	t.Helper()
+	focus, _ := markerPosition(t, em, "┃ ● ")
+	selected, _ := markerPosition(t, em, "SQLite")
+	if focus != selected {
+		t.Fatalf("focus marker not on the SQLite row: %s", em.String())
+	}
+	if strings.Contains(em.String(), "Recommended") {
+		t.Fatal("an offer without defaults implied a recommendation")
+	}
+	if strings.Contains(em.String(), "›") {
+		t.Fatalf("question card still marks the cursor with ›:\n%s", em.String())
 	}
 }
 

@@ -56,12 +56,13 @@ var InteractiveSettings = []SettingSpec{
 	{Key: "usage_reserve_pct", Default: DefaultUsageReservePct, Options: anys(0, 5, 10, 15, 20, 25, 30, 50)},
 	{Key: "verbosity", Default: "medium", Options: anys("low", "medium", "high")},
 	{Key: "theme", Default: "auto", Options: anys("auto", "auto-soft", "night", "soft-night", "day", "soft-day")},
-	{Key: "icons", Default: "auto", Options: anys("auto", "unicode", "nerd")},
+	{Key: "icons", Default: string(IconsAuto), Options: anys(string(IconsAuto), string(IconsUnicode), string(IconsNerd), string(IconsASCII))},
 	{Key: "status_hide", Default: []string{}, Options: anys(statusItems...)},
 	{Key: "edit_review.enabled", Default: false, Options: anys(true, false), DalgonaOnly: true},
 	{Key: "memory.enabled", Default: true, Options: anys(true, false), DalgonaOnly: true},
 	{Key: "lsp.enabled", Default: false, Options: anys(true, false), DalgonaOnly: true},
 	{Key: "notifications", Default: true, Options: anys(true, false)},
+	{Key: "reduce_motion", Default: false, Options: anys(true, false)},
 }
 
 func LookupInteractiveSetting(key string) (SettingSpec, bool) {
@@ -132,6 +133,7 @@ var settingSetters = map[string]settingSetter{
 	"memory.enabled":         flagSetting("memory.enabled", func(c *Config, v bool) { c.Memory.Enabled = v }),
 	"lsp.enabled":            flagSetting("lsp.enabled", func(c *Config, v bool) { c.LSP.Enabled = v }),
 	"notifications":          flagSetting("notifications", func(c *Config, v bool) { c.Notifications = v }),
+	"reduce_motion":          flagSetting("reduce_motion", func(c *Config, v bool) { c.ReduceMotion = v }),
 	"roles.slow":             textSetting("roles.slow", nil, func(c *Config, v string) { c.Roles.Slow = v }),
 	"roles.smol":             textSetting("roles.smol", nil, func(c *Config, v string) { c.Roles.Smol = v }),
 	"roles.advisor":          textSetting("roles.advisor", nil, func(c *Config, v string) { c.Roles.Advisor = v }),
@@ -282,6 +284,7 @@ var settingGetters = map[string]func(Config) any{
 	"memory.enabled":         func(c Config) any { return c.Memory.Enabled },
 	"lsp.enabled":            func(c Config) any { return c.LSP.Enabled },
 	"notifications":          func(c Config) any { return c.Notifications },
+	"reduce_motion":          func(c Config) any { return c.ReduceMotion },
 
 	"approval_decider.decider": func(c Config) any { return c.ApprovalDecider.Decider },
 

@@ -13,7 +13,7 @@ func (m *model) commitTool(key string, item rpc.Item, children []string) {
 	if isAskItem(item) {
 		delete(m.live.asks, key)
 	} else {
-		full = withAttachments(item, m.renderSettled(item, children, verbosityFull))
+		full = m.withAttachments(item, m.renderSettled(item, children, verbosityFull))
 	}
 	m.commitSummary(key, summary, full)
 }
@@ -34,7 +34,7 @@ func (m *model) callRow(key string, item rpc.Item, level string) row {
 	case item.Type == rpc.KindCommand:
 		return m.commandRow(item, level)
 	case item.Type == rpc.KindFileChange:
-		return fileSummary(item)
+		return m.fileSummary(item)
 	case item.Type == rpc.KindMCP:
 		return m.mcpRow(item, level)
 	case isAskItem(item):
@@ -56,7 +56,7 @@ func (m *model) rowSuffix(r row, room int) string {
 	}
 	required := s.cells(r.subject) + s.cells(meta)
 	if r.diagnostic != "" {
-		required += s.cells(r.diagnostic) + 3
+		required += s.cells(r.diagnostic) + s.cells(s.iconSet().separator)
 	}
 	if r.duration != "" && required+rowDurationCells <= room {
 		return meta + s.padLeft(s.theme.paint(roleDim, r.duration), rowDurationCells)
@@ -77,9 +77,9 @@ func (s *screenState) rowSubject(r row, room, offset int, cuts *linkCuts) string
 	if r.subject == "" || room < 8 {
 		return cuts.fit(s, r.diagnostic, room, offset)
 	}
-	free := room - 3
+	separator := s.iconSet().separator
+	free := room - s.cells(separator)
 	target := min(s.cells(r.subject), max(free/2, free-s.cells(r.diagnostic)))
-	const separator = " · "
 	subject := cuts.fit(s, r.subject, target, offset)
 	diagnostic := cuts.fit(s, r.diagnostic, free-target, offset+len(subject)+len(separator))
 	return subject + separator + diagnostic
@@ -97,21 +97,21 @@ func firstDiagnostic(lines []string) string {
 func (r *row) output(lines []string, level string) {
 	if level == verbosityFull {
 		r.body, r.dimBody = lines, true
-	} else if r.state == "Failed" || r.state == "Declined" {
+	} else if word := statusWords[r.state]; word == "Failed" || word == "Declined" {
 		r.diagnostic = firstDiagnostic(lines)
 	}
 }
 
-func fileSummary(item rpc.Item) row {
-	r := row{label: "Change", state: statusWord(item.Status), duration: durationText(item.DurationMs)}
+func (m *model) fileSummary(item rpc.Item) row {
+	r := row{label: "Change", state: item.Status, duration: durationText(item.DurationMs)}
 	if len(item.Changes) == 0 {
-		return proposedChange(item, r)
+		return m.proposedChange(item, r)
 	}
 	first := item.Changes[0]
 	r.label, r.subject = changeLabel(first.Kind), firstLine(textinput.ApprovalText(first.Path))
 	if len(item.Changes) > 1 {
 		r.label = "Changed"
-		r.subject = pluralText(len(item.Changes), "file") + " · " + r.subject
+		r.subject = pluralText(len(item.Changes), "file") + m.iconSet().separator + r.subject
 	}
 	r.output(itemBody(item), verbosityMedium)
 	for _, change := range item.Changes {
@@ -126,7 +126,7 @@ func fileSummary(item rpc.Item) row {
 	return r
 }
 
-func proposedChange(item rpc.Item, r row) row {
+func (m *model) proposedChange(item rpc.Item, r row) row {
 	r.output(itemBody(item), verbosityMedium)
 	if item.Status != rpc.StatusDeclined {
 		return r
@@ -137,7 +137,7 @@ func proposedChange(item rpc.Item, r row) row {
 	}
 	r.label, r.subject = "", firstLine(textinput.ApprovalText(targets[0]))
 	if len(targets) > 1 {
-		r.subject = pluralText(len(targets), "file") + " · " + r.subject
+		r.subject = pluralText(len(targets), "file") + m.iconSet().separator + r.subject
 	}
 	return r
 }

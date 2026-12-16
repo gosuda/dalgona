@@ -407,7 +407,7 @@ func TestEditorCursorAfterTab(t *testing.T) {
 		view := m.View()
 		assertFrame(t, strings.Split(view.Content, "\n"), 40, 12)
 		row := strings.Split(stripANSI(view.Content), "\n")[1]
-		if want := promptText + "a       b"; !strings.HasPrefix(row, want) {
+		if want := "› a       b"; !strings.HasPrefix(row, want) {
 			t.Fatalf("%s: composer row = %q, want %q", tc.name, row, want)
 		}
 		if view.Cursor == nil || view.Cursor.X != tc.x || view.Cursor.Y != 1 {
@@ -428,7 +428,7 @@ func TestEditorRowAfterTabKeepsEveryLetter(t *testing.T) {
 	view := m.View()
 	assertFrame(t, strings.Split(view.Content, "\n"), 40, 12)
 	row := strings.Split(stripANSI(view.Content), "\n")[1]
-	if want := promptText + "abcdefg " + letters; row != want {
+	if want := "› abcdefg " + letters; row != want {
 		t.Fatalf("composer row = %q, want %q", row, want)
 	}
 	if view.Cursor == nil || view.Cursor.X != promptCells+8+28 {
@@ -445,7 +445,7 @@ func TestDraftLineUnderApprovalExpandsTabs(t *testing.T) {
 	view := m.View()
 	assertFrame(t, strings.Split(view.Content, "\n"), 60, 24)
 	row := strings.Split(stripANSI(view.Content), "\n")[1]
-	if want := promptText + "a       b"; !strings.HasPrefix(row, want) {
+	if want := "› a       b"; !strings.HasPrefix(row, want) {
 		t.Fatalf("draft row under an approval = %q, want %q", row, want)
 	}
 	if view.Cursor == nil || view.Cursor.X != promptCells+9 {

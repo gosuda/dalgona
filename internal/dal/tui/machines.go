@@ -232,8 +232,8 @@ func (m *machineModel) applyMachineMsg(msg machineMsg) tea.Cmd {
 
 func (m *machineModel) updateBackground(s *machineSession, msg machineMsg) tea.Cmd {
 	if tickMsg, ticking := msg.body.(spinner.TickMsg); ticking {
-		if tickMsg.ID == 0 || tickMsg.ID == s.model.screen.spin.ID() {
-			s.model.screen.ticking = false
+		if s.model.screen.currentTick(tickMsg) {
+			s.model.screen.stopTick()
 		}
 		return nil
 	}
@@ -401,13 +401,12 @@ func copyTerminal(to, from *model) {
 	to.screen.dark, to.screen.hasDark = from.screen.dark, from.screen.hasDark
 	to.screen.background = from.screen.background
 	to.screen.env, to.screen.kittyWindow = from.screen.env, from.screen.kittyWindow
+	to.screen.asciiOnly = from.screen.asciiOnly
 	to.screen.kittyAsked, to.screen.kittyNerd = from.screen.kittyAsked, from.screen.kittyNerd
 	to.screen.imgProto = from.screen.imgProto
 	to.screen.imageSupport = from.screen.imageSupport
-	if to.screen.motion != from.screen.motion {
-		to.screen.motion = from.screen.motion
-		to.screen.spin, to.screen.ticking = newSpinner(from.screen.motion), false
-	}
+	to.screen.envNoMotion = from.screen.envNoMotion
+	to.syncMotion()
 	to.input.composer.SetWidth(to.screen.width)
 	to.screen.setTheme()
 }
@@ -434,7 +433,8 @@ func (m *machineModel) selectMachine(machine Machine) tea.Cmd {
 	previous := m.active
 	m.active = to
 	m.syncPin(previous)
-	banner := guardInlineLine("── " + sanitizeText(view.conn.machine) + " ──")
+	rule := strings.Repeat(view.iconSet().rule, 2)
+	banner := guardInlineLine(rule + " " + sanitizeText(view.conn.machine) + " " + rule)
 	if view.review != nil && len(view.out.held) > 0 {
 		view.out.held = append([]heldCommit{{lines: []string{banner}}}, view.out.held...)
 	} else {

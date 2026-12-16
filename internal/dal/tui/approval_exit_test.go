@@ -23,7 +23,7 @@ func TestApprovalPendingExitClosesTransportWithoutConsent(t *testing.T) {
 			return err
 		})
 		defer run.cancel()
-		output.waitFor(run.ctx, t, "Approval · Run command", "echo pending")
+		output.waitFor(run.ctx, t, "Approval", "Run command", "echo pending")
 		quit := time.Now()
 		writeKeys(t, run.keyboard, "\x03\x03")
 		run.wait(t)

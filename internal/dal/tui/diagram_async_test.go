@@ -479,7 +479,7 @@ func TestDiagramDrawPanicPrintsSource(t *testing.T) {
 		RunFunc: wrapDrawFunc(func(context.Context, string, string) (string, error) { panic("boom") }),
 	})
 	b := block{text: "x -> y", diagram: "d2"}
-	lines, _ := renderDiagramResult(r, diagram.Request{Kind: diagram.KindD2, Source: b.text, MaxCols: 78}, b)
+	lines, _ := renderDiagramResult(r, diagram.Request{Kind: diagram.KindD2, Source: b.text, MaxCols: 78}, b, unicodeIcons.separator)
 	want := []string{"  diagram d2: render failed · source shown", "  x -> y", ""}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("a renderer that panics printed %q, want %q", lines, want)

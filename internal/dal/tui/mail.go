@@ -33,18 +33,18 @@ func (m *model) applyMailResult(msg resultMsg) tea.Cmd {
 	if !ok || status == nil {
 		return m.unexpectedResult("mail status")
 	}
-	m.noticef("%s", mailStatusText(*status))
+	m.noticef("%s", mailStatusText(*status, m.iconSet().separator))
 	return nil
 }
 
-func mailStatusText(status rpc.MailStatus) string {
+func mailStatusText(status rpc.MailStatus, separator string) string {
 	state := "off; run /mail on to answer mail without a prompt"
 	if status.RunOnMail {
 		state = "on"
 	}
-	text := fmt.Sprintf("%d mail pending · %d automatic mail turns · run-on-mail %s", status.Pending, status.AutoTurns, state)
+	text := fmt.Sprintf("%d mail pending%s%d automatic mail turns%srun-on-mail %s", status.Pending, separator, status.AutoTurns, separator, state)
 	if status.HeldReason != "" {
-		text += " · " + status.HeldReason
+		text += separator + status.HeldReason
 	}
 	return sanitizeText(text)
 }

@@ -121,8 +121,9 @@ func requireIdleOutcome(t *testing.T, m *model, word string) {
 	t.Helper()
 	label := strings.TrimSpace(stripANSI(m.liveTag()))
 	title := m.View().WindowTitle
-	if label != word || !strings.HasSuffix(title, " · "+word) || !strings.Contains(stripANSI(m.liveRow()), word) {
-		t.Fatalf("live state %q and title %q, want %q", label, title, word)
+	pair := map[string]string{"Done": "+ Done", "Ready": ": Ready"}[word]
+	if label != pair || !strings.HasSuffix(title, " · "+word) || !strings.Contains(stripANSI(m.liveRow()), pair) {
+		t.Fatalf("live state %q and title %q, want %q", label, title, pair)
 	}
 }
 

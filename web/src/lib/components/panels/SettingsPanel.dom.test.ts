@@ -87,6 +87,7 @@ function editsOf(params: JsonValue): { keyPath: string; value: JsonValue }[] {
 function settingsRead(
 	values: Record<string, JsonValue>,
 	version?: string,
+	iconOptions: readonly string[] = ["auto", "unicode", "nerd", "ascii"],
 ): JsonValue {
 	return {
 		...(version === undefined ? {} : { version }),
@@ -94,7 +95,7 @@ function settingsRead(
 			key,
 			value,
 			defaultValue: value,
-			options: [],
+			options: key === "icons" ? iconOptions : [],
 		})),
 	};
 }
@@ -156,6 +157,11 @@ async function openSettings(
 	await vi.waitFor(() => {
 		expect(session.settingValues).toHaveLength(Object.keys(initial).length);
 	});
+	renderSettings(session);
+	return { session, ports, applied };
+}
+
+function renderSettings(session: Session): void {
 	session.openPanel("settings");
 	render(SettingsPanel, {
 		props: {
@@ -164,7 +170,6 @@ async function openSettings(
 			onClose: () => session.closePanel(),
 		},
 	});
-	return { session, ports, applied };
 }
 
 const dalgonaBaseline: Record<string, JsonValue> = {
@@ -185,6 +190,7 @@ const dalgonaBaseline: Record<string, JsonValue> = {
 	"memory.enabled": true,
 	"lsp.enabled": false,
 	notifications: true,
+	reduce_motion: false,
 };
 
 const dalBaseline: Record<string, JsonValue> = {
@@ -201,8 +207,8 @@ const dalBaseline: Record<string, JsonValue> = {
 	theme: "auto",
 	icons: "auto",
 	statusHide: [],
-	"lsp.enabled": false,
 	notifications: true,
+	reduce_motion: false,
 };
 
 function batchCalls(port: RecordingPort | undefined): JsonValue[] {
@@ -218,7 +224,7 @@ function renderedSettingKeys(): string[] {
 }
 
 describe("settings panel", () => {
-	test("renders all 17 dalgona settings in server order with notifications and desktop notifications last", async () => {
+	test("renders dalgona settings in server order and keeps desktop permission with Notifications", async () => {
 		await openSettings(dalgonaBaseline, { desktopNotifications: "off" });
 		const keys = renderedSettingKeys();
 		expect(keys).toEqual([
@@ -239,17 +245,21 @@ describe("settings panel", () => {
 			"memory.enabled",
 			"lsp.enabled",
 			"notifications",
+			"reduce_motion",
 		]);
-		const lastRow = document.querySelector<HTMLElement>(
+		expect(screen.getByLabelText("Language server")).toBeTruthy();
+		const notificationsRow = document.querySelector<HTMLElement>(
 			'[data-setting-row="notifications"]',
 		);
-		expect(lastRow?.querySelector(".desktop-notifications")).not.toBeNull();
+		expect(
+			notificationsRow?.querySelector(".desktop-notifications"),
+		).not.toBeNull();
 		expect(
 			screen.getByRole("button", { name: "Allow desktop notifications" }),
 		).toBeTruthy();
 	});
 
-	test("renders all 15 dal settings omitting editReview and memory.enabled", async () => {
+	test("renders dal settings without the dalgona-only features", async () => {
 		await openSettings(dalBaseline, { desktopNotifications: "off" });
 		const keys = renderedSettingKeys();
 		expect(keys).toEqual([
@@ -266,15 +276,146 @@ describe("settings panel", () => {
 			"theme",
 			"icons",
 			"statusHide",
-			"lsp.enabled",
 			"notifications",
+			"reduce_motion",
 		]);
 		expect(screen.queryByLabelText("Review edits")).toBeNull();
 		expect(screen.queryByLabelText("Memory")).toBeNull();
-		expect(screen.getByLabelText("Language server")).toBeTruthy();
+		expect(screen.queryByLabelText("Language server")).toBeNull();
 		expect(
 			screen.getByRole("checkbox", { name: "Notifications" }),
 		).toBeTruthy();
+	});
+
+	test.each([false, true])(
+		"saves ASCII and changes terminal motion from %s without changing browser preferences",
+		async (reduced) => {
+			const { session, ports, applied } = await openSettings(
+				{ icons: "unicode", notifications: true, reduce_motion: reduced },
+				{ desktopNotifications: "off" },
+			);
+			const permission = vi.spyOn(session, "requestDesktopNotifications");
+			const icons = screen.getByRole<HTMLSelectElement>("combobox", {
+				name: "Icons",
+				description: /terminal/i,
+			});
+			expect(Array.from(icons.options, (option) => option.textContent)).toEqual(
+				["Auto", "Unicode", "Nerd", "ASCII"],
+			);
+			const motion = screen.getByRole("checkbox", {
+				name: "Reduce motion",
+				description: /terminal/i,
+				checked: reduced,
+			});
+			const user = userEvent.setup();
+			await user.selectOptions(icons, "ascii");
+			await user.click(motion);
+			await user.click(screen.getByRole("button", { name: "Save" }));
+			await vi.waitFor(() => expect(session.panel).toBeNull());
+			expect(batchCalls(ports[0])).toEqual([
+				{
+					edits: [
+						{ keyPath: "icons", value: "ascii", mergeStrategy: "replace" },
+						{
+							keyPath: "reduce_motion",
+							value: !reduced,
+							mergeStrategy: "replace",
+						},
+					],
+				},
+			]);
+			expect(permission).not.toHaveBeenCalled();
+			expect(session.desktopNotifications).toBe("off");
+			expect(session.notificationsEnabled).toBe(true);
+			expect(applied).toEqual([]);
+			cleanup();
+			renderSettings(session);
+			expect(screen.getByLabelText("Icons")).toHaveProperty("value", "ascii");
+			expect(screen.getByLabelText("Reduce motion")).toHaveProperty(
+				"checked",
+				!reduced,
+			);
+		},
+	);
+
+	test.each([{}, { options: [] }])(
+		"keeps legacy icon choices when no choices are advertised: %j",
+		async (metadata) => {
+			const { ports } = await openSettings(
+				{ icons: "nerd" },
+				{
+					answers: {
+						"dalgona/settings/read": () => ({
+							settings: [
+								{
+									key: "icons",
+									value: "nerd",
+									defaultValue: "auto",
+									...metadata,
+								},
+							],
+						}),
+					},
+				},
+			);
+			const icons = screen.getByRole<HTMLSelectElement>("combobox", {
+				name: "Icons",
+			});
+			expect(Array.from(icons.options, (option) => option.value)).toEqual([
+				"auto",
+				"unicode",
+				"nerd",
+			]);
+			expect(icons.value).toBe("nerd");
+			expect(screen.queryByLabelText("Reduce motion")).toBeNull();
+			await fireEvent.change(icons, { target: { value: "unicode" } });
+			await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+			expect(batchCalls(ports[0])).toEqual([
+				{
+					edits: [
+						{ keyPath: "icons", value: "unicode", mergeStrategy: "replace" },
+					],
+				},
+			]);
+		},
+	);
+
+	test("a refresh withdrawing ASCII prevents saving it and preserves other dirty fields", async () => {
+		const initial = { icons: "auto", reduce_motion: false };
+		const version = "b".repeat(64);
+		let current = settingsRead(initial, "a".repeat(64));
+		const { session, ports } = await openSettings(initial, {
+			answers: {
+				"dalgona/settings/read": () => current,
+				"dalgona/preset/set": () => ({}),
+			},
+		});
+		const icons = screen.getByRole<HTMLSelectElement>("combobox", {
+			name: "Icons",
+		});
+		await fireEvent.change(icons, { target: { value: "ascii" } });
+		await fireEvent.click(screen.getByLabelText("Reduce motion"));
+		current = settingsRead(initial, version, ["nerd", "auto"]);
+		await session.setPreset("balanced", "global");
+		const save = screen.getByRole("button", { name: "Save" });
+		await fireEvent.click(save);
+		expect(batchCalls(ports[0])).toEqual([]);
+		expect(document.activeElement).toBe(icons);
+		expect(
+			Array.from(icons.options)
+				.filter((option) => !option.disabled)
+				.map((option) => option.value),
+		).toEqual(["nerd", "auto"]);
+		await fireEvent.change(icons, { target: { value: "auto" } });
+		await fireEvent.click(save);
+		expect(batchCalls(ports[0])).toEqual([
+			{
+				expectedVersion: version,
+				edits: [
+					{ keyPath: "reduce_motion", value: true, mergeStrategy: "replace" },
+				],
+			},
+		]);
 	});
 
 	test("does not expose model roles or approval deciders as settings", async () => {
@@ -391,7 +532,22 @@ describe("settings panel", () => {
 	});
 
 	test("saves only changed keys without expectedVersion for an older daemon", async () => {
-		const { session, ports } = await openSettings(dalgonaBaseline);
+		const initial = { approval: "auto", icons: "nerd" };
+		const { session, ports } = await openSettings(initial, {
+			answers: {
+				"dalgona/settings/read": () =>
+					settingsRead(initial, undefined, ["nerd", "auto", "unicode"]),
+			},
+		});
+		const icons = screen.getByRole<HTMLSelectElement>("combobox", {
+			name: "Icons",
+		});
+		expect(Array.from(icons.options, (option) => option.value)).toEqual([
+			"nerd",
+			"auto",
+			"unicode",
+		]);
+		expect(screen.queryByLabelText("Reduce motion")).toBeNull();
 		await fireEvent.change(screen.getByRole("combobox", { name: "Approval" }), {
 			target: { value: "yolo" },
 		});
@@ -410,7 +566,13 @@ describe("settings panel", () => {
 	});
 
 	test("a stale save reloads untouched values and retains edits for an explicit retry", async () => {
-		const initial = { approval: "auto", theme: "auto", notifications: true };
+		const initial = {
+			approval: "auto",
+			theme: "auto",
+			notifications: true,
+			icons: "auto",
+			reduce_motion: true,
+		};
 		const before = "a".repeat(64);
 		const after = "b".repeat(64);
 		let current = settingsRead(initial, before);
@@ -429,11 +591,15 @@ describe("settings panel", () => {
 		});
 		const approval = screen.getByLabelText("Approval");
 		await fireEvent.change(approval, { target: { value: "ask" } });
+		await fireEvent.click(screen.getByLabelText("Reduce motion"));
+		await fireEvent.change(screen.getByLabelText("Icons"), {
+			target: { value: "ascii" },
+		});
 		await fireEvent.click(
 			screen.getByRole("checkbox", { name: "Notifications" }),
 		);
 		current = settingsRead(
-			{ ...initial, theme: "night", approval: "yolo" },
+			{ ...initial, theme: "night", approval: "yolo", icons: "nerd" },
 			after,
 		);
 		const save = screen.getByRole("button", { name: "Save" });
@@ -444,12 +610,19 @@ describe("settings panel", () => {
 		expect(session.panel).toBe("settings");
 		expect(screen.getByLabelText("Theme")).toHaveProperty("value", "night");
 		expect(approval).toHaveProperty("value", "ask");
+		expect(screen.getByLabelText("Icons")).toHaveProperty("value", "ascii");
+		expect(screen.getByLabelText("Reduce motion")).toHaveProperty(
+			"checked",
+			false,
+		);
 		expect(
 			screen.getByRole("checkbox", { name: "Notifications" }),
 		).toHaveProperty("checked", false);
 		const edits = [
 			{ keyPath: "approval", value: "ask", mergeStrategy: "replace" },
+			{ keyPath: "icons", value: "ascii", mergeStrategy: "replace" },
 			{ keyPath: "notifications", value: false, mergeStrategy: "replace" },
+			{ keyPath: "reduce_motion", value: false, mergeStrategy: "replace" },
 		];
 		expect(batchCalls(ports[0])).toEqual([{ expectedVersion: before, edits }]);
 		await fireEvent.click(save);

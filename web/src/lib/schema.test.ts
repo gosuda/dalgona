@@ -932,6 +932,25 @@ describe("dalgona schema conformance", () => {
 		}
 	});
 
+	it("dalgona/settings/read rejects non-boolean terminal motion and non-string icon choices", () => {
+		const motion = {
+			key: "reduce_motion",
+			defaultValue: false,
+			options: [true, false],
+		};
+		const icons = { key: "icons", value: "auto", defaultValue: "auto" };
+		for (const row of [
+			{ ...motion, value: "false" },
+			{ ...motion, value: 0 },
+			{ ...icons, options: ["auto", false] },
+			{ ...icons, options: "ascii" },
+		]) {
+			expect(
+				thrownBy(() => parseSettingsReadResponse({ settings: [row] })),
+			).toMatchObject({ name: "InvalidPayload" });
+		}
+	});
+
 	it("dalgona/settings/read rejects malformed revisions instead of treating them as absent", () => {
 		for (const version of [
 			null,

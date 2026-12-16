@@ -208,9 +208,16 @@ The result MUST report remote effects whose outcome is unknown.
 
 ## Icons
 
-The setting `icons` MUST be `auto`, `unicode`, or `nerd`. Its default is `auto`.
+The setting `icons` accepts `auto`, `unicode`, `nerd` and `ascii`. Its default is `auto`.
+Use ASCII for `ascii`, `TERM=linux`, `TERM=dumb` or a non-UTF-8 locale before any font probe.
+Read the first nonempty value of `LC_ALL`, `LC_CTYPE` and `LANG`, in that order.
+In ASCII, use `1 2 3 4` for effort, `? A !` for approval and `R W X` for sandbox.
+Use `/` for the folder and `+` for the queue. Keep authored text intact.
 
-`auto` MUST start as `unicode`. When `KITTY_WINDOW_ID` is set and `icons` is loaded as `auto`, the client MUST send the capability request `kitty-query-font_family` once. A reply that does not name `kitty-query-font_family` MUST NOT change the glyphs. While `icons` is `auto`, a reply that names a Nerd Font MUST switch the client to `nerd`. A Nerd Font name matches `(?i)nerd ?font` or `NF[MP]?(-|$)`.
+Otherwise `auto` MUST start as `unicode`.
+With `KITTY_WINDOW_ID` set, request `kitty-query-font_family` once when loading an eligible `auto` setting.
+Only a matching reply to that request MAY switch an eligible client to `nerd`.
+A Nerd Font name matches `(?i)nerd ?font` or `NF[MP]?(-|$)`.
 
 | Item | Glyphs |
 |---|---|
@@ -379,11 +386,11 @@ The model panel MUST offer `auto` exactly as `model/list` supplies it and MUST N
 Enter MUST write `model` with `config/value/write`, and MUST write `model_reasoning_effort` after it when the effort changed.
 A failed write MUST keep the model picker open and MUST show `Could not save` in its hint row.
 
-The dalgona settings panel MUST list 17 settings in the order of [the interactive settings](config.md).
-The dal settings panel MUST omit Edit review, Memory, and LSP from display, navigation, and saves. It MUST keep the remaining 14 settings in order.
+The dalgona settings panel MUST list 18 settings in the order of [the interactive settings](config.md). Reduce motion MUST follow Notifications.
+The dal settings panel MUST omit Edit review, Memory, and LSP from display, navigation, and saves. It MUST keep the remaining 15 settings in order.
 The `sandbox.on_unavailable` row MUST read `Sandbox unavailable` followed by the action.
 While the Edit review row has focus, the detail area MUST show `Sends each edit's masked diff to the decider model.`.
-While the Icons row has focus, the detail area MUST show a glyph table. Its first row MUST name the columns `Unicode` and `Nerd`. The next rows MUST name Effort, Approval, Sandbox, Folder, Queue, and Context. Each of these rows MUST show the glyphs of its item in the two icon sets. The Context row MUST show the glyphs for 25 percent.
+The Icons detail area MUST name Unicode, Nerd and ASCII and show each set's glyphs. On ASCII-only terminals, show only ASCII examples. Include Effort, Approval, Sandbox, Folder, Queue and Context. Show Context at 25 percent.
 The detail area MUST show no text on the Approval, Verbosity, Theme, and Notifications rows.
 Both products MUST keep the settings panel at 17 rows.
 Settings MUST reserve rows only for visible details.
@@ -393,7 +400,7 @@ Each settings row MUST show its label in the first column and its value after it
 Up and Down MUST move between rows. Left and Right MUST change the value of a row. On Status, they MUST move between the status items.
 The detail area of Status MUST list the status items in columns of seven rows. A new column MUST start when a column holds seven items.
 Space MUST toggle a status item on Status, and MUST change the value of any other row.
-Theme, verbosity, and icons MUST take effect at once while the panel is open.
+Theme, verbosity, icons and Reduce motion MUST take effect at once while the panel is open.
 Enter MUST save changed rows in one `config/batchWrite` request using the wire names from `dalgona/settings/read`. The writable roots editor MUST accept Tab between paths and multiline paste. Spaces and commas within paths MUST remain intact.
 Opening the settings panel MUST request `dalgona/settings/read`.
 Reconnecting with the panel open MUST request a fresh panel snapshot and preserve unsaved edits.
@@ -1098,7 +1105,8 @@ The state word MUST be `Done` for `completed`, `Failed` for `failed`, `Declined`
 A failed row MUST show `Failed` in bold failed-text, with no background.
 Every settled tool item (`commandExecution`, `fileChange`, `mcpToolCall`, and non-advisor `dynamicToolCall`) MUST print one collapsed row at every verbosity.
 The collapsed row MUST hide output, diff, and argument bodies on both successful and failed calls.
-On a `Failed` or `Declined` tool call, the collapsed row MUST append its first non-blank visible output line to the subject with ` · `.
+For `Failed` or `Declined`, the collapsed row MUST append the first non-blank visible diagnostic to the subject.
+The separator MUST be ` · ` or ` : ` in ASCII mode.
 When a server omits tool arguments with `Arguments unavailable`, the collapsed row MUST show `Arguments unavailable` without inventing arguments.
 A successful `todo` call MUST NOT print a tool row.
 At every verbosity, a nested tool call MUST print its own collapsed row under its `<run>/<n>` item ID.
@@ -1186,9 +1194,10 @@ The chain MUST run only for a live turn, an active retry wait, or a question wit
 An expired question MUST stay open without scheduling more ticks of its own.
 Stale spinner ticks MUST NOT advance animation or alter active tick tracking. Environment motion updates MUST reset active tick tracking.
 Ending a turn, failing without retry, returning to idle, switching threads, losing a connection, or exiting MUST clear turn, retry, and spinner timers.
-The live dot MUST alternate between U+25AA and U+25AB every 500 milliseconds.
-With `DAL_NO_MOTION` set to a non-empty value, the client MUST keep the dot on U+25AA and MUST tick once a second.
-The elapsed time MUST update once a second, also with `DAL_NO_MOTION` set.
+Only the Working mark MUST alternate every 500 milliseconds, between U+25AA and U+25AB or ASCII `*` and `o`.
+Keep the mark solid when `reduce_motion` is true or either `DAL_NO_MOTION` or `NO_MOTION` is nonempty.
+Elapsed time, retries and question countdowns MUST continue to update once per second under reduced motion.
+Environment overrides MUST NOT change the saved preference.
 The elapsed time of a turn MUST start at zero when the client sends the turn. A turn the client did not send MUST start at zero when its `turn/started` arrives. The client MUST NOT take the start from the whole-second `startedAt` of `turn/started`. The elapsed time MUST NOT show the age of an earlier turn.
 A rate-limit wait MUST show `rate limited · retrying in <m>m <ss>s · esc stops`, updated each second.
 The countdown MUST round the remaining time up to the whole second, so it reads `0m 00s` only once the wait has passed.

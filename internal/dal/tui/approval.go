@@ -35,6 +35,7 @@ type approval struct {
 	scroll       int
 	armedAt      time.Time
 	armScheduled time.Time
+	deadline     time.Time
 	steer        bool
 	answer       chan requestAnswer
 	card         *questionCard
@@ -106,6 +107,9 @@ func (m *model) syncShownApproval() {
 }
 
 func (m *model) enqueueApproval(request approval) {
+	if request.card != nil {
+		request.deadline = request.card.deadline
+	}
 	if len(m.approvals) > 0 && m.approvals[0].shownID == "" {
 		m.approvals[0].shownID = approvalIdentity(m.approvals[0])
 	}
@@ -409,7 +413,8 @@ func (m *model) steerApprovalKey(msg tea.KeyPressMsg, open *approval) tea.Cmd {
 
 func (m *model) approvalPanel() panelView {
 	current := m.approvals[0]
-	title := "Approval · " + approvalKind(current.method)
+	icons := m.iconSet()
+	title := "Approval" + icons.separator + approvalKind(current.method)
 	if len(m.approvals) > 1 {
 		title += fmt.Sprintf(" (1 of %d)", len(m.approvals))
 	}
@@ -503,12 +508,32 @@ func (m *model) approvalChangeLines(change rpc.FileChange) []string {
 	return m.approvalChangeLinesMode(change, false)
 }
 
-func (m *model) approvalChangeLinesMode(change rpc.FileChange, full bool) []string {
-	header := changeLabel(change.Kind) + " " + change.Path
-	if change.DiffOmitted {
-		return []string{header, "diff omitted, larger than 1 MiB"}
+func (m *model) approvalChangeHeader(change rpc.FileChange, room int) string {
+	label := changeLabel(change.Kind) + " "
+	counts := ""
+	if !change.DiffOmitted {
+		minus := "−"
+		if m.iconSet().ascii {
+			minus = "-"
+		}
+		counts = fmt.Sprintf(" +%d %s%d", change.Additions, minus, change.Deletions)
 	}
-	lines := []string{fmt.Sprintf("%s +%d −%d", header, change.Additions, change.Deletions)}
+	path := change.Path
+	if space := room - m.screen.cells(label) - m.screen.cells(counts); space > 3 {
+		path = m.screen.fitSuffix(path, space)
+	}
+	return label + path + counts
+}
+
+func (m *model) approvalChangeLinesMode(change rpc.FileChange, full bool) []string {
+	room := 0
+	if !full {
+		room = panelBodyWidth(&m.screen)
+	}
+	lines := []string{m.approvalChangeHeader(change, room)}
+	if change.DiffOmitted {
+		return append(lines, "diff omitted, larger than 1 MiB")
+	}
 	if change.ASTSummary != nil {
 		summary := *change.ASTSummary
 		collapsed := !full && summary.CollapseBody
@@ -541,22 +566,22 @@ func (s *screenState) compactApprovalHint(action string) string {
 	}
 	for _, hint := range [...]string{"n decline · Esc cancel · Ctrl+O full view", "n decline · Ctrl+O full view", "n decline Ctrl+O"} {
 		if s.cells(hint) <= panelRowWidth(s) {
-			return hint
+			return s.iconSet().hint(hint)
 		}
 	}
 	return approvalReviewKey
 }
 
 func approvalChoices(screen *screenState, hue int, armed bool) []string {
-	const second = "n decline · Esc cancel · Tab steer · Ctrl+O full view"
+	second := screen.iconSet().hint("n decline · Esc cancel · Tab steer · Ctrl+O full view")
 	if !armed {
-		return []string{"y accept · arming… · a accept for thread", second}
+		return []string{screen.iconSet().hint("y accept · arming… · a accept for thread"), second}
 	}
 	th := screen.dockTheme()
-	return []string{th.liveTag(hue, "y accept") + " · " + th.paint(roleDim, "a accept for thread"), second}
+	return []string{th.liveTag(hue, "y accept") + screen.iconSet().separator + th.paint(roleDim, "a accept for thread"), second}
 }
 
 func steerApprovalChoices(screen *screenState, hue int) []string {
 	th := screen.dockTheme()
-	return []string{th.liveTag(hue, "Enter steer") + " · " + th.paint(roleDim, "Tab card"), "Esc back to card · Ctrl+O full view"}
+	return []string{th.liveTag(hue, "Enter steer") + screen.iconSet().separator + th.paint(roleDim, "Tab card"), screen.iconSet().hint("Esc back to card · Ctrl+O full view")}
 }

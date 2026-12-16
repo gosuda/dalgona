@@ -35,6 +35,7 @@ type fileDocBase struct {
 	Icons                *string                `toml:"icons"`
 	StatusHide           *[]string              `toml:"status_hide"`
 	Notifications        *bool                  `toml:"notifications"`
+	ReduceMotion         *bool                  `toml:"reduce_motion"`
 	EditStyle            editStyleDoc           `toml:"edit_style"`
 	CompactionThreshold  *float64               `toml:"compaction_threshold"`
 	CompactionKeepTokens *int                   `toml:"compaction_keep_tokens"`
@@ -342,6 +343,7 @@ func (c *Config) mergeScalars(current layer) error {
 	set(doc.Icons, (*string)(&c.Icons))
 	set(doc.StatusHide, &c.StatusHide)
 	set(doc.Notifications, &c.Notifications)
+	set(doc.ReduceMotion, &c.ReduceMotion)
 	set(doc.Runner, &c.Runner)
 	set(doc.Remote, &c.Remote)
 	set(doc.TLSCAFile, &c.TLSCAFile)

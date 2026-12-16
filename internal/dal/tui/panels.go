@@ -59,33 +59,41 @@ func panelRowWidth(s *screenState) int {
 }
 
 func panelBodyWidth(s *screenState) int {
-	return max(1, panelRowWidth(s)-panelRailCells-panelMarkerCells)
+	return max(1, panelRowWidth(s)-panelPrefixCells(s))
+}
+
+func panelPrefixCells(s *screenState) int {
+	icons := s.iconSet()
+	return s.cells(icons.focusRail) + s.cells(icons.focusMark)
 }
 
 func dockHairline(s *screenState, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	unit := max(1, s.cells(dockHairlineChar))
-	return s.dockTheme().paintHairline(strings.Repeat(dockHairlineChar, width/unit))
+	rule := s.iconSet().rule
+	unit := max(1, s.cells(rule))
+	return s.dockTheme().paintHairline(strings.Repeat(rule, width/unit))
 }
 
-func panelRowPrefix(t theme, selected bool) string {
+func panelRowPrefix(s *screenState, selected bool) string {
+	t, icons := s.dockTheme(), s.iconSet()
 	if selected {
-		return t.paintBold(roleText, panelFocusRail) + t.paintBold(roleAccentText, panelFocusMark)
+		return t.paintBold(roleText, icons.focusRail) + t.paintBold(roleAccentText, icons.focusMark)
 	}
-	return t.paint(roleFaint, panelSideRail) + "  "
+	return t.paint(roleFaint, s.pad(icons.sideRail, panelPrefixCells(s)))
 }
 
 func panelEmptyRow(s *screenState, width int) string {
-	return s.fit(s.dockTheme().paint(roleFaint, panelBlankRail), width)
+	return s.fit(s.dockTheme().paint(roleFaint, s.iconSet().blankRail), width)
 }
 
 func panelActionPrefix(s *screenState, index int) string {
+	rail := s.iconSet().bottomRail
 	if index == 0 {
-		return panelBottomRail
+		return rail
 	}
-	return strings.Repeat(" ", s.cells(panelBottomRail))
+	return strings.Repeat(" ", s.cells(rail))
 }
 
 func panelFooterLine(s *screenState, prefix, text string, width int) string {
@@ -117,15 +125,16 @@ func panelCounter(p panelView, start, bodyRows int) string {
 
 func panelHeader(s *screenState, title, counter string, width int) string {
 	t := s.dockTheme()
-	avail := max(0, width-s.cells(panelTopRail))
+	rail := s.iconSet().topRail
+	avail := max(0, width-s.cells(rail))
 	counterCells := s.cells(counter)
 	if counter != "" && counterCells > 0 && avail >= counterCells+6 {
 		shown := s.fit(title, avail-counterCells-2)
 		gap := max(2, avail-s.cells(shown)-counterCells)
-		head := t.paint(roleFaint, panelTopRail) + t.paintBold(roleText, shown) + strings.Repeat(" ", gap) + t.paint(roleDim, counter)
+		head := t.paint(roleFaint, rail) + t.paintBold(roleText, shown) + strings.Repeat(" ", gap) + t.paint(roleDim, counter)
 		return s.fit(head, width)
 	}
-	head := t.paint(roleFaint, panelTopRail) + t.paintBold(roleText, s.fit(title, avail))
+	head := t.paint(roleFaint, rail) + t.paintBold(roleText, s.fit(title, avail))
 	return s.fit(head, width)
 }
 
@@ -265,7 +274,7 @@ func (s *screenState) scrolled(p panelView, step int) int {
 }
 
 func (s *screenState) panelActions(actions []string, rows int) []string {
-	width := panelRowWidth(s) - s.cells(panelBottomRail)
+	width := panelRowWidth(s) - s.cells(s.iconSet().bottomRail)
 	var wrapped []string
 	extra := max(0, rows-2-len(actions))
 	for i, action := range actions {
@@ -291,7 +300,7 @@ func (s *screenState) panelActions(actions []string, rows int) []string {
 }
 
 func (s *screenState) appendHints(lines []string, text string, width int) []string {
-	const sep = panelHintSeparator
+	sep := s.iconSet().separator
 	limit := max(1, panelRowWidth(s))
 	start, end := 0, 0
 	for hint := range strings.SplitSeq(text, sep) {
@@ -316,7 +325,6 @@ func framePanel(s *screenState, p panelView, rows int) []string {
 	if rows <= 0 {
 		return nil
 	}
-	rowTheme := s.dockTheme()
 	width := panelRowWidth(s)
 	bodyRows := s.panelBodyCapacity(&p, rows)
 	if s.selectionOnly(p, rows) {
@@ -326,7 +334,7 @@ func framePanel(s *screenState, p panelView, rows int) []string {
 	lines := []string{panelHeader(s, p.title, panelCounter(p, start, bodyRows), width)}
 	marked := p.cursor >= 0
 	for i, line := range shown {
-		prefix := panelRowPrefix(rowTheme, marked && start+i == p.cursor)
+		prefix := panelRowPrefix(s, marked && start+i == p.cursor)
 		lines = append(lines, s.fit(prefix+line, width))
 	}
 	lines = s.appendPanelCue(lines, cue, width)
@@ -337,18 +345,17 @@ func framePanel(s *screenState, p panelView, rows int) []string {
 	if s.hits != nil {
 		s.hits.panel(p, start, len(shown))
 		if p.layout == panelApproval || p.layout == panelConfirm {
-			s.hits.actions(s, lines, len(p.actions))
+			s.hits.actions(s, lines, p.actions)
 		}
 	}
 	return lines
 }
 
 func (s *screenState) appendPanelCue(lines, cue []string, width int) []string {
-	rowTheme := s.dockTheme()
 	for i, line := range cue {
-		prefix := panelRowPrefix(rowTheme, false)
+		prefix := panelRowPrefix(s, false)
 		if i > 0 {
-			prefix = strings.Repeat(" ", panelRailCells+panelMarkerCells)
+			prefix = strings.Repeat(" ", panelPrefixCells(s))
 		}
 		lines = append(lines, panelFooterLine(s, prefix, line, width))
 	}
@@ -358,7 +365,7 @@ func (s *screenState) appendPanelCue(lines, cue []string, width int) []string {
 func (s *screenState) appendPanelFooter(lines, preview, actions []string, width int) []string {
 	rowTheme := s.dockTheme()
 	for _, line := range preview {
-		lines = append(lines, s.fit(panelRowPrefix(rowTheme, false)+rowTheme.paint(roleDim, line), width))
+		lines = append(lines, s.fit(panelRowPrefix(s, false)+rowTheme.paint(roleDim, line), width))
 	}
 	for i, action := range actions {
 		lines = append(lines, panelFooterLine(s, panelActionPrefix(s, i), action, width))
@@ -367,10 +374,11 @@ func (s *screenState) appendPanelFooter(lines, preview, actions []string, width 
 }
 
 func (s *screenState) panelWindow(p panelView, rows int) (int, []string, []string) {
+	icons := s.iconSet()
 	if s.compactPanel(p.layout) {
-		return compactWindow(p, rows)
+		return icons.compactWindow(p, rows)
 	}
-	start, shown := bodyWindow(p, rows)
+	start, shown := icons.bodyWindow(p, rows)
 	if rows <= 1 || len(shown) < rows {
 		return start, shown, nil
 	}
@@ -388,11 +396,11 @@ func (s *screenState) panelWindow(p panelView, rows int) (int, []string, []strin
 		if len(items)+reserved == rows {
 			return start, items, cue
 		}
-		start, shown = bodyWindow(p, rows-reserved+1)
+		start, shown = icons.bodyWindow(p, rows-reserved+1)
 	}
 }
 
-func bodyWindow(p panelView, rows int) (int, []string) {
+func (icons *iconSet) bodyWindow(p panelView, rows int) (int, []string) {
 	if rows <= 0 {
 		return 0, nil
 	}
@@ -401,7 +409,7 @@ func bodyWindow(p panelView, rows int) (int, []string) {
 		return start, p.body[start:end]
 	}
 	start, end = bodySpan(p, rows-1)
-	cue := fmt.Sprintf("↓ %d more lines · Ctrl+O full view · ↑/↓ scroll", len(p.body)-end)
+	cue := fmt.Sprintf("%s %d more lines", icons.overflow, len(p.body)-end) + icons.hint(" · Ctrl+O full view · ↑/↓ scroll")
 	return start, append(p.body[start:end:end], cue)
 }
 

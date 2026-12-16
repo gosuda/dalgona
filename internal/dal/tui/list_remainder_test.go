@@ -26,7 +26,7 @@ func checkListRemainder(t *testing.T, body []string, rows, cursor int) {
 	t.Helper()
 	for scroll := range len(body) + 1 {
 		p := panelView{layout: panelList, body: body, cursor: cursor, scroll: scroll}
-		start, shown := bodyWindow(p, rows)
+		start, shown := unicodeIcons.bodyWindow(p, rows)
 		if len(shown) != min(rows, len(body)) || !slices.Contains(shown, strconv.Itoa(cursor)) {
 			t.Fatalf("n=%d rows=%d cursor=%d scroll=%d: wrong height or missing selection in %q", len(body), rows, cursor, scroll, shown)
 		}

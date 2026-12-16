@@ -183,10 +183,6 @@ func (t theme) liveTag(hue int, s string) string {
 	return sgr(codes) + s + reset
 }
 
-func (t theme) promptMark(hue int) string {
-	return t.hueText(hue, "›")
-}
-
 func (t theme) hueText(hue int, s string) string {
 	codes := []string{"1"}
 	switch {

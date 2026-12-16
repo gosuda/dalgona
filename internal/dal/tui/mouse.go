@@ -96,24 +96,30 @@ func (h *dockHits) item(row, index int) {
 
 var actionKeys = map[string]rune{"y": 'y', "a": 'a', "n": 'n', "Esc": tea.KeyEscape, "Enter": tea.KeyEnter, "Tab": tea.KeyTab, "Ctrl+O": 'o'}
 
-func (h *dockHits) actions(s *screenState, lines []string, count int) {
-	for y := len(lines) - count; y < len(lines); y++ {
-		line := ansi.Strip(lines[y])
-		line = strings.TrimPrefix(line, panelBottomRail)
-		x := s.cells(ansi.Strip(lines[y])) - s.cells(line)
+func (h *dockHits) actions(s *screenState, lines, actions []string) {
+	icons := s.iconSet()
+	gap := s.cells(icons.separator)
+	for i, hint := range actions {
+		y := len(lines) - len(actions) + i
+		line := ansi.Strip(hint)
+		prefix, visible := strings.CutSuffix(ansi.Strip(lines[y]), line)
+		if !visible {
+			continue
+		}
+		x := s.cells(prefix)
 		if strings.TrimLeft(line, " ") == "n decline "+approvalReviewKey {
 			line = strings.TrimSuffix(line, " "+approvalReviewKey)
 			left := x + s.cells(line) + 1
 			h.spans = append(h.spans, hitSpan{y, left, left + len(approvalReviewKey), mouseIntent{kind: "decision", key: 'o'}})
 		}
-		for action := range strings.SplitSeq(line, " · ") {
+		for action := range strings.SplitSeq(line, icons.separator) {
 			label := strings.TrimLeft(action, " ")
 			name, _, _ := strings.Cut(label, " ")
 			end := x + s.cells(action)
 			if key, ok := actionKeys[name]; ok && !strings.HasSuffix(label, "...") {
 				h.spans = append(h.spans, hitSpan{y, end - s.cells(label), end, mouseIntent{kind: "decision", key: key}})
 			}
-			x = end + s.cells(" · ")
+			x = end + gap
 		}
 	}
 }

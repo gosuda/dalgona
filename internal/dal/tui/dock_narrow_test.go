@@ -18,8 +18,8 @@ const (
 	narrowNotice    = "stream reset by peer: connection closed"
 	narrowHint      = "Ctrl+C again to exit"
 	runningHead     = "▪ Working      8s"
-	waitingHead     = "  Waiting      8s"
-	failedHead      = "  Failed  "
+	waitingHead     = "? Waiting      8s"
+	failedHead      = "x Failed  "
 )
 
 type narrowRow struct {
@@ -85,7 +85,7 @@ func TestLiveRowHintFitsFreeText(t *testing.T) {
 
 func TestLiveRowIdleHintFitsFreeText(t *testing.T) {
 	t.Parallel()
-	idle := "  Ready" + strings.Repeat(" ", 10)
+	idle := ": Ready" + strings.Repeat(" ", 10)
 	for _, row := range []narrowRow{
 		{20, "Ctrl+C again to ..."},
 		{40, idle + narrowHint},
@@ -269,7 +269,7 @@ func TestLiveRowSettingsErrorCoversThePlanAtForty(t *testing.T) {
 	m.live.plan = decoderPlan()
 	m.settings.saveErr = narrowNotice
 	row := stripANSI(m.liveRow())
-	const want = "  Ready   stream reset by peer: conn..."
+	const want = ": Ready   stream reset by peer: conn..."
 	if row != want {
 		t.Fatalf("live row with a settings error and a plan = %q, want %q", row, want)
 	}
@@ -281,7 +281,7 @@ func TestLiveRowQuestionWaitCoversThePlanAtForty(t *testing.T) {
 	m.screen.width = 40
 	m.live.plan = decoderPlan()
 	row := stripANSI(m.liveRow())
-	if want := "  Waiting Waiting for your answer"; row != want {
+	if want := "? Waiting Waiting for your answer"; row != want {
 		t.Fatalf("live row while a question waits with a plan = %q, want %q", row, want)
 	}
 }

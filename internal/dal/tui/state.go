@@ -224,9 +224,12 @@ type screenState struct {
 	hasDark       bool
 	background    uint32
 	motion        bool
+	reduceMotion  bool
+	envNoMotion   bool
 	spin          spinner.Model
 	ticking       bool
 	iconsSetting  string
+	asciiOnly     bool
 	statusHide    []string
 	kittyAsked    bool
 	kittyWindow   bool
@@ -338,7 +341,7 @@ func newModel(client caller, opts Options, done <-chan struct{}) model {
 		conn:    connInfo{client: client, opts: opts, done: done, clock: time.Now, resumeSlot: make(chan struct{}, 1)},
 		input:   inputState{composer: newEditor()},
 		prefs:   map[string]string{"approval": "auto"},
-		screen:  screenState{width: 80, focused: true, color: true, profile: colorprofile.ASCII, motion: true, spin: newSpinner(true), notifications: true},
+		screen:  screenState{width: 80, focused: true, color: true, profile: colorprofile.ASCII, motion: true, spin: newSpinner(motionTick, unicodeIcons.solid), notifications: true},
 		out:     outState{markdown: make(map[mdKey]goldmark.Markdown), printed: make(map[string]struct{})},
 		live:    liveState{deltas: new(deltaDecoder)},
 		thread:  threadInfo{state: stateIdle, title: "new thread", modelName: opts.Model, approvalMode: opts.Approval, sandbox: cmp.Or(opts.Sandbox, "workspace-write")},

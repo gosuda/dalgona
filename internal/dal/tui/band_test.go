@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -211,8 +212,7 @@ func assertEstimateCleared(t *testing.T, usage rpc.ThreadTokenUsage) {
 func TestIconsAutoSwitchesOnNerdFontReply(t *testing.T) {
 	t.Parallel()
 	const autoGlyph = "\U000f167a"
-	m := bandModel("/work/ws")
-	m.screen.width = 80
+	m := probingKittyModel(t)
 	if row := bandRowOf(m); !strings.Contains(row, "✓") || strings.Contains(row, autoGlyph) {
 		t.Fatalf("no reply should give Unicode: %q", row)
 	}
@@ -227,10 +227,13 @@ func TestIconsAutoSwitchesOnNerdFontReply(t *testing.T) {
 }
 
 func kittyQueryCount(cmds ...tea.Cmd) int {
+	query := tea.RequestCapability("kitty-query-font_family")()
 	sent := 0
 	for _, cmd := range cmds {
-		if cmd != nil && fmt.Sprint(cmd()) == kittyFontQuery {
-			sent++
+		for _, msg := range commandMsgs(cmd) {
+			if msg == query {
+				sent++
+			}
 		}
 	}
 	return sent
@@ -248,6 +251,7 @@ func TestKittyQueryNeedsKittyAndAutoIcons(t *testing.T) {
 	}{
 		{"unicode setting sends nothing", kitty, "unicode", 0},
 		{"nerd setting sends nothing", kitty, "nerd", 0},
+		{"ascii setting sends nothing", kitty, "ascii", 0},
 		{"no kitty sends nothing", plain, "auto", 0},
 		{"auto under kitty sends one query", kitty, "auto", 1},
 	}
@@ -266,9 +270,61 @@ func TestKittyQueryNeedsKittyAndAutoIcons(t *testing.T) {
 	}
 }
 
+func TestKittyQueryWaitsForForegroundAutoMachine(t *testing.T) {
+	t.Parallel()
+	kitty := tea.EnvMsg{"TERM=xterm-kitty", "LANG=C.UTF-8", "KITTY_WINDOW_ID=1"}
+	for _, tc := range []struct {
+		env           tea.EnvMsg
+		icons         string
+		queries       int
+		before, after string
+	}{
+		{kitty, "auto", 1, "✓", "\U000f167a"},
+		{kitty, "unicode", 0, "✓", "✓"},
+		{tea.EnvMsg{"TERM=xterm-kitty", "LANG=C", "KITTY_WINDOW_ID=1"}, "auto", 0, "A", "A"},
+		{tea.EnvMsg{"TERM=xterm", "LANG=C.UTF-8"}, "auto", 0, "✓", "✓"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			m, err := newMachineModel(machineViewCatalog{}, Options{InitialMachine: "local"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.active.model = playTerminal(m.active.model)
+			send := func(msg tea.Msg, want int) {
+				t.Helper()
+				_, cmd := m.Update(msg)
+				if got := kittyQueryCount(cmd); got != want {
+					t.Fatalf("%v icons=%s: %T sent %d font queries, want %d", tc.env, tc.icons, msg, got, want)
+				}
+				m.active.model = settleFrames(m.active.model)
+			}
+			connect := func(id, icons string) {
+				t.Helper()
+				link := Link{Endpoint: id, Generation: 1}
+				send(MachinePhase{Link: link, Phase: "connected"}, 0)
+				reply := &settingsReply{Settings: []settingValue{{Key: "icons", Value: icons}}}
+				send(machineMsg{link: link, body: resultMsg{op: "settings", value: reply}}, 0)
+			}
+			send(tc.env, 0)
+			connect("local", "ascii")
+			connect("proof", tc.icons)
+			assertContains(t, stripANSI(m.View().Content), "local [connected]", " A ")
+			selectProof := machineAction{verb: "select", id: "proof"}
+			send(selectProof, tc.queries)
+			assertContains(t, stripANSI(m.View().Content), "@proof [connected]", " "+tc.before+" ")
+			send(tea.CapabilityMsg{Content: nerdReply}, 0)
+			assertContains(t, stripANSI(m.View().Content), "@proof [connected]", " "+tc.after+" ")
+			send(machineAction{verb: "select", id: "local"}, 0)
+			assertContains(t, stripANSI(m.View().Content), "local [connected]", " A ")
+			send(selectProof, 0)
+			assertContains(t, stripANSI(m.View().Content), "@proof [connected]", " "+tc.after+" ")
+		})
+	}
+}
+
 func TestUnrelatedCapabilityKeepsNerdChoice(t *testing.T) {
 	t.Parallel()
-	m := newTestModel(nil, Options{})
+	m := probingKittyModel(t)
 	m.applyCapability(tea.CapabilityMsg{Content: "kitty-query-font_family=JetBrainsMono Nerd Font Mono"})
 	m.applyCapability(tea.CapabilityMsg{Content: "Tc"})
 	if !m.screen.kittyNerd {

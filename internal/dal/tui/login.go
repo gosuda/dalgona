@@ -145,7 +145,7 @@ func authFlowMethodLabel(flow string) string {
 	return ""
 }
 
-func loginMethodsFor(provider rpc.AuthDescriptor) []loginMethod {
+func (icons *iconSet) loginMethodsFor(provider rpc.AuthDescriptor) []loginMethod {
 	var methods []loginMethod
 	for _, flow := range provider.Flows {
 		if label := authFlowMethodLabel(flow); label != "" {
@@ -158,7 +158,7 @@ func loginMethodsFor(provider rpc.AuthDescriptor) []loginMethod {
 	if len(provider.Slots) > 1 {
 		for _, slot := range provider.Slots {
 			methods = append(methods, loginMethod{
-				label:  "Remove " + slotDisplayLabel(slot),
+				label:  "Remove " + icons.slotDisplayLabel(slot),
 				kind:   removeSlotKind,
 				slotID: cmp.Or(slot.ID, slot.Label),
 			})
@@ -170,10 +170,10 @@ func loginMethodsFor(provider rpc.AuthDescriptor) []loginMethod {
 	return methods
 }
 
-func slotDisplayLabel(slot rpc.AuthSlotSummary) string {
+func (icons *iconSet) slotDisplayLabel(slot rpc.AuthSlotSummary) string {
 	label := cmp.Or(sanitizeText(slot.Label), sanitizeText(slot.ID), fmt.Sprintf("slot %d", slot.Index+1))
 	if slot.Kind != "" {
-		label += " · " + sanitizeText(slot.Kind)
+		label += icons.separator + sanitizeText(slot.Kind)
 	}
 	if slot.Active {
 		label += " (active)"
@@ -181,7 +181,7 @@ func slotDisplayLabel(slot rpc.AuthSlotSummary) string {
 	return label
 }
 
-func loginAffordanceText(provider rpc.AuthDescriptor) string {
+func (icons *iconSet) loginAffordanceText(provider rpc.AuthDescriptor) string {
 	hasSignIn, hasAPIKey := false, false
 	for _, flow := range provider.Flows {
 		switch flow {
@@ -193,7 +193,7 @@ func loginAffordanceText(provider rpc.AuthDescriptor) string {
 	}
 	switch {
 	case hasSignIn && hasAPIKey:
-		return "Sign in · API key"
+		return "Sign in" + icons.separator + "API key"
 	case hasSignIn:
 		return "Sign in"
 	case hasAPIKey:
@@ -203,7 +203,7 @@ func loginAffordanceText(provider rpc.AuthDescriptor) string {
 	}
 }
 
-func loginStateSummary(provider rpc.AuthDescriptor) string {
+func (icons *iconSet) loginStateSummary(provider rpc.AuthDescriptor) string {
 	if !provider.SignedIn {
 		return "Not signed in"
 	}
@@ -211,7 +211,7 @@ func loginStateSummary(provider rpc.AuthDescriptor) string {
 		return fmt.Sprintf("Signed in (%d slots)", len(provider.Slots))
 	}
 	if provider.AccountLabel != "" {
-		return "Signed in · " + sanitizeText(provider.AccountLabel)
+		return "Signed in" + icons.separator + sanitizeText(provider.AccountLabel)
 	}
 	return "Signed in"
 }
@@ -268,7 +268,8 @@ func loginError(err error) string {
 	return sanitizeText(strings.Join(strings.Fields(failureCause(err)), " "))
 }
 
-func loginActions(err, hint string) []string {
+func (icons *iconSet) loginActions(err, hint string) []string {
+	hint = icons.hint(hint)
 	if err == "" {
 		return []string{hint}
 	}
@@ -297,15 +298,15 @@ func (m *model) loginProvidersView() panelView {
 	panel := m.login
 	view := panelView{kind: "login", layout: panelLogin, title: "Log in to a provider", cursor: -1}
 	if m.conn.startup == startupSignIn {
-		view.title = "No model yet · choose a provider"
+		view.title = m.iconSet().hint("No model yet · choose a provider")
 	}
 	hint := loginProvidersHint
 	if m.screen.width < 61 && panel.filter != "" {
 		hint = strings.TrimSuffix(hint, "Esc close") + "Esc clear filter"
 	}
-	view.actions = loginActions(panel.err, hint)
+	view.actions = m.iconSet().loginActions(panel.err, hint)
 	if panel.loading {
-		view.body = []string{"Loading providers…"}
+		view.body = []string{"Loading providers" + m.iconSet().ellipsis}
 		return view
 	}
 	items := panel.filteredProviders()
@@ -342,8 +343,8 @@ func (m *model) appendGroupedProviderRows(view *panelView, items []rpc.AuthDescr
 			view.cursor = len(view.body)
 		}
 		row := m.screen.pad(loginProviderName(p), idCells) + "  " +
-			m.screen.pad(loginStateSummary(p), stateCells) + "  " +
-			loginAffordanceText(p)
+			m.screen.pad(m.iconSet().loginStateSummary(p), stateCells) + "  " +
+			m.iconSet().loginAffordanceText(p)
 		view.body = append(view.body, row)
 	}
 }
@@ -352,7 +353,7 @@ func (m *model) loginColumnWidths(items []rpc.AuthDescriptor) (int, int) {
 	idCells, stateCells := 0, 0
 	for _, p := range items {
 		idCells = max(idCells, m.screen.cells(loginProviderName(p)))
-		stateCells = max(stateCells, m.screen.cells(loginStateSummary(p)))
+		stateCells = max(stateCells, m.screen.cells(m.iconSet().loginStateSummary(p)))
 	}
 	return idCells, stateCells
 }
@@ -365,7 +366,7 @@ func (m *model) loginMethodsView() panelView {
 	if len(panel.methods) == 0 {
 		view.body = append(view.body, m.loginUnavailableNote(panel.provider))
 		view.cursor = -1
-		view.actions = loginActions(panel.err, loginMethodsHint)
+		view.actions = m.iconSet().loginActions(panel.err, loginMethodsHint)
 		return view
 	}
 	view.cursor = offset + panel.cursor
@@ -380,7 +381,7 @@ func (m *model) loginMethodsView() panelView {
 			view.body = append(view.body, m.screen.dockTheme().paint(roleDim, line))
 		}
 	}
-	view.actions = loginActions(panel.err, loginMethodsHint)
+	view.actions = m.iconSet().loginActions(panel.err, loginMethodsHint)
 	return view
 }
 
@@ -391,7 +392,7 @@ func (m *model) appendSlotSummary(view *panelView, slots []rpc.AuthSlotSummary) 
 	th := m.screen.dockTheme()
 	view.body = append(view.body, th.paint(roleDim, fmt.Sprintf("Slots (%d)", len(slots))))
 	for _, slot := range slots {
-		view.body = append(view.body, th.paint(roleDim, "  "+slotDisplayLabel(slot)))
+		view.body = append(view.body, th.paint(roleDim, "  "+m.iconSet().slotDisplayLabel(slot)))
 	}
 	return len(slots) + 1
 }
@@ -416,7 +417,7 @@ func (m *model) loginKeyView() panelView {
 		layout:  panelLogin,
 		title:   "API key",
 		body:    body,
-		actions: loginActions(panel.err, loginKeyHint),
+		actions: m.iconSet().loginActions(panel.err, loginKeyHint),
 		cursor:  -1,
 	}
 }
@@ -451,14 +452,14 @@ func (m *model) loginWaitingView() panelView {
 		hint = loginManualHint
 	}
 	if panel.url == "" {
-		view.body = []string{"Starting sign-in…"}
+		view.body = []string{"Starting sign-in" + m.iconSet().ellipsis}
 	} else {
 		if panel.code != "" {
 			view.body = m.loginCodeRows(panel.code)
 		}
 		view.body = append(view.body, m.loginURLRows(panel.url)...)
 	}
-	view.actions = loginActions(panel.err, hint)
+	view.actions = m.iconSet().loginActions(panel.err, hint)
 	return view
 }
 
@@ -621,7 +622,7 @@ func (m *model) openMethods() {
 		return
 	}
 	panel.provider = items[panel.cursor]
-	panel.methods = loginMethodsFor(panel.provider)
+	panel.methods = m.iconSet().loginMethodsFor(panel.provider)
 	panel.phase = loginMethods
 	panel.cursor = 0
 	panel.scroll = 0

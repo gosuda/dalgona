@@ -143,7 +143,9 @@ func (m *model) applySettings(value any) tea.Cmd {
 	default:
 		return m.unexpectedResult("settings")
 	}
+	m.screen.iconsSetting = cmp.Or(m.screen.iconsSetting, "auto")
 	m.screen.setTheme()
+	m.syncMotion()
 	return m.requestKittyFont()
 }
 
@@ -153,13 +155,13 @@ func (m *model) applySetting(setting settingValue) {
 		if text, ok := setting.Value.(string); ok {
 			m.screen.themeSetting = text
 		}
-	case "icons":
+	case "icons", "verbosity":
 		if text, ok := setting.Value.(string); ok {
-			m.screen.iconsSetting = text
+			m.showSetting(setting.Key, text)
 		}
-	case "verbosity":
-		if text, ok := setting.Value.(string); ok {
-			m.screen.verbosity = text
+	case "reduce_motion":
+		if reduced, ok := setting.Value.(bool); ok {
+			m.screen.reduceMotion = reduced
 		}
 	case "statusHide":
 		m.setStatusHide(setting.Value)
@@ -719,11 +721,11 @@ func (m *model) welcomeLines(modelName string) []string {
 	if cwd != "" {
 		limit = max(0, room-min(directoryReserve, s.cells(cwd)+4))
 	}
-	details := s.fit(strings.Join(nonEmpty(singleLine(m.conn.version), singleLine(modelName)), " · "), limit)
+	details := s.fit(strings.Join(nonEmpty(singleLine(m.conn.version), singleLine(modelName)), s.iconSet().separator), limit)
 	sep := " "
 	if details != "" {
 		details = " " + details
-		sep = " · "
+		sep = s.iconSet().separator
 	}
 	if tail := s.welcomeDirectory(cwd, room-s.cells(details+sep)); tail != "" {
 		details += sep + tail
@@ -909,7 +911,7 @@ func (m *model) threadStartFailure(err error) tea.Cmd {
 	}
 	if cause != "agent: no model is configured; pick one with /model" {
 		data, _ := rpc.ErrorDataOf(err)
-		r := providerRecovery(cause, data.Stage)
+		r := m.providerRecovery(cause, data.Stage)
 		if r.action == "" {
 			r = recovery{detail: "Use /new to try again.", action: "/new to try again"}
 		}

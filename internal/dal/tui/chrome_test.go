@@ -123,7 +123,7 @@ func TestKeyHintsUseOneFormat(t *testing.T) {
 	hints = append(hints, m.confirmPanel().actions...)
 	m.openRevert("turn-1", "x")
 	hints = append(hints, m.confirmPanel().actions...)
-	_, shown := bodyWindow(panelView{body: make([]string, 20), cursor: -1}, 4)
+	_, shown := unicodeIcons.bodyWindow(panelView{body: make([]string, 20), cursor: -1}, 4)
 	hints = append(hints, shown[len(shown)-1], reviewFooter)
 	for _, hint := range hints {
 		if lowerKeyName.MatchString(hint) {

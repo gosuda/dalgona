@@ -501,9 +501,14 @@ A waiting request MUST send `Waiting for your reply`.
 A turn that ends `completed`, `failed`, or `interrupted` MUST send `Done`, `Failed`, or `Stopped`.
 Each notification MUST name its thread in the body and use the thread id as its tag.
 The client MUST NOT ask for permission on load. It MUST ask only when the user chooses `Allow desktop notifications`.
-The last row of the Settings panel MUST show `Desktop notifications are on`, `Desktop notifications are blocked in this browser`, or `Desktop notifications are off`.
+The Notifications row of the Settings panel MUST show `Desktop notifications are on`, `Desktop notifications are blocked in this browser`, or `Desktop notifications are off`.
 The Settings panel row MUST show the button only while permission is undecided.
 A browser without the Notification API MUST show no Settings panel row.
+
+The Terminal section MUST offer Reduce motion only when the server sends `reduce_motion`.
+Icons MUST follow the server's supported choices in order.
+Without a choice list, the browser MUST offer only Auto, Unicode and Nerd.
+Saving these preferences MUST NOT change browser glyphs, motion or notification permission.
 
 ### Focus
 
