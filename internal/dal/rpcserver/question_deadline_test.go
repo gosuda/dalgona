@@ -19,12 +19,12 @@ type rawWindow struct {
 	link     *memLink
 	requests chan message
 	warnings chan message
-	resolved chan string
+	resolved chan jsontext.Value
 }
 
 func openRawWindow(t *testing.T, link *memLink) *rawWindow {
 	t.Helper()
-	w := &rawWindow{t: t, link: link, requests: make(chan message, 4), warnings: make(chan message, 4), resolved: make(chan string, 4)}
+	w := &rawWindow{t: t, link: link, requests: make(chan message, 4), warnings: make(chan message, 4), resolved: make(chan jsontext.Value, 4)}
 	go w.read()
 	return w
 }
@@ -44,7 +44,7 @@ func (w *rawWindow) read() {
 		case "warning":
 			w.warnings <- m
 		case "serverRequest/resolved":
-			w.resolved <- fieldOf(w.t, m.Params, "resolution")
+			w.resolved <- m.Params
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -113,7 +113,7 @@ func requireOutcome(t *testing.T, q rejectedQuestion, outcome asktool.Outcome, r
 		if result.err != nil || result.reply.Outcome != outcome {
 			t.Fatalf("question ended with %+v, want outcome %v", result, outcome)
 		}
-		if got := <-q.window.resolved; got != resolution {
+		if got := fieldOf(t, <-q.window.resolved, "resolution"); got != resolution {
 			t.Fatalf("resolution = %q, want %q", got, resolution)
 		}
 		return result.reply

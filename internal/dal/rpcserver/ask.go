@@ -149,8 +149,8 @@ func validateBatch(questions []asktool.Question, batch map[string]asktool.Decisi
 }
 
 func checkDecision(q asktool.Question, a asktool.Decision, path string) *correction {
-	if err := checkPicks(q, a); err != nil {
-		return &correction{path + ".picks", "invalid_answer", err.Error()}
+	if problem := checkPicks(q, a, path); problem != nil {
+		return problem
 	}
 	if len(q.Options) > 0 && a.Text != "" {
 		return &correction{path + ".text", "invalid_answer", "Choose an offered option or skip this question."}
@@ -189,16 +189,16 @@ func checkEntry(path, value string) *correction {
 	return nil
 }
 
-func checkPicks(q asktool.Question, a asktool.Decision) error {
+func checkPicks(q asktool.Question, a asktool.Decision, path string) *correction {
 	count := len(a.Picks)
 	if a.Other != "" {
 		if q.NoOther || len(q.Options) == 0 {
-			return errors.New("remove Other from this question")
+			return &correction{path + ".other", "invalid_answer", "remove Other from this question"}
 		}
 		count++
 	}
 	if !q.MultiSelect && count > 1 {
-		return errors.New("choose only one answer")
+		return &correction{path + ".picks", "invalid_answer", "choose only one answer"}
 	}
 	matched := 0
 	for i := range q.Options {
@@ -207,7 +207,7 @@ func checkPicks(q asktool.Question, a asktool.Decision) error {
 		}
 	}
 	if matched != len(a.Picks) {
-		return errors.New("choose each offered option at most once")
+		return &correction{path + ".picks", "invalid_answer", "choose each offered option at most once"}
 	}
 	return nil
 }

@@ -147,16 +147,21 @@ func TestServeQuestionFirstWindowWins(t *testing.T) {
 	})
 }
 
+func startAskTool(ctx context.Context, thread *agent.Thread, args jsontext.Value) <-chan toolOutcome {
+	done := make(chan toolOutcome, 1)
+	go func() {
+		result, err := asktool.New(thread).Run(ctx, tool.Call{ID: "call-q", Name: "ask", Args: args}, tool.Env{})
+		done <- toolOutcome{result: result, err: err}
+	}()
+	return done
+}
+
 func TestServeQuestionCancelByEmptyAnswers(t *testing.T) {
 	r := newDalgonaRig(t)
 	c := r.connect()
 	thread := startQuestionThread(t, r, c)
 	run := func(answer string) string {
-		done := make(chan toolOutcome, 1)
-		go func() {
-			result, err := asktool.New(thread).Run(t.Context(), tool.Call{ID: "call-q", Name: "ask", Args: jsontext.Value(questionArgs)}, tool.Env{})
-			done <- toolOutcome{result: result, err: err}
-		}()
+		done := startAskTool(t.Context(), thread, jsontext.Value(questionArgs))
 		req := awaitInputRequest(t, c)
 		c.respond(req.ID, answer)
 		select {

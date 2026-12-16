@@ -1,0 +1,14 @@
+{
+  "arguments": {
+    "questions": [
+      {"header":"Slots","question":"How many slots?","input":"number","value":"7.0"},
+      {"header":"Cache","question":"Where to cache?","options":[
+        {"label":"Disk","description":"Persistent"},
+        {"label":"Memory","description":"Temporary"}
+      ]}
+    ]
+  },
+  "invalid": {"answers":{"q1":{"text":"private-draft"},"q2":{"picks":["o1"],"note":"private-note"}}},
+  "correction": {"answers":{"q1":{"text":"3.0","note":"private-correction"},"q2":{}}},
+  "peer": {"answers":{"q1":{"text":"4"},"q2":{"picks":["o2"],"optionNotes":{"o2":"private-peer"}}}}
+}

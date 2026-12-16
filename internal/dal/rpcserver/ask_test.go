@@ -99,6 +99,22 @@ func TestDecisionValidation(t *testing.T) {
 	}
 }
 
+func TestStructuredAskForbiddenOtherCorrection(t *testing.T) {
+	for _, args := range []string{
+		`{"questions":[{"header":"Name","question":"Which name?","input":"text"}]}`,
+		`{"questions":[{"header":"Keep","question":"Keep drafts?","input":"boolean","options":[{"label":"Yes","description":"Keep"},{"label":"No","description":"Discard"}]}]}`,
+	} {
+		questions, err := asktool.Parse([]byte(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, problem := readDecisions(questions, []byte(`{"answers":{"q1":{"other":"private-draft"}}}`))
+		if problem == nil || problem.field != "answers.q1.other" || problem.reason != "invalid_answer" || strings.Contains(problem.message, "private-draft") {
+			t.Errorf("%s: forbidden Other correction = %#v", questions[0].Input, problem)
+		}
+	}
+}
+
 func TestStructuredAskReset(t *testing.T) {
 	s := server{host: newDalgonaRig(t).host}
 	for _, params := range []jsontext.Value{nil, []byte(`{}`)} {
