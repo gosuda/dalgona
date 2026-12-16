@@ -70,9 +70,10 @@ func TestUsageReadAggregatesSpendAndQuotas(t *testing.T) {
 
 func newPricedQuotaRig(t *testing.T) (*rig, *auth.QuotaFetcher) {
 	t.Helper()
+	clearUsageProviderKeys(t, auth.QuotaProviders())
 	quotaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"balance_infos":[{"currency":"USD","total_balance":"42.00"}]}`))
+		_, _ = w.Write([]byte(`{"balance_infos":[{"currency":"CNY","total_balance":"42.00"}]}`))
 	}))
 	t.Cleanup(quotaServer.Close)
 
@@ -116,6 +117,10 @@ func assertUsageCostsAndQuotas(t *testing.T, usage rpc.UsageReadResult) {
 	}
 	if len(usage.Quotas) != 1 || usage.Quotas[0].Provider != "deepseek" || usage.Quotas[0].Status != auth.QuotaStatusOK {
 		t.Fatalf("quotas = %+v, want ok deepseek quota", usage.Quotas)
+	}
+	want := rpc.QuotaBalance{Amount: 42, Currency: "CNY", Formatted: "42.00 CNY"}
+	if bal := usage.Quotas[0].Balance; bal == nil || *bal != want {
+		t.Fatalf("deepseek balance = %+v, want %+v", bal, want)
 	}
 }
 

@@ -467,6 +467,29 @@ func (p declaredEffortTestProvider) Models(context.Context) ([]model.Model, erro
 	return []model.Model{{ID: "gpt-test", Efforts: []string{"low", "high"}}}, nil
 }
 
+func TestPresetListProjectsBuiltinsAndCustom(t *testing.T) {
+	clearUsageProviderKeys(t, auth.Providers())
+	r := newRig(t, config.ApprovalAuto)
+	if err := r.cfg.Auth.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-oai"}); err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.Config.Preset = "Deep"
+	r.cfg.Config.Presets = map[string]config.PresetSpec{
+		"Team": {Name: "Team", Default: "openai/gpt-6.1-sol", Slow: "openai/gpt-6-astra", Smol: "openai/gpt-6-luna"},
+	}
+	reopen(t, r)
+	list := callPresetListValidated(t, r.connect(), map[string]any{})
+	if list.Active != "Deep" || len(list.Presets) != 4 {
+		t.Fatalf("PresetList = %+v", list)
+	}
+	if !list.Presets[1].Active || list.Presets[1].Name != "Deep" || !list.Presets[1].Builtin {
+		t.Fatalf("Deep preset item = %+v", list.Presets[1])
+	}
+	if list.Presets[3].Name != "Team" || list.Presets[3].Builtin {
+		t.Fatalf("custom preset item = %+v", list.Presets[3])
+	}
+}
+
 func newPresetTestRig(t *testing.T) (*rig, *wireClient, string) {
 	t.Helper()
 	r := newRig(t, config.ApprovalYolo)
@@ -508,6 +531,9 @@ func TestPresetSetThreadAndGlobalScopeWithReset(t *testing.T) {
 
 	threadSet := callPresetSetValidated(t, c, map[string]any{"threadId": threadID, "name": "Focus", "scope": rpc.PresetScopeThread})
 	assertThreadPresetState(t, threadSet, "Focus", "Focus", false)
+	if role := threadSet.Roles[rpc.PresetRoleDefault]; !role.Inherited || role.Scope != rpc.PresetScopeGlobal || role.Effort != "low" {
+		t.Fatalf("thread preset default role = %+v, want inherited global scope with low effort", role)
+	}
 	if r.host.Config().Preset == "Focus" {
 		t.Fatalf("thread-scoped preset/set mutated global host preset: %q", r.host.Config().Preset)
 	}
@@ -677,6 +703,7 @@ func assertGlobalRoleSetAndReset(t *testing.T, c *wireClient) {
 }
 
 func TestUsageReadFourKindQuotasAndNegativeControls(t *testing.T) {
+	clearUsageProviderKeys(t, auth.QuotaProviders())
 	quotaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -754,6 +781,9 @@ func assertWindowsQuotaSnapshot(t *testing.T, snap rpc.ProviderQuotaSnapshot) {
 	if snap.Plan != "Pro" || len(snap.Windows) != 2 {
 		t.Fatalf("chatgpt snapshot = %+v, want Pro plan and 2 windows", snap)
 	}
+	if !snap.Windows[0].HasUsedPct || snap.Windows[0].UsedPct != 42.5 || !snap.Windows[1].HasUsedPct || snap.Windows[1].UsedPct != 12 {
+		t.Fatalf("chatgpt windows = %+v, want 42.5%% and 12%%", snap.Windows)
+	}
 }
 
 func assertBalanceQuotaSnapshot(t *testing.T, snap rpc.ProviderQuotaSnapshot) {
@@ -763,6 +793,9 @@ func assertBalanceQuotaSnapshot(t *testing.T, snap rpc.ProviderQuotaSnapshot) {
 	}
 	if snap.Balance == nil || snap.Balance.Amount != 16 {
 		t.Fatalf("openrouter balance = %+v, want amount 16", snap.Balance)
+	}
+	if !snap.Balance.HasLimit || snap.Balance.Limit != 20 || snap.Balance.Used != 4 || snap.Balance.Currency != "USD" {
+		t.Fatalf("openrouter balance = %+v, want 4 / 20 USD", snap.Balance)
 	}
 }
 

@@ -514,34 +514,21 @@ func globalRoleState(cfg config.Config, spec config.PresetSpec, hasPreset bool, 
 }
 
 func threadRoleStates(cfg config.Config, providers []string, globalActive string, overrides event.ThreadOverrides) map[string]rpc.RoleOverrideState {
-	baseRoles := globalRoleStates(cfg, providers, globalActive)
+	roles := globalRoleStates(cfg, providers, globalActive)
 	threadSpec, hasThreadPreset := cfg.LookupPreset(overrides.Preset, providers...)
-	roles := make(map[string]rpc.RoleOverrideState, 4)
-	for _, role := range config.PresetRoles() {
-		base := baseRoles[role]
+	for role, state := range roles {
+		var preset config.PresetRoleSpec
 		if hasThreadPreset {
-			if rs, ok := threadSpec.ResolveRole(role); ok {
-				base.Model = cmp.Or(rs.Model, base.Model)
-				base.Effort = cmp.Or(cleanWireEffort(rs.Effort), base.Effort)
-			}
+			preset, _ = threadSpec.ResolveRole(role)
 		}
-		if ov, ok := overrides.Roles[role]; ok {
-			roles[role] = rpc.RoleOverrideState{
-				Role:      role,
-				Model:     cmp.Or(ov.Model, base.Model),
-				Effort:    cmp.Or(cleanWireEffort(ov.Effort), base.Effort),
-				Inherited: false,
-				Scope:     rpc.PresetScopeThread,
-			}
-			continue
+		override, explicit := overrides.Roles[role]
+		state.Model = cmp.Or(override.Model, preset.Model, state.Model)
+		state.Effort = cmp.Or(cleanWireEffort(override.Effort), cleanWireEffort(preset.Effort), state.Effort)
+		state.Inherited = !explicit
+		if explicit {
+			state.Scope = rpc.PresetScopeThread
 		}
-		roles[role] = rpc.RoleOverrideState{
-			Role:      role,
-			Model:     base.Model,
-			Effort:    base.Effort,
-			Inherited: true,
-			Scope:     rpc.PresetScopeGlobal,
-		}
+		roles[role] = state
 	}
 	return roles
 }
@@ -686,20 +673,9 @@ func quotaWindowsRPC(windows []auth.QuotaWindow) []rpc.QuotaWindow {
 	if len(windows) == 0 {
 		return nil
 	}
-	out := make([]rpc.QuotaWindow, 0, len(windows))
-	for _, w := range windows {
-		out = append(out, rpc.QuotaWindow{
-			ID:         w.ID,
-			Label:      w.Label,
-			UsedPct:    w.UsedPct,
-			HasUsedPct: w.HasUsedPct,
-			Used:       w.Used,
-			Limit:      w.Limit,
-			Remaining:  w.Remaining,
-			Unit:       w.Unit,
-			ResetsAt:   w.ResetsAt,
-			Exhausted:  w.Exhausted,
-		})
+	out := make([]rpc.QuotaWindow, len(windows))
+	for i := range windows {
+		out[i] = rpc.QuotaWindow(windows[i])
 	}
 	return out
 }
@@ -708,15 +684,7 @@ func quotaBalanceRPC(bal *auth.QuotaBalance) *rpc.QuotaBalance {
 	if bal == nil {
 		return nil
 	}
-	return &rpc.QuotaBalance{
-		Amount:    bal.Amount,
-		Used:      bal.Used,
-		Limit:     bal.Limit,
-		HasLimit:  bal.HasLimit,
-		Currency:  bal.Currency,
-		Unit:      bal.Unit,
-		Formatted: bal.Formatted,
-	}
+	return new(rpc.QuotaBalance(*bal))
 }
 
 type spendSummary struct {

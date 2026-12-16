@@ -260,7 +260,10 @@ Each quota fetcher MUST cache snapshots for 60 seconds unless a caller requests 
 
 Network failures, timeouts, auth refusals, missing credentials, and unexpected schemas MUST degrade that row to status `unavailable`. A failed quota fetch MUST NOT fail `/usage` or block active turns. Quota requests MUST send `User-Agent: dalgona` and required protocol headers.
 
-The spend ledger in `internal/dal/app` MUST aggregate journal `assistant.message` token usage by provider, model, and thread. Spend pricing MUST use `config.ModelPrice` overrides before built-in model prices. USD totals MUST use exact integer micro-USD arithmetic formatted to four decimal places.
+The spend ledger in `internal/dal/agent` MUST aggregate journal `assistant.message` token usage by provider, model, and thread.
+Spend pricing MUST use `config.ModelPrice` overrides before built-in model prices.
+USD totals MUST use exact integer micro-USD arithmetic formatted to four decimal places.
+The usage RPC MUST report the selected thread's cost and the total without counting inherited fork usage twice.
 
 ## Stream integrity and liveness (TTSR)
 

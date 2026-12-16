@@ -64,6 +64,13 @@ func (u unlisted) Models(context.Context) ([]model.Model, error) {
 	return nil, nil
 }
 
+func authenticatedProvidersOf(store *auth.Store) []string {
+	if store == nil {
+		return nil
+	}
+	return auth.AuthenticatedProviders(store)
+}
+
 func newCredentials(store *auth.Store, product config.Product, logger *slog.Logger, lookups ...func(string) (oauth.Provider, bool)) *credentials {
 	lookup := oauth.ProviderByID
 	if len(lookups) > 0 && lookups[0] != nil {
