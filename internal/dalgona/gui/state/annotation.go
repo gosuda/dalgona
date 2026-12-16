@@ -207,46 +207,22 @@ func (p *projection) applyTopology(raw jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	p.topology = topologyFromNotification(note)
+	topo := rpc.TopologyReadResult(note.TopologyPayload)
+	p.topology = cloneTopology(&topo)
 	return nil
-}
-
-func topologyFromNotification(note rpc.TopologyUpdatedNotification) *rpc.TopologyReadResult {
-	return &rpc.TopologyReadResult{
-		Recipe:      note.Recipe,
-		ActiveCount: note.ActiveCount,
-		DoneCount:   note.DoneCount,
-		FailedCount: note.FailedCount,
-		D2Source:    note.D2Source,
-		Nodes:       cloneTopologyNodes(note.Nodes),
-		Edges:       slices.Clone(note.Edges),
-	}
 }
 
 func cloneTopology(src *rpc.TopologyReadResult) *rpc.TopologyReadResult {
 	if src == nil {
 		return nil
 	}
-	return &rpc.TopologyReadResult{
-		Recipe:      src.Recipe,
-		ActiveCount: src.ActiveCount,
-		DoneCount:   src.DoneCount,
-		FailedCount: src.FailedCount,
-		D2Source:    src.D2Source,
-		Nodes:       cloneTopologyNodes(src.Nodes),
-		Edges:       slices.Clone(src.Edges),
+	dst := *src
+	dst.Nodes = slices.Clone(src.Nodes)
+	dst.Edges = slices.Clone(src.Edges)
+	for i := range dst.Nodes {
+		node := &dst.Nodes[i]
+		node.Needs = slices.Clone(node.Needs)
+		node.Writes = slices.Clone(node.Writes)
 	}
-}
-
-func cloneTopologyNodes(src []rpc.TopologyNode) []rpc.TopologyNode {
-	if src == nil {
-		return nil
-	}
-	nodes := make([]rpc.TopologyNode, len(src))
-	for i, n := range src {
-		n.Needs = slices.Clone(n.Needs)
-		n.Writes = slices.Clone(n.Writes)
-		nodes[i] = n
-	}
-	return nodes
+	return &dst
 }

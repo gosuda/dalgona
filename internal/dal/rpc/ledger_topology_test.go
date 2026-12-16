@@ -55,17 +55,7 @@ func TestLedgerTopologyDTOsRoundTrip(t *testing.T) {
 	assertLedgerWireRoundTrip(t, node, `"id":"w1"`, `"durationMs":120`)
 	assertLedgerWireRoundTrip(t, edge, `"from":"root"`, `"to":"w1"`, `"kind":"spawn"`)
 	assertLedgerWireRoundTrip(t, TopologyReadParams{ThreadID: "thr-1"}, `"threadId":"thr-1"`)
-	assertLedgerWireRoundTrip(t, TopologyReadResult{
-		Recipe:      "swarm",
-		ActiveCount: 1,
-		DoneCount:   2,
-		FailedCount: 0,
-		D2Source:    "a -> b",
-		Nodes:       []TopologyNode{node},
-		Edges:       []TopologyEdge{edge},
-	}, `"activeCount":1`, `"doneCount":2`, `"d2Source":"a -> b"`, `"durationMs":120`)
-	topoUpdated := TopologyUpdatedNotification{
-		ThreadID:    "thr-1",
+	topo := TopologyPayload{
 		Recipe:      "swarm",
 		ActiveCount: 1,
 		DoneCount:   2,
@@ -74,6 +64,8 @@ func TestLedgerTopologyDTOsRoundTrip(t *testing.T) {
 		Nodes:       []TopologyNode{node},
 		Edges:       []TopologyEdge{edge},
 	}
+	assertLedgerWireRoundTrip(t, TopologyReadResult(topo), `"activeCount":1`, `"doneCount":2`, `"d2Source":"a -> b"`, `"durationMs":120`)
+	topoUpdated := TopologyUpdatedNotification{ThreadID: "thr-1", TopologyPayload: topo}
 	assertLedgerWireRoundTrip(t, topoUpdated, `"threadId":"thr-1"`, `"activeCount":1`, `"d2Source":"a -> b"`)
 	assertLedgerSchemaValid(t, "dalgona.topology.updated.json", topoUpdated)
 	recipeParams := RecipeRunParams{
@@ -129,7 +121,8 @@ func TestLedgerTopologyNilSlicesEncodeAsEmptyArrays(t *testing.T) {
 
 func TestTopologyUpdatedNilSlicesEncodeAsEmptyArrays(t *testing.T) {
 	t.Parallel()
-	updatedRaw, err := Marshal(TopologyUpdatedNotification{ThreadID: "thr-1", D2Source: "direction: right"})
+	topo := TopologyPayload{D2Source: "direction: right"}
+	updatedRaw, err := Marshal(TopologyUpdatedNotification{ThreadID: "thr-1", TopologyPayload: topo})
 	if err != nil {
 		t.Fatal(err)
 	}

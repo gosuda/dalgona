@@ -7,6 +7,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 )
 
 const maxTopologySnapshots = 256
@@ -77,7 +78,7 @@ func (t *topologyTracker) record(threadID string, snap agent.TopologySnapshot) {
 	if threadID == "" {
 		return
 	}
-	cloned := cloneOrchestrateTopology(snap)
+	cloned := snap.Clone()
 	t.mu.Lock()
 	t.nextSnapSeq++
 	t.snapshots[threadID] = topologyEntry{snap: cloned, seq: t.nextSnapSeq}
@@ -85,7 +86,10 @@ func (t *topologyTracker) record(threadID string, snap agent.TopologySnapshot) {
 	subs := slices.Clone(t.subs[threadID])
 	t.mu.Unlock()
 	for _, sub := range subs {
-		sub.fn(orchestrateTopologyNotification(threadID, cloned))
+		sub.fn(rpc.TopologyUpdatedNotification{
+			ThreadID:        threadID,
+			TopologyPayload: rpcserver.TopologyPayloadOf(cloned),
+		})
 	}
 }
 
@@ -145,76 +149,25 @@ func (t *topologyTracker) clear(threadID string) {
 	}
 }
 
-func (t *topologyTracker) lookup(threadID string) (agent.TopologySnapshot, bool) {
+func (t *topologyTracker) entry(threadID string) (topologyEntry, bool) {
 	t.mu.RLock()
-	defer t.mu.RUnlock()
 	entry, ok := t.snapshots[threadID]
+	t.mu.RUnlock()
+	return entry, ok
+}
+
+func (t *topologyTracker) lookup(threadID string) (agent.TopologySnapshot, bool) {
+	entry, ok := t.entry(threadID)
 	if !ok {
 		return agent.TopologySnapshot{}, false
 	}
-	return cloneOrchestrateTopology(entry.snap), true
+	return entry.snap.Clone(), true
 }
 
 func (t *topologyTracker) hook(_ context.Context, threadID string) (rpc.TopologyReadResult, bool, error) {
-	snap, ok := t.lookup(threadID)
+	entry, ok := t.entry(threadID)
 	if !ok {
 		return rpc.TopologyReadResult{}, false, nil
 	}
-	return orchestrateTopologyToRPC(snap), true, nil
-}
-
-func cloneOrchestrateTopology(snap agent.TopologySnapshot) agent.TopologySnapshot {
-	nodes := make([]agent.TopologyNode, len(snap.Nodes))
-	for i, node := range snap.Nodes {
-		node.Needs = slices.Clone(node.Needs)
-		node.Writes = slices.Clone(node.Writes)
-		nodes[i] = node
-	}
-	snap.Nodes = nodes
-	snap.Edges = slices.Clone(snap.Edges)
-	return snap
-}
-
-func orchestrateTopologyToRPC(snap agent.TopologySnapshot) rpc.TopologyReadResult {
-	nodes := make([]rpc.TopologyNode, 0, len(snap.Nodes))
-	for _, node := range snap.Nodes {
-		nodes = append(nodes, rpc.TopologyNode{
-			ID:         node.ID,
-			Label:      node.Label,
-			Role:       node.Role,
-			Model:      node.Model,
-			State:      node.State,
-			Needs:      slices.Clone(node.Needs),
-			Writes:     slices.Clone(node.Writes),
-			Summary:    node.Summary,
-			DurationMs: node.DurationMs,
-		})
-	}
-	edges := make([]rpc.TopologyEdge, 0, len(snap.Edges))
-	for _, edge := range snap.Edges {
-		edges = append(edges, rpc.TopologyEdge{From: edge.From, To: edge.To, Kind: edge.Kind})
-	}
-	return rpc.TopologyReadResult{
-		Recipe:      snap.Recipe,
-		ActiveCount: snap.ActiveCount,
-		DoneCount:   snap.DoneCount,
-		FailedCount: snap.FailedCount,
-		D2Source:    snap.D2Source,
-		Nodes:       nodes,
-		Edges:       edges,
-	}
-}
-
-func orchestrateTopologyNotification(threadID string, snap agent.TopologySnapshot) rpc.TopologyUpdatedNotification {
-	res := orchestrateTopologyToRPC(snap)
-	return rpc.TopologyUpdatedNotification{
-		ThreadID:    threadID,
-		Recipe:      res.Recipe,
-		ActiveCount: res.ActiveCount,
-		DoneCount:   res.DoneCount,
-		FailedCount: res.FailedCount,
-		D2Source:    res.D2Source,
-		Nodes:       res.Nodes,
-		Edges:       res.Edges,
-	}
+	return rpc.TopologyReadResult(rpcserver.TopologyPayloadOf(entry.snap)), true, nil
 }

@@ -281,7 +281,8 @@ func (m *machine) applyDirectTopology(ep *endpointState, raw jsontext.Value) {
 	if !ok || ts.proj == nil {
 		return
 	}
-	ts.proj.topology = topologyFromNotification(note)
+	topo := rpc.TopologyReadResult(note.TopologyPayload)
+	ts.proj.topology = cloneTopology(&topo)
 	m.touch(ts)
 }
 

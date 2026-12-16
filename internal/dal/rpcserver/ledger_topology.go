@@ -161,92 +161,46 @@ func (s *server) topologyRead(ctx context.Context, params jsontext.Value) (jsont
 			return nil, internalError(hookErr)
 		}
 		if ok {
-			snap = agent.MergeTopology(snap, topologySnapshotOf(extra))
+			snap = mergeTopologyHook(snap, extra)
 		}
 	}
-	return rpc.Marshal(topologyResultOf(snap))
+	return rpc.Marshal(rpc.TopologyReadResult(TopologyPayloadOf(snap)))
 }
 
-func topologyResultOf(snap agent.TopologySnapshot) rpc.TopologyReadResult {
-	return rpc.TopologyReadResult{
+func TopologyPayloadOf(snap agent.TopologySnapshot) rpc.TopologyPayload {
+	payload := rpc.TopologyPayload{
 		Recipe:      snap.Recipe,
 		ActiveCount: snap.ActiveCount,
 		DoneCount:   snap.DoneCount,
 		FailedCount: snap.FailedCount,
 		D2Source:    snap.D2Source,
-		Nodes:       mapSlice(snap.Nodes, rpcTopologyNodeOf),
-		Edges:       mapSlice(snap.Edges, rpcTopologyEdgeOf),
+		Nodes:       make([]rpc.TopologyNode, len(snap.Nodes)),
+		Edges:       make([]rpc.TopologyEdge, len(snap.Edges)),
 	}
-}
-
-func topologySnapshotOf(res rpc.TopologyReadResult) agent.TopologySnapshot {
-	return agent.TopologySnapshot{
-		Recipe:      res.Recipe,
-		ActiveCount: res.ActiveCount,
-		DoneCount:   res.DoneCount,
-		FailedCount: res.FailedCount,
-		D2Source:    res.D2Source,
-		Nodes:       mapSlice(res.Nodes, agentTopologyNodeOf),
-		Edges:       mapSlice(res.Edges, agentTopologyEdgeOf),
+	for i, node := range snap.Nodes {
+		node.Needs = slices.Clone(node.Needs)
+		node.Writes = slices.Clone(node.Writes)
+		payload.Nodes[i] = rpc.TopologyNode(node)
 	}
-}
-
-func mapSlice[In, Out any](items []In, fn func(In) Out) []Out {
-	out := make([]Out, 0, len(items))
-	for _, item := range items {
-		out = append(out, fn(item))
+	for i, edge := range snap.Edges {
+		payload.Edges[i] = rpc.TopologyEdge(edge)
 	}
-	return out
+	return payload
 }
 
-func rpcTopologyNodeOf(node agent.TopologyNode) rpc.TopologyNode {
-	return rpc.TopologyNode{
-		ID:         node.ID,
-		Label:      node.Label,
-		Role:       node.Role,
-		Model:      node.Model,
-		State:      node.State,
-		Needs:      slices.Clone(node.Needs),
-		Writes:     slices.Clone(node.Writes),
-		Summary:    node.Summary,
-		DurationMs: node.DurationMs,
+func mergeTopologyHook(base agent.TopologySnapshot, extra rpc.TopologyReadResult) agent.TopologySnapshot {
+	overlay := agent.TopologySnapshot{
+		Recipe: extra.Recipe,
+		Nodes:  make([]agent.TopologyNode, len(extra.Nodes)),
+		Edges:  make([]agent.TopologyEdge, len(extra.Edges)),
 	}
-}
-
-func agentTopologyNodeOf(node rpc.TopologyNode) agent.TopologyNode {
-	return agent.TopologyNode{
-		ID:         node.ID,
-		Label:      node.Label,
-		Role:       node.Role,
-		Model:      node.Model,
-		State:      node.State,
-		Needs:      slices.Clone(node.Needs),
-		Writes:     slices.Clone(node.Writes),
-		Summary:    node.Summary,
-		DurationMs: node.DurationMs,
+	for i, node := range extra.Nodes {
+		overlay.Nodes[i] = agent.TopologyNode(node)
 	}
-}
-
-func rpcTopologyEdgeOf(edge agent.TopologyEdge) rpc.TopologyEdge {
-	return rpc.TopologyEdge{From: edge.From, To: edge.To, Kind: edge.Kind}
-}
-
-func agentTopologyEdgeOf(edge rpc.TopologyEdge) agent.TopologyEdge {
-	return agent.TopologyEdge{From: edge.From, To: edge.To, Kind: edge.Kind}
-}
-
-func topologyNotificationOf(threadID string, snap agent.TopologySnapshot) rpc.TopologyUpdatedNotification {
-	res := topologyResultOf(snap)
-	return rpc.TopologyUpdatedNotification{
-		ThreadID:    threadID,
-		Recipe:      res.Recipe,
-		ActiveCount: res.ActiveCount,
-		DoneCount:   res.DoneCount,
-		FailedCount: res.FailedCount,
-		D2Source:    res.D2Source,
-		Nodes:       res.Nodes,
-		Edges:       res.Edges,
+	for i, edge := range extra.Edges {
+		overlay.Edges[i] = agent.TopologyEdge(edge)
 	}
+	return agent.MergeTopology(base, overlay)
 }
 
 func (s *server) subscribeTopology(ctx context.Context, threadID string, sink liveSink) func() {
@@ -270,7 +224,7 @@ func (s *server) emitRecipeTopology(threadID string, snap agent.TopologySnapshot
 	if closing {
 		return
 	}
-	note := topologyNotificationOf(threadID, snap)
+	note := rpc.TopologyUpdatedNotification{ThreadID: threadID, TopologyPayload: TopologyPayloadOf(snap)}
 	sink := liveSink{s: s, thread: threadID, w: w}
 	sink.notify(rpc.MethodTopologyUpdated, func() rpc.Encoder { return note })
 }

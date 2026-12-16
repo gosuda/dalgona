@@ -86,15 +86,16 @@ func TestDecodeRoleSetAndRecipeRunResults(t *testing.T) {
 
 func TestDecodeTopologyUpdatedIsStrictlyFlat(t *testing.T) {
 	t.Parallel()
-	flatRaw := mustMarshalRPC(t, rpc.TopologyUpdatedNotification{
-		ThreadID: "t1", Recipe: "boost", ActiveCount: 1, DoneCount: 1,
+	payload := rpc.TopologyPayload{
+		Recipe: "boost", ActiveCount: 1, DoneCount: 1,
 		D2Source: "direction: right\nplan -> build\n",
 		Nodes: []rpc.TopologyNode{
 			{ID: "plan", Label: "Planner", Role: "slow", State: "done", DurationMs: 800},
 			{ID: "build", Label: "Builder", Role: "default", State: "working", Needs: []string{"plan"}},
 		},
 		Edges: []rpc.TopologyEdge{{From: "plan", To: "build", Kind: "needs"}},
-	})
+	}
+	flatRaw := mustMarshalRPC(t, rpc.TopologyUpdatedNotification{ThreadID: "t1", TopologyPayload: payload})
 	got, err := DecodeTopologyUpdated(flatRaw)
 	if err != nil || got.Recipe != "boost" || len(got.Nodes) != 2 || len(got.Edges) != 1 {
 		t.Fatalf("DecodeTopologyUpdated(flat) = %+v, %v", got, err)
@@ -108,11 +109,12 @@ func TestDecodeTopologyUpdatedIsStrictlyFlat(t *testing.T) {
 
 func TestProjectionAppliesFlatTopologyNotification(t *testing.T) {
 	t.Parallel()
-	flatRaw := mustMarshalRPC(t, rpc.TopologyUpdatedNotification{
-		ThreadID: "t1", Recipe: "boost", ActiveCount: 1,
+	payload := rpc.TopologyPayload{
+		Recipe: "boost", ActiveCount: 1,
 		Nodes: []rpc.TopologyNode{{ID: "build", Label: "Builder", State: "working", Needs: []string{"plan"}}},
 		Edges: []rpc.TopologyEdge{{From: "plan", To: "build", Kind: "needs"}},
-	})
+	}
+	flatRaw := mustMarshalRPC(t, rpc.TopologyUpdatedNotification{ThreadID: "t1", TopologyPayload: payload})
 	p := newProjection(rpc.HistorySnapshot{HistoryID: "h1", PathRevision: "r1", StreamID: "s1", Thread: rpc.Thread{ID: "t1"}}, 1)
 	if err := p.apply(envelope{first: 2, last: 2, thread: "t1", method: rpc.MethodTopologyUpdated, params: flatRaw}); err != nil {
 		t.Fatalf("projection apply topology: %v", err)
@@ -142,13 +144,13 @@ func TestMachineAppliesDirectFlatTopologyNotification(t *testing.T) {
 		proj: newProjection(rpc.HistorySnapshot{HistoryID: "h1", PathRevision: "r1", StreamID: "s1", Thread: rpc.Thread{ID: "t1"}}, 1),
 	}
 	ep.threads["t1"] = ts
-	raw, err := rpc.Marshal(rpc.TopologyUpdatedNotification{
-		ThreadID:    "t1",
+	payload := rpc.TopologyPayload{
 		Recipe:      "swarm",
 		ActiveCount: 2,
 		Nodes:       []rpc.TopologyNode{{ID: "a", Label: "Worker A", State: "working"}},
 		Edges:       []rpc.TopologyEdge{},
-	})
+	}
+	raw, err := rpc.Marshal(rpc.TopologyUpdatedNotification{ThreadID: "t1", TopologyPayload: payload})
 	if err != nil {
 		t.Fatal(err)
 	}

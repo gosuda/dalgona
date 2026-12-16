@@ -307,18 +307,6 @@ func topologyStateWord(state string) string {
 	}
 }
 
-func topologyResultFromNotification(event rpc.TopologyUpdatedNotification) rpc.TopologyReadResult {
-	return rpc.TopologyReadResult{
-		Recipe:      event.Recipe,
-		ActiveCount: event.ActiveCount,
-		DoneCount:   event.DoneCount,
-		FailedCount: event.FailedCount,
-		D2Source:    event.D2Source,
-		Nodes:       event.Nodes,
-		Edges:       event.Edges,
-	}
-}
-
 func (m *model) applyTopologyNotification(params jsontext.Value) (tea.Cmd, error) {
 	event, err := decodeTopologyUpdated(params)
 	if err != nil {
@@ -327,7 +315,7 @@ func (m *model) applyTopologyNotification(params jsontext.Value) (tea.Cmd, error
 	if event.ThreadID != "" && !m.acceptThread(event.ThreadID) {
 		return nil, nil
 	}
-	topo := topologyResultFromNotification(event)
+	topo := rpc.TopologyReadResult(event.TopologyPayload)
 	cmd := m.syncSubagentsFromTopology(&topo)
 	if m.info != nil && m.info.kind == infoAgents {
 		m.info.topology = &topo
