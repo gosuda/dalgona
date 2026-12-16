@@ -610,14 +610,14 @@ func isAllowedSignInURL(raw string) bool {
 }
 
 type browserCapture struct {
-	dir    string
-	sink   string
-	helper string
-	onURL  func(string)
-	mu     sync.Mutex
-	seen   int
-	ticker *time.Ticker
-	stop   chan struct{}
+	dir      string
+	sink     string
+	helper   string
+	onURL    func(string)
+	mu       sync.Mutex
+	consumed int
+	ticker   *time.Ticker
+	stop     chan struct{}
 }
 
 func newBrowserCapture(method LoginMethod, onURL func(string)) (*browserCapture, error) {
@@ -677,20 +677,18 @@ func (c *browserCapture) flush() {
 	if err != nil {
 		return
 	}
-	text := string(data)
-	idx := strings.LastIndexByte(text, '\n')
-	if idx < 0 {
-		return
-	}
-	lines := strings.Split(text[:idx], "\n")
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, line := range lines[c.seen:] {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			c.onURL(trimmed)
+	for c.consumed < len(data) {
+		line, _, ok := bytes.Cut(data[c.consumed:], []byte{'\n'})
+		if !ok {
+			return
+		}
+		c.consumed += len(line) + 1
+		if trimmed := bytes.TrimSpace(line); len(trimmed) != 0 {
+			c.onURL(string(trimmed))
 		}
 	}
-	c.seen = len(lines)
 }
 
 func (c *browserCapture) close() {
