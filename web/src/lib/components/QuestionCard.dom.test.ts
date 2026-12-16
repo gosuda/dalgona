@@ -12,6 +12,7 @@ import { tick } from "svelte";
 import { afterEach, describe, expect, type Mock, test, vi } from "vitest";
 import App from "#lib/components/App.svelte";
 import QuestionCard from "#lib/components/QuestionCard.svelte";
+import { parseQuestionRequest } from "#lib/question.ts";
 import { type RpcPort, Session } from "#lib/session.svelte.ts";
 import type {
 	AppNotification,
@@ -22,6 +23,7 @@ import type {
 	RpcHandlers,
 } from "#lib/types.ts";
 import { parseNotification } from "#lib/validation.ts";
+import batch from "../../../../internal/dal/tool/ask/testdata/transitions/client-batch.json";
 
 afterEach(cleanup);
 
@@ -192,6 +194,818 @@ function lastTop(scroll: Mock): number {
 	if (options === undefined) throw new Error("the details did not scroll");
 	return options.top;
 }
+
+function offer(params: unknown = batch, id = "req-1"): QuestionRequest {
+	const request = parseQuestionRequest(id, params);
+	if (request === null) throw new Error("invalid offer");
+	return request;
+}
+
+function mountOffer(request: QuestionRequest) {
+	const respond = vi.fn();
+	const { handlers, session } = openApp(respond);
+	session.activeThreadId = request.threadId;
+	handlers.onQuestion(request);
+	render(App, { props: { session } });
+	return { handlers, session, respond };
+}
+
+function action(name: string) {
+	return fireEvent.click(screen.getByRole("button", { name }));
+}
+
+function field(name: string) {
+	return screen.getByRole("textbox", { name });
+}
+
+async function rejectAnswer(
+	handlers: RpcHandlers,
+	path: string,
+	message: string,
+) {
+	handlers.onNotification(
+		notice("warning", {
+			threadId: batch.threadId,
+			requestId: "req-1",
+			field: path,
+			message,
+			reason: "invalid_answer",
+		}),
+	);
+	await tick();
+	await tick();
+}
+
+function editorOffer(input: string, extra: object = {}) {
+	return offer({
+		...batch,
+		questions: [
+			{
+				...batch.questions[1],
+				id: "q1",
+				input,
+				min: undefined,
+				max: undefined,
+				default: {},
+				...extra,
+			},
+		],
+	});
+}
+
+describe("structured question pages", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	test("scrolls questions and Review from the title and actions without taking editor, modifier or IME keys", async () => {
+		const request = offer({ ...batch, questions: batch.questions.slice(0, 2) });
+		const submit = vi.fn();
+		render(QuestionCard, { props: props(request, submit, vi.fn()) });
+		const details = () =>
+			screen.getByRole("region", { name: "Question details" });
+		const page = details();
+		const { scrollBy, scrollTo } = mockScrolling(page);
+		const title = screen.getByRole("heading", { name: "Storage" });
+		const note = field("Note for Disk");
+		expect(await fireEvent.keyDown(note, { key: "Home" })).toBe(true);
+		expect(await fireEvent.keyDown(note, { key: "PageDown" })).toBe(true);
+		expect(await fireEvent.keyDown(title, { key: "End", ctrlKey: true })).toBe(
+			true,
+		);
+		expect(
+			await fireEvent.keyDown(title, { key: "PageUp", isComposing: true }),
+		).toBe(true);
+		await fireEvent.keyUp(title, { key: "PageUp" });
+		expect(scrollBy).not.toHaveBeenCalled();
+		expect(scrollTo).not.toHaveBeenCalled();
+
+		expect(await fireEvent.keyDown(title, { key: "ArrowDown" })).toBe(false);
+		expect(lastTop(scrollBy)).toBe(48);
+		page.scrollTop = 320;
+		await action("Next");
+		expect(details().scrollTop).toBe(0);
+		details().scrollTop = 120;
+		await action("Review");
+		const review = details();
+		expect(review.scrollTop).toBe(0);
+		const scrolling = mockScrolling(review);
+		const heading = screen.getByRole("heading", { name: "Review" });
+		expect(document.activeElement).toBe(heading);
+		expect(await fireEvent.keyDown(heading, { key: "PageDown" })).toBe(false);
+		expect(lastTop(scrolling.scrollBy)).toBe(152);
+		const send = screen.getByRole("button", { name: "Submit" });
+		send.focus();
+		expect(await fireEvent.keyDown(send, { key: "End" })).toBe(false);
+		expect(lastTop(scrolling.scrollTo)).toBe(1000);
+		expect(submit).not.toHaveBeenCalled();
+	});
+
+	test("retains picks, Other and notes through Review, matching correction and final resolution with one deadline", async () => {
+		vi.useFakeTimers({
+			toFake: [
+				"performance",
+				"setTimeout",
+				"clearTimeout",
+				"setInterval",
+				"clearInterval",
+			],
+		});
+		const { handlers, respond, session } = mountOffer(offer());
+		await tick();
+		expect(screen.getByText("4:12 left")).toBeTruthy();
+		expect(screen.getByText("Choose where to keep this draft.")).toBeTruthy();
+		expect(screen.queryByText("Retention")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+		const disk = screen.getByRole("radio", { name: /Disk/ });
+		const memory = screen.getByRole("radio", { name: /Memory/ });
+		expect(disk.matches(":checked")).toBe(true);
+		disk.focus();
+		await tick();
+		expect(screen.getByText("drafts/current.txt")).toBeTruthy();
+		await fireEvent.keyDown(disk, { key: "ArrowUp" });
+		expect(document.activeElement).toBe(memory);
+		expect(disk.matches(":checked")).toBe(true);
+		expect(screen.queryByText("drafts/current.txt")).toBeNull();
+		await fireEvent.input(field("Note for Disk"), {
+			target: { value: "keep private" },
+		});
+		await action("Next");
+		expect((field("Retention") as HTMLInputElement).value).toBe("7");
+		await fireEvent.input(field("Retention"), { target: { value: "31" } });
+		await action("Next");
+		expect(field("Retention").getAttribute("aria-invalid")).toBe("true");
+		await fireEvent.input(field("Retention"), { target: { value: "7.50" } });
+		await action("Next");
+		await action("Review");
+		expect(screen.getByRole("heading", { name: "Copies" })).toBeTruthy();
+		await fireEvent.click(screen.getByRole("checkbox", { name: /Archive/ }));
+		await fireEvent.input(field("Other answer for Copies"), {
+			target: { value: "Local" },
+		});
+		await fireEvent.input(field("Note for Copies"), {
+			target: { value: "also private" },
+		});
+		await action("Review");
+		expect(screen.getByRole("heading", { name: "Review" })).toBeTruthy();
+		expect(screen.getByText("keep private")).toBeTruthy();
+		expect(screen.getByText("7.50")).toBeTruthy();
+		expect(screen.getByText("also private")).toBeTruthy();
+		expect(screen.getByText("Recommendations apply at timeout")).toBeTruthy();
+		expect(respond).not.toHaveBeenCalled();
+		await action("Edit Retention");
+		await fireEvent.input(field("Retention"), { target: { value: "8.00" } });
+		await action("Review");
+		await action("Submit");
+		expect(respond).toHaveBeenCalledExactlyOnceWith("req-1", {
+			answers: {
+				q1: { picks: ["o2"], optionNotes: { o2: "keep private" } },
+				q2: { text: "8.00" },
+				q3: { picks: ["o2"], other: "Local", note: "also private" },
+			},
+		});
+		expect(screen.getByRole("heading", { name: "Answer sent" })).toBeTruthy();
+		expect(screen.getByText("Recommendations apply at timeout")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+		vi.advanceTimersByTime(8000);
+		handlers.onNotification(
+			notice("warning", {
+				threadId: "t1",
+				requestId: "req-1",
+				reason: "invalid_answer",
+				message: "Change this note.",
+				field: "answers.q1.optionNotes.o2",
+			}),
+		);
+		await tick();
+		await tick();
+		const note = field("Note for Disk");
+		expect(document.activeElement).toBe(note);
+		expect(note.getAttribute("aria-invalid")).toBe("true");
+		expect((note as HTMLTextAreaElement).value).toBe("keep private");
+		expect(screen.getByText("4:04 left")).toBeTruthy();
+		expect(screen.getByText("Recommendations apply at timeout")).toBeTruthy();
+		await fireEvent.input(note, { target: { value: "revised" } });
+		await action("Review");
+		await action("Submit");
+		expect(respond).toHaveBeenLastCalledWith("req-1", {
+			answers: {
+				q1: { picks: ["o2"], optionNotes: { o2: "revised" } },
+				q2: { text: "8.00" },
+				q3: { picks: ["o2"], other: "Local", note: "also private" },
+			},
+		});
+		handlers.onNotification(
+			notice("serverRequest/resolved", {
+				threadId: "t1",
+				requestId: "req-1",
+				resolution: "answered",
+			}),
+		);
+		await tick();
+		expect(session.questionFacts.get('["turn-1","ask-batch"]')).toStrictEqual({
+			count: 3,
+			resolution: "answered",
+		});
+		expect(document.body.textContent).not.toMatch(
+			/private|revised|another window|Answer sent/,
+		);
+	});
+
+	test("sends an edited answer one millisecond before zero and waits through a late correction", async () => {
+		vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+		const user = userEvent.setup({
+			advanceTimers: (ms) => {
+				vi.advanceTimersByTime(ms);
+			},
+		});
+		vi.advanceTimersByTime(3000);
+		const { handlers, respond, session } = mountOffer(
+			offer({
+				...batch,
+				serverTime: batch.expiresAt - 1000,
+				questions: batch.questions.slice(0, 1),
+			}),
+		);
+		await fireEvent.input(field("Note for Disk"), {
+			target: { value: "local copy" },
+		});
+		await action("Review");
+		vi.advanceTimersByTime(999);
+		await user.click(screen.getByRole("button", { name: "Submit" }));
+		expect(respond).toHaveBeenCalledExactlyOnceWith("req-1", {
+			answers: {
+				q1: { picks: ["o2"], optionNotes: { o2: "local copy" } },
+			},
+		});
+
+		vi.advanceTimersByTime(1);
+		handlers.onNotification(
+			notice("warning", {
+				threadId: "t1",
+				requestId: "req-1",
+				reason: "invalid_answer",
+				message: "Change this note.",
+				field: "answers.q1.optionNotes.o2",
+			}),
+		);
+		await tick();
+		expect(screen.getByRole("timer").textContent).toBe("0:00 left");
+		expect(screen.getByRole("heading", { name: /waiting for the host/i })).toBe(
+			document.activeElement,
+		);
+		expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+		expect(session.questionSubmissions.get("req-1")?.correction?.field).toBe(
+			"answers.q1.optionNotes.o2",
+		);
+		expect(respond).toHaveBeenCalledTimes(1);
+	});
+
+	test.each(["Submit", "Confirm dismissal"])(
+		"blocks %s when the countdown callback is suspended",
+		async (name) => {
+			vi.useFakeTimers({
+				toFake: ["performance", "setTimeout", "clearTimeout"],
+			});
+			const request = offer({
+				...batch,
+				serverTime: batch.expiresAt - 1000,
+				questions: batch.questions.slice(0, 1),
+			});
+			const submit = vi.fn();
+			const dismiss = vi.fn();
+			render(QuestionCard, { props: props(request, submit, dismiss) });
+			await fireEvent.input(field("Note for Disk"), {
+				target: { value: "unsent" },
+			});
+			await action(name === "Submit" ? "Review" : "Dismiss");
+			vi.clearAllTimers();
+			vi.advanceTimersByTime(name === "Submit" ? 1000 : 1001);
+			await action(name);
+			expect(submit).not.toHaveBeenCalled();
+			expect(dismiss).not.toHaveBeenCalled();
+			expect(screen.getByRole("timer").textContent).toBe("0:00 left");
+			expect(screen.queryByRole("button", { name })).toBeNull();
+			const heading = screen.getByRole("heading", {
+				name: /waiting for the host/i,
+			});
+			await fireEvent.keyDown(heading, { key: "Escape" });
+			expect(dismiss).not.toHaveBeenCalled();
+		},
+	);
+
+	test("accounts for queued time, never sends at zero and retains edits while switching threads", async () => {
+		vi.useFakeTimers({
+			toFake: [
+				"performance",
+				"setTimeout",
+				"clearTimeout",
+				"setInterval",
+				"clearInterval",
+			],
+		});
+		const { handlers, respond, session } = mountOffer(offer());
+		handlers.onQuestion(
+			offer(
+				{ ...batch, itemId: "later", serverTime: batch.expiresAt - 5000 },
+				"req-2",
+			),
+		);
+		await tick();
+		expect(document.body.textContent).toContain("0:05 left");
+		await fireEvent.input(field("Other answer for Storage"), {
+			target: { value: "non-default" },
+		});
+		session.activeThreadId = "elsewhere";
+		await tick();
+		expect(screen.queryByText("Storage")).toBeNull();
+		session.activeThreadId = "t1";
+		await tick();
+		expect((field("Other answer for Storage") as HTMLInputElement).value).toBe(
+			"non-default",
+		);
+		vi.advanceTimersByTime(3000);
+		handlers.onNotification(
+			notice("serverRequest/resolved", {
+				threadId: "t1",
+				requestId: "req-1",
+				resolution: "answered",
+			}),
+		);
+		await tick();
+		expect(screen.getByText("0:02 left")).toBeTruthy();
+		expect((field("Other answer for Storage") as HTMLInputElement).value).toBe(
+			"",
+		);
+		expect(document.body.textContent).not.toContain("another window");
+		vi.advanceTimersByTime(2000);
+		await tick();
+		expect(screen.getByText("0:00 left")).toBeTruthy();
+		expect(respond).not.toHaveBeenCalled();
+		handlers.onNotification(
+			notice("serverRequest/resolved", {
+				threadId: "t1",
+				requestId: "req-2",
+				resolution: "timedOut",
+			}),
+		);
+		await tick();
+		expect(screen.queryByText("0:00 left")).toBeNull();
+		expect(respond).not.toHaveBeenCalled();
+	});
+
+	test("distinguishes an unmarked boolean, explicit false, question skip and dirty batch dismissal", async () => {
+		const request = offer({
+			...batch,
+			questions: [
+				{
+					...batch.questions[0],
+					isOther: false,
+					input: "boolean",
+					default: {},
+				},
+			],
+		});
+		const { respond } = mountOffer(request);
+		await tick();
+		expect(
+			screen.getAllByRole("radio").some((node) => node.matches(":checked")),
+		).toBe(false);
+		await action("Review");
+		expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+		await fireEvent.click(screen.getByRole("radio", { name: /Disk/ }));
+		await action("Review");
+		expect(screen.getByText(/false/i)).toBeTruthy();
+		await action("Edit Storage");
+		await fireEvent.input(field("Note for Storage"), {
+			target: { value: "skipped by choice" },
+		});
+		await action("Skip");
+		expect(screen.getByText("Skipped")).toBeTruthy();
+		await action("Dismiss");
+		expect(respond).not.toHaveBeenCalled();
+		await action("Keep editing");
+		await action("Submit");
+		expect(respond).toHaveBeenCalledExactlyOnceWith("req-1", {
+			answers: { q1: { note: "skipped by choice" } },
+		});
+	});
+
+	test("keyboard focus, digits and Review do not choose a verdict or submit it, and resolution restores the composer", async () => {
+		const respond = vi.fn();
+		const { session, handlers } = openApp(respond);
+		const user = userEvent.setup();
+		session.activeThreadId = "t1";
+		session.connection = "connected";
+		render(App, { props: { session } });
+		const composer = document.getElementById("prompt");
+		if (!(composer instanceof HTMLTextAreaElement))
+			throw new Error("no composer");
+		composer.focus();
+		await fireEvent.input(composer, { target: { value: "keep my message" } });
+		await fireEvent.compositionStart(composer);
+		const request = offer({
+			...batch,
+			questions: [
+				{
+					...batch.questions[0],
+					isOther: false,
+					input: "boolean",
+					default: {},
+				},
+			],
+		});
+		handlers.onQuestion(request);
+		await tick();
+		expect(document.activeElement).toBe(composer);
+		await fireEvent.compositionEnd(composer);
+		const memory = screen.getByRole("radio", { name: /Memory/ });
+		const disk = screen.getByRole("radio", { name: /Disk/ });
+		memory.focus();
+		await user.keyboard("1{ArrowDown}");
+		expect(document.activeElement).toBe(disk);
+		expect(memory.matches(":checked") || disk.matches(":checked")).toBe(false);
+		await user.keyboard(" ");
+		expect(disk.matches(":checked")).toBe(true);
+		await action("Review");
+		await user.keyboard("{Enter}");
+		expect(session.questionSubmissions.has(request.id)).toBe(false);
+		screen.getByRole("button", { name: "Submit" }).focus();
+		await user.keyboard("{Enter}");
+		expect(
+			session.questionSubmissions.get(request.id)?.selections[0]?.picked,
+		).toEqual(["o2"]);
+		expect(respond).toHaveBeenCalledExactlyOnceWith("req-1", {
+			answers: { q1: { picks: ["o2"] } },
+		});
+		handlers.onNotification(
+			notice("serverRequest/resolved", {
+				threadId: "t1",
+				requestId: "req-1",
+				resolution: "answered",
+			}),
+		);
+		await tick();
+		await tick();
+		expect(document.activeElement).toBe(composer);
+		expect(composer.value).toBe("keep my message");
+		await fireEvent.input(composer, { target: { value: "" } });
+	});
+
+	test("range and date controls require an answer, while ranges preserve exact spelling and reject nonfinite data", async () => {
+		const { respond, handlers } = mountOffer(
+			editorOffer("range", { min: -4, max: 4 }),
+		);
+		const slider = screen.getByRole("slider");
+		await action("Review");
+		expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+		await fireEvent.input(slider, { target: { value: "2" } });
+		const entry = field("Retention") as HTMLInputElement;
+		expect(entry.value).toBe("2");
+		for (const invalid of ["-4.01", "4.1", "1e999", "+1", "NaN", "0x2"]) {
+			await fireEvent.input(entry, { target: { value: invalid } });
+			expect(entry.getAttribute("aria-invalid")).toBe("true");
+		}
+		await fireEvent.input(entry, { target: { value: "-4.00e0" } });
+		await action("Review");
+		await action("Submit");
+		expect(respond).toHaveBeenCalledExactlyOnceWith("req-1", {
+			answers: { q1: { text: "-4.00e0" } },
+		});
+		handlers.onNotification(
+			notice("serverRequest/resolved", {
+				threadId: "t1",
+				requestId: "req-1",
+				resolution: "answered",
+			}),
+		);
+		handlers.onQuestion({ ...editorOffer("date"), id: "date" });
+		await tick();
+		const date = screen.getByLabelText("Retention", { selector: "input" });
+		expect(date.getAttribute("type")).toBe("date");
+		await fireEvent.input(date, { target: { value: "2028-02-29" } });
+		await action("Review");
+		await action("Submit");
+		expect(respond).toHaveBeenLastCalledWith("date", {
+			answers: { q1: { text: "2028-02-29" } },
+		});
+	});
+
+	test("a batch correction stays actionable without revealing text in the generic notice or resending an unchanged reply", async () => {
+		const { respond, handlers } = mountOffer(
+			editorOffer("text", { default: { text: "sensitive" } }),
+		);
+		await action("Review");
+		expect(screen.getByText("Recommendation")).toBeTruthy();
+		await action("Submit");
+		await rejectAnswer(handlers, "answers", "Reduce the total.");
+		expect(screen.getByText("Reduce the total.")).toBeTruthy();
+		await action("Submit");
+		expect(respond).toHaveBeenCalledTimes(1);
+		await action("Edit Retention");
+		await fireEvent.input(field("Retention"), { target: { value: "changed" } });
+		expect(screen.queryByText("Reduce the total.")).toBeNull();
+		await fireEvent.input(field("Retention"), {
+			target: { value: "sensitive" },
+		});
+		await action("Back");
+		expect(shownAlert()?.textContent).toBe("Reduce the total.");
+		expect(
+			screen.getByRole("button", { name: "Submit" }).matches(":disabled"),
+		).toBe(true);
+		await action("Submit");
+		expect(respond).toHaveBeenCalledTimes(1);
+		await action("Edit Retention");
+		await fireEvent.input(field("Retention"), { target: { value: "short" } });
+		await action("Review");
+		await action("Submit");
+		expect(respond).toHaveBeenLastCalledWith("req-1", {
+			answers: { q1: { text: "short" } },
+		});
+		expect(document.body.textContent).not.toMatch(/sensitive|Reduce the total/);
+	});
+
+	test("Next can return to a later rejected field without clearing it or resending", async () => {
+		const { handlers, respond } = mountOffer(
+			offer({ ...batch, questions: batch.questions.slice(0, 2) }),
+		);
+		await action("Next");
+		await action("Review");
+		await action("Submit");
+		await rejectAnswer(handlers, "answers.q2.text", "Choose fewer days.");
+		expect(document.activeElement).toBe(field("Retention"));
+		await action("Back");
+		expect(
+			screen.getByRole("button", { name: "Submit" }).matches(":disabled"),
+		).toBe(true);
+		await action("Submit");
+		await action("Back");
+		await action("Back");
+		await tick();
+		expect(document.activeElement).toBe(
+			screen.getByRole("heading", { name: "Storage" }),
+		);
+		expect(shownAlert()).toBeNull();
+		expect(
+			screen.getByRole("button", { name: "Next" }).matches(":disabled"),
+		).toBe(false);
+		await fireEvent.input(field("Note for Disk"), {
+			target: { value: "keep local" },
+		});
+		await action("Next");
+		await tick();
+		const answer = field("Retention");
+		expect(document.activeElement).toBe(answer);
+		const note = field("Note for Retention");
+		note.focus();
+		await fireEvent.input(note, { target: { value: "days" } });
+		expect(document.activeElement).toBe(note);
+		expect(answer.getAttribute("aria-invalid")).toBe("true");
+		expect(
+			screen.getByRole("button", { name: "Review" }).matches(":disabled"),
+		).toBe(true);
+		answer.focus();
+		await fireEvent.input(answer, { target: { value: "3" } });
+		expect(document.activeElement).toBe(answer);
+		await action("Review");
+		expect(shownAlert()).toBeNull();
+		expect(respond).toHaveBeenCalledTimes(1);
+		await action("Submit");
+		expect(respond).toHaveBeenLastCalledWith("req-1", {
+			answers: {
+				q1: { picks: ["o2"], optionNotes: { o2: "keep local" } },
+				q2: { text: "3", note: "days" },
+			},
+		});
+	});
+
+	test("Review identifies the outstanding field and returns focus to it for correction", async () => {
+		const { handlers, respond } = mountOffer(
+			offer({ ...batch, questions: batch.questions.slice(0, 2) }),
+		);
+		await action("Next");
+		await action("Review");
+		await action("Submit");
+		const message = "Choose fewer days.";
+		await rejectAnswer(handlers, "answers.q2.text", message);
+		expect(document.activeElement).toBe(field("Retention"));
+		await action("Back");
+		await tick();
+		expect(document.activeElement).toBe(
+			screen.getByRole("heading", { name: "Review" }),
+		);
+		const edit = screen.getByRole("button", {
+			name: "Edit Retention",
+			description: message,
+		});
+		expect(shownAlert()?.closest("li")?.contains(edit)).toBe(true);
+		await action("Submit");
+		expect(respond).toHaveBeenCalledTimes(1);
+		await fireEvent.click(edit);
+		await tick();
+		const answer = field("Retention");
+		expect(document.activeElement).toBe(answer);
+		await fireEvent.input(answer, { target: { value: "3" } });
+		expect(document.activeElement).toBe(answer);
+		await action("Review");
+		expect(shownAlert()).toBeNull();
+		await action("Submit");
+		expect(respond).toHaveBeenLastCalledWith("req-1", {
+			answers: { q1: { picks: ["o2"] }, q2: { text: "3" } },
+		});
+	});
+
+	test.each(["answers.q1", "answers.q1.picks", "answers.q1.optionNotes"])(
+		"restores %s when toggling a pick only reorders the reply",
+		async (path) => {
+			const { handlers, respond } = mountOffer(
+				offer({
+					...batch,
+					questions: [
+						{
+							...batch.questions[2],
+							id: "q1",
+							default: { picks: ["o1", "o2"] },
+						},
+					],
+				}),
+			);
+			await fireEvent.input(field("Note for Local"), {
+				target: { value: "keep" },
+			});
+			await action("Review");
+			await action("Submit");
+			const message = "Revise the selection.";
+			await rejectAnswer(handlers, path, message);
+			const local = screen.getByRole("checkbox", { name: /Local/ });
+			await fireEvent.click(local);
+			expect(shownAlert()).toBeNull();
+			await fireEvent.click(local);
+			expect(shownAlert()?.textContent).toBe(message);
+			const note = field("Note for Archive");
+			await fireEvent.input(note, { target: { value: "new" } });
+			expect(shownAlert()?.textContent).toBe(
+				path === "answers.q1.picks" ? message : undefined,
+			);
+			await fireEvent.input(note, { target: { value: "" } });
+			expect(shownAlert()?.textContent).toBe(message);
+			expect(
+				screen.getByRole("button", { name: "Review" }).matches(":disabled"),
+			).toBe(true);
+			await fireEvent.click(local);
+			await action("Review");
+			await action("Submit");
+			expect(respond).toHaveBeenLastCalledWith("req-1", {
+				answers: { q1: { picks: ["o2"] } },
+			});
+		},
+	);
+
+	test.each([
+		["answers.q1.note", "Note for Storage"],
+		["answers.q1.optionNotes.o2", "Note for Disk"],
+	])("clearing %s restores the rejected omitted note", async (path, label) => {
+		const { handlers } = mountOffer(
+			offer({ ...batch, questions: batch.questions.slice(0, 1) }),
+		);
+		await action("Review");
+		await action("Submit");
+		await rejectAnswer(handlers, path, "Add a note.");
+		const note = field(label);
+		expect(document.activeElement).toBe(note);
+		await fireEvent.input(note, { target: { value: "draft" } });
+		expect(shownAlert()).toBeNull();
+		await fireEvent.input(note, { target: { value: "" } });
+		expect(shownAlert()?.textContent).toBe("Add a note.");
+		expect(note.getAttribute("aria-invalid")).toBe("true");
+		expect(
+			screen.getByRole("button", { name: "Skip" }).matches(":disabled"),
+		).toBe(path === "answers.q1.note");
+	});
+
+	const limit = "\u{1D400}".repeat(2000);
+	const overLimit = `${limit}\u0301`;
+
+	test.each([
+		{ label: "Retention", reply: { text: limit } },
+		{ label: "Other answer for Storage", reply: { other: limit } },
+		{
+			label: "Note for Disk",
+			reply: { picks: ["o2"], optionNotes: { o2: limit } },
+		},
+		{ label: "Note for Storage", reply: { picks: ["o2"], note: limit } },
+	])("Skip protects $label over 2000 scalars", async ({ label, reply }) => {
+		const { respond } = mountOffer(
+			label === "Retention"
+				? editorOffer("text")
+				: offer({ ...batch, questions: batch.questions.slice(0, 1) }),
+		);
+		const entry = field(label);
+		const skip = screen.getByRole("button", { name: "Skip" });
+		const review = screen.getByRole("button", { name: "Review" });
+		await fireEvent.input(entry, { target: { value: overLimit } });
+		expect(entry.getAttribute("aria-invalid")).toBe("true");
+		expect(entry.getAttribute("aria-describedby")).toBe(shownAlert()?.id);
+		expect(review.matches(":disabled")).toBe(true);
+		expect(skip.matches(":disabled")).toBe(true);
+		await fireEvent.click(skip);
+		expect(field(label)).toHaveProperty("value", overLimit);
+		await fireEvent.input(entry, { target: { value: limit } });
+		expect(shownAlert()).toBeNull();
+		expect(skip.matches(":disabled")).toBe(false);
+		await fireEvent.click(review);
+		expect(respond).not.toHaveBeenCalled();
+		await action("Submit");
+		expect(respond).toHaveBeenCalledExactlyOnceWith("req-1", {
+			answers: { q1: reply },
+		});
+	});
+
+	test("only selected option notes block Skip and an empty answer can be skipped", async () => {
+		const { respond } = mountOffer(
+			offer({ ...batch, questions: [{ ...batch.questions[2], id: "q1" }] }),
+		);
+		const local = screen.getByRole("checkbox", { name: /Local/ });
+		const archive = screen.getByRole("checkbox", { name: /Archive/ });
+		const skip = screen.getByRole("button", { name: "Skip" });
+		const review = screen.getByRole("button", { name: "Review" });
+		await fireEvent.click(local);
+		await fireEvent.click(archive);
+		await fireEvent.input(field("Note for Archive"), {
+			target: { value: overLimit },
+		});
+		expect(skip.matches(":disabled")).toBe(true);
+		await fireEvent.click(archive);
+		expect(shownAlert()).toBeNull();
+		expect(skip.matches(":disabled")).toBe(false);
+		expect(review.matches(":disabled")).toBe(false);
+		await fireEvent.click(archive);
+		expect(field("Note for Archive")).toHaveProperty("value", overLimit);
+		expect(skip.matches(":disabled")).toBe(true);
+		await fireEvent.click(archive);
+		await fireEvent.click(local);
+		expect(review.matches(":disabled")).toBe(true);
+		const note = field("Note for Copies");
+		await fireEvent.input(note, { target: { value: overLimit } });
+		expect(skip.matches(":disabled")).toBe(true);
+		await fireEvent.input(note, { target: { value: "" } });
+		await fireEvent.click(skip);
+		expect(screen.getByText("Skipped")).toBeTruthy();
+		expect(respond).not.toHaveBeenCalled();
+		await action("Submit");
+		expect(respond).toHaveBeenCalledExactlyOnceWith("req-1", {
+			answers: { q1: {} },
+		});
+	});
+
+	test("keeps multiline IME input, Escape leaves the editor and dismissal requires confirmation", async () => {
+		const { respond } = mountOffer(editorOffer("textarea"));
+		await tick();
+		const answer = field("Retention") as HTMLTextAreaElement;
+		answer.focus();
+		await fireEvent.compositionStart(answer);
+		await fireEvent.input(answer, {
+			target: { value: "日本語\n각" },
+			isComposing: true,
+		});
+		await fireEvent.keyDown(answer, { key: "Escape" });
+		await fireEvent.keyDown(answer, { key: "Enter" });
+		await fireEvent.compositionEnd(answer, { data: "日本語\n각" });
+		await fireEvent.keyUp(answer, { key: "Escape" });
+		await fireEvent.keyUp(answer, { key: "Enter" });
+		expect(document.activeElement).toBe(answer);
+		answer.setSelectionRange(7, 7);
+		await fireEvent.keyDown(answer, { key: "Backspace" });
+		expect([answer.selectionStart, answer.selectionEnd]).toEqual([4, 7]);
+		await fireEvent.keyDown(answer, { key: "Escape" });
+		expect(document.activeElement).not.toBe(answer);
+		expect(answer.value).toBe("日本語\n각");
+		await action("Dismiss");
+		expect(respond).not.toHaveBeenCalled();
+		await action("Confirm dismissal");
+		expect(respond).toHaveBeenCalledExactlyOnceWith("req-1", { answers: {} });
+	});
+
+	test.each(["email", "url", "text", "textarea"])(
+		"preserves literal %s input and avoids a direct editor submission",
+		async (input) => {
+			const { respond } = mountOffer(editorOffer(input));
+			const value =
+				input === "textarea" ? "  \nsecond line\n" : "  not a URL or email  ";
+			const answer = field("Retention");
+			await fireEvent.input(answer, { target: { value } });
+			await fireEvent.keyDown(answer, { key: "Enter" });
+			expect(respond).not.toHaveBeenCalled();
+			await action("Review");
+			await action("Submit");
+			expect(respond).toHaveBeenCalledExactlyOnceWith("req-1", {
+				answers: { q1: { text: value } },
+			});
+		},
+	);
+});
 
 describe("question card", () => {
 	test("keeps the actions outside the scrolling details", () => {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
 	activeRequest,
+	itemDisplayStatus,
 	itemsAwaitingApproval,
 	type KnownChildThreads,
 	recordChildThread,
@@ -52,13 +53,22 @@ describe("child approvals", () => {
 		expect(
 			activeRequest(approvals, reopened.threadId, reopened.childThreadIds),
 		).toStrictEqual(childRequest);
-		expect(
-			itemsAwaitingApproval(
-				approvals,
-				reopened.threadId,
-				reopened.childThreadIds,
-			).has("cmd-9"),
-		).toBe(true);
+		const waiting = itemsAwaitingApproval(
+			approvals,
+			reopened.threadId,
+			reopened.childThreadIds,
+		);
+		const item = {
+			status: "inProgress",
+			id: childRequest.itemId,
+			turnId: childRequest.turnId,
+		};
+		expect(itemDisplayStatus(item, childRequest.threadId, waiting)).toBe(
+			"awaitingApproval",
+		);
+		expect(itemDisplayStatus(item, reopened.threadId, waiting)).toBe(
+			"inProgress",
+		);
 	});
 
 	test("scopes reopened child links to the reopened thread", () => {

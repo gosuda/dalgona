@@ -629,6 +629,7 @@ describe("status flicker", () => {
 		for (let i = 0; i < 2000; i += 1) {
 			storm.push({
 				type: "requestResolved",
+				threadId: "t1",
 				requestId: `missing-${i}`,
 				resolution: null,
 			});

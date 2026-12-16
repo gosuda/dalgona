@@ -122,6 +122,7 @@ export type TranscriptItem = { readonly turnId?: string } & (
 			readonly kind: "commandExecution";
 			readonly command: string;
 			readonly output: string;
+			readonly outputTruncated?: boolean;
 			readonly status: string;
 			readonly exitCode: number | null;
 			readonly durationMs: number | null;
@@ -331,6 +332,7 @@ export type AppNotification =
 	  }
 	| {
 			readonly type: "requestResolved";
+			readonly threadId: string;
 			readonly requestId: RequestId;
 			readonly resolution: string | null;
 	  }
@@ -629,18 +631,64 @@ export interface QuestionItem {
 
 export const QUESTION_METHOD = "item/tool/requestUserInput" as const;
 
-export interface QuestionRequest {
+export interface QuestionFact {
+	readonly count: number;
+	readonly resolution: string | null;
+}
+
+interface QuestionEnvelope {
 	readonly id: RequestId;
 	readonly method: typeof QUESTION_METHOD;
 	readonly threadId: string;
 	readonly turnId: string;
 	readonly itemId: string;
-	readonly questions: readonly QuestionItem[];
 }
+
+export type QuestionInput =
+	| "choice"
+	| "boolean"
+	| "text"
+	| "textarea"
+	| "date"
+	| "number"
+	| "range"
+	| "email"
+	| "url";
+
+export interface StructuredQuestion extends QuestionItem {
+	readonly input: QuestionInput;
+	readonly context: string;
+	readonly placeholder: string;
+	readonly min: number | undefined;
+	readonly max: number | undefined;
+	readonly default: {
+		readonly picks: readonly string[];
+		readonly text: string;
+	};
+	readonly options: readonly (QuestionOption & { readonly id: string })[];
+}
+
+export interface StructuredQuestionRequest extends QuestionEnvelope {
+	readonly expiresAt: number;
+	readonly serverTime: number;
+	readonly receivedAt: number;
+	readonly questions: readonly StructuredQuestion[];
+}
+
+export type QuestionRequest =
+	| StructuredQuestionRequest
+	| (QuestionEnvelope & {
+			readonly expiresAt?: never;
+			readonly questions: readonly QuestionItem[];
+	  });
 
 export interface QuestionSelection {
 	readonly picked: readonly string[];
 	readonly other: string;
+	readonly skipped?: boolean;
+	readonly text?: string;
+	readonly note?: string;
+	readonly optionNotes?: Readonly<Record<string, string>>;
 }
 
 export interface QuestionCorrection {

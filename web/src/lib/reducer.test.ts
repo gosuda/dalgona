@@ -24,6 +24,7 @@ import {
 	trackRequest,
 	transcriptForThread,
 } from "./reducer";
+import { transcriptRowKeys } from "./transcript";
 import type {
 	AppNotification,
 	ApprovalRequest,
@@ -73,6 +74,93 @@ function thread(turns: ThreadDetail["turns"]): ThreadDetail {
 }
 
 describe("transcript reducer", () => {
+	test("live command tails preserve whole Unicode scalars and later authoritative output across every split", () => {
+		const ids = { threadId: "thread-1", turnId: "turn-1" };
+		const title = command("shell", "");
+		const seed = reduceNotification(emptyTranscript(ids.threadId), {
+			...ids,
+			type: "itemStarted",
+			item: title,
+		});
+		const stream = (state: typeof seed, delta: string) =>
+			reduceNotification(state, {
+				...ids,
+				type: "delta",
+				channel: "command",
+				itemId: title.id,
+				delta,
+			});
+		const suffix = `${"文".repeat(21843)}\u001b[31mx`;
+		const source = `omit\u{10000}${suffix}`;
+		for (const cut of [0, 4, 6, 7, source.length - 2, source.length]) {
+			const first = stream(seed, source.slice(0, cut));
+			const second = stream(first, source.slice(cut));
+			expect(second.items[0]).toMatchObject({
+				output: suffix,
+				outputTruncated: true,
+			});
+			const complete = { ...title, output: "final", status: "completed" };
+			expect(
+				reduceNotification(second, {
+					...ids,
+					type: "itemCompleted",
+					item: complete,
+				}).items,
+			).toEqual([complete]);
+		}
+	});
+	test("repeated command starts retain one copy of the observed prefix and subsequent output", () => {
+		const ids = { threadId: "thread-1", turnId: "turn-1" };
+		const started = {
+			...ids,
+			type: "itemStarted" as const,
+			item: command("shell", "first"),
+		};
+		const running = reduceNotification(emptyTranscript(ids.threadId), started);
+		const streamed = reduceNotification(running, {
+			...ids,
+			type: "delta",
+			channel: "command",
+			itemId: "shell",
+			delta: " second",
+		});
+		expect(reduceNotification(streamed, started).items).toEqual([
+			command("shell", "first second"),
+		]);
+	});
+	test.each([
+		{
+			kind: "toolCall",
+			id: "done",
+			name: "read",
+			arguments: {},
+			output: "ok",
+			durationMs: 0,
+			status: "completed",
+		},
+		{
+			kind: "fileChange",
+			id: "done",
+			changes: [],
+			review: null,
+			status: "declined",
+		},
+	] as const)("late starts and completions cannot reopen $kind", (item) => {
+		const ids = { threadId: "thread-1", turnId: "turn-1" };
+		const finished = reduceNotification(emptyTranscript(ids.threadId), {
+			...ids,
+			type: "itemCompleted",
+			item,
+		});
+		for (const type of ["itemStarted", "itemCompleted"] as const)
+			expect(
+				reduceNotification(finished, {
+					...ids,
+					type,
+					item: { ...item, status: "inProgress" },
+				}).items,
+			).toEqual([{ ...item, turnId: ids.turnId }]);
+	});
 	test.each([
 		["agent", agent("row", "final", true)],
 		[
@@ -110,6 +198,78 @@ describe("transcript reducer", () => {
 			expect(repeated.items).toEqual(expected);
 		},
 	);
+
+	test("duplicate command keys follow the live stream through tail and interior deltas", () => {
+		const ids = { threadId: "thread-1", turnId: "turn-1" };
+		const past = { ...command("shell", "prior"), status: "completed" };
+		const live = command("shell", "now");
+		for (const suffix of [[], [agent("reply", "later", true)]]) {
+			const state = transcriptForThread(
+				thread([
+					{
+						id: ids.turnId,
+						status: "inProgress",
+						error: null,
+						items: [past, live, ...suffix],
+					},
+				]),
+			);
+			const keys = transcriptRowKeys(state.items);
+			const streamed = reduceNotification(state, {
+				...ids,
+				type: "delta",
+				channel: "command",
+				itemId: live.id,
+				delta: " streaming",
+			});
+			expect(streamed.items).toEqual([
+				past,
+				{ ...live, output: "now streaming" },
+				...suffix,
+			]);
+			expect(transcriptRowKeys(streamed.items)).toEqual(keys);
+			const finished = { ...live, output: "final", status: "completed" };
+			const done = reduceNotification(streamed, {
+				...ids,
+				type: "itemCompleted",
+				item: finished,
+			});
+			expect(done.items).toEqual([past, finished, ...suffix]);
+			expect(transcriptRowKeys(done.items)).toEqual(keys);
+		}
+	});
+
+	test("judging one duplicate edit keeps its disclosure key and its sibling's review", () => {
+		const edit = {
+			kind: "fileChange" as const,
+			id: "edit",
+			turnId: "turn-1",
+			status: "completed",
+			changes: [],
+			review: null,
+		};
+		const state = transcriptForThread(
+			thread([
+				{
+					id: edit.turnId,
+					status: "completed",
+					error: null,
+					items: [edit, edit],
+				},
+			]),
+		);
+		const keys = transcriptRowKeys(state.items);
+		const review = { verdict: "clean" as const, summary: "Checked" };
+		const judged = reduceNotification(state, {
+			type: "toolJudged",
+			threadId: "thread-1",
+			turnId: edit.turnId,
+			itemId: edit.id,
+			review,
+		});
+		expect(judged.items).toEqual([edit, { ...edit, review }]);
+		expect(transcriptRowKeys(judged.items)).toEqual(keys);
+	});
 
 	test("keeps repeated tool ids distinct by turn during resume and live updates", () => {
 		const first = command("call-patch", "first");
@@ -551,8 +711,8 @@ describe("approval tracking", () => {
 	): string {
 		const key = stateKey(
 			itemDisplayStatus(
-				"inProgress",
-				itemId,
+				{ status: "inProgress", id: itemId, turnId: request.turnId },
+				"thread-1",
 				itemsAwaitingApproval(approvals, "thread-1", []),
 			),
 		);
@@ -573,10 +733,21 @@ describe("approval tracking", () => {
 			method: "item/fileChange/requestApproval",
 		});
 		const awaiting = itemsAwaitingApproval(pending, "thread-1", []);
-		expect(itemDisplayStatus("completed", "cmd-1", awaiting)).toBe("completed");
-		expect(itemsAwaitingApproval(pending, "thread-2", []).has("cmd-1")).toBe(
-			false,
-		);
+		expect(
+			itemDisplayStatus(
+				{ status: "completed", id: "cmd-1", turnId: "turn-1" },
+				"thread-1",
+				awaiting,
+			),
+		).toBe("completed");
+		expect(itemsAwaitingApproval(pending, "thread-2", []).size).toBe(0);
+		expect(
+			itemDisplayStatus(
+				{ status: "inProgress", id: "cmd-1", turnId: "turn-2" },
+				"thread-1",
+				awaiting,
+			),
+		).toBe("inProgress");
 	});
 });
 

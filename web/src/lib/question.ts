@@ -1,6 +1,9 @@
+import { editorError, structuredAnswer } from "./questionAnswer";
+import { projectLine } from "./text/display";
 import { answerScalars, checkText, type TextReason } from "./text/validate";
 import type {
 	JsonValue,
+	QuestionInput,
 	QuestionItem,
 	QuestionOption,
 	QuestionRequest,
@@ -9,6 +12,8 @@ import type {
 	SandboxOptionId,
 	SandboxQuestionKind,
 	ServerRequest,
+	StructuredQuestion,
+	StructuredQuestionRequest,
 } from "./types";
 import { QUESTION_METHOD } from "./types";
 
@@ -26,6 +31,13 @@ interface RawQuestion {
 	readonly question?: unknown;
 	readonly isOther?: unknown;
 	readonly multiSelect?: unknown;
+	readonly isSecret?: unknown;
+	readonly default?: unknown;
+	readonly input?: unknown;
+	readonly context?: unknown;
+	readonly placeholder?: unknown;
+	readonly min?: unknown;
+	readonly max?: unknown;
 	readonly options?: unknown;
 }
 
@@ -35,6 +47,8 @@ interface RawQuestionParams {
 	readonly itemId?: unknown;
 	readonly questions?: unknown;
 	readonly isBlocking?: unknown;
+	readonly serverTime?: unknown;
+	readonly expiresAt?: unknown;
 }
 
 const textErrors: Readonly<Record<TextReason, string>> = {
@@ -124,6 +138,235 @@ function parseQuestion(value: unknown): QuestionItem | null {
 	};
 }
 
+function offeredText(raw: unknown, limit: number): raw is string {
+	return typeof raw === "string" && !checkText(raw, { maxScalars: limit });
+}
+function requiredText(raw: string, limit: number): boolean {
+	return (
+		offeredText(raw, limit) &&
+		/[^\p{White_Space}\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(
+			projectLine(raw),
+		)
+	);
+}
+
+function validBlock(text: unknown): text is string {
+	return offeredText(text, answerScalars) && text.split("\n").length <= 40;
+}
+
+function foldedLiteral(text: string): RegExp {
+	const literal = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return new RegExp(`^${literal}$`, "iu");
+}
+
+function modelOptions(
+	options: readonly QuestionOption[],
+): options is StructuredQuestion["options"] {
+	if (options.length > 6 || options.length === 1) return false;
+	const labels = ["Other"];
+	return options.every((option, index) => {
+		if (option.id !== `o${index + 1}` || !requiredText(option.label, 80))
+			return false;
+		if (
+			!requiredText(option.description, 300) ||
+			(option.preview !== null && !validBlock(option.preview))
+		)
+			return false;
+		const match = foldedLiteral(option.label);
+		if (labels.some((label) => match.test(label))) return false;
+		labels.push(option.label);
+		return true;
+	});
+}
+
+function questionInput(
+	raw: RawQuestion,
+	item: QuestionItem,
+): QuestionInput | null {
+	if (item.options.length > 0) {
+		if (raw.placeholder !== undefined) return null;
+		if (item.isOther && raw.input === undefined) return "choice";
+		if (
+			raw.input === "boolean" &&
+			!item.isOther &&
+			!item.multiSelect &&
+			item.options.length === 2
+		)
+			return "boolean";
+		return null;
+	}
+	if (item.isOther || item.multiSelect) return null;
+	if (raw.input === undefined) return "text";
+	const inputs: readonly QuestionInput[] = [
+		"text",
+		"textarea",
+		"date",
+		"number",
+		"range",
+		"email",
+		"url",
+	];
+	return inputs.find((input) => input === raw.input) ?? null;
+}
+
+function isBound(value: unknown): value is number | undefined {
+	return (
+		value === undefined || (typeof value === "number" && Number.isFinite(value))
+	);
+}
+
+function validBounds(
+	input: QuestionInput,
+	min: number | undefined,
+	max: number | undefined,
+): boolean {
+	if (input === "range")
+		return min !== undefined && max !== undefined && min < max;
+	if (input === "number")
+		return min === undefined || max === undefined || min <= max;
+	return min === undefined && max === undefined;
+}
+
+function recommendation(
+	raw: unknown,
+	item: QuestionItem,
+): StructuredQuestion["default"] | null {
+	if (!isRecord<{ picks?: unknown; text?: unknown }>(raw)) return null;
+	if (Object.keys(raw).some((key) => key !== "text" && key !== "picks"))
+		return null;
+	if (item.options.length === 0) {
+		const { text = "" } = raw;
+		return raw.picks === undefined && offeredText(text, answerScalars)
+			? { picks: [], text }
+			: null;
+	}
+	const { picks = [] } = raw;
+	return raw.text === undefined ? defaultPicks(picks, item) : null;
+}
+
+function defaultPicks(
+	picks: unknown,
+	item: QuestionItem,
+): StructuredQuestion["default"] | null {
+	if (!Array.isArray(picks)) return null;
+	if (
+		(!item.multiSelect && picks.length > 1) ||
+		picks.length > item.options.length
+	)
+		return null;
+	if (
+		!picks.every((id) => item.options.some((option) => option.id === id)) ||
+		new Set(picks).size !== picks.length
+	)
+		return null;
+	return { picks, text: "" };
+}
+
+function structuredItem(
+	raw: RawQuestion,
+	item: QuestionItem,
+): StructuredQuestion | null {
+	const { context = "", placeholder = "", min, max } = raw;
+	if (!validBlock(context) || !offeredText(placeholder, 80)) return null;
+	if (!isBound(min) || !isBound(max)) return null;
+	const input = questionInput(raw, item);
+	if (input === null || !validBounds(input, min, max)) return null;
+	const value = recommendation(raw.default, item);
+	if (value === null || editorError(input, value.text, min, max) !== null)
+		return null;
+	const { options } = item;
+	if (!modelOptions(options)) return null;
+	return {
+		...item,
+		options,
+		input,
+		context,
+		placeholder,
+		min,
+		max,
+		default: value,
+	};
+}
+
+function parseStructuredItem(
+	raw: unknown,
+	index: number,
+): StructuredQuestion | null {
+	if (
+		!isRecord<RawQuestion>(raw) ||
+		raw.kind !== undefined ||
+		raw.isSecret !== false
+	)
+		return null;
+	if (typeof raw.multiSelect !== "boolean" || raw.options === undefined)
+		return null;
+	const item = parseQuestion(raw);
+	if (!item || item.id !== `q${index + 1}`) return null;
+	if (!requiredText(item.header, 30) || !requiredText(item.question, 500))
+		return null;
+	return structuredItem(raw, item);
+}
+
+function isUnixMillis(value: unknown): value is number {
+	return Number.isSafeInteger(value);
+}
+
+function timedQuestions(
+	params: RawQuestionParams,
+	questions: readonly unknown[],
+): Pick<
+	StructuredQuestionRequest,
+	"expiresAt" | "serverTime" | "receivedAt" | "questions"
+> | null {
+	const receivedAt = performance.now();
+	const { expiresAt, serverTime } = params;
+	if (!isUnixMillis(expiresAt) || !isUnixMillis(serverTime)) return null;
+	if (questions.length > 4 || params.isBlocking !== true) return null;
+	const parsed: StructuredQuestion[] = [];
+	for (const raw of questions) {
+		const item = parseStructuredItem(raw, parsed.length);
+		if (!item) return null;
+		const match = foldedLiteral(item.question);
+		if (
+			parsed.some(
+				(q) =>
+					match.test(q.question) ||
+					(q.input === "boolean") !== (item.input === "boolean"),
+			)
+		)
+			return null;
+		parsed.push(item);
+	}
+	return { expiresAt, serverTime, receivedAt, questions: parsed };
+}
+
+export function questionRemainingMs(
+	request: StructuredQuestionRequest,
+): number {
+	const { expiresAt, serverTime, receivedAt } = request;
+	return Math.max(0, expiresAt - serverTime - (performance.now() - receivedAt));
+}
+
+function hasDecisionFields(raw: unknown): boolean {
+	return (
+		isRecord<RawQuestion>(raw) &&
+		["default", "input", "context", "placeholder", "min", "max"].some((key) =>
+			Object.hasOwn(raw, key),
+		)
+	);
+}
+
+function isTimedOffer(
+	params: RawQuestionParams,
+	questions: readonly unknown[],
+): boolean {
+	return (
+		params.expiresAt !== undefined ||
+		params.serverTime !== undefined ||
+		questions.some(hasDecisionFields)
+	);
+}
+
 export function parseQuestionRequest(
 	id: RequestId,
 	params: unknown,
@@ -139,6 +382,12 @@ export function parseQuestionRequest(
 		questions.length === 0
 	) {
 		return null;
+	}
+	if (isTimedOffer(params, questions)) {
+		const timed = timedQuestions(params, questions);
+		return timed === null
+			? null
+			: { id, method: QUESTION_METHOD, threadId, turnId, itemId, ...timed };
 	}
 	const parsed: QuestionItem[] = [];
 	for (const entry of questions) {
@@ -202,10 +451,14 @@ export function questionKicker(request: QuestionRequest): string {
 }
 
 export function isRecommendedQuestionOption(
-	question: QuestionItem,
+	question: QuestionItem | StructuredQuestion,
 	option: QuestionOption,
 	index: number,
 ): boolean {
+	if ("default" in question)
+		return (
+			option.id !== undefined && question.default.picks.includes(option.id)
+		);
 	const kind = sandboxQuestionKind(question);
 	if (kind === "sandbox_choice") {
 		return sandboxOptionId(question, option) === "accept";
@@ -256,6 +509,14 @@ export function questionResponse(
 	selections: readonly QuestionSelection[],
 ): JsonValue {
 	const answers: Record<string, JsonValue> = {};
+	if (request.expiresAt !== undefined) {
+		request.questions.forEach((question, index) => {
+			const selection = selections[index];
+			if (selection === undefined) throw new Error("Missing answer or skip.");
+			answers[question.id] = structuredAnswer(question, selection);
+		});
+		return { answers };
+	}
 	request.questions.forEach((question, index) => {
 		answers[question.id] = {
 			answers: answerTexts(question, selections[index]),
@@ -266,11 +527,11 @@ export function questionResponse(
 
 export function resolutionNotice(
 	resolution: string | null,
-	submitted: boolean,
+	submitted: boolean | null,
 ): string | null {
 	if (resolution === null || !Object.hasOwn(resolutionNotices, resolution)) {
 		return null;
 	}
-	const notices = submitted ? submittedNotices : resolutionNotices;
+	const notices = submitted === false ? resolutionNotices : submittedNotices;
 	return notices[resolution] ?? null;
 }

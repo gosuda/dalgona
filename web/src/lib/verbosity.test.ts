@@ -1,13 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { TranscriptItem } from "#lib/types.ts";
 import {
-	groupTools,
+	firstDiagnostic,
 	lastLines,
-	lineSummary,
 	parseVerbosity,
 	presentRow,
 	tailoredOutput,
-	toolGroupSummary,
+	toolArguments,
+	toolTarget,
 } from "#lib/verbosity.ts";
 
 const evalCall: TranscriptItem = {
@@ -67,14 +67,24 @@ describe("verbosity", () => {
 		expect(parseVerbosity(undefined)).toBe("medium");
 	});
 
-	test("high shows every row in full", () => {
-		for (const item of fixture) {
-			expect(presentRow(item, "high", false)).toEqual({
-				mode: "full",
-				tailLines: 0,
-			});
-		}
-	});
+	test.each(["low", "medium", "high"] as const)(
+		"%s does not auto-open or hide tools on any status",
+		(level) => {
+			for (const item of fixture) {
+				for (const status of [
+					"inProgress",
+					"completed",
+					"failed",
+					"declined",
+				]) {
+					expect(
+						presentRow({ ...item, status }, level, status === "inProgress")
+							.mode,
+					).toBe("line");
+				}
+			}
+		},
+	);
 
 	test("medium shows a reasoning row as one line, and a streaming one as its tail", () => {
 		const reasoning: TranscriptItem = {
@@ -92,114 +102,48 @@ describe("verbosity", () => {
 		});
 	});
 
-	test("medium keeps the last 10 command lines and 24 diff lines per file", () => {
-		expect(presentRow(ls, "medium", false)).toEqual({
-			mode: "tail",
-			tailLines: 10,
-		});
-		const diff: TranscriptItem = {
-			id: "f1",
-			kind: "fileChange",
-			changes: [],
-			status: "completed",
-			review: null,
-		};
-		expect(presentRow(diff, "medium", false)).toEqual({
-			mode: "tail",
-			tailLines: 24,
-		});
-	});
-
-	test("a failed tool row keeps its last 10 lines at every level", () => {
-		const failed: TranscriptItem = { ...webFetch, status: "failed" };
-		expect(presentRow(failed, "low", false)).toEqual({
-			mode: "tail",
-			tailLines: 10,
-		});
-		expect(presentRow(failed, "medium", false)).toEqual({
-			mode: "tail",
-			tailLines: 10,
-		});
-	});
-
-	test("a failed row keeps its last 10 lines at high too", () => {
-		const failed: TranscriptItem = { ...ls, status: "failed" };
-		expect(presentRow(failed, "high", false)).toEqual({
-			mode: "tail",
-			tailLines: 10,
-		});
-	});
-
-	test("low hides tool rows and groups consecutive tool calls", () => {
-		for (const item of fixture) {
-			expect(presentRow(item, "low", false).mode).toBe("hidden");
-		}
-		const entries = groupTools(fixture, "low");
-		expect(entries).toHaveLength(1);
-		const [group] = entries;
-		expect(group && "items" in group ? group.items : []).toHaveLength(5);
-		expect(group && "items" in group ? toolGroupSummary(group) : "").toBe(
-			"Ran 2 commands · called 3 tools",
-		);
-	});
-
-	test("low ends a group at a failed tool row", () => {
-		const failedLs: TranscriptItem = {
-			...ls,
-			id: "run-1/9",
-			status: "failed",
-			exitCode: 1,
-		};
-		const entries = groupTools([ls, failedLs, pwd], "low");
-		expect(entries).toHaveLength(3);
-		const [before, failedRow, after] = entries;
-		expect(before && "items" in before ? before.items : []).toEqual([ls]);
-		expect(failedRow).toEqual(failedLs);
-		expect(after && "items" in after ? after.items : []).toEqual([pwd]);
-	});
-
-	test("the medium summaries name the eval code and the reasoning lines", () => {
-		expect(lineSummary(evalCall)).toBe("Eval · 2 lines of code · Done");
-		for (const [code, summary] of [
-			["x\n", "Eval · 1 line of code · Done"],
-			["x\ny\n", "Eval · 2 lines of code · Done"],
-			["", "Eval · 0 lines of code · Done"],
-		] as const) {
-			expect(lineSummary({ ...evalCall, arguments: { code } })).toBe(summary);
-		}
+	test("only a recognized path field can supply a summary target", () => {
+		const args = { path: "docs/notes", url: "https://example.invalid" };
+		const read = { ...webFetch, name: "read", arguments: args };
+		expect(toolTarget(read)).toBe("docs/notes");
+		for (const name of [
+			"external",
+			"constructor",
+			"__proto__",
+			"custom__read",
+			"ask",
+		])
+			expect(toolTarget({ ...read, name })).toBe("");
 		expect(
-			lineSummary({
-				id: "r1",
-				kind: "reasoning",
-				text: "a\nb\nc",
-				complete: true,
-			}),
-		).toBe("Thinking · 3 lines · ctrl+o");
+			toolTarget({ ...read, arguments: { omitted: "Arguments unavailable" } }),
+		).toBe("");
+		expect(toolArguments({ ...read, name: "ask" })).toBe("");
 	});
 
-	test("medium and high leave rows ungrouped", () => {
-		expect(groupTools(fixture, "medium")).toEqual(fixture);
-		expect(groupTools(fixture, "high")).toEqual(fixture);
-	});
-
-	test("shows an eval call and its nested calls at each level", () => {
-		expect(fixture.map((item) => presentRow(item, "high", false).mode)).toEqual(
-			["full", "full", "full", "full", "full"],
+	test("only dynamic diagnostics skip hash and snapshot anchors before the first error", () => {
+		const anchors = [
+			"[a.txt#2886]",
+			"[a.txt#A6857783]",
+			"[a.txt@r2edca789eb3d58601a41d15ddf9aedd4.1]",
+		].join("\n");
+		const output = `\n${anchors}\n  \n  missing file\nmore`;
+		const failed = { ...evalCall, status: "failed", output };
+		expect(firstDiagnostic(failed)).toBe("missing file");
+		expect(firstDiagnostic({ ...failed, output: anchors })).toBe("");
+		expect(firstDiagnostic({ ...ls, status: "failed", output })).toBe(
+			"[a.txt#2886]",
 		);
-		expect(fixture.map((item) => presentRow(item, "medium", false))).toEqual([
-			{ mode: "line", tailLines: 0 },
-			{ mode: "head", tailLines: 0 },
-			{ mode: "tail", tailLines: 10 },
-			{ mode: "tail", tailLines: 10 },
-			{ mode: "head", tailLines: 0 },
-		]);
-		expect(fixture.map((item) => presentRow(item, "low", false).mode)).toEqual([
-			"hidden",
-			"hidden",
-			"hidden",
-			"hidden",
-			"hidden",
-		]);
+	});
+
+	test("a failure summary stops after the first nonblank line without cutting a scalar", () => {
+		const first = `${"a".repeat(159)}\u{10000}`;
+		const failed = {
+			...ls,
+			status: "failed",
+			output: `\r\n  ${first}more\nsecond line`,
+		};
+		expect(firstDiagnostic(failed)).toBe(`${first}…`);
+		expect(firstDiagnostic({ ...failed, outputTruncated: true })).toBe("");
 	});
 });
 

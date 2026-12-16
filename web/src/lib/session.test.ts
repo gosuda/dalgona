@@ -7,7 +7,9 @@ import {
 	test,
 	vi,
 } from "vitest";
+import batch from "../../../internal/dal/tool/ask/testdata/transitions/client-batch.json";
 import { RpcError } from "./protocol";
+import { parseQuestionRequest } from "./question";
 import { newOperationId } from "./session/turns";
 import { type RpcPort, Session } from "./session.svelte";
 import type {
@@ -1153,6 +1155,117 @@ describe("session", () => {
 		session.stop();
 	});
 
+	test("negotiates structured Ask on every connection and isolates old senders and corrections", async () => {
+		const { initialize: handshake } = answers("t1");
+		if (!handshake) throw new Error("no initialize handler");
+		const initialize = vi.fn(handshake);
+		const { dial, ports } = fakeDial("t1", { initialize });
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const first = portAt(ports, 0);
+		const old = parseQuestionRequest("ask-id", batch);
+		const replay = parseQuestionRequest("ask-id", {
+			...batch,
+			serverTime: batch.serverTime + 45000,
+		});
+		if (!old || !replay) throw new Error("missing structured offer");
+		first.question(old);
+		const choices = [
+			{ picked: ["o2"], other: "" },
+			{ picked: [], other: "", text: "7" },
+			{ picked: [], other: "", skipped: true },
+		];
+		session.answerQuestion(old, choices);
+		first.drop();
+		expect(session.questionSubmissions.size).toBe(0);
+		expect(session.requests).toEqual([]);
+		await session.connect();
+		expect(initialize.mock.calls.map(([params]) => params)).toEqual([
+			expect.objectContaining({ capabilities: { structuredAsk: true } }),
+			expect.objectContaining({ capabilities: { structuredAsk: true } }),
+		]);
+		const second = portAt(ports, 1);
+		second.question(replay);
+		session.answerQuestion(old, choices);
+		session.cancelQuestion(old);
+		expect(second.responses).toEqual([]);
+		session.answerQuestion(replay, choices);
+		const warning: AppNotification = {
+			type: "requestWarning",
+			threadId: "t1",
+			requestId: "ask-id",
+			field: "answers.q2.text",
+			reason: "invalid_answer",
+			message: "Change this number.",
+		};
+		first.deliver(warning);
+		second.deliver({ ...warning, threadId: "t2" });
+		second.deliver({ ...warning, field: "answers.q9.text" });
+		session.cancelQuestion(replay);
+		expect(second.responses).toEqual([
+			[
+				"ask-id",
+				{ answers: { q1: { picks: ["o2"] }, q2: { text: "7" }, q3: {} } },
+			],
+		]);
+		second.deliver(warning);
+		expect(session.questionSubmissions.get("ask-id")?.correction?.field).toBe(
+			"answers.q2.text",
+		);
+		second.deliver(resolvedNotice("t1", "ask-id", "answered"));
+		session.answerQuestion(replay, choices);
+		expect(second.responses).toHaveLength(1);
+		expect(session.questionSubmissions.size).toBe(0);
+		expect(session.notices.at(-1)?.text).toBe("Question answered");
+		session.stop();
+	});
+
+	test("blocks answers and dismissal at and after zero until the host resolves the offer", async () => {
+		vi.useFakeTimers();
+		const { dial, ports } = fakeDial("t1");
+		const session = new Session(dial);
+		try {
+			await startConnected(session);
+			await session.selectThread("t1");
+			const port = portAt(ports, 0);
+			vi.advanceTimersByTime(3000);
+			const request = parseQuestionRequest("ask-id", {
+				...batch,
+				serverTime: batch.expiresAt - 1500,
+				questions: batch.questions.slice(0, 1),
+			});
+			if (!request) throw new Error("invalid offer");
+			port.question(request);
+			const draft = session.questionDrafts.get(request.id);
+			if (!draft) throw new Error("missing question draft");
+			const answer = { picked: ["o1"], other: "", note: "unsent" };
+			draft.change(answer);
+
+			vi.advanceTimersByTime(1500);
+			session.answerQuestion(request, draft.answers);
+			session.cancelQuestion(request);
+			vi.advanceTimersByTime(1);
+			session.cancelQuestion(request);
+			session.answerQuestion(request, draft.answers);
+			expect(port.responses).toEqual([]);
+			expect(session.questionSubmissions.has(request.id)).toBe(false);
+			expect(session.questionDrafts.get(request.id)?.answer).toEqual(answer);
+			expect(session.currentRequest).toBe(request);
+
+			port.deliver(resolvedNotice("t1", "ask-id", "answered"));
+			expect(session.currentRequest).toBeNull();
+			expect(session.questionDrafts.has(request.id)).toBe(false);
+			expect(session.questionFacts.get('["turn-1","ask-batch"]')).toEqual({
+				count: 1,
+				resolution: "answered",
+			});
+		} finally {
+			session.stop();
+			vi.useRealTimers();
+		}
+	});
+
 	test("marks the transcript row Timed out when the question times out", async () => {
 		const { dial, ports } = fakeDial("t1");
 		const session = new Session(dial);
@@ -1164,11 +1277,50 @@ describe("session", () => {
 		expect(session.requests).toHaveLength(1);
 		port.deliver(resolvedNotice("t1", "req-1", "timedOut"));
 		expect(session.requests).toHaveLength(0);
-		expect([...session.timedOutQuestions]).toEqual(['["turn-1","call-1"]']);
+		expect(session.questionFacts.get('["turn-1","call-1"]')).toEqual({
+			count: 1,
+			resolution: "timedOut",
+		});
 		expect(session.notices.at(-1)?.text).toBe("Question timed out");
-		port.question(question("req-2"));
+		port.question({ ...question("req-2"), turnId: "turn-2" });
 		port.deliver(resolvedNotice("t1", "req-2", "answered"));
-		expect([...session.timedOutQuestions]).toEqual(['["turn-1","call-1"]']);
+		expect(session.questionFacts.get('["turn-1","call-1"]')).toEqual({
+			count: 1,
+			resolution: "timedOut",
+		});
+		expect(session.questionFacts.get('["turn-2","call-1"]')).toEqual({
+			count: 1,
+			resolution: "answered",
+		});
+		session.stop();
+	});
+
+	test("question facts stay with the receiving thread and exclude private values", async () => {
+		const { dial, ports } = fakeDial("t1");
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const port = portAt(ports, 0);
+		const key = '["turn-1","call-1"]';
+		port.question(question("req-1"));
+		port.deliver(resolvedNotice("t2", "req-1", "answered"));
+		expect(session.requests.map((r) => r.id)).toEqual(["req-1"]);
+		expect(session.questionFacts.get(key)).toStrictEqual({
+			count: 1,
+			resolution: null,
+		});
+		port.deliver(resolvedNotice("t1", "req-1", "timedOut"));
+		port.question({ ...question("req-2"), threadId: "t2" });
+		port.deliver(resolvedNotice("t2", "req-2", "answered"));
+		expect(session.questionFacts.get(key)).toStrictEqual({
+			count: 1,
+			resolution: "timedOut",
+		});
+		await openThread(session, "t2");
+		expect(session.questionFacts.get(key)).toStrictEqual({
+			count: 1,
+			resolution: "answered",
+		});
 		session.stop();
 	});
 
@@ -3201,6 +3353,7 @@ describe("request pinning", () => {
 
 		client.deliver({
 			type: "requestResolved",
+			threadId: "t1",
 			requestId: "req-parent",
 			resolution: "responded",
 		});
@@ -3208,6 +3361,7 @@ describe("request pinning", () => {
 
 		client.deliver({
 			type: "requestResolved",
+			threadId: "child-1",
 			requestId: "req-child",
 			resolution: "responded",
 		});
@@ -3215,6 +3369,7 @@ describe("request pinning", () => {
 
 		client.deliver({
 			type: "requestResolved",
+			threadId: "t1",
 			requestId: "req-question",
 			resolution: "responded",
 		});

@@ -514,6 +514,7 @@ const expectedParsed: Readonly<Record<string, JsonValue>> = {
 	},
 	ServerRequestResolvedNotification: {
 		type: "requestResolved",
+		threadId: "thread-1",
 		requestId: "req-1",
 		resolution: null,
 	},

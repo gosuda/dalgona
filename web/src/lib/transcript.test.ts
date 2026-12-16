@@ -3,14 +3,10 @@ import { transcriptForThread } from "#lib/reducer.ts";
 import {
 	changedFilesTotals,
 	collectChangedFiles,
-	consequenceGroupSummary,
-	createTranscriptGrouper,
 	filterChangedFiles,
 	findTranscriptMatches,
-	groupConsequence,
-	smartGroupTranscript,
-	toolConsequence,
 	transcriptEntryKey,
+	transcriptRowKeys,
 } from "#lib/transcript.ts";
 import type { TranscriptItem } from "#lib/types.ts";
 
@@ -74,22 +70,103 @@ test.each(["declined", "interrupted", "completed"])(
 	},
 );
 
-test("reused ids keep search hits and settled groups separate after append", () => {
-	const first = { ...readCall("call-exec"), output: "alpha" };
-	const second = { ...readCall("call-exec"), output: "bravo" };
-	const items = [first, readCall("a"), cmdCall, second, readCall("b")];
-	const group = createTranscriptGrouper();
-	const entries = group(items, "medium");
-	const keys = entries.map(transcriptEntryKey);
-	expect(keys[0]).not.toBe(keys[2]);
-	expect(findTranscriptMatches(entries, "alpha")).toEqual([keys[0]]);
-	expect(findTranscriptMatches(entries, "bravo")).toEqual([keys[2]]);
-	expect(findTranscriptMatches(entries.slice(-1), "bravo", 2)).toEqual([
-		keys[2],
-	]);
-	const appended = group([...items, otherTool], "medium");
-	expect(appended[0]).toBe(entries[0]);
-	expect(appended[2]).toBe(entries[2]);
+test("reused IDs keep search hits separate across turns and disclosure stable across insertion", () => {
+	const first = { ...readCall("call-exec"), turnId: "old", output: "alpha" };
+	const second = { ...readCall("call-exec"), turnId: "new", output: "bravo" };
+	const items = [first, readCall("a"), cmdCall, second];
+	const keys = items.map(transcriptEntryKey);
+	expect(findTranscriptMatches(items, "alpha")).toEqual([keys[0]]);
+	expect(findTranscriptMatches(items, "bravo")).toEqual([keys[3]]);
+	expect(findTranscriptMatches(items.slice(-1), "bravo", 3)).toEqual([keys[3]]);
+	const rows = transcriptRowKeys(items);
+	expect(rows[0]).not.toBe(rows[3]);
+	expect(transcriptRowKeys([readCall("prepend"), ...items]).slice(1)).toEqual(
+		rows,
+	);
+});
+
+test("row identity follows surviving duplicates but never a replacement at their ordinal", () => {
+	const a = { ...cmdCall, command: "pwd" };
+	const b = { ...cmdCall, command: "date" };
+	const [first, second] = transcriptRowKeys([a, b]);
+	expect(first).not.toBe(second);
+	const reordered = transcriptRowKeys([b, a]);
+	expect(reordered[0]).toBe(second);
+	expect(reordered[1]).toBe(first);
+	const replaced = transcriptRowKeys([{ ...b }, { ...a }]);
+	expect(replaced).not.toContain(first);
+	expect(replaced).not.toContain(second);
+	expect(new Set(transcriptRowKeys([a, a, a])).size).toBe(3);
+});
+
+test("a collision keeps each view's incumbent and never claims a fresh singleton", () => {
+	const a = { ...cmdCall, command: "pwd" };
+	const b = { ...cmdCall, command: "date" };
+	for (const owner of [a, b]) {
+		const other = owner === a ? b : a;
+		const history = {};
+		const [key] = transcriptRowKeys([owner], history);
+		expect(typeof key).toBe("string");
+		const [newcomer, survivor] = transcriptRowKeys([other, owner], history);
+		expect(survivor).toBe(key);
+		expect(newcomer).not.toBe(key);
+		const reordered = transcriptRowKeys([owner, other], history);
+		expect(reordered).toEqual([key, newcomer]);
+		const [fresh] = transcriptRowKeys([{ ...other }], history);
+		expect(fresh).not.toBe(key);
+		expect(fresh).not.toBe(newcomer);
+	}
+});
+
+test("neither survivor of a collision can lend its key to a fresh singleton", () => {
+	const a = { ...cmdCall, turnId: "turn", command: "pwd" };
+	const b = { ...a, command: "date" };
+	for (const pair of [
+		[a, b],
+		[b, a],
+	]) {
+		for (const survivor of [a, b]) {
+			const history = {};
+			const [original] = transcriptRowKeys([a], history);
+			const keys = transcriptRowKeys(pair, history);
+			expect(keys[pair.indexOf(a)]).toBe(original);
+			expect(new Set(keys).size).toBe(2);
+			expect(transcriptRowKeys([survivor], history)).toEqual([
+				keys[pair.indexOf(survivor)],
+			]);
+			const other = survivor === a ? b : a;
+			const [fresh] = transcriptRowKeys([{ ...other }], history);
+			expect(keys).not.toContain(fresh);
+			const update = { ...other, output: "done" };
+			expect(transcriptRowKeys([update], history)).toEqual([fresh]);
+		}
+	}
+});
+
+test("repeated references retain distinct visible slots across appends and moves", () => {
+	const history = {};
+	const a = { ...cmdCall, turnId: "turn" };
+	const c = { ...a, command: "date" };
+	const pair = transcriptRowKeys([a, a], history);
+	expect(new Set(pair).size).toBe(2);
+	const appended = transcriptRowKeys([a, a, c], history);
+	expect(appended.slice(0, 2)).toEqual(pair);
+	expect(new Set(appended).size).toBe(3);
+	const [first, second, third] = appended;
+	const moved = transcriptRowKeys([c, a, a, a], history);
+	expect(moved.slice(0, 3)).toEqual([third, first, second]);
+	expect(new Set(moved).size).toBe(4);
+	expect(transcriptRowKeys([a, c], history)).toEqual([first, third]);
+	const restored = transcriptRowKeys([a, a, c], history);
+	expect(restored[1]).not.toBe(second);
+	expect(new Set(restored).size).toBe(3);
+});
+
+test("a unique command keeps its key while output and status change", () => {
+	const live = { ...cmdCall, status: "inProgress", output: "" };
+	const [key] = transcriptRowKeys([live]);
+	expect(transcriptRowKeys([{ ...live, output: "first" }])[0]).toBe(key);
+	expect(transcriptRowKeys([readCall("other"), cmdCall])[1]).toBe(key);
 });
 
 const editCall: TranscriptItem = {
@@ -110,116 +187,8 @@ const editCall: TranscriptItem = {
 	review: null,
 };
 
-const otherTool: TranscriptItem = {
-	id: "t-1",
-	kind: "toolCall",
-	name: "todo",
-	arguments: {},
-	output: "saved",
-	status: "completed",
-	durationMs: null,
-};
-
-describe("consequence-named smart tool grouping", () => {
-	test.each([
-		[" svc__HEAD ", "explore"],
-		["fs/TAIL", "explore"],
-		["net:read_url", "explore"],
-		["tool.rename_file", "edit"],
-		["ZSH", "run"],
-		["rewrite", "edit"],
-	])("classifies %s by its base name", (name, consequence) => {
-		expect(toolConsequence(readCall("x", name))).toBe(consequence);
-	});
-	test.each(["low", "medium"] as const)(
-		"keeps declined reads separate at %s",
-		(level) => {
-			const declined = { ...readCall("b"), status: "declined" };
-			expect(
-				smartGroupTranscript([readCall("a"), declined, readCall("c")], level),
-			).toContain(declined);
-		},
-	);
-	test("ranks consequences strictly edit > run > tool > explore", () => {
-		expect(toolConsequence(editCall)).toBe("edit");
-		expect(toolConsequence(cmdCall)).toBe("run");
-		expect(toolConsequence(otherTool)).toBe("tool");
-		expect(toolConsequence(readCall("r1", "grep"))).toBe("explore");
-
-		expect(
-			groupConsequence({ items: [readCall("r1"), otherTool, cmdCall] }),
-		).toBe("run");
-		expect(
-			groupConsequence({ items: [readCall("r1"), cmdCall, editCall] }),
-		).toBe("edit");
-		expect(groupConsequence({ items: [readCall("r1"), otherTool] })).toBe(
-			"tool",
-		);
-		expect(
-			groupConsequence({ items: [readCall("r1"), readCall("r2", "glob")] }),
-		).toBe("explore");
-
-		expect(
-			consequenceGroupSummary({
-				items: [readCall("r1"), otherTool, cmdCall, editCall],
-			}),
-		).toBe("Edited 1 file · ran 1 command · called 1 tool · explored 1 step");
-	});
-
-	test("collapses consecutive completed explore calls at medium while leaving edits, commands, and failed rows intact", () => {
-		const failedExplore: TranscriptItem = {
-			...readCall("r-fail", "grep"),
-			status: "failed",
-		};
-		const liveExplore: TranscriptItem = {
-			...readCall("r-live", "read"),
-			status: "inProgress",
-		};
-		const entries = smartGroupTranscript(
-			[
-				readCall("r1", "read_file"),
-				readCall("r2", "grep"),
-				readCall("r3", "glob"),
-				cmdCall,
-				readCall("r4", "web_fetch"),
-				failedExplore,
-				liveExplore,
-				editCall,
-			],
-			"medium",
-		);
-		expect(entries).toHaveLength(6);
-		expect("items" in (entries[0] ?? {})).toBe(true);
-		const firstGroup = entries[0];
-		if (!firstGroup || !("items" in firstGroup)) {
-			throw new Error("expected first entry to be an explore group");
-		}
-		expect(firstGroup.items).toHaveLength(3);
-		expect(groupConsequence(firstGroup)).toBe("explore");
-		expect(consequenceGroupSummary(firstGroup)).toBe("Explored 3 steps");
-		expect(entries[1]).toEqual(cmdCall);
-		expect(entries[2]).toEqual(readCall("r4", "web_fetch"));
-		expect(entries[3]).toEqual(failedExplore);
-		expect(entries[4]).toEqual(liveExplore);
-		expect(entries[5]).toEqual(editCall);
-	});
-
-	test("leaves all rows ungrouped at high and groups all non-failed tools at low", () => {
-		const items = [readCall("r1"), readCall("r2"), cmdCall, editCall];
-		expect(smartGroupTranscript(items, "high")).toEqual(items);
-		const low = smartGroupTranscript(items, "low");
-		expect(low).toHaveLength(1);
-		const group = low[0];
-		if (!group || !("items" in group)) throw new Error("expected low group");
-		expect(groupConsequence(group)).toBe("edit");
-		expect(consequenceGroupSummary(group)).toBe(
-			"Edited 1 file · ran 1 command · explored 2 steps",
-		);
-	});
-});
-
 describe("transcript search and changed files", () => {
-	test("finds matching entry keys across messages, commands, diffs, and grouped tools", () => {
+	test("finds matching entry keys across messages, commands, diffs, and individual tools", () => {
 		const user: TranscriptItem = {
 			id: "u1",
 			kind: "userMessage",
@@ -227,17 +196,15 @@ describe("transcript search and changed files", () => {
 			turnId: "turn-1",
 			keywords: [],
 		};
-		const entries = smartGroupTranscript(
-			[user, readCall("r1"), readCall("r2"), cmdCall, editCall],
-			"medium",
-		);
+		const second = readCall("r2");
+		const entries = [user, readCall("r1"), second, cmdCall, editCall];
 		const cssMatches = findTranscriptMatches(entries, "APP.CSS");
 		expect(cssMatches).toEqual([
-			transcriptEntryKey(entries[0] as (typeof entries)[number], 0),
-			transcriptEntryKey(entries[3] as (typeof entries)[number], 3),
+			transcriptEntryKey(user, 0),
+			transcriptEntryKey(editCall, 4),
 		]);
 		expect(findTranscriptMatches(entries, "contents of r2")).toEqual([
-			transcriptEntryKey(entries[1] as (typeof entries)[number], 1),
+			transcriptEntryKey(second, 2),
 		]);
 		expect(findTranscriptMatches(entries, "   ")).toEqual([]);
 	});
@@ -362,26 +329,6 @@ describe("transcript search and changed files", () => {
 		expect(updated[0]?.editCount).toBe(2);
 		expect(updated[0]?.change).toEqual(laterConfirmedEdit.changes[0]);
 	});
-
-	test("createTranscriptGrouper preserves ToolGroup object identity across streaming deltas", () => {
-		const grouper = createTranscriptGrouper();
-		const r1 = readCall("r1");
-		const r2 = readCall("r2", "grep");
-		const msg1: TranscriptItem = {
-			id: "m1",
-			kind: "agentMessage",
-			text: "Hello",
-			complete: false,
-		};
-		const first = grouper([r1, r2, msg1], "medium");
-		expect(first).toHaveLength(2);
-
-		const msg2: TranscriptItem = { ...msg1, text: "Hello world" };
-		const second = grouper([r1, r2, msg2], "medium");
-		expect(second).toHaveLength(2);
-		expect(second[0]).toBe(first[0]);
-		expect(second[1]).toBe(msg2);
-	});
 });
 
 function streamingMessage(text: string): TranscriptItem {
@@ -391,21 +338,6 @@ function streamingMessage(text: string): TranscriptItem {
 		kind: "agentMessage",
 		text,
 		complete: false,
-	};
-}
-
-function liveCommand(
-	output: string,
-): Extract<TranscriptItem, { readonly kind: "commandExecution" }> {
-	return {
-		id: "run",
-		turnId: "t1",
-		kind: "commandExecution",
-		command: "make",
-		output,
-		status: "inProgress",
-		exitCode: null,
-		durationMs: null,
 	};
 }
 
@@ -434,145 +366,16 @@ test("reusing an entry key never rereads settled identity fields or conflates bo
 	);
 });
 
-describe("incremental transcript grouping", () => {
-	const users: TranscriptItem[] = [
-		{ id: "u1", turnId: "t1", kind: "userMessage", text: "go", keywords: [] },
-	];
-
-	test("a delta after many settled rows leaves their entries and their data untouched", () => {
-		const grouper = createTranscriptGrouper();
-		const settled = Array.from({ length: 40 }, (_, index) =>
-			countingItem(index % 3 === 0 ? cmdCall : readCall(`r${index}`)),
-		);
-		const base = [...users, ...settled.map((entry) => entry.item)];
-		const first = grouper([...base, streamingMessage("a")], "medium");
-		const readsBefore = settled.map((entry) => entry.reads());
-
-		const grown = streamingMessage("ab");
-		const second = grouper([...base, grown], "medium");
-		const readsAfter = settled.map((entry) => entry.reads());
-
-		expect(readsAfter).toEqual(readsBefore);
-		expect(second.at(-1)).toBe(grown);
-		expect(second.slice(0, -1)).toEqual(first.slice(0, -1));
-	});
-
-	test("a delta inside a group rebuilds that group only and keeps the others", () => {
-		const grouper = createTranscriptGrouper();
-		const read1 = readCall("r1");
-		const read2 = readCall("r2");
-		const msg: TranscriptItem = {
-			id: "m1",
-			turnId: "t1",
-			kind: "agentMessage",
-			text: "between",
-			complete: true,
-		};
-		const read3 = readCall("r3");
-		const read4 = readCall("r4");
-		const first = grouper([read1, read2, msg, read3, read4], "medium");
-		expect(first).toHaveLength(3);
-
-		const grownRead4: TranscriptItem = { ...read4, output: "more output" };
-		const second = grouper([read1, read2, msg, read3, grownRead4], "medium");
-
-		expect(second).toEqual(
-			smartGroupTranscript([read1, read2, msg, read3, grownRead4], "medium"),
-		);
-		expect(second[0]).toBe(first[0]);
-		expect(second[1]).toBe(msg);
-		expect(second[2]).not.toBe(first[2]);
-		const rebuilt = second[2];
-		expect(rebuilt && "items" in rebuilt ? rebuilt.items[1] : null).toBe(
-			grownRead4,
-		);
-		const third = grouper([read1, read2, msg, read3, grownRead4], "medium");
-		expect(third).toBe(second);
-	});
-
-	test("running and failed commands separate completed groups at low verbosity", () => {
-		const grouper = createTranscriptGrouper();
-		const running = liveCommand("building");
-		const first = readCall("r1");
-		const last = readCall("r2");
-		expect(grouper([first, running, last], "low")).toContain(running);
-		const failed: TranscriptItem = {
-			...running,
-			status: "failed",
-			exitCode: 2,
-		};
-		const items = [first, failed, last];
-		expect(grouper(items, "low")).toContain(failed);
-	});
-
-	test("a status change inside a group never leaves the old grouping in place", () => {
-		const grouper = createTranscriptGrouper();
-		const read1 = readCall("r1");
-		const read2 = readCall("r2");
-		const pending: TranscriptItem = {
-			...readCall("r3"),
-			status: "inProgress",
-		};
-		const before = [read1, read2, pending];
-		expect(grouper(before, "medium")).toEqual(
-			smartGroupTranscript(before, "medium"),
-		);
-
-		const settled: TranscriptItem = { ...pending, status: "completed" };
-		const after = [read1, read2, settled];
-		expect(grouper(after, "medium")).toEqual(
-			smartGroupTranscript(after, "medium"),
-		);
-	});
-
-	test("items that are appended or removed regroup from scratch", () => {
-		const grouper = createTranscriptGrouper();
-		const read1 = readCall("r1");
-		const read2 = readCall("r2");
-		grouper([read1, streamingMessage("a")], "medium");
-		const appended = [read1, read2, streamingMessage("ab")];
-		expect(grouper(appended, "medium")).toEqual(
-			smartGroupTranscript(appended, "medium"),
-		);
-		const trimmed = [read1, read2];
-		expect(grouper(trimmed, "medium")).toEqual(
-			smartGroupTranscript(trimmed, "medium"),
-		);
-		const removed = [read2];
-		expect(grouper(removed, "medium")).toEqual(
-			smartGroupTranscript(removed, "medium"),
-		);
-	});
-
-	test("changing verbosity regroups even when the items did not change", () => {
-		const grouper = createTranscriptGrouper();
-		const items = [readCall("r1"), readCall("r2"), cmdCall];
-		const medium = grouper(items, "medium");
-		const low = grouper(items, "low");
-		expect(low).toEqual(smartGroupTranscript(items, "low"));
-		expect(low).not.toEqual(medium);
-		const high = grouper(items, "high");
-		expect(high).toEqual(items);
-	});
-});
-
 describe("transcript search over a streaming transcript", () => {
 	test("a match follows the text of the item that streams", () => {
-		const grouper = createTranscriptGrouper();
-		const first = grouper(
-			[readCall("r1"), streamingMessage("deploy")],
-			"medium",
-		);
-		expect(findTranscriptMatches(first, "deployed")).toEqual([]);
-
-		const second = grouper(
-			[readCall("r1"), streamingMessage("deployed to Staging")],
-			"medium",
-		);
-		expect(findTranscriptMatches(second, "STAGING")).toEqual([
-			transcriptEntryKey(second[1] as TranscriptItem, 1),
+		const live = streamingMessage("deployed to Staging");
+		const read = readCall("r1");
+		expect(
+			findTranscriptMatches([read, streamingMessage("deploy")], "deployed"),
+		).toEqual([]);
+		expect(findTranscriptMatches([read, live], "STAGING")).toEqual([
+			transcriptEntryKey(live, 1),
 		]);
-		expect(findTranscriptMatches(second, "deploy")).toHaveLength(1);
 	});
 
 	test("settled entries are lowercased once across repeated searches", () => {
@@ -596,11 +399,15 @@ describe("transcript search over a streaming transcript", () => {
 		}
 	});
 
-	test("a grouped entry matches on its summary and on the text of its members", () => {
-		const read1 = readCall("r1");
-		const read2 = { ...readCall("r2", "grep"), output: "Needle In Output" };
-		const entries = smartGroupTranscript([read1, read2], "medium");
-		expect(findTranscriptMatches(entries, "needle in")).toHaveLength(1);
-		expect(findTranscriptMatches(entries, "explore")).toHaveLength(1);
+	test("Ask search never matches public-looking question arguments or answer content", () => {
+		const ask = {
+			...readCall("q", "ask"),
+			arguments: { path: "private" },
+			output: "private",
+		};
+		expect(findTranscriptMatches([ask], "private")).toEqual([]);
+		expect(findTranscriptMatches([ask], "ask")).toEqual([
+			transcriptEntryKey(ask, 0),
+		]);
 	});
 });

@@ -14,6 +14,7 @@ import SandboxPanel from "#lib/components/panels/SandboxPanel.svelte";
 import SettingsPanel from "#lib/components/panels/SettingsPanel.svelte";
 import ThreadPanels from "#lib/components/panels/ThreadPanels.svelte";
 import QuestionCard from "#lib/components/QuestionCard.svelte";
+import QuestionTime from "#lib/components/QuestionTime.svelte";
 import StateTag from "#lib/components/StateTag.svelte";
 import StatusBand from "#lib/components/StatusBand.svelte";
 import SubagentDock from "#lib/components/SubagentDock.svelte";
@@ -166,6 +167,7 @@ const elsewhere = $derived(
 		),
 	),
 );
+let composing = $state(false);
 const openRequests = $derived(
 	session.requests.filter((request) => !elsewhere.has(request)),
 );
@@ -396,7 +398,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 <svelte:head>
 	<title>{titleText}</title>
 </svelte:head>
-<svelte:window onkeydowncapture={exitCommand} onkeydown={onWindowKeydown} />
+<svelte:window onkeydowncapture={exitCommand} onkeydown={onWindowKeydown} oncompositionstart={() => (composing = true)} oncompositionend={() => (composing = false)} />
 {#if closed}
 	<main>
 		<h1>Client closed</h1>
@@ -569,7 +571,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				onStart={() => void session.createThread()}
 				loading={session.loadingTranscript}
 				awaitingApproval={session.awaitingApproval}
-				timedOutQuestions={session.timedOutQuestions}
+				questionFacts={session.questionFacts}
 				verbosity={session.verbosity}
 				readOutput={(itemId, offset) => session.readItemOutput(itemId, offset)}
 				onFork={(turnId) => session.openPanel("fork", turnId)}
@@ -598,9 +600,16 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				announcement={announcement}
 			/>
 
+			{#each openRequests as pending (pending.id)}
+				{#if pending !== session.currentRequest && isQuestionRequest(pending) && pending.expiresAt !== undefined}
+					<div class="queued-question">Question waiting · <QuestionTime request={pending} /></div>
+				{/if}
+			{/each}
 			{#if session.currentRequest !== null && isQuestionRequest(session.currentRequest)}
 				<QuestionCard
 					request={session.currentRequest}
+					draft={session.questionDrafts.get(session.currentRequest.id)}
+					holdFocus={composing || session.panel !== null || paletteOpen || drawerOpen}
 					position={shownPosition}
 					total={openRequests.length}
 					subagent={subagentTitle}
@@ -858,6 +867,12 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		padding-left: env(safe-area-inset-left, 0px);
 		padding-right: env(safe-area-inset-right, 0px);
 		padding-block-end: env(safe-area-inset-bottom, 0px);
+	}
+
+	.queued-question {
+		margin: var(--space-1) var(--space-4) 0;
+		font-size: var(--size-small);
+		color: var(--dim);
 	}
 
 	.dock.deciding {

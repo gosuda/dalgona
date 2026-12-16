@@ -1490,13 +1490,16 @@ function advisorNoteNotice(params: Members): AppNotification | null {
 }
 
 function requestResolvedNotice(params: Members): AppNotification | null {
-	const requestId = params["requestId"];
-	if (typeof requestId !== "string" && typeof requestId !== "number") {
+	const { threadId, requestId, resolution } = params;
+	if (
+		typeof threadId !== "string" ||
+		(typeof requestId !== "string" && typeof requestId !== "number")
+	) {
 		return null;
 	}
-	const resolution = params["resolution"];
 	return {
 		type: "requestResolved",
+		threadId,
 		requestId,
 		resolution: typeof resolution === "string" ? resolution : null,
 	};

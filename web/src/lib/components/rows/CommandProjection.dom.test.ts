@@ -1,12 +1,12 @@
 import { cleanup, render } from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
-import CommandCard from "#lib/components/rows/CommandCard.svelte";
+import ToolCard from "#lib/components/rows/ToolCard.svelte";
 
 afterEach(cleanup);
 
 test("the command exposes overrides but a copied command retains its source", () => {
 	const command = "printf 'safe\u202eabc'";
-	const { container } = render(CommandCard, {
+	const { container } = render(ToolCard, {
 		props: {
 			item: {
 				kind: "commandExecution",

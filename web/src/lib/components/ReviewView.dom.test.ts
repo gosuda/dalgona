@@ -135,6 +135,34 @@ describe("review view", () => {
 		);
 	});
 
+	test("Full text announces a successful copy in its existing command status", async () => {
+		const command = "printf 'safe\u202eabc'";
+		const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+		const onAnnounce = vi.fn();
+		try {
+			const { getByRole } = render(ReviewView, {
+				props: {
+					target: { ...ls, command },
+					readOutput: vi.fn(),
+					onClose: vi.fn(),
+					onAnnounce,
+				},
+			});
+			const review = within(getByRole("dialog", { name: "Full text" }));
+			const status = review.getByRole("status");
+			expect(status.textContent).toBe("");
+			await fireEvent.click(
+				review.getByRole("button", { name: "Copy command" }),
+			);
+			expect(copy.mock.calls).toEqual([[command]]);
+			expect(review.getByRole("status")).toBe(status);
+			expect(status.textContent).toBe("Command copied");
+			expect(onAnnounce).not.toHaveBeenCalled();
+		} finally {
+			copy.mockRestore();
+		}
+	});
+
 	test("opens the full code and output of an eval row", async () => {
 		render(Transcript, { props: props([evalCall, ls]) });
 		const rows = Array.from(document.querySelectorAll(".items > li"));
@@ -179,7 +207,7 @@ describe("review view", () => {
 		expect(document.activeElement).toBe(button);
 	});
 
-	test("a command at medium shows its last ten lines and says how many it hides", () => {
+	test("a collapsed command counts output and exposes the complete text only on request", async () => {
 		const output = Array.from(
 			{ length: 30 },
 			(_, index) => `line ${index + 1}`,
@@ -200,11 +228,15 @@ describe("review view", () => {
 				verbosity: "medium",
 			},
 		});
-		const text = container.querySelector("pre.output")?.textContent ?? "";
-		expect(text).not.toContain("line 1\n");
-		expect(text).toContain("line 21");
-		expect(text).toContain("line 30");
-		expect(container.textContent).toContain("Showing the last 10 of 30 lines");
+		expect(container.querySelector("pre.output")).toBeNull();
+		const disclosure = within(container).getByRole("button", {
+			name: /seq 30.*30 lines/u,
+			expanded: false,
+		});
+		await fireEvent.click(disclosure);
+		expect(container.querySelector("pre.output")?.textContent).toBe(
+			output.join("\n"),
+		);
 	});
 
 	test("a failed output load shows its error for that item only", async () => {
@@ -251,6 +283,40 @@ describe("review view", () => {
 		expect(dialog().textContent).not.toContain("$ pwd");
 	});
 
+	test("full text filters anchors split across spill pages only for dynamic tools", async () => {
+		const head = "before\n[a.txt#A68";
+		const tail = "57783]\n[notes#draft]\nafter";
+		const total = head.length + tail.length;
+		const spill = { path: "blobs/out", bytes: total, sha256: "0".repeat(64) };
+		const readOutput = (_id: string, offset: number): Promise<OutputPage> =>
+			Promise.resolve({
+				offset,
+				next: offset === 0 ? head.length : total,
+				total,
+				text: offset === 0 ? head : tail,
+			});
+		render(Transcript, {
+			props: {
+				...props([
+					{ ...evalCall, arguments: null, spill },
+					{ ...ls, spill },
+				]),
+				readOutput,
+			},
+		});
+		await openRow(0);
+		await waitFor(() =>
+			expect(dialog().querySelector("pre")?.textContent).toBe(
+				"before\n[notes#draft]\nafter",
+			),
+		);
+		await fireEvent.keyDown(dialog(), { key: "Escape" });
+		await openRow(1);
+		await waitFor(() =>
+			expect(dialog().querySelector("pre")?.textContent).toBe(head + tail),
+		);
+	});
+
 	test("the full text joins every page the output reader returns", async () => {
 		const readOutput = vi.fn((_itemId: string, offset: number) =>
 			Promise.resolve(
@@ -267,6 +333,29 @@ describe("review view", () => {
 		expect(readOutput).toHaveBeenCalledTimes(2);
 		expect(readOutput).toHaveBeenNthCalledWith(2, "a", 9);
 	});
+
+	test.each([
+		{ offset: 0, next: 0, total: 9 },
+		{ offset: 4, next: 9, total: 9 },
+		{ offset: 0, next: 10, total: 9 },
+	])(
+		"does not present a broken page as a complete output: %o",
+		async (page) => {
+			const readOutput = vi.fn().mockResolvedValue({
+				...page,
+				text: "wrong range",
+			});
+			render(Transcript, {
+				props: { ...props([spilled("a")]), readOutput },
+			});
+			await openRow(0);
+			await waitFor(() =>
+				expect(dialog().textContent).toMatch(/unavailable/iu),
+			);
+			expect(dialog().textContent).not.toContain("wrong range");
+			expect(readOutput).toHaveBeenCalledTimes(1);
+		},
+	);
 
 	test("Ctrl+O with focus on the page body opens nothing", async () => {
 		render(Transcript, { props: props([ls]) });

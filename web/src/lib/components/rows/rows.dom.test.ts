@@ -1,8 +1,11 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
-import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import Transcript from "#lib/components/Transcript.svelte";
-import type { ThreadSummary, TranscriptItem } from "#lib/types.ts";
+import type {
+	QuestionFact,
+	ThreadSummary,
+	TranscriptItem,
+} from "#lib/types.ts";
 
 function props(
 	items: readonly TranscriptItem[],
@@ -10,7 +13,7 @@ function props(
 		readonly childThreadIds?: readonly string[];
 		readonly threads?: readonly ThreadSummary[];
 		readonly onOpenThread?: (threadId: string) => void;
-		readonly timedOutQuestions?: ReadonlySet<string>;
+		readonly questionFacts?: ReadonlyMap<string, QuestionFact>;
 	} = {},
 ) {
 	return {
@@ -23,7 +26,7 @@ function props(
 		connected: true,
 		loading: false,
 		awaitingApproval: new Set<string>(),
-		timedOutQuestions: extra.timedOutQuestions ?? new Set<string>(),
+		questionFacts: extra.questionFacts ?? new Map<string, QuestionFact>(),
 		childThreadIds: extra.childThreadIds ?? [],
 		threads: extra.threads ?? [],
 		userAgent: null,
@@ -90,7 +93,7 @@ describe("transcript rows", () => {
 		expect(text).toContain("exit 0");
 		expect(text).toContain("1s");
 		expect(text).toContain("Done");
-		expect(text).toContain("File changes");
+		expect(text).toContain("Edit");
 		expect(text).toContain("web_fetch");
 		expect(text).toContain("Failed");
 		expect(text).toContain("read the code");
@@ -104,7 +107,7 @@ describe("transcript rows", () => {
 		expect(rows[2]?.textContent).toContain("exit 0");
 		expect(rows[2]?.textContent).toContain("1s");
 		expect(rows[2]?.textContent).toContain("Done");
-		expect(rows[3]?.textContent).toContain("File changes");
+		expect(rows[3]?.textContent).toContain("Edit");
 		expect(rows[4]?.textContent).toContain("web_fetch");
 		expect(rows[4]?.querySelector(".failed")?.textContent).toBe("Failed");
 		expect(rows[5]?.textContent).toContain("read the code");
@@ -262,7 +265,7 @@ describe("transcript rows", () => {
 		expect(rows[3]?.textContent).not.toContain("ls");
 	});
 
-	test("renders identical file changes as two rows", () => {
+	test("one disclosure retains both identical changes in a single call", async () => {
 		const change = {
 			path: "a.txt",
 			diff: "-old\n+new",
@@ -280,7 +283,43 @@ describe("transcript rows", () => {
 				},
 			]),
 		});
+		expect(screen.getAllByRole("listitem")).toHaveLength(1);
+		expect(container.querySelector(".file-change")).toBeNull();
+		await fireEvent.click(
+			screen.getByRole("button", { expanded: false, name: /Edit.*2 files/u }),
+		);
 		expect(container.querySelectorAll(".file-change")).toHaveLength(2);
+	});
+
+	test("duplicate Ask rows retain their own state without sharing another request’s count or resolution", () => {
+		const ask = {
+			id: "shared",
+			turnId: "one",
+			kind: "toolCall" as const,
+			name: "ask",
+			arguments: null,
+			output: "",
+			status: "completed",
+			durationMs: null,
+		};
+		const questionFacts = new Map([
+			['["one","shared"]', { count: 3, resolution: "answered" }],
+			['["two","shared"]', { count: 1, resolution: "timedOut" }],
+		]);
+		render(Transcript, {
+			props: props(
+				[{ ...ask, status: "failed" }, ask, { ...ask, turnId: "two" }],
+				{ questionFacts },
+			),
+		});
+		const [failed, completed, other] = screen.getAllByRole("listitem");
+		expect(failed?.textContent).toContain("Failed");
+		expect(completed?.textContent).toContain("Done");
+		for (const row of [failed, completed]) {
+			expect(row?.textContent).not.toMatch(/question|Answered/iu);
+		}
+		expect(other?.textContent).toContain("1 question");
+		expect(other?.textContent).toContain("Timed out");
 	});
 
 	test("shows the Timed out state word only on the timed-out ask row", () => {
@@ -318,7 +357,11 @@ describe("transcript rows", () => {
 						durationMs: null,
 					},
 				],
-				{ timedOutQuestions: new Set(['["turn-2","q1"]']) },
+				{
+					questionFacts: new Map([
+						['["turn-2","q1"]', { count: 1, resolution: "timedOut" }],
+					]),
+				},
 			),
 		});
 		const rows = container.querySelectorAll(".items > li");
@@ -328,7 +371,7 @@ describe("transcript rows", () => {
 		expect(rows[2]?.querySelector(".tag")?.textContent).toBe("Timed out");
 	});
 
-	test("shows the edit review under a file change and the turn review after the rows", () => {
+	test("shows the edit review under a file change and the turn review after the rows", async () => {
 		const { container } = render(Transcript, {
 			props: {
 				...props([
@@ -352,6 +395,10 @@ describe("transcript rows", () => {
 				turnReview: { verdict: "uncertain", summary: "Uncertain: incomplete" },
 			},
 		});
+		expect(container.querySelector(".edit-review")).toBeNull();
+		await fireEvent.click(
+			screen.getByRole("button", { expanded: false, name: /Edit.*a.txt/u }),
+		);
 		const editReview = container.querySelector(".edit-review");
 		expect(editReview?.getAttribute("data-verdict")).toBe("flagged");
 		expect(editReview?.textContent).toBe("Flagged: removed code");
@@ -373,7 +420,7 @@ describe("transcript rows", () => {
 		).toBeTruthy();
 	});
 
-	test("a failed file change keeps the last ten diff lines", async () => {
+	test("a failed file change retains every diff line behind its disclosure", async () => {
 		const body = Array.from({ length: 25 }, (_, index) => `+line ${index + 1}`);
 		const { container } = render(Transcript, {
 			props: props([
@@ -396,16 +443,16 @@ describe("transcript rows", () => {
 			]),
 		});
 		expect(container.querySelector(".file-change pre.diff")).toBeNull();
-		const summary = container.querySelector(".file-change summary");
-		if (summary instanceof HTMLElement) summary.click();
-		await tick();
+		await fireEvent.click(
+			screen.getByRole("button", {
+				expanded: false,
+				name: /Edit.*long.txt.*Failed/u,
+			}),
+		);
 		const rows = Array.from(
 			container.querySelectorAll(".file-change pre.diff > .line"),
 			(line) => line.textContent ?? "",
 		);
-		expect(rows).toHaveLength(11);
-		expect(rows[0]).toBe("… 16 more lines");
-		expect(rows[1]).toBe("+line 16");
-		expect(rows[10]).toBe("+line 25");
+		expect(rows).toEqual(["@@ -0,0 +1,25 @@", ...body]);
 	});
 });

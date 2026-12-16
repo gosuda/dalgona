@@ -254,7 +254,7 @@ export class ConnectionDriver {
 						title: "dalgona web",
 						version: "0.1.0",
 					},
-					capabilities: null,
+					capabilities: { structuredAsk: true },
 				},
 				parseInitializeResponse,
 			);

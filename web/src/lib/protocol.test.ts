@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { rpcSocketUrl, tokenFromHash } from "./protocol.js";
+import { describe, expect, it, vi } from "vitest";
+import batch from "../../../internal/dal/tool/ask/testdata/transitions/client-batch.json";
+import { RpcClient, rpcSocketUrl, tokenFromHash } from "./protocol.js";
+import { QUESTION_METHOD } from "./types";
 
 describe("tokenFromHash", () => {
 	it("reads the token from the URL fragment", () => {
@@ -24,4 +26,57 @@ describe("rpcSocketUrl", () => {
 			"wss://example.com/rpc?token=a%26b%3Dc%2Bd%2Fe",
 		);
 	});
+});
+
+it("accepts a structured Ask through the socket and rejects a partial offer without delivering it", async () => {
+	const send = vi.fn();
+	const onQuestion = vi.fn();
+	const onError = vi.fn();
+	class Wire extends EventTarget {
+		static readonly OPEN = 1;
+		readonly readyState = 1;
+		send = send;
+		constructor() {
+			super();
+			queueMicrotask(() => {
+				this.dispatchEvent(new Event("open"));
+				for (const [id, params] of [
+					batch,
+					{ ...batch, serverTime: null },
+				].entries()) {
+					this.dispatchEvent(
+						new MessageEvent("message", {
+							data: JSON.stringify({
+								jsonrpc: "2.0",
+								method: QUESTION_METHOD,
+								id: `req-${id}`,
+								params,
+							}),
+						}),
+					);
+				}
+			});
+		}
+	}
+	vi.stubGlobal("WebSocket", Wire);
+	try {
+		const client = new RpcClient("ws://localhost", {
+			onQuestion,
+			onError,
+			onRequest: vi.fn(),
+			onNotification: vi.fn(),
+			onStateChange: vi.fn(),
+		});
+		await client.open();
+		expect(onQuestion).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: "req-0", expiresAt: batch.expiresAt }),
+		);
+		expect(onError).toHaveBeenCalledExactlyOnceWith("invalid question request");
+		expect(JSON.parse(send.mock.calls[0]?.[0])).toMatchObject({
+			id: "req-1",
+			error: { code: -32602 },
+		});
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });

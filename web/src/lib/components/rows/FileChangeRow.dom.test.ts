@@ -1,7 +1,6 @@
-import { cleanup, render } from "@testing-library/svelte";
-import { tick } from "svelte";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, test } from "vitest";
-import FileChangeRow from "#lib/components/rows/FileChangeRow.svelte";
+import ToolCard from "#lib/components/rows/ToolCard.svelte";
 import type { FileChange, TranscriptItem } from "#lib/types.ts";
 import { parseNotification } from "#lib/validation.ts";
 import { presentRow } from "#lib/verbosity.ts";
@@ -25,13 +24,20 @@ describe("file change row", () => {
 		});
 	}
 
-	test("a declined edit keeps every proposed target and reason without a diff", () => {
+	test("a declined edit keeps every proposed target and reason without a diff", async () => {
 		const notice = completion(declined);
 		if (notice?.type !== "itemCompleted") throw new Error("missing completion");
-		const { container } = render(FileChangeRow, {
+		const { container } = render(ToolCard, {
 			props: { item: notice.item, running: false, awaiting: new Set<string>() },
 		});
 		expect(container.textContent).toContain("Declined");
+		expect(container.textContent).not.toContain("next.md");
+		await fireEvent.click(
+			screen.getByRole("button", {
+				expanded: false,
+				name: /Edit.*notes.md.*Declined/u,
+			}),
+		);
 		expect(container.textContent).toContain("notes.md, next.md");
 		expect(container.textContent).toContain(declined.aggregatedOutput);
 		expect(container.querySelector("details")).toBeNull();
@@ -45,7 +51,7 @@ describe("file change row", () => {
 		expect(() => completion({ ...declined, ...invalid })).toThrow();
 	});
 
-	test("at medium shows 24 diff lines and says how many it hides", async () => {
+	test("expanding a long file reveals all lines without a second toggle", async () => {
 		const body = Array.from({ length: 80 }, (_, index) => `+line ${index + 1}`);
 		const change: FileChange = {
 			path: "long.txt",
@@ -62,7 +68,7 @@ describe("file change row", () => {
 			status: "completed",
 			review: null,
 		};
-		const { container } = render(FileChangeRow, {
+		const { container } = render(ToolCard, {
 			props: {
 				item,
 				running: false,
@@ -71,18 +77,13 @@ describe("file change row", () => {
 			},
 		});
 		expect(container.querySelector("pre.diff")).toBeNull();
-		const summary = container.querySelector("summary");
-		summary?.click();
-		await tick();
+		await fireEvent.click(
+			screen.getByRole("button", { expanded: false, name: /Edit.*long.txt/u }),
+		);
 		const rows = Array.from(
 			container.querySelectorAll("pre.diff > .line"),
 			(line) => line.textContent ?? "",
 		);
-		const text = rows.join("\n");
-		expect(rows).toHaveLength(25);
-		expect(rows[0]).toBe("@@ -0,0 +1,80 @@");
-		expect(rows[24]).toBe("… 57 more lines");
-		expect(text).toContain("+line 23");
-		expect(text).not.toContain("+line 24");
+		expect(rows).toEqual(["@@ -0,0 +1,80 @@", ...body]);
 	});
 });

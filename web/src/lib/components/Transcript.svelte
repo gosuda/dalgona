@@ -2,8 +2,6 @@
 import { type Component, onDestroy, tick, untrack } from "svelte";
 import ReviewView from "#lib/components/ReviewView.svelte";
 import AdvisorNote from "#lib/components/rows/AdvisorNote.svelte";
-import CommandCard from "#lib/components/rows/CommandCard.svelte";
-import FileChangeRow from "#lib/components/rows/FileChangeRow.svelte";
 import MessageRow from "#lib/components/rows/MessageRow.svelte";
 import PlanPanel from "#lib/components/rows/PlanPanel.svelte";
 import SubagentBlock from "#lib/components/rows/SubagentBlock.svelte";
@@ -15,6 +13,7 @@ import { handoffFocus, messageOrTranscript } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import {
 	initialScrollFollow,
+	itemKey,
 	onJumpToLatest,
 	onScrollPosition,
 	onScrollUpIntent,
@@ -25,27 +24,23 @@ import {
 } from "#lib/reducer.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import {
-	consequenceGroupSummary,
-	consequenceLabels,
-	createTranscriptGrouper,
 	findTranscriptMatches,
-	groupConsequence,
 	transcriptEntryKey,
+	transcriptRowKeys,
 } from "#lib/transcript.ts";
 import type {
 	EditReview,
 	OutputPage,
+	QuestionFact,
 	ThreadSummary,
 	TranscriptItem,
 	TurnPlan,
 	TurnStatus,
 } from "#lib/types.ts";
 import {
-	isFinishedEntry,
 	isLiveItem,
-	isToolGroup,
+	isPrivateAsk,
 	presentRow,
-	type TranscriptEntry,
 	type Verbosity,
 } from "#lib/verbosity.ts";
 
@@ -59,7 +54,7 @@ interface Props {
 	connected: boolean;
 	loading: boolean;
 	awaitingApproval: ReadonlySet<string>;
-	timedOutQuestions?: ReadonlySet<string>;
+	questionFacts?: ReadonlyMap<string, QuestionFact>;
 	childThreadIds: readonly string[];
 	threads: readonly ThreadSummary[];
 	userAgent: string | null;
@@ -82,8 +77,8 @@ const rowComponents: Record<TranscriptItem["kind"], Component<RowProps>> = {
 	userMessage: MessageRow,
 	agentMessage: MessageRow,
 	reasoning: ThinkingRow,
-	commandExecution: CommandCard,
-	fileChange: FileChangeRow,
+	commandExecution: ToolCard,
+	fileChange: ToolCard,
 	toolCall: ToolCard,
 	plan: TextRow,
 	advisorNote: AdvisorNote,
@@ -109,7 +104,7 @@ let {
 	onStart,
 	verbosity = "medium",
 	readOutput,
-	timedOutQuestions = new Set<string>(),
+	questionFacts,
 	onFork,
 	onRewind,
 	retryRemainingMs = null,
@@ -134,7 +129,6 @@ const announcement = $derived.by(() => {
 	if (turnStatus === "inProgress") return "Working";
 	return "";
 });
-const groupTranscript = createTranscriptGrouper();
 let paintedItems = $state.raw(untrack(() => items));
 let paintedThread = untrack(() => threadId);
 let paintFrame: number | undefined;
@@ -159,12 +153,30 @@ $effect.pre(() => {
 		paintedItems = items;
 	});
 });
-const base = $derived(streamBase(paintedItems));
-const entries = $derived(groupTranscript(base, verbosity));
-const tail = $derived(
-	base === paintedItems ? entries.at(-1) : paintedItems.at(-1),
+const entries = $derived(streamBase(paintedItems));
+const rowHistory = {};
+const rowKeys = $derived(transcriptRowKeys(entries, rowHistory));
+const tail = $derived(paintedItems.at(-1));
+let reviewKey = $state.raw<{
+	threadId: string | null;
+	key: (typeof rowKeys)[number];
+} | null>(null);
+const reviewIndex = $derived(
+	reviewKey === null || reviewKey.threadId !== threadId
+		? -1
+		: rowKeys.indexOf(reviewKey.key),
 );
-let reviewTarget = $state<TranscriptEntry | null>(null);
+const reviewTarget = $derived(paintedItems[reviewIndex] ?? null);
+$effect(() => {
+	if (reviewIndex < 0) reviewKey = null;
+});
+const ambiguousSpill = $derived(
+	reviewTarget !== null &&
+		"spill" in reviewTarget &&
+		entries.some(
+			(item, index) => index !== reviewIndex && item.id === reviewTarget?.id,
+		),
+);
 let searchOpen = $state(false);
 let searchQuery = $state("");
 let searchIndex = $state(0);
@@ -358,7 +370,6 @@ $effect(() => {
 	if (switched) {
 		followedThread = threadId;
 		followState = initialScrollFollow();
-		reviewTarget = null;
 		searchOpen = false;
 		searchQuery = "";
 		searchIndex = 0;
@@ -413,8 +424,9 @@ function trackFollowing(): void {
 	followState = onScrollPosition(current, target.scrollTop, distance);
 }
 
-function openReview(target: TranscriptEntry): void {
-	reviewTarget = target;
+function openReview(index: number): void {
+	const key = rowKeys[index];
+	reviewKey = key === undefined ? null : { threadId, key };
 }
 
 function validSearchOpener(element: Element | null): HTMLElement | null {
@@ -511,8 +523,10 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		viewport !== undefined && focused !== null && viewport.contains(focused);
 	const inComposer = focused !== null && focused.id === "prompt";
 	if (!inTranscript && !inComposer) return;
-	const latest = groupTranscript(items, verbosity).findLast(isFinishedEntry);
-	if (latest === undefined) return;
+	const latest = paintedItems.findLastIndex(
+		(item) => !isLiveItem(item) && !isPrivateAsk(item),
+	);
+	if (latest < 0) return;
 	event.preventDefault();
 	openReview(latest);
 }
@@ -589,72 +603,37 @@ function jumpToLatest(): void {
 				<p>Describe the task, the constraints, and what the agent should verify.</p>
 			</section>
 		{:else}
-			<ol class="items">
-				{#each entries as original, index (transcriptEntryKey(original, index))}
-					{@const entry = index === entries.length - 1 ? tail ?? original : original}
-					{@const key = transcriptEntryKey(entry, index)}
-					{@const isMatch = index === entries.length - 1 ? tailMatch === key : matchSet.has(key)}
-					{@const isCurrent = currentMatchKey === key}
-					{#if isToolGroup(entry)}
-						{@const consequence = groupConsequence(entry)}
+			{#key threadId}
+				<ol class="items">
+					{#each entries as original, index (rowKeys[index])}
+						{@const entry = index === entries.length - 1 ? tail ?? original : original}
+						{@const key = transcriptEntryKey(entry, index)}
+						{@const isMatch = index === entries.length - 1 ? tailMatch === key : matchSet.has(key)}
+						{@const Row = rowComponents[entry.kind]}
+						{@const uniqueAsk = isPrivateAsk(entry) && typeof rowKeys[index] === "string"}
 						<li
-							class="tool-group-row"
+							class:from-user={entry.kind === "userMessage"}
 							data-entry-key={key}
 							data-search-match={isMatch ? "true" : undefined}
-							data-search-current={isCurrent ? "true" : undefined}
+							data-search-current={currentMatchKey === key ? "true" : undefined}
 						>
-							<details class="tool-group-card">
-								<summary>
-									<span class="consequence-label" data-consequence={consequence}>
-										{consequenceLabels[consequence]}
-									</span>
-									<span class="tool-group">{consequenceGroupSummary(entry)}</span>
-								</summary>
-								<ol class="group-members">
-									{#each entry.items as member, memberIndex (transcriptEntryKey(member, memberIndex))}
-										{@const MemberRow = rowComponents[member.kind]}
-										<li>
-											<MemberRow
-												item={member}
-												{running}
-												awaiting={awaitingApproval}
-												{timedOutQuestions}
-												presentation={presentRow(member, "medium", isLiveItem(member))}
-												onOpen={() => openReview(member)}
-												{onInspectFlow}
-											/>
-										</li>
-									{/each}
-								</ol>
-							</details>
-							<button type="button" class="quiet" aria-label="Open full text" onclick={() => openReview(entry)}>Open</button>
+							<Row
+								item={entry}
+								{threadId}
+								{running}
+								awaiting={awaitingApproval}
+								questionFact={uniqueAsk ? questionFacts?.get(itemKey(entry.turnId, entry.id)) : undefined}
+								{onAnnounce}
+								presentation={presentRow(entry, verbosity, isLiveItem(entry))}
+								onOpen={() => openReview(index)}
+								{onFork}
+								{onRewind}
+								{onInspectFlow}
+							/>
 						</li>
-					{:else}
-						{@const Row = rowComponents[entry.kind]}
-						{@const presentation = presentRow(entry, verbosity, isLiveItem(entry))}
-						{#if presentation.mode !== "hidden"}
-							<li
-								class:from-user={entry.kind === "userMessage"}
-								data-entry-key={key}
-								data-search-match={isMatch ? "true" : undefined}
-								data-search-current={isCurrent ? "true" : undefined}
-							>
-								<Row
-									item={entry}
-									{running}
-									awaiting={awaitingApproval}
-									{timedOutQuestions}
-									{presentation}
-									onOpen={() => openReview(entry)}
-									{onFork}
-									{onRewind}
-									{onInspectFlow}
-								/>
-							</li>
-						{/if}
-					{/if}
-				{/each}
-			</ol>
+					{/each}
+				</ol>
+			{/key}
 		{/if}
 
 		{#if childThreadIds.length > 0}
@@ -679,7 +658,7 @@ function jumpToLatest(): void {
 		{/if}
 	</div>
 
-	<ReviewView target={reviewTarget} {readOutput} {onQuote} onClose={() => (reviewTarget = null)} />
+	<ReviewView target={reviewTarget} {ambiguousSpill} {readOutput} {onAnnounce} {onQuote} onClose={() => (reviewKey = null)} />
 </section>
 {#if showJump}
 	<div class="jump-bar">
@@ -766,61 +745,6 @@ function jumpToLatest(): void {
 
 	.from-user {
 		padding-inline-start: var(--space-8);
-	}
-
-	.tool-group-row {
-		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: var(--space-2);
-	}
-
-	.tool-group-card {
-		flex: 1 1 auto;
-		min-width: 0;
-		border: var(--border-width) solid var(--line);
-		border-radius: var(--radius-tag);
-		background: var(--surface);
-		padding: var(--space-2) var(--space-3);
-	}
-
-	.tool-group-card summary {
-		display: flex;
-		align-items: baseline;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-		cursor: pointer;
-	}
-
-	.consequence-label {
-		color: var(--dim);
-		font-family: var(--face-title);
-		font-size: var(--size-caption);
-		font-weight: var(--weight-control);
-		letter-spacing: var(--tracking-caption);
-		text-transform: uppercase;
-	}
-
-	.consequence-label[data-consequence="edit"] {
-		color: var(--accent-text);
-	}
-
-	.consequence-label[data-consequence="run"] {
-		color: var(--text);
-	}
-
-	.tool-group {
-		margin: 0;
-		color: var(--dim);
-		font-size: var(--size-small);
-	}
-
-	.group-members {
-		display: grid;
-		gap: var(--space-3);
-		list-style: none;
-		margin: var(--space-3) 0 0;
-		padding: 0;
 	}
 
 	.turn-outcome {
