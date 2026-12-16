@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -283,7 +284,7 @@ func binaryPlaceholder(mediaType string, body []byte, sourceLen, maxBytes int64)
 }
 
 func withNotice(text []byte, maxBytes int64) []byte {
-	return append(text[:len(text):len(text)], "\n[content truncated at "+strconv.FormatInt(maxBytes, 10)+" bytes. Increase max_bytes up to 16777216 or use a smaller source.]"...)
+	return append(slices.Clip(text), "\n[content truncated at "+strconv.FormatInt(maxBytes, 10)+" bytes. Increase max_bytes up to 16777216 or use a smaller source.]"...)
 }
 
 func trimPartialRune(data []byte) []byte {

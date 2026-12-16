@@ -236,7 +236,7 @@ func (h *routeHarness) serveEvents(w http.ResponseWriter, r *http.Request, t *te
 }
 
 func queryHas(query, key, value string) bool {
-	for _, part := range strings.Split(query, "&") {
+	for part := range strings.SplitSeq(query, "&") {
 		if part == key+"="+value {
 			return true
 		}
