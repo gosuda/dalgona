@@ -12,6 +12,9 @@ The exec server runs processes and filesystem operations through one `Local` run
 - Malformed JSON MUST produce error `-32700`. An unknown method MUST produce `-32601`. Invalid parameters MUST produce `-32602`.
 - A missing process MUST produce `-32001`. A missing file MUST produce `-32002`. Other operation failures MUST produce `-32000`.
 - The server MUST close the stream when cancellation ends the read operation. The client MUST wake every pending call when the stream closes.
+- The client MUST NOT send a request withdrawn while waiting for another writer.
+- If an interrupted write cannot finish its frame within one second, the client MUST close the stream. It MUST NOT replay the request.
+- An interrupt while waiting for a reply MUST leave the stream open for other requests.
 - When `TERM` fails because the stream closed, the caller MUST open one fresh connection if the runner can redial. That connection MUST open within 2 s. Over that connection, the caller MUST send `TERM`, poll, and `KILL`.
 
 ## Methods
