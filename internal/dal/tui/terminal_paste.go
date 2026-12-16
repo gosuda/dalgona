@@ -31,8 +31,11 @@ type terminalInputFile interface {
 
 type terminalPasteFile struct {
 	terminalInputFile
-	paste *terminalPasteReader
+	paste  *terminalPasteReader
+	pollID uintptr
 }
+
+func (f terminalPasteFile) Fd() uintptr { return f.pollID }
 
 func (f terminalPasteFile) Read(p []byte) (int, error) {
 	return f.paste.Read(p)
@@ -54,7 +57,7 @@ func openTerminalInput(source io.Reader) (terminalInput, error) {
 	input.paste = &terminalPasteReader{source: source}
 	input.stream = input.paste
 	if file, ok := source.(terminalInputFile); ok {
-		input.stream = terminalPasteFile{terminalInputFile: file, paste: input.paste}
+		input.stream = terminalPasteFile{terminalInputFile: file, paste: input.paste, pollID: file.Fd()}
 	}
 	return input, nil
 }
