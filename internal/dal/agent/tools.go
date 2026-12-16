@@ -633,6 +633,12 @@ func (w *worker) started(p *prepared, files []tool.FileChange) (event.ToolStarte
 		if fields, err = readArgFields(args); err != nil {
 			return event.ToolStarted{}, fmt.Errorf("invalid arguments for %s: %w", p.call.Name, err)
 		}
+		if fields.command, err = w.t.host.mask(fields.command); err != nil {
+			return event.ToolStarted{}, err
+		}
+		if fields.cwd, err = w.t.host.mask(fields.cwd); err != nil {
+			return event.ToolStarted{}, err
+		}
 	}
 	args, blob, err := w.t.host.rawPayload(args)
 	if err != nil {

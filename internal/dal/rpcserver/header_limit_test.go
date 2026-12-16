@@ -10,7 +10,7 @@ import (
 )
 
 func testHeader(it rpc.Item) (rpc.ItemHeader, error) {
-	return itemHeader(it, nil, func(field itemField) (rpc.ContentReference, error) {
+	return (&server{}).itemHeader(it, nil, func(field itemField) (rpc.ContentReference, error) {
 		return fieldReference(rpc.ContentSource{Kind: sourceLive, StreamID: "stream"}, "content-"+field.name, field)
 	})
 }

@@ -81,7 +81,7 @@ type paramsBody struct {
 	Contents []rpc.ContentReference    `json:"contents"`
 }
 
-func itemFields(it rpc.Item, blobs fieldBlobs) (map[string]jsontext.Value, []itemField, error) {
+func (s *server) itemFields(it rpc.Item, blobs fieldBlobs) (map[string]jsontext.Value, []itemField, error) {
 	raw, err := rpc.Marshal(it)
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode item %s: %w", it.ID, err)
@@ -97,16 +97,36 @@ func itemFields(it rpc.Item, blobs fieldBlobs) (map[string]jsontext.Value, []ite
 	for _, name := range slices.Sorted(maps.Keys(blobs)) {
 		delete(metadata, name)
 		fields = slices.DeleteFunc(fields, func(field itemField) bool { return field.name == name })
-		fields = append(fields, itemField{name: name, encoding: blobEncoding(name), blob: blobs[name]})
+		fields = append(fields, s.blobField(name, blobs[name]))
 	}
 	return metadata, fields, nil
 }
 
-func blobEncoding(name string) string {
-	if name == fieldArguments {
-		return encodingJSON
+func (s *server) blobField(name string, blob *event.BlobRef) itemField {
+	if name != fieldArguments {
+		return itemField{name: name, encoding: encodingUTF8, blob: blob}
 	}
-	return encodingUTF8
+	if blob.Bytes <= contentMaxLimit {
+		raw, err := s.loadArgumentBlob(blob)
+		if err == nil {
+			return itemField{name: name, encoding: encodingJSON, data: maskedArguments(raw, s.host.Auth())}
+		}
+	}
+	return itemField{name: name, encoding: encodingJSON, data: []byte(argumentsUnavailable)}
+}
+
+func (s *server) loadArgumentBlob(blob *event.BlobRef) ([]byte, error) {
+	if blob.Bytes <= 0 || blob.Bytes > patchArgumentLimit {
+		return nil, rpc.NativeKind(rpc.ErrorLimitExceeded)
+	}
+	raw, err := s.blobRange(blob, byteRange{limit: blob.Bytes})
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) != blob.Bytes || digestOf(raw) != blob.Blob {
+		return nil, errContentDrift
+	}
+	return raw, nil
 }
 
 func splitMembers(kind string, raw jsontext.Value, skip map[string]bool) (map[string]jsontext.Value, []itemField, error) {
@@ -212,8 +232,8 @@ func digestOf(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func itemHeader(it rpc.Item, blobs fieldBlobs, reference func(itemField) (rpc.ContentReference, error)) (rpc.ItemHeader, error) {
-	metadata, fields, err := itemFields(it, blobs)
+func (s *server) itemHeader(it rpc.Item, blobs fieldBlobs, reference func(itemField) (rpc.ContentReference, error)) (rpc.ItemHeader, error) {
+	metadata, fields, err := s.itemFields(it, blobs)
 	if err != nil {
 		return rpc.ItemHeader{}, err
 	}
@@ -260,8 +280,11 @@ func fieldReference(source rpc.ContentSource, contentID string, field itemField)
 	}, nil
 }
 
-func fieldOfItem(it rpc.Item, blobs fieldBlobs, name string) (itemField, bool, error) {
-	_, fields, err := itemFields(it, blobs)
+func (s *server) fieldOfItem(it rpc.Item, blobs fieldBlobs, name string) (itemField, bool, error) {
+	if blob := blobs[name]; blob != nil {
+		return s.blobField(name, blob), true, nil
+	}
+	_, fields, err := s.itemFields(it, nil)
 	if err != nil {
 		return itemField{}, false, err
 	}
@@ -667,7 +690,7 @@ func (s *server) nativeItem(w *watch, method, turnID string, it *rpc.Item, at in
 	native := s.native.Load()
 	threadID := w.thread.ID()
 	var issued []*liveRef
-	header, err := itemHeader(*it, w.tracker.blobs[it.ID], func(field itemField) (rpc.ContentReference, error) {
+	header, err := s.itemHeader(*it, w.tracker.blobs[it.ID], func(field itemField) (rpc.ContentReference, error) {
 		ref := &liveRef{
 			threadID: threadID, turnID: turnID, itemID: it.ID, field: field.name, head: w.head,
 			blob: field.blob, spill: field.spill, total: field.total(), digest: field.digest(),
@@ -854,7 +877,7 @@ func (s *server) liveField(ctx context.Context, ref liveRef) (itemField, error) 
 	if !ok {
 		return itemField{}, errContentDrift
 	}
-	field, ok, err := fieldOfItem(it, blobs, ref.field)
+	field, ok, err := s.fieldOfItem(it, blobs, ref.field)
 	if err != nil || !ok || field.total() != ref.total || field.digest() != ref.digest {
 		return itemField{}, errors.Join(errContentDrift, err)
 	}

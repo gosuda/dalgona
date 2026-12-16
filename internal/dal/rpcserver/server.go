@@ -310,6 +310,7 @@ func (s *server) watching(id string) bool {
 
 func (s *server) newTracker(id string) *tracker {
 	t := newTracker(id, s.host.Blob, s.childCwd, s.host.KeywordMatches, s.log)
+	t.loadArgs = s.loadArgumentBlob
 	t.price = s.host.PriceOf
 	t.pathMasker = s.host.Auth()
 	return t

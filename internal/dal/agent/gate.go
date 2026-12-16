@@ -172,7 +172,7 @@ func (a *Action) maskCommands(gc gateCall, mask func(string) string) {
 	case tool.ClassExec:
 		a.maskExec(gc.command, mask)
 	case tool.ClassRemote:
-		decoded, ok := maskRemoteArgs(gc.args, mask)
+		decoded, ok := MaskJSONStrings(gc.args, mask)
 		if !ok {
 			a.maskFailed = true
 			return
@@ -214,7 +214,7 @@ func (a *Action) maskExec(command string, mask func(string) string) {
 	}
 }
 
-func maskRemoteArgs(args jsontext.Value, mask func(string) string) (string, bool) {
+func MaskJSONStrings(args jsontext.Value, mask func(string) string) (string, bool) {
 	decoder := jsontext.NewDecoder(bytes.NewReader(args))
 	var out []byte
 	var copied int64
