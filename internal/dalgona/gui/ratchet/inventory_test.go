@@ -119,8 +119,8 @@ func fieldNames(names []*ast.Ident) string {
 }
 
 func (s source) controlSite(n ast.Node, parents []ast.Node) (string, ast.Node) {
-	for i := len(parents) - 1; i >= 0; i-- {
-		switch p := parents[i].(type) {
+	for _, parent := range slices.Backward(parents) {
+		switch p := parent.(type) {
 		case *ast.StarExpr, *ast.ArrayType, *ast.MapType, *ast.ParenExpr:
 			n = p
 		case *ast.Field:

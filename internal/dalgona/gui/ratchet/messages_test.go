@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -52,8 +53,7 @@ func (s source) joinsText(n ast.Node) bool {
 }
 
 func (s source) nestedJoin(parents []ast.Node) bool {
-	for i := len(parents) - 1; i >= 0; i-- {
-		parent := parents[i]
+	for _, parent := range slices.Backward(parents) {
 		if _, ok := parent.(*ast.ParenExpr); ok {
 			continue
 		}
