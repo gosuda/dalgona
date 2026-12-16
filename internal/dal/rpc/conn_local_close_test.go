@@ -47,6 +47,23 @@ func (r *errorOnRead) Close() error {
 	return nil
 }
 
+func readFailureLog(t *testing.T, readErr error) string {
+	t.Helper()
+	var log safeBuffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	defer slog.SetDefault(previous)
+
+	rwc := &errorOnRead{err: readErr, closed: make(chan struct{})}
+	NewConn(t.Context(), rwc, nil)
+	select {
+	case <-rwc.closed:
+	case <-time.After(waitLimit):
+		t.Fatal("connection did not close within deadline")
+	}
+	return log.String()
+}
+
 func TestLocalCloseIsNotLoggedAsReadFailure(t *testing.T) {
 	reader, writer, err := os.Pipe()
 	if err != nil {
@@ -64,19 +81,7 @@ func TestLocalCloseIsNotLoggedAsReadFailure(t *testing.T) {
 		{"file", closedFile},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var log safeBuffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-			t.Cleanup(func() { slog.SetDefault(previous) })
-
-			rwc := &errorOnRead{err: tc.err, closed: make(chan struct{})}
-			NewConn(t.Context(), rwc, nil)
-			select {
-			case <-rwc.closed:
-			case <-time.After(waitLimit):
-				t.Fatal("connection did not close within deadline")
-			}
-			if out := log.String(); strings.Contains(out, "rpc: read failure") {
+			if out := readFailureLog(t, tc.err); strings.Contains(out, "rpc: read failure") {
 				t.Fatalf("a transport this client closed was logged as a read failure: %s", out)
 			}
 		})
@@ -84,20 +89,8 @@ func TestLocalCloseIsNotLoggedAsReadFailure(t *testing.T) {
 }
 
 func TestUnexpectedReadFailureIsLogged(t *testing.T) {
-	var log safeBuffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-
 	readErr := errors.New("simulated network read failure")
-	rwc := &errorOnRead{err: readErr, closed: make(chan struct{})}
-	NewConn(t.Context(), rwc, nil)
-	select {
-	case <-rwc.closed:
-	case <-time.After(waitLimit):
-		t.Fatal("connection did not close within deadline")
-	}
-	out := log.String()
+	out := readFailureLog(t, readErr)
 	if !strings.Contains(out, "rpc: read failure") {
 		t.Fatalf("expected read failure log, got: %s", out)
 	}
