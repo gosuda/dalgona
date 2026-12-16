@@ -102,6 +102,7 @@ func TestReviewCommandCannotSubmitThroughHiddenPrompt(t *testing.T) {
 	t.Parallel()
 	for _, key := range []tea.KeyPressMsg{press(tea.KeyEnter, 0, ""), press(tea.KeyEnter, tea.ModAlt, "")} {
 		t.Run(key.String(), func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				caller := new(fakeCaller)
 				m, _ := drive(t, runningModel(caller), tea.WindowSizeMsg{Width: 80, Height: 24})

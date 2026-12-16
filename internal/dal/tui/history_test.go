@@ -1310,6 +1310,7 @@ func TestHistoryOwnsInputAbovePanelCommand(t *testing.T) {
 	esc := press(tea.KeyEscape, 0, "")
 	for _, action := range []string{"load", "cancel"} {
 		t.Run(action, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				caller := new(fakeCaller)
 				m := panelPicker(t, caller)

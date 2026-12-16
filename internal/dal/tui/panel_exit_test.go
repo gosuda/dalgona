@@ -59,6 +59,7 @@ func TestReviewCommandDoesNotActOnUnderlyingDecision(t *testing.T) {
 	t.Parallel()
 	for _, panel := range []string{"approval", "confirmation"} {
 		t.Run(panel, func(t *testing.T) {
+			t.Parallel()
 			answer := make(chan requestAnswer, 1)
 			m, pending := exitDecisionModel(t, panel, answer)
 			m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -87,11 +88,13 @@ func TestReviewCommandNeverRunsInShell(t *testing.T) {
 	t.Parallel()
 	for _, prefix := range []string{"!", "!!"} {
 		t.Run(prefix+" Enter", func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				checkReviewShellCommand(t, prefix, "/exit", tea.KeyEnter)
 			})
 		})
 		t.Run(prefix+" Esc", func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				checkReviewShellCommand(t, prefix, "/ex", tea.KeyEscape)
 			})

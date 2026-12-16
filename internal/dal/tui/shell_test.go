@@ -194,6 +194,7 @@ func TestReviewShellCommandCannotBecomePrompt(t *testing.T) {
 		for _, prefix := range []string{"!", "!!"} {
 			for _, key := range []tea.KeyPressMsg{press(tea.KeyEnter, 0, ""), press(tea.KeyEnter, tea.ModAlt, "")} {
 				t.Run(state+"/"+prefix+"/"+key.String(), func(t *testing.T) {
+					t.Parallel()
 					synctest.Test(t, func(t *testing.T) {
 						checkEditedReviewShellCommand(t, state, prefix, key)
 					})

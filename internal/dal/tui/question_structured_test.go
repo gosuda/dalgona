@@ -350,6 +350,7 @@ func TestReviewCommandDoesNotChooseSteeringForIncomingQuestion(t *testing.T) {
 		{"existing draft", "read", []string{"esc", "y", "tab"}, "ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				caller := new(fakeCaller)
 				m, _ := drive(t, runningModel(caller), tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -456,6 +457,7 @@ func TestReviewCommandKeepsQuestionEditorsSeparate(t *testing.T) {
 		{"basic", freeTextQuestion("basic")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			m, _ := drive(t, runningModel(new(fakeCaller)), tea.WindowSizeMsg{Width: 80, Height: 24})
 			m = typeKeys(t, m, "read")
 			m = askKeys(t, m, "left")
