@@ -90,6 +90,8 @@ func lastDelivery(items []Envelope) string {
 	return items[len(items)-1].DeliveryID
 }
 
+const relayFixtureKey = "relay-secret"
+
 func signedEnvelope(secret, id, event string, body []byte, at time.Time) Envelope {
 	return Envelope{
 		DeliveryID: id,
@@ -101,25 +103,24 @@ func signedEnvelope(secret, id, event string, body []byte, at time.Time) Envelop
 	}
 }
 
-func testRelayIntake(t *testing.T, server *httptest.Server, store IntakeStore, secret string) *RelayIntake {
+func testRelayIntake(t *testing.T, server *httptest.Server, store IntakeStore) *RelayIntake {
 	t.Helper()
 	client, err := NewRelayClient(server.URL, "relay-token", server.Client())
 	if err != nil {
 		t.Fatalf("NewRelayClient: %v", err)
 	}
-	return NewRelayIntake(client, secret, store, time.Now, nil)
+	return NewRelayIntake(client, relayFixtureKey, store, time.Now, nil)
 }
 
 func TestRelayAckAfterDurability(t *testing.T) {
-	secret := "relay-secret"
 	now := time.Now()
 	items := []Envelope{
-		signedEnvelope(secret, "delivery-1", "issues", []byte(`{"action":"opened"}`), now),
-		signedEnvelope(secret, "delivery-2", "issue_comment", []byte(`{"action":"created"}`), now),
+		signedEnvelope(relayFixtureKey, "delivery-1", "issues", []byte(`{"action":"opened"}`), now),
+		signedEnvelope(relayFixtureKey, "delivery-2", "issue_comment", []byte(`{"action":"created"}`), now),
 	}
 	harness := newRelayHarness(t, items)
 	store := &fakeIntakeStore{failAfter: -1}
-	intake := testRelayIntake(t, harness.server, store, secret)
+	intake := testRelayIntake(t, harness.server, store)
 
 	next, err := intake.PollOnce(context.Background(), "")
 	if err != nil {
@@ -140,16 +141,15 @@ func TestRelayAckAfterDurability(t *testing.T) {
 }
 
 func TestRelayAckHoldsUndurableTail(t *testing.T) {
-	secret := "relay-secret"
 	now := time.Now()
 	items := []Envelope{
-		signedEnvelope(secret, "delivery-1", "issues", []byte(`{"action":"opened"}`), now),
-		signedEnvelope(secret, "delivery-2", "issue_comment", []byte(`{"action":"created"}`), now),
-		signedEnvelope(secret, "delivery-3", "issues", []byte(`{"action":"closed"}`), now),
+		signedEnvelope(relayFixtureKey, "delivery-1", "issues", []byte(`{"action":"opened"}`), now),
+		signedEnvelope(relayFixtureKey, "delivery-2", "issue_comment", []byte(`{"action":"created"}`), now),
+		signedEnvelope(relayFixtureKey, "delivery-3", "issues", []byte(`{"action":"closed"}`), now),
 	}
 	harness := newRelayHarness(t, items)
 	store := &fakeIntakeStore{failAfter: 1}
-	intake := testRelayIntake(t, harness.server, store, secret)
+	intake := testRelayIntake(t, harness.server, store)
 
 	next, err := intake.PollOnce(context.Background(), "")
 	if err == nil {
@@ -170,12 +170,11 @@ func TestRelayAckHoldsUndurableTail(t *testing.T) {
 }
 
 func TestRelayRejectsForgedEnvelopeWithoutAck(t *testing.T) {
-	secret := "relay-secret"
 	now := time.Now()
 	forged := signedEnvelope("attacker", "delivery-9", "issues", []byte(`{"action":"opened"}`), now)
 	harness := newRelayHarness(t, []Envelope{forged})
 	store := &fakeIntakeStore{failAfter: -1}
-	intake := testRelayIntake(t, harness.server, store, secret)
+	intake := testRelayIntake(t, harness.server, store)
 
 	if _, err := intake.PollOnce(context.Background(), ""); err != nil {
 		t.Fatalf("PollOnce: %v", err)
@@ -192,12 +191,11 @@ func TestRelayRejectsForgedEnvelopeWithoutAck(t *testing.T) {
 }
 
 func TestRelayPollAdmitsMaximumSizeWebhook(t *testing.T) {
-	secret := "relay-secret"
 	body := bytes.Repeat([]byte("x"), maxWebhookBody)
-	envelope := signedEnvelope(secret, "delivery-max", "issues", body, time.Now())
+	envelope := signedEnvelope(relayFixtureKey, "delivery-max", "issues", body, time.Now())
 	harness := newRelayHarness(t, []Envelope{envelope})
 	store := &fakeIntakeStore{failAfter: -1}
-	intake := testRelayIntake(t, harness.server, store, secret)
+	intake := testRelayIntake(t, harness.server, store)
 
 	if _, err := intake.PollOnce(context.Background(), ""); err != nil {
 		t.Fatalf("PollOnce: %v", err)
@@ -229,12 +227,11 @@ func awaitAckWhileRunning(t *testing.T, harness *relayHarness, stopped <-chan er
 }
 
 func TestRelayRunSurvivesFailedPoll(t *testing.T) {
-	secret := "relay-secret"
-	envelope := signedEnvelope(secret, "delivery-1", "issues", []byte(`{"action":"opened"}`), time.Now())
+	envelope := signedEnvelope(relayFixtureKey, "delivery-1", "issues", []byte(`{"action":"opened"}`), time.Now())
 	harness := newRelayHarness(t, []Envelope{envelope})
 	harness.failed = 1
 	store := &fakeIntakeStore{failAfter: -1}
-	intake := testRelayIntake(t, harness.server, store, secret)
+	intake := testRelayIntake(t, harness.server, store)
 	intake.Period = 5 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
