@@ -167,7 +167,7 @@ func assertSingleAndDuplicateAgentDock(t *testing.T, m model, idleHeight int) mo
 	if len(m.dockLines()) != idleHeight {
 		t.Fatalf("1-agent dock height = %d, want %d (0 shift)", len(m.dockLines()), idleHeight)
 	}
-	assertContains(t, stripANSI(m.bandRow()), "Agents · 0 waiting · 1 working")
+	assertContains(t, stripANSI(m.bandRow()), "Agents   1 Working   0 Waiting   0 Failed")
 
 	m, dupCmd := drive(t, m, newNotification(rpc.MethodTopologyUpdated, jsontext.Value(oneAgent)))
 	if dupCmd != nil || m.live.subagents.timerActive {
@@ -188,7 +188,7 @@ func assertFiveAndFailedAgentDock(t *testing.T, m model, idleHeight int) model {
 	if len(m.dockLines()) != idleHeight {
 		t.Fatalf("5-agent dock height = %d, want %d (0 shift)", len(m.dockLines()), idleHeight)
 	}
-	assertContains(t, stripANSI(m.bandRow()), "Agents · 2 waiting · 3 working")
+	assertContains(t, stripANSI(m.bandRow()), "Agents   3 Working   2 Waiting   0 Failed")
 	assertNoBackgroundSGR(t, "dock band", m.bandRow())
 
 	withFailure := `{"threadId":"t1","recipe":"swarm","activeCount":3,"doneCount":0,"failedCount":1,"d2Source":"","nodes":[` +
@@ -201,8 +201,8 @@ func assertFiveAndFailedAgentDock(t *testing.T, m model, idleHeight int) model {
 		t.Fatalf("failed-agent dock height = %d, want %d (0 shift)", len(m.dockLines()), idleHeight)
 	}
 	band := m.bandRow()
-	assertContains(t, stripANSI(band), "Agents · 1 waiting · 2 working · 1 failed")
-	if !strings.Contains(band, m.screen.theme.paintBold(roleFailedText, "1 failed")) {
+	assertContains(t, stripANSI(band), "Agents   2 Working   1 Waiting   1 Failed")
+	if !strings.Contains(band, m.screen.theme.paintBold(roleFailedText, "1 Failed")) {
 		t.Fatalf("failed count not painted bold failed-text: %q", band)
 	}
 	assertNoBackgroundSGR(t, "failed dock band", band)
@@ -288,8 +288,12 @@ func TestTopologyUpdatedStrictFlatDecodingDropsLegacyNested(t *testing.T) {
 	}
 	assertContains(t, m.agentsCapsuleText(), "Agents · 1 waiting · 1 working")
 
+	before := bandRowOf(m)
 	foreign := `{"threadId":"other-thread","recipe":"foreign","activeCount":1,"doneCount":0,"failedCount":0,"d2Source":"","nodes":[{"id":"x","label":"x","state":"running"}],"edges":[]}`
 	m, _ = drive(t, m, newNotification(rpc.MethodTopologyUpdated, jsontext.Value(foreign)))
+	if got := bandRowOf(m); got != before {
+		t.Fatalf("foreign topology changed worker counts: %q -> %q", before, got)
+	}
 	if m.live.topology.Recipe != "teamwork" {
 		t.Fatalf("foreign thread topology overwrote active thread: %+v", m.live.topology)
 	}

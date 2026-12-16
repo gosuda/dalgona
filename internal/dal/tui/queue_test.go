@@ -44,7 +44,7 @@ func TestQueueCountIsFixedField(t *testing.T) {
 	if twelve := column(m); twelve != one {
 		t.Fatalf("free text starts at column %d with twelve queued, want %d as with one", twelve, one)
 	}
-	if band := ansi.Strip(m.bandRow()); !strings.Contains(band, "+ 12") {
+	if band := ansi.Strip(m.bandRow()); !strings.Contains(band, "+12 queued") {
 		t.Fatalf("band %q does not show the queue count 12", band)
 	}
 }

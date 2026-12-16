@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -165,6 +166,9 @@ func (m *model) statusLegend() []string {
 	left, right := m.bandSegments()
 	lines := make([]string, 0, len(left)+len(right))
 	for _, seg := range slices.Concat(left, right) {
+		if seg.text == "" {
+			continue
+		}
 		lines = append(lines, m.screen.dockTheme().paint(roleDim, m.legendLine(seg)))
 	}
 	return lines
@@ -181,7 +185,8 @@ func (m *model) legendIconValue(seg segment) (string, string) {
 	case "machine", "model", "mark", "cost":
 		return "", strings.TrimSpace(seg.text)
 	case "effort":
-		return seg.text, m.thread.effort
+		effort, _ := m.effectiveEffort()
+		return seg.text, cmp.Or(effort, seg.text)
 	case "approval":
 		return seg.text, m.thread.approvalMode
 	case "sandbox":

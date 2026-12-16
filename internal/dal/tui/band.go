@@ -26,8 +26,8 @@ var nerdFontName = regexp.MustCompile(`(?i:nerd ?font)|NF[MP]?(-|$)`)
 var moonGlyphs = [moonSteps + 1]rune{0xE38D, 0xE38E, 0xE38F, 0xE390, 0xE391, 0xE392, 0xE393, 0xE394, 0xE395, 0xE396, 0xE397, 0xE398, 0xE399, 0xE39A, 0xE39B}
 
 type segment struct {
-	id, text string
-	rank     int
+	id, text, full string
+	cells          int
 }
 
 func (m *model) iconSet() *iconSet {
@@ -46,52 +46,74 @@ func (s *screenState) iconSet() *iconSet {
 }
 
 func (m *model) bandRow() string {
+	s := &m.screen
+	room := terminalWidth(s.width)
 	left, right := m.bandSegments()
-	plain := renderBand(&m.screen, left, right, m.screen.width)
-	th := m.screen.dockTheme()
-	if m.live.subagents.failed > 0 {
-		failedWord := fmt.Sprintf("%d failed", m.live.subagents.failed)
-		if before, after, ok := strings.Cut(plain, failedWord); ok {
-			return th.paint(roleDim, before) + th.paintBold(roleFailedText, failedWord) + th.paint(roleDim, after)
-		}
+	left, right, gap := s.fitBand(left, right, room)
+	if s.hits != nil {
+		s.hits.band(s, left, room)
 	}
-	return th.paint(roleDim, plain)
+	var row strings.Builder
+	for i, item := range left {
+		if i > 0 {
+			row.WriteByte(' ')
+		}
+		row.WriteString(item.text)
+	}
+	end := row.Len()
+	for _, item := range right {
+		row.WriteString(strings.Repeat(" ", gap))
+		row.WriteString(item.text)
+		gap = 1
+	}
+	plain := strings.TrimRight(row.String(), " ")
+	th := s.dockTheme()
+	if m.live.subagents.failed == 0 || left[len(left)-1].id != "agents" {
+		return th.paint(roleDim, plain)
+	}
+	prefix, _, _ := strings.CutLast(plain[:end], " ")
+	start := strings.LastIndexByte(prefix, ' ') + 1
+	return th.paint(roleDim, plain[:start]) + th.paintBold(roleFailedText, plain[start:end]) + th.paint(roleDim, plain[end:])
+}
+
+func bandText(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(sanitizeText(text), "\n", " "), "\t", " ")
 }
 
 func (m *model) bandSegments() (left, right []segment) {
 	icons := m.iconSet()
-	hidden := m.screen.statusHide
-	add := func(list []segment, id, text string, rank int) []segment {
-		if text == "" || slices.Contains(hidden, id) {
-			return list
+	add := func(group []segment, item segment) []segment {
+		if item.text == "" && item.cells == 0 || slices.Contains(m.screen.statusHide, item.id) {
+			return group
 		}
-		return append(list, segment{id: id, text: text, rank: rank})
+		return append(group, item)
 	}
+	left = make([]segment, 0, 9)
+	right = make([]segment, 0, 3)
 	if m.conn.machine != "" {
-		suffix := " [" + m.conn.machinePhase + "]"
 		name := m.conn.machine
 		if m.conn.remote != "" {
-			name = "@" + sanitizeText(m.conn.remote)
+			name = "@" + m.conn.remote
 		}
-		if cells := terminalWidth(m.screen.width) - len(suffix); cells >= 4 {
-			name = m.screen.fit(name, cells)
-		}
-		left = append(left, segment{id: "machine", text: name + suffix})
+		left = append(left, segment{id: "machine", text: bandText(name) + " [" + bandText(m.conn.machinePhase) + "]"})
 	}
-	left = append(left, segment{id: "model", text: cmp.Or(sanitizeText(m.thread.modelName), "default")})
-	left = add(left, "effort", m.effortText(icons), 6)
+	left = append(left, segment{id: "model", text: cmp.Or(bandText(m.thread.modelName), "default")})
+	left = add(left, m.bandEffort(icons))
 	mode := m.thread.approvalMode
 	if m.thread.id == "" {
 		mode = cmp.Or(mode, m.prefs["approval"])
 	}
-	left = add(left, "approval", icons.approval[mode], 0)
-	left = add(left, "sandbox", m.sandboxText(icons), 0)
-	left = add(left, "folder", m.folderText(icons), 2)
-	left = add(left, "queue", queueText(icons, len(m.queue)), 3)
-	left = add(left, "agents", m.agentsCapsuleText(), 4)
-	right = add(nil, "cost", m.costText(), 5)
-	right = add(right, "context", m.contextText(icons), 0)
-	right = add(right, "mark", m.conn.product, 7)
+	glyph := icons.approval[mode]
+	left = add(left, segment{id: "approval", text: glyph, full: glyph + " " + mode})
+	left = add(left, m.bandSandbox(icons))
+	left = add(left, segment{id: "folder", text: m.folderText(icons)})
+	left = add(left, bandQueue(icons, len(m.queue)))
+	if m.live.subagents.rendered != "" {
+		left = append(left, m.bandAgents())
+	}
+	right = add(right, segment{id: "cost", text: m.costText()})
+	right = add(right, m.bandContext(icons))
+	right = add(right, segment{id: "mark", text: bandText(m.conn.product)})
 	return left, right
 }
 
@@ -110,51 +132,64 @@ func (m model) candyState() candyState {
 	return m.thread.candy
 }
 
-func (m *model) effortText(icons *iconSet) string {
+const autoEffort = "auto"
+
+func (m *model) bandEffort(icons *iconSet) segment {
 	levels := m.thread.levels[m.thread.modelName]
-	if len(levels) == 0 {
-		return ""
+	hasAuto := len(levels) > 0 && levels[0] == autoEffort
+	if hasAuto {
+		levels = levels[1:]
 	}
+	if len(levels) < 2 {
+		return segment{}
+	}
+	effort, auto := m.effectiveEffort()
+	cells := 0
+	for _, glyph := range icons.effort {
+		cells = max(cells, m.screen.cells(glyph))
+	}
+	if hasAuto || auto || m.thread.effort == autoEffort {
+		cells += m.screen.cells(autoEffort + icons.separator)
+	}
+	return segment{id: "effort", text: icons.effortText(levels, effort, auto), cells: cells}
+}
+
+func (m *model) effectiveEffort() (string, bool) {
 	effort := m.thread.effort
 	auto := effort == autoEffort
-	if m.thread.turnEffort != nil && m.thread.turnID != "" {
+	if m.thread.turnID != "" && m.thread.turnEffort != nil {
 		effort, auto = *m.thread.turnEffort, m.thread.turnEffortAuto
-	} else if m.thread.turnID != "" && !auto {
-		return ""
+	} else if m.thread.turnID != "" || m.thread.turnSent {
+		effort = ""
 	}
-	glyph := effortGlyph(icons, levels, effort)
-	switch {
-	case !auto:
+	return effort, auto
+}
+
+func (icons *iconSet) effortText(levels []string, effort string, auto bool) string {
+	glyph := ""
+	if rank := slices.Index(levels, effort); rank >= 0 {
+		glyph = icons.effort[int(math.Round(float64(rank*3)/float64(len(levels)-1)))]
+	}
+	if !auto {
 		return glyph
-	case glyph == "":
+	}
+	if glyph == "" {
 		return autoEffort
 	}
 	return autoEffort + icons.separator + glyph
 }
 
-const autoEffort = "auto"
-
-func effortGlyph(icons *iconSet, supported []string, effort string) string {
-	levels := supported
-	if len(levels) > 0 && levels[0] == autoEffort {
-		levels = levels[1:]
-	}
-	rank := slices.Index(levels, effort)
-	if len(levels) < 2 || rank < 0 {
-		return ""
-	}
-	return icons.effort[int(math.Round(float64(rank*3)/float64(len(levels)-1)))]
-}
-
-func (m *model) sandboxText(icons *iconSet) string {
-	glyph := icons.sandbox[m.sandboxStatus()]
+func (m *model) bandSandbox(icons *iconSet) segment {
+	mode := m.sandboxStatus()
+	glyph := icons.sandbox[mode]
 	if glyph == "" {
-		return ""
+		return segment{}
 	}
+	suffix := ""
 	if m.outerSandbox() {
-		return glyph + " outer"
+		suffix = " outer"
 	}
-	return glyph
+	return segment{id: "sandbox", text: glyph + suffix, full: glyph + " " + strings.TrimSuffix(mode, "-write") + suffix}
 }
 
 func (m *model) folderText(icons *iconSet) string {
@@ -162,17 +197,22 @@ func (m *model) folderText(icons *iconSet) string {
 	if dir == "" {
 		return ""
 	}
-	return icons.folder + " " + m.screen.fit(sanitizeText(filepath.Base(dir)), folderNameCells)
+	return icons.folder + " " + m.screen.fit(bandText(filepath.Base(dir)), folderNameCells)
 }
 
-func queueText(icons *iconSet, n int) string {
+func bandQueue(icons *iconSet, n int) segment {
 	if n == 0 {
-		return ""
+		return segment{}
 	}
+	count := numberText(n)
+	pad := strings.Repeat(" ", 3-len(count))
+	var text string
 	if icons.nerd {
-		return fmt.Sprintf("%s %3d", icons.queue, n)
+		text = icons.queue + " " + pad + count
+	} else {
+		text = pad + icons.queue + count
 	}
-	return fmt.Sprintf("%s%3d", icons.queue, n)
+	return segment{id: "queue", text: text, full: text + " queued"}
 }
 
 func (m *model) costText() string {
@@ -201,97 +241,129 @@ func formatCost(micros int64, partial bool) string {
 	return text
 }
 
-func (m *model) contextText(icons *iconSet) string {
+func (m *model) bandContext(icons *iconSet) segment {
 	fraction, ok := contextFraction(m.thread.usage)
 	if !ok {
-		return ""
+		return segment{}
 	}
-	field := fmt.Sprintf("%3d%%", int(math.Round(fraction*100)))
+	value := fmt.Sprintf("%d%%", int(math.Round(fraction*100)))
+	prefix := strings.Repeat(" ", 4-len(value))
 	if glyph := icons.context(fraction); glyph != "" {
-		return glyph + " " + field
+		prefix = glyph + " " + prefix
 	}
-	return field
+	return segment{id: "context", text: prefix + value, full: prefix + "Context " + value}
 }
 
-func renderBand(s *screenState, left, right []segment, width int) string {
-	room := terminalWidth(width)
-	for bandCells(s, left, right) > room {
-		var ok bool
-		left, right, ok = dropLowest(left, right)
-		if !ok {
-			break
+func (s *screenState) bandExtent(group []segment) int {
+	cells := len(group)
+	for i := range group {
+		item := &group[i]
+		if item.cells == 0 {
+			item.cells = s.cells(item.text)
 		}
+		cells += item.cells
 	}
-	if bandCells(s, left, right) > room {
-		left = cutModel(s, left, right, room)
-		if len(left) > 0 && left[0].id == "machine" && bandCells(s, left, right) > room {
-			return s.fit(left[0].text, room)
-		}
-	}
-	if s.hits != nil {
-		s.hits.band(s, left, room)
-	}
-	return s.fit(bandJoin(s, left, right, room), room)
+	return cells
 }
 
-func dropLowest(left, right []segment) ([]segment, []segment, bool) {
-	lowest := 0
-	for _, group := range [][]segment{left, right} {
-		for _, seg := range group {
-			if seg.rank > 0 && (lowest == 0 || seg.rank < lowest) {
-				lowest = seg.rank
+func (s *screenState) fitBand(left, right []segment, room int) ([]segment, []segment, int) {
+	spare := room + 1 - s.bandExtent(left) - s.bandExtent(right)
+	drop := func(group []segment, id string) []segment {
+		if spare >= 0 {
+			return group
+		}
+		for i, item := range group {
+			if item.id == id {
+				spare += item.cells + 1
+				return slices.Delete(group, i, i+1)
 			}
 		}
+		return group
 	}
-	if lowest == 0 {
-		return left, right, false
+	left = drop(left, "folder")
+	left = drop(left, "queue")
+	left = drop(left, "agents")
+	right = drop(right, "cost")
+	left = drop(left, "effort")
+	right = drop(right, "mark")
+	if spare < 0 {
+		return s.cutBand(left, right, room, spare)
 	}
-	drop := func(seg segment) bool { return seg.rank == lowest }
-	return slices.DeleteFunc(left, drop), slices.DeleteFunc(right, drop), true
+	gap := s.expandBand(left, right, spare)
+	return s.spaceEffort(left), right, gap
 }
 
-func cutModel(s *screenState, left, right []segment, room int) []segment {
-	i := slices.IndexFunc(left, func(seg segment) bool { return seg.id == "model" })
+func (s *screenState) expandBand(left, right []segment, spare int) int {
+	show := func(group []segment, id string) {
+		i := slices.IndexFunc(group, func(item segment) bool { return item.id == id })
+		if i < 0 || group[i].full == "" {
+			return
+		}
+		item := &group[i]
+		extra := s.cells(item.full) - item.cells
+		if extra <= spare {
+			spare -= extra
+			item.text = item.full
+		}
+	}
+	show(left, "agents")
+	show(left, "approval")
+	show(right, "context")
+	show(left, "sandbox")
+	show(left, "queue")
+	return spare + 1
+}
+
+func (s *screenState) spaceEffort(left []segment) []segment {
+	i := slices.IndexFunc(left, func(item segment) bool { return item.id == "effort" })
 	if i < 0 {
 		return left
 	}
-	other := bandCells(s, left, right) - s.cells(left[i].text)
-	left[i].text = s.fit(left[i].text, max(0, room-other))
+	item := &left[i]
+	if item.text == "" {
+		*item = segment{text: strings.Repeat(" ", item.cells)}
+	} else if pad := item.cells - s.cells(item.text); pad > 0 {
+		left = slices.Insert(left, i+1, segment{text: strings.Repeat(" ", pad-1)})
+	}
 	return left
 }
 
-func bandCells(s *screenState, left, right []segment) int {
-	total := groupCells(s, left)
-	if len(right) > 0 {
-		total += 1 + groupCells(s, right)
+func (s *screenState) cutBand(left, right []segment, room, spare int) ([]segment, []segment, int) {
+	index := 0
+	if left[0].id == "machine" {
+		index = 1
+		if left[index].cells+spare < 1 {
+			left[0].text = s.fitMachine(left[0].text, room)
+			return left[:1], nil, 0
+		}
+	} else if last := len(left) - 1; left[last].id == "sandbox" && left[last].cells+2 > room {
+		spare += left[last].cells + 1
+		left = left[:last]
 	}
-	return total
+	budget := left[index].cells + spare
+	if budget < 1 && len(right) > 0 {
+		budget += right[0].cells + 1
+		right = nil
+	}
+	for budget < 1 && len(left) > 1 {
+		budget += left[1].cells + 1
+		left = slices.Delete(left, 1, 2)
+	}
+	name := cmp.Or(s.fit(left[index].text, budget), ".")
+	left[index].text = name
+	return left, right, budget - s.cells(name) + 1
 }
 
-func groupCells(s *screenState, group []segment) int {
-	total := max(0, len(group)-1)
-	for _, seg := range group {
-		total += s.cells(seg.text)
+func (s *screenState) fitMachine(text string, room int) string {
+	if s.cells(text) <= room {
+		return text
 	}
-	return total
-}
-
-func bandJoin(s *screenState, left, right []segment, room int) string {
-	row := joinSegments(left)
-	if len(right) == 0 {
-		return row
+	name, phase, _ := strings.CutLast(text, " [")
+	suffix := " [" + phase
+	if cells := room - s.cells(suffix); cells >= 4 {
+		return s.fit(name, cells) + suffix
 	}
-	rightText := joinSegments(right)
-	gap := max(1, room-s.cells(row)-s.cells(rightText))
-	return row + strings.Repeat(" ", gap) + rightText
-}
-
-func joinSegments(group []segment) string {
-	texts := make([]string, 0, len(group))
-	for _, seg := range group {
-		texts = append(texts, seg.text)
-	}
-	return strings.Join(texts, " ")
+	return s.fit(name, room)
 }
 
 func (m *model) setStatusHide(value any) {

@@ -120,7 +120,7 @@ Before resending, the client MUST direct the user to inspect the thread with `/r
 
 The status band is one row of fixed fields at the bottom of the dock.
 
-The band MUST show these items in order: `machine`, `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `agents`, `cost`, `context`, and `mark`. The left group holds `machine` through `agents` when present. State words MUST NOT appear in the band. The right group holds `cost`, `context`, and `mark`.
+The band MUST show these items in order: `machine`, `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `agents`, `cost`, `context`, and `mark`. The left group holds `machine` through `agents` when present. Only worker counts MAY use state words in the band. The right group holds `cost`, `context`, and `mark`.
 
 - `machine` shows the selected Dalgona machine as `<label> [<phase>]`. Dal omits this item.
 - `model` shows the model name as text. The client MUST NOT hide it.
@@ -129,10 +129,19 @@ The band MUST show these items in order: `machine`, `model`, `effort`, `approval
 - `sandbox` shows one glyph for `read-only`, `workspace-write`, or `off`. When the harness sandbox is unavailable or in fallback, the client MUST show the `off` glyph and MUST NOT paint a confined glyph.
 - `folder` shows the folder name, cut to 16 cells with `...`.
 - `queue` shows `+` and the count of queued follow-ups. It is shown only when a follow-up is queued.
-- `agents` shows waiting and working subagent counts and any nonzero failure count. The client MUST omit it when all three counts are zero.
+- The compact `agents` summary shows waiting and working counts, plus failures when nonzero. Hide it when all counts are zero.
+  At 80 columns or more, show Working, Waiting and Failed in order if all three fit.
+  Use three cells per count, including zero. Show `99+` for larger counts.
 - `cost` shows the thread cost in US dollars, with no glyph. It is shown only when `tokenUsage.costUsdMicros` is present.
 - `context` shows the percent of the context window in use. In `nerd` mode, a moon gauge comes before the percent.
 - `mark` shows the product name.
+
+When space permits, label approval, sandbox, queue and context values.
+Use `ask`, `auto` or `yolo` for approval and `read-only`, `workspace` or `off` for the actual sandbox.
+Keep the `outer` indicator. Use `+2 queued` and `Context 14%` as spacing examples.
+Drop optional labels before dropping fields.
+Reserve the widest eligible effort slot while the current turn awaits its effort.
+A model without effort levels MUST NOT reserve a slot.
 
 During an active turn, the effort glyph MUST use `dalgona/turn/effort` for that thread and turn. The client MUST ignore a different thread or turn id. Before resolution, the client MUST hide the glyph. A resolved empty effort MUST hide the glyph, not use the thread default. Active resume MUST restore the optional `turnEffort`, including an empty string. Completion, interruption, failure, and thread switch MUST clear this value. When idle, the band MUST use the unchanged thread default. A model without declared effort levels MUST keep the effort item hidden.
 
@@ -1419,5 +1428,5 @@ The sandbox choice is a basic prompt with header `Sandbox`, options `Accept` and
 - `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.
 - `/run <target> [prompt]` and `dal run` MUST start built-in recipes (`boost`, `teamwork`, `swarm`) or workspace `.star` files.
 - The agent loop MUST enforce a deterministic 64-call `loop_guard` ring (`loopRingCap = 64`).
-- The status band MUST show `Agents · N waiting · M working` when subagent counts are present and space permits. Viewing a child thread MUST show a `Back to <parent>` navigation bar.
+- The [status band](#status-band) MUST keep its height when subagent counts change. Viewing a child thread MUST show a `Back to <parent>` navigation bar.
 - `/agents` MUST show Wave-grouped agent cards and an opt-in 4-palette D2 `Graph` tab.

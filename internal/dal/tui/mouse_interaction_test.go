@@ -164,6 +164,65 @@ func TestMousePickerAndConfirm(t *testing.T) {
 	}
 }
 
+func TestMouseCompressedConfirmUsesVisibleAction(t *testing.T) {
+	t.Parallel()
+	for _, profile := range []string{"ascii", "unicode"} {
+		for width := 9; width <= 11; width++ {
+			t.Run(fmt.Sprintf("%s/%d", profile, width), func(t *testing.T) {
+				t.Parallel()
+				checkCompressedConfirm(t, profile, width)
+			})
+		}
+	}
+}
+
+func checkCompressedConfirm(t *testing.T, profile string, width int) {
+	t.Helper()
+	m := newTestModel(new(fakeCaller), Options{})
+	m.screen.iconsSetting = profile
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: 24})
+	m, _ = drive(t, m, press(tea.KeyF6, 0, ""))
+	now := time.Unix(100, 0)
+	m.conn.clock = func() time.Time { return now }
+	m.openNewConfirm()
+	now = now.Add(499 * time.Millisecond)
+	click := clickText(t, armModel(m), "Esc keep")
+	m, _ = drive(t, m, click)
+	if m.confirm == nil || m.mousePending.key != 0 {
+		t.Fatal("click at 499 ms staged or dismissed the confirmation")
+	}
+	now = now.Add(time.Millisecond)
+	click = clickText(t, m, "Esc keep")
+	checkKeepCells(t, m, click)
+	m, _ = drive(t, m, click)
+	if m.confirm == nil || m.mousePending.key != tea.KeyEscape {
+		t.Fatal("first armed click did not stage Esc keep")
+	}
+	click.X += len("Esc keep") - 1
+	m, _ = drive(t, m, click)
+	if m.confirm != nil || m.mousePending.key != 0 {
+		t.Fatal("second click on the same action did not keep the thread")
+	}
+}
+
+func checkKeepCells(t *testing.T, m model, click tea.MouseClickMsg) {
+	t.Helper()
+	if m.screen.iconsSetting == "ascii" && click.X != m.screen.width-1-len("Esc keep") {
+		t.Fatalf("wrong compressed rail width: %d", click.X)
+	}
+	h := m.mouseLayout()
+	for x := range m.screen.width {
+		hit := h.hit(tea.Mouse{Button: tea.MouseLeft, X: x, Y: click.Y})
+		want := rune(0)
+		if x >= click.X && x < click.X+len("Esc keep") {
+			want = tea.KeyEscape
+		}
+		if hit.key != want {
+			t.Fatalf("footer cell %d: got %+v, want key %d", x, hit, want)
+		}
+	}
+}
+
 func TestMouseApproval(t *testing.T) {
 	t.Parallel()
 	for label, want := range map[string]string{"y accept": "accept", "a accept for thread": "acceptForSession", "n decline": "decline", "Esc cancel": "cancel"} {
@@ -351,7 +410,7 @@ func TestMouseBandAndSettings(t *testing.T) {
 	m.input.composer.SetValue("draft")
 	m.thread.levels = map[string][]string{"sample": {"low", "high"}}
 	m.thread.effort = "high"
-	for _, label := range []string{"sample", m.effortText(m.iconSet())} {
+	for _, label := range []string{"sample", "⣿"} {
 		next, _ := drive(t, m, clickText(t, m, label))
 		if next.listSeq != m.listSeq+1 {
 			t.Fatalf("%q did not request models", label)

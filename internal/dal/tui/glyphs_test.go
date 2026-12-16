@@ -29,10 +29,10 @@ func TestGlyphProfilesPreserveFolderTextAndContext(t *testing.T) {
 	for _, tc := range []struct {
 		setting, effort, approval, sandbox, folder, queue, context string
 	}{
-		{"auto", "auto · ⣿", "✓", "⊡", "▸", "+", "25%"},
-		{"unicode", "auto · ⣿", "✓", "⊡", "▸", "+", "25%"},
-		{"nerd", "auto · \U000f0874", "\U000f167a", "\U000f03d7", "\U000f0256", "\U000f051f", "\ue391  25%"},
-		{"ascii", "auto : 4", "A", "W", "/", "+", "25%"},
+		{"auto", "auto · ⣿", "✓ auto", "⊡ workspace", "▸", "+2 queued", "Context 25%"},
+		{"unicode", "auto · ⣿", "✓ auto", "⊡ workspace", "▸", "+2 queued", "Context 25%"},
+		{"nerd", "auto · \U000f0874", "\U000f167a auto", "\U000f03d7 workspace", "\U000f0256", "\U000f051f   2 queued", "\ue391  Context 25%"},
+		{"ascii", "auto : 4", "A auto", "W workspace", "/", "+2 queued", "Context 25%"},
 	} {
 		m := bandModel("/work/" + folder)
 		m.screen.width, m.screen.iconsSetting = 120, tc.setting

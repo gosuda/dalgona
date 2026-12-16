@@ -19,14 +19,13 @@ const composerMaxRows = 6
 
 type dockPlan struct {
 	hairline bool
-	agents   bool
 	live     bool
 	band     bool
 }
 
 func (p dockPlan) total(rowCount, panelCount int) int {
 	n := rowCount + panelCount
-	for _, shown := range [...]bool{p.hairline, p.agents, p.live, p.band} {
+	for _, shown := range [...]bool{p.hairline, p.live, p.band} {
 		if shown {
 			n++
 		}
@@ -43,8 +42,7 @@ func (m *model) dock() ([]string, int, int) {
 	editorLimit := min(composerMaxRows, max(1, m.screen.height-3))
 	popupLimit := min(editorLimit, max(1, budget-len(panel)))
 	rows, row, col := m.inputRows(m.screen.width, editorLimit, popupLimit)
-	agentRow := m.subagentDockRow()
-	plan := planDockBands(len(rows), len(panel), agentRow != "", budget)
+	plan := planDockBands(len(rows), len(panel), budget)
 	if !plan.live {
 		rows, row, col = m.shortDockInput(rows, row, col)
 	}
@@ -60,9 +58,6 @@ func (m *model) dock() ([]string, int, int) {
 	}
 	lines = append(lines, rows...)
 	lines = append(lines, panel...)
-	if plan.agents {
-		lines = append(lines, agentRow)
-	}
 	if plan.live {
 		lines = append(lines, m.liveRow())
 	}
@@ -88,16 +83,13 @@ func (m *model) shortDockInput(rows []string, row, col int) ([]string, int, int)
 	return rows, row, col + cells
 }
 
-func planDockBands(rowCount, panelCount int, hasAgents bool, budget int) dockPlan {
-	p := dockPlan{hairline: true, agents: hasAgents, live: true, band: true}
+func planDockBands(rowCount, panelCount, budget int) dockPlan {
+	p := dockPlan{hairline: true, live: true, band: true}
 	if p.total(rowCount, panelCount) > budget {
 		p.hairline = false
 	}
 	if p.total(rowCount, panelCount) > budget {
 		p.band = false
-	}
-	if p.total(rowCount, panelCount) > budget {
-		p.agents = false
 	}
 	if p.total(rowCount, panelCount) > budget {
 		p.live = false

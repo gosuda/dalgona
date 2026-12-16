@@ -1466,7 +1466,7 @@ func assertPTYSubagentDock(t *testing.T, env *humanePTYEnv) {
 		Item: rpc.Item{Type: "dynamicToolCall", ID: "sub-1", Tool: "task", Status: "inProgress", Arguments: jsontext.Value(`{"prompt":"auth"}`)},
 	})
 	s.waitUntil(t, "fixed-slot subagent capsule (1 working)", ptyWaitTimeout, func(_, screen, _ string) bool {
-		return strings.Contains(screen, "Agents · 0 waiting · 1 working")
+		return strings.Contains(screen, "1 Working   0 Waiting   0 Failed")
 	})
 	s.waitSettled(t, ptySettleQuiet)
 	if got := ptyDockRowCount(s); got != idleDock {
@@ -1486,7 +1486,7 @@ func assertPTYSubagentDock(t *testing.T, env *humanePTYEnv) {
 		},
 	})
 	s.waitUntil(t, "batched 2 active subagent capsule", ptyWaitTimeout, func(_, screen, _ string) bool {
-		return strings.Contains(screen, "Agents · 0 waiting · 2 working")
+		return strings.Contains(screen, "2 Working   0 Waiting   0 Failed")
 	})
 	s.waitSettled(t, ptySettleQuiet)
 	if got := ptyDockRowCount(s); got != idleDock {
@@ -1497,7 +1497,7 @@ func assertPTYSubagentDock(t *testing.T, env *humanePTYEnv) {
 		ThreadID: "t-pty-1", Turn: rpc.Turn{ID: "turn-1", Status: "completed"},
 	})
 	s.waitUntil(t, "subagent capsule cleared on turn end", ptyWaitTimeout, func(_, screen, _ string) bool {
-		return !strings.Contains(screen, "Agents ·") && ptyDockRowCount(s) == idleDock
+		return !strings.Contains(screen, "Agents ·") && !strings.Contains(screen, " Working   ") && ptyDockRowCount(s) == idleDock
 	})
 	s.waitSettled(t, ptySettleQuiet)
 }
@@ -1525,6 +1525,9 @@ func assertPTYBtwZeroMutation(t *testing.T, s *ptySession) {
 }
 
 func TestTUIPTYHumaneHarness(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("LC_ALL", "C.UTF-8")
+	t.Setenv("KITTY_WINDOW_ID", "")
 	env := startHumanePTYSession(t, 120, 36)
 	assertPTYSubagentDock(t, env)
 	assertPTYBtwZeroMutation(t, env.session)

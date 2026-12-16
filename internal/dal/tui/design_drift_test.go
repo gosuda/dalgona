@@ -26,8 +26,10 @@ func TestNerdQueueShowsGlyphThenCount(t *testing.T) {
 	m.screen.width = 100
 	m.screen.iconsSetting = "nerd"
 	row := bandRowOf(m)
-	if !strings.Contains(row, "\U000f051f   2") || strings.Contains(row, "+") {
-		t.Fatalf("nerd queue field in %q, want the timer glyph, a space, and the count without +", row)
+	_, count, found := strings.Cut(row, "\U000f051f ")
+	field, _, labeled := strings.Cut(count, " queued")
+	if !found || !labeled || field != "  2" || strings.Contains(row, "+") {
+		t.Fatalf("nerd queue field in %q, want the timer glyph followed by the padded count without +", row)
 	}
 }
 

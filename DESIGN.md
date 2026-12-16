@@ -297,7 +297,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Dock|The last rows of the screen, from the top: a horizontal hairline (`─`) when height allows, the composer, the open panel when there is one, the live row, and the status band. The hairline drops before the status band and live row on short viewports. The dock changes height only on a key press, a paste, or the open or close of a panel.|n/a|Hairline `faint` (`dim` without colour). No background|
 |Composer|One row per line of input. The composer grows only as the user adds lines, up to a fixed limit, and scrolls inside itself beyond it. Columns: the prompt mark, then the text in the free column. The terminal's cursor marks the insertion point, and the client draws no cursor glyph.|n/a|Prompt mark point colour. Text `text`|
 |Live row|One row, below the open panel and above the status band. Fields from the left: the live tag in 10 cells (the dot, one space, the state word in 8 cells), an optional 20-cell diagnostic after one space, the elapsed time in 7 cells, the progress fields, then free text. Nothing is right-anchored. A message (a key hint, the retry countdown, a notice, or a wait for an approval or an answer) covers the progress fields until the free text has 22 cells, and a key hint also covers the tag and the elapsed time below 40 columns. One space separates the free text from the field before it when the text still fits.|As tool row|As tool row|
-|Status band|One row of fixed fields. The left group holds `machine`, `model`, the icons and the optional subagent summary. State words stay in the live row. The right group holds `cost`, `context` and `mark`.|n/a|`dim`|
+|Status band|One row of fixed fields. The left group holds `machine`, `model`, the icons and the optional subagent summary. Only worker counts may use state words here. The right group holds `cost`, `context` and `mark`.|n/a|`dim`|
 
 ### Terminal panels
 
@@ -369,14 +369,14 @@ The status band shows these items, in this order.
 |5|`sandbox`|One icon|Yes|
 |6|`folder`|Browser: one icon, with the folder name as its `title` and `aria-label`. Terminal: the glyph and the folder name, cut to 16 cells.|Yes|
 |7|`queue`|One icon and the count. Shown only when a follow-up is queued.|Yes|
-|8|`agents`|Terminal only: waiting and working subagent counts, plus failures when nonzero. Omitted when all counts are zero.|No|
+|8|`agents`|Terminal only: Working, Waiting and Failed counts when all fit at 80 columns or more. Otherwise show the compact summary. Hide when all are zero.|No|
 |9|`cost`|Browser: not shown. Terminal: the thread cost in US dollars, with no glyph. Shown only when the server reports a cost.|Yes|
 |10|`context`|A moon gauge and the percent of the context window in use|Yes|
 |11|`mark`|Browser: the small product mark. Terminal: the product name.|Yes|
 
 The setting `status_hide` lists item ids to hide. Its default is empty. Its wire name is `statusHide`. Setting `model` fails with `status_hide: model cannot be hidden`.
 
-When space runs out, drop whole items in order: `folder`, `queue`, `agents`, `cost`, `effort`, then `mark`. Skip absent items. Keep `model`, `context`, `approval` and `sandbox` unless only `machine` fits. If they still do not fit, `model` is cut from the right with `…` in the browser and with `...` in the terminal. The `machine` item outranks all of them: if the row still does not fit after that cut, the terminal shows `machine` alone, cut to the row.
+In the terminal, label the approval, sandbox, queue and context values when room permits. Shed the labels before removing a field. When space runs out, drop whole items in order: `folder`, `queue`, `agents`, `cost`, `effort`, then `mark`. Skip absent items. Keep `model`, `context`, `approval` and `sandbox` unless only `machine` fits. If they still do not fit, `model` is cut from the right with `…` in the browser and with `...` in the terminal. The `machine` item outranks all of them: if the row still does not fit after that cut, the terminal shows `machine` alone, cut to the row.
 
 Terminal layout: one row of fixed fields. `machine`, `model`, the icons and `agents` sit in the left group. `cost`, `context` and `mark` sit in the right group. Items are separated by spacing, not by a glyph. The configuration text, the moon gauge and the percent use `dim`. Free text in the band (the model name and the folder name) is cut to a fixed number of cells, so the right group keeps its place.
 

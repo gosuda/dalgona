@@ -224,17 +224,27 @@ func formatAgentsCapsule(waiting, working, failed int) string {
 	}
 	parts := []string{
 		"Agents",
-		fmt.Sprintf("%d waiting", waiting),
-		fmt.Sprintf("%d working", working),
+		countText(waiting, "waiting"),
+		countText(working, "working"),
 	}
 	if failed > 0 {
-		parts = append(parts, fmt.Sprintf("%d failed", failed))
+		parts = append(parts, countText(failed, "failed"))
 	}
 	return strings.Join(parts, " · ")
 }
 
-func (m *model) subagentDockRow() string {
-	return ""
+func (m *model) bandAgents() segment {
+	d := &m.live.subagents
+	item := segment{id: "agents", text: m.agentsCapsuleText()}
+	if m.screen.width < topologyMinCols {
+		return item
+	}
+	item.full = fmt.Sprintf("Agents %3s Working %3s Waiting %3s Failed", numberText(d.working), numberText(d.waiting), numberText(d.failed))
+	item.cells = m.screen.cells(item.text)
+	if cells := m.screen.cells(item.full); cells <= item.cells {
+		item.text, item.full, item.cells = item.full, "", cells
+	}
+	return item
 }
 
 func (m *model) agentsCapsuleText() string {

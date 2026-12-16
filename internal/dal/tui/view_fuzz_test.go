@@ -306,16 +306,12 @@ func (s *viewSession) composerRows(panelLen int) int {
 
 func (s *viewSession) expectedDockTail(panel []string, composer int) (int, []string) {
 	m := &s.m
-	agentRow := m.subagentDockRow()
-	plan := planDockBands(composer, len(panel), agentRow != "", m.screen.height-1)
+	plan := planDockBands(composer, len(panel), m.screen.height-1)
 	hairline := 0
 	if plan.hairline {
 		hairline = 1
 	}
 	want := slices.Clone(panel)
-	if plan.agents {
-		want = append(want, agentRow)
-	}
 	if plan.live {
 		want = append(want, m.liveRow())
 	}
