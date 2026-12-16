@@ -689,8 +689,16 @@ func TestStatusRowWaitsOutrankToolAndPlanStep(t *testing.T) {
 	answer := make(chan requestAnswer, 1)
 	params := []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"c2","command":"echo hi","reason":"why"}`)
 	waiting, _ := drive(t, m, serverRequestMsg{method: "item/commandExecution/requestApproval", params: params, answer: answer})
-	if got := liveFreeText(waiting); got != "Waiting for your approval" {
-		t.Fatalf("free text with an approval open = %q", got)
+	for _, width := range []int{120, 40} {
+		waiting.screen.width = width
+		assertFrame(t, waiting.dockLines(), width, waiting.screen.height)
+		row := liveRowText(waiting)
+		if !strings.HasPrefix(row, "? Waiting ") || strings.Count(row, "Waiting") != 1 || !strings.HasSuffix(row, " needs approval") {
+			t.Fatalf("approval live row = %q at %d columns, want one Waiting tag and the approval reason", row, width)
+		}
+		if strings.Contains(row, "Running go test") || strings.Contains(row, "Fix the decoder") {
+			t.Fatalf("competing activity appeared during approval: %q", row)
+		}
 	}
 }
 

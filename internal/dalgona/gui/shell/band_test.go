@@ -169,16 +169,25 @@ func TestWideBandAtTheDefaultWindowKeepsFolderAndQueue(t *testing.T) {
 
 func TestBandLayoutFollowsTheWorkspaceColumnWidth(t *testing.T) {
 	snap, _ := bandSnapshot(nil, []string{"low", "medium"}, nil)
-	defaultW := int(sidebarDefaultWidth)
-	for width, oneRow := range map[int]bool{defaultW + 640: true, defaultW + 641: false} {
-		h, _ := openBand(t, snap, image.Pt(width, 800))
+	for _, tc := range []struct{ rail, column int }{{int(sidebarDefaultWidth), 640}, {int(sidebarDefaultWidth), 641}, {240, 640}, {240, 641}} {
+		width := tc.rail + tc.column
+		h, v := openBand(t, snap, image.Pt(width, 800))
+		h.shell.sidebar.width = tc.rail
+		h.settle(v)
+		if actual := width - h.region(navigationLabel).Dx(); actual != tc.column {
+			t.Errorf("at rail %d dp and column %d dp (width %d dp) the workspace column is %d dp", tc.rail, tc.column, width, actual)
+		}
 		model, ok := h.button("gpt-test")
 		if !ok {
 			t.Fatalf("no model button at %d dp: %v", width, h.labels())
 		}
-		state := h.region("Ready")
-		if below := model.Desc.Bounds.Min.Y >= state.Max.Y; below != oneRow {
-			t.Errorf("at %d dp the model sits at %v and the state line at %v; one row below the title = %v, want %v", width, model.Desc.Bounds, state, below, oneRow)
+		state := findHeaderTitleBounds(t, h, "Unknown")
+		bounds := model.Desc.Bounds
+		below := bounds.Min.Y >= state.Max.Y
+		beside := bounds.Min.X >= state.Max.X && bounds.Min.Y < state.Max.Y && bounds.Max.Y > state.Min.Y
+		transcript := h.region(transcriptLabel)
+		if below != (tc.column == 640) || beside != (tc.column == 641) || bounds.Max.Y > transcript.Min.Y {
+			t.Errorf("at rail %d dp and column %d dp (width %d dp) the model sits at %v, the state line at %v, and the transcript starts at %v; below = %v, beside = %v", tc.rail, tc.column, width, bounds, state, transcript, below, beside)
 		}
 	}
 }

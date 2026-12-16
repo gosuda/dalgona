@@ -56,6 +56,7 @@ const stateKeys: Readonly<Record<string, StateKey>> = {
 	systemError: "failed",
 	inProgress: "inProgress",
 	awaitingApproval: "awaitingApproval",
+	waitingOnRequest: "awaitingApproval",
 	completed: "completed",
 	failed: "failed",
 	declined: "declined",

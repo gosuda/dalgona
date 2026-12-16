@@ -34,6 +34,7 @@ func TestPlanWordMapsStatuses(t *testing.T) {
 		{name: "done", status: "completed", want: "Done"},
 		{name: "working", status: "inProgress", want: "Working"},
 		{name: "pending", status: "pending", want: "Pending"},
+		{name: "thread only", status: "active", want: "active"},
 		{name: "unknown", status: "bogus", want: "bogus"},
 	}
 	for _, c := range cases {

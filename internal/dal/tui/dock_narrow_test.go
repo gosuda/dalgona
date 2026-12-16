@@ -106,9 +106,9 @@ func TestLiveRowActivityFitsFreeText(t *testing.T) {
 	t.Parallel()
 	for _, row := range []narrowRow{
 		{20, waitingHead + ".."},
-		{40, waitingHead + " Waiting for approval"},
-		{60, waitingHead + " Waiting for approval"},
-		{100, waitingHead + strings.Repeat(" ", 32) + "Waiting for approval"},
+		{40, waitingHead + " needs approval"},
+		{60, waitingHead + " needs approval"},
+		{100, waitingHead + strings.Repeat(" ", 32) + "needs approval"},
 	} {
 		t.Run(fmt.Sprintf("%dcols", row.width), func(t *testing.T) {
 			t.Parallel()
@@ -247,7 +247,7 @@ func TestLiveRowEveryMessageCoversThePlanAtForty(t *testing.T) {
 		{"notice", func(m *model) { m.noticef("%s", narrowNotice) }, runningHead + " stream reset by pe..."},
 		{"approval on another window", func(m *model) {
 			m.thread.state = stateAwaitingApproval
-		}, waitingHead + " Waiting for approval"},
+		}, waitingHead + " needs approval"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -281,7 +281,7 @@ func TestLiveRowQuestionWaitCoversThePlanAtForty(t *testing.T) {
 	m.screen.width = 40
 	m.live.plan = decoderPlan()
 	row := stripANSI(m.liveRow())
-	if want := "? Waiting Waiting for your answer"; row != want {
+	if want := "? Waiting needs an answer"; row != want {
 		t.Fatalf("live row while a question waits with a plan = %q, want %q", row, want)
 	}
 }

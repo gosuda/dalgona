@@ -648,7 +648,6 @@ message	panel/advisor.go:*advisorPanel.state	"fmt.Sprintf(\"The advisor is unava
 message	panel/advisor.go:countNotes	"strconv.Itoa(n) + \" notes\""
 message	panel/agents.go:*agentsPanel.body	"\"Could not load agent topology: \" + a.readErr"
 message	panel/agents.go:*agentsPanel.body	"\"Recipe: \" + a.data.Recipe + \" · \" + head"
-message	panel/agents.go:*agentsPanel.body	"fmt.Sprintf(\"Working %d · Done %d · Failed %d\", a.data.ActiveCount, a.data.DoneCount, a.data.FailedCount)"
 message	panel/agents.go:*agentsPanel.graphBody	"\"Topology diagram fallback active: \" + a.compileErr"
 message	panel/agents.go:*agentsPanel.toolbarWidget	"\"Zoom \" + zoomLabel + \" · Drag to pan\""
 message	panel/agents.go:*agentsPanel.waveCardsWidgets	"fmt.Sprintf(\"Wave %d (%d)\", w.wave, len(w.nodes))"

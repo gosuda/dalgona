@@ -244,7 +244,16 @@ The header MUST distinguish Working, Waiting, Done, Stopped, Failed, Ready, and 
 Waiting MUST include a reason when one is known.
 Item state MUST also distinguish Declined and Timed out.
 Items awaiting approval or another request MUST display Waiting.
-Unknown item states MUST retain the server's text.
+Approval requests MUST show `needs approval` and questions MUST show `needs an answer`.
+Unresolved requests of unknown type MUST show Waiting without a guessed reason.
+
+Missing thread, turn, and item states MUST display Unknown.
+Unfamiliar nonempty state text MUST remain available wherever disclosure is permitted.
+State tags MUST NOT expose private payloads.
+
+Missing or unsupported topology states MUST NOT imply Ready or hide a known active child.
+The agent count MUST retain a child's unanswered request or recorded failure when the topology reports a different state.
+A `pending` topology state MUST show Waiting for a dependency, not a permission request.
 
 Thread status `notLoaded` MUST map to idle.
 An idle thread without a known completed turn MUST display Ready.
@@ -1336,7 +1345,8 @@ Plan updates MUST replace the plan without moving transcript focus.
 ## C43: Subagents
 
 Each child of the open thread MUST appear with title, state, and Open.
-A missing summary MUST display its identifier until metadata arrives.
+Without a summary, the link MUST show the child identifier and Unknown until metadata arrives.
+The link and the agent count MUST use the same child state and ignore earlier connection generations.
 Child links MUST remain keyed by `(EndpointID, parentThreadId)`.
 History reconstruction MUST NOT apply another parent's links or an equal parent identifier from another endpoint.
 Opening a child MUST preserve a route back to its parent.

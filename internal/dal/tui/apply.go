@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 func (m *model) applyNotification(msg notificationMsg) tea.Cmd {
@@ -177,7 +178,7 @@ func (m *model) applyThreadStarted(params jsontext.Value) error {
 	m.thread.title = threadTitle(event.Thread)
 	m.rememberThreadTitle(event.Thread.ID, m.thread.title)
 	m.setThreadParent(event.Thread.ParentThreadID)
-	m.setState(threadState(event.Thread.Status))
+	m.applyThreadActivity(event.Thread.Status)
 	return nil
 }
 
@@ -190,17 +191,24 @@ func (m *model) applyThreadStatus(params jsontext.Value) error {
 		return nil
 	}
 	m.thread.seq = max(m.thread.seq, event.Seq)
-	state := threadState(event.Status)
-	if state == stateIdle {
-		m.applyIdleStatus()
-	} else {
-		m.setState(state)
-	}
+	m.applyThreadActivity(event.Status)
 	return nil
 }
 
+func (m *model) applyThreadActivity(status rpc.ThreadStatus) {
+	state := threadState(status)
+	switch {
+	case state == stateIdle:
+		m.applyIdleStatus()
+	case state == stateUnknown && m.turnActiveState():
+		return
+	default:
+		m.setState(state)
+	}
+}
+
 func (m *model) applyIdleStatus() {
-	if m.thread.interruptPending || (m.thread.turnSent && m.thread.turnID == "") {
+	if m.thread.interruptPending || m.thread.turnSent && m.thread.turnID == "" {
 		return
 	}
 	if m.noticeRetry {
@@ -209,6 +217,9 @@ func (m *model) applyIdleStatus() {
 	if endedTurnState(m.thread.state) {
 		m.clearActiveTimers()
 		return
+	}
+	if m.thread.turnID != "" {
+		m.thread.lastTurnStatus = stateUnknown
 	}
 	m.setState(stateIdle)
 }
@@ -349,13 +360,23 @@ func (m *model) applyTurnEffort(params jsontext.Value) error {
 	return nil
 }
 
+func (m *model) acceptTurnBoundary(threadID, turnID string) (bool, error) {
+	if !m.acceptThread(threadID) || m.turnEnded(turnID) {
+		return false, nil
+	}
+	if turnID == "" {
+		return false, fmt.Errorf("missing turn ID")
+	}
+	return true, nil
+}
+
 func (m *model) applyTurnStarted(params jsontext.Value) error {
 	event, err := decodeParams[rpc.TurnStartedNotification](params)
 	if err != nil {
 		return err
 	}
-	if !m.acceptThread(event.ThreadID) || m.turnEnded(event.Turn.ID) {
-		return nil
+	if accepted, err := m.acceptTurnBoundary(event.ThreadID, event.Turn.ID); err != nil || !accepted {
+		return err
 	}
 	continuing := m.thread.turnSent || event.Turn.ID == m.thread.turnID
 	m.trackTurn(event.ThreadID, event.Turn.ID)
@@ -407,7 +428,7 @@ func (m *model) closeTurn(threadID, turnID string) {
 }
 
 func (m *model) markTurnEnded(turnID string) {
-	if m.turnEnded(turnID) {
+	if turnID == "" || m.turnEnded(turnID) {
 		return
 	}
 	if m.thread.completedTurns == nil {
@@ -431,8 +452,8 @@ func (m *model) applyTurnCompleted(params jsontext.Value) (tea.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !m.acceptThread(event.ThreadID) || m.turnEnded(event.Turn.ID) {
-		return nil, nil
+	if accepted, err := m.acceptTurnBoundary(event.ThreadID, event.Turn.ID); err != nil || !accepted {
+		return nil, err
 	}
 	if m.thread.turnID != "" && event.Turn.ID != m.thread.turnID {
 		m.markTurnEnded(event.Turn.ID)
@@ -442,10 +463,10 @@ func (m *model) applyTurnCompleted(params jsontext.Value) (tea.Cmd, error) {
 	m.thread.turnID = ""
 	m.thread.turnEffort = nil
 	m.thread.turnRevision++
-	m.thread.lastTurnStatus = event.Turn.Status
+	m.thread.lastTurnStatus = turnState(event.Turn.Status)
 	m.recordCandyTurnEnd(event.Turn.ID, event.Turn.Status)
-	m.setState(turnState(event.Turn.Status))
-	notify := m.notify(m.notifyLine(turnWord(event.Turn.Status)))
+	m.setState(m.thread.lastTurnStatus)
+	notify := m.notify(m.notifyLine(m.displayStateWord()))
 	if m.thread.state == stateInterrupted {
 		m.noticef("")
 	}
@@ -502,7 +523,7 @@ func (m *model) recordCandyTurnEnd(turnID, status string) {
 	case status == "failed" || failed:
 		m.thread.candyFails++
 		m.thread.candy = candyIntact
-	case status != "interrupted" && hasVerify:
+	case status == rpc.StatusCompleted && hasVerify:
 		m.thread.candyFails = 0
 		m.thread.candy = candyStampedClean
 	}
@@ -716,10 +737,8 @@ func (m *model) applyRetryWait(params jsontext.Value) error {
 
 func planStatus(status string) string {
 	switch status {
-	case "completed":
-		return "Done"
-	case "inProgress":
-		return "Working"
+	case "completed", "inProgress":
+		return uilanguage.Status(status).Label().Word
 	}
 	return "Pending"
 }
@@ -867,39 +886,33 @@ func threadState(status rpc.ThreadStatus) string {
 		return stateRunning
 	case "systemError":
 		return stateFailed
-	default:
+	case "idle", "notLoaded":
 		return stateIdle
+	default:
+		return stateUnknown
 	}
 }
 
 func turnState(status string) string {
 	switch status {
-	case "inProgress":
-		return stateRunning
+	case rpc.StatusCompleted:
+		return stateIdle
 	case "interrupted":
 		return stateInterrupted
-	case "failed":
+	case rpc.StatusFailed:
 		return stateFailed
 	default:
-		return stateIdle
-	}
-}
-
-func turnWord(status string) string {
-	switch status {
-	case "failed":
-		return "Failed"
-	case "interrupted":
-		return "Stopped"
-	default:
-		return "Done"
+		return stateUnknown
 	}
 }
 
 func (m *model) setState(state string) {
 	if m.thread.state != stateDisconnected {
-		if state == stateRunning && !m.turnActiveState() {
+		switch {
+		case state == stateRunning && !m.turnActiveState():
 			m.thread.lastTurnStatus = ""
+		case state == stateIdle && m.thread.lastTurnStatus == stateUnknown:
+			state = stateUnknown
 		}
 		m.thread.state = state
 	}

@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -15,18 +16,27 @@ func TestHeaderStateWords(t *testing.T) {
 	approval := state.RequestView{Key: state.RequestKey{Request: "r1"}, Method: "item/commandExecution/requestApproval", Actionable: true}
 	question := state.RequestView{Key: state.RequestKey{Request: "r2"}, Method: "item/tool/requestUserInput", Actionable: true}
 	unknown := state.RequestView{Key: state.RequestKey{Request: "r3"}, Method: "extension/requestUserInput"}
+	answered := approval
+	answered.Answered = true
 	cases := []struct {
 		name  string
 		tv    state.ThreadView
 		phase client.Phase
 		want  string
 	}{
+		{"missing summary status", state.ThreadView{}, client.PhaseConnected, "Unknown"},
+		{"missing turn status", state.ThreadView{Turns: []state.TurnView{{ID: "t1"}}}, client.PhaseConnected, "Unknown"},
+		{"thread alias on turn", state.ThreadView{Turns: []state.TurnView{{Status: "active"}}}, client.PhaseConnected, "active"},
+		{"offline with thread error on turn", state.ThreadView{Turns: []state.TurnView{{Status: "systemError"}}}, client.PhaseOffline, "Offline"},
 		{"never prompted", state.ThreadView{Thread: state.ThreadSummary{Status: state.ThreadStatus{Type: "notLoaded"}}}, client.PhaseConnected, "Ready"},
 		{"running", state.ThreadView{ActiveTurn: "t1", Turns: []state.TurnView{{ID: "t1", Status: "inProgress"}}}, client.PhaseConnected, "Working"},
 		{"approval", state.ThreadView{ActiveTurn: "t1", Turns: []state.TurnView{{ID: "t1", Status: "inProgress"}}, Requests: []state.RequestView{approval}}, client.PhaseConnected, "Waiting · needs approval"},
 		{"question", state.ThreadView{Requests: []state.RequestView{question}}, client.PhaseConnected, "Waiting · needs an answer"},
 		{"unknown method before question", state.ThreadView{Requests: []state.RequestView{unknown, question}}, client.PhaseConnected, "Waiting · needs an answer"},
-		{"unknown method alone", state.ThreadView{Requests: []state.RequestView{unknown}}, client.PhaseConnected, "Waiting · needs approval"},
+		{"unknown method alone", state.ThreadView{Requests: []state.RequestView{unknown}}, client.PhaseConnected, "Waiting"},
+		{"answered approval before unknown", state.ThreadView{Requests: []state.RequestView{answered, unknown}}, client.PhaseConnected, "Waiting"},
+		{"first known reason", state.ThreadView{Requests: []state.RequestView{unknown, question, approval}}, client.PhaseConnected, "Waiting · needs an answer"},
+		{"answered request leaves outcome visible", state.ThreadView{Turns: []state.TurnView{{Status: "completed"}}, Requests: []state.RequestView{answered}}, client.PhaseOffline, "Done"},
 		{"offline with an unknown pending request", state.ThreadView{Turns: []state.TurnView{{ID: "t1", Status: "completed"}}, Requests: []state.RequestView{unknown}}, client.PhaseOffline, "Offline"},
 		{"summary awaiting input", state.ThreadView{Thread: state.ThreadSummary{Status: state.ThreadStatus{Type: "active", Wait: state.AnswerWait}}}, client.PhaseConnected, "Waiting · needs an answer"},
 		{"running turn awaiting approval", state.ThreadView{Thread: state.ThreadSummary{Status: state.ThreadStatus{Type: "active", Wait: state.ApprovalWait}}, Turns: []state.TurnView{{ID: "t1", Status: "inProgress"}}}, client.PhaseConnected, "Waiting · needs approval"},
@@ -43,6 +53,24 @@ func TestHeaderStateWords(t *testing.T) {
 	for _, c := range cases {
 		if got := threadTag(&c.tv, c.phase).Label(); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestOfflineSummaryCannotInviteAnAnswerOrClaimReadiness(t *testing.T) {
+	for _, status := range []state.ThreadStatus{{Type: "idle"}, {Type: "active", Wait: state.AnswerWait}} {
+		h := newHarness(t)
+		cached := summary("cached", "Saved work", "")
+		cached.Status = status
+		h.settle(twoLanes(loaded(), loaded(cached), client.PhaseOffline).View())
+		found := false
+		for _, node := range h.nodes {
+			if node.Desc.Label == "Saved work" && strings.HasPrefix(node.Desc.Description, "Offline · ") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("offline summary %+v lacks its Offline row: %v", status, h.labels())
 		}
 	}
 }
@@ -88,10 +116,19 @@ func TestOfflineHeaderShowsTheOutcomeAndTheEndpointPhaseSeparately(t *testing.T)
 }
 
 func TestItemStateWords(t *testing.T) {
-	cases := map[string]string{"completed": "Done", "failed": "Failed", "declined": "Declined", "timedOut": "Timed out", "inProgress": "Working", "interrupted": "Stopped", "queuedRemotely": "queuedRemotely"}
-	for status, want := range cases {
-		if got := ItemTag(status).Name(); got != want {
-			t.Errorf("ItemTag(%q) = %q, want %q", status, got, want)
+	for _, tc := range []struct{ status, want string }{
+		{"", "Unknown"},
+		{" paused ", " paused "},
+		{"completed", "Done"},
+		{"failed", "Failed"},
+		{"declined", "Declined"},
+		{"timedOut", "Timed out"},
+		{"inProgress", "Working"},
+		{"interrupted", "Stopped"},
+		{"queuedRemotely", "queuedRemotely"},
+	} {
+		if got := ItemTag(tc.status).Name(); got != tc.want {
+			t.Errorf("ItemTag(%q) = %q, want %q", tc.status, got, tc.want)
 		}
 	}
 }

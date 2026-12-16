@@ -527,7 +527,11 @@ func (m *model) openThreadList(response *rpc.ThreadListResponse) {
 	now := m.now()
 	items := make([]listItem, 0, len(response.Data))
 	for _, item := range response.Data {
-		items = append(items, listItem{id: sanitizeText(item.ID), label: resumeText(cmp.Or(item.Name, item.Preview, item.ID)), keys: []string{resumeText(item.Preview), sanitizeText(item.ID)}, date: threadDate(item, now), detail: threadState(item.Status), active: item.ID == m.thread.id})
+		detail := threadState(item.Status)
+		if detail == stateUnknown {
+			detail = stateWord(detail, "")
+		}
+		items = append(items, listItem{id: sanitizeText(item.ID), label: resumeText(cmp.Or(item.Name, item.Preview, item.ID)), keys: []string{resumeText(item.Preview), sanitizeText(item.ID)}, date: threadDate(item, now), detail: detail, active: item.ID == m.thread.id})
 	}
 	m.openList(&listPanel{kind: "resume", title: "Resume a thread", items: items, openedAt: now})
 }

@@ -3,47 +3,17 @@
 package shell
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
-)
-
-type Word uint8
-
-const (
-	Unknown Word = iota
-	Working
-	Waiting
-	Done
-	Failed
-	Declined
-	TimedOut
-	Ready
-	Stopped
-	Offline
-)
-
-var wordText = [...]string{
-	Working:  "Working",
-	Waiting:  "Waiting",
-	Done:     "Done",
-	Failed:   "Failed",
-	Declined: "Declined",
-	TimedOut: "Timed out",
-	Ready:    "Ready",
-	Stopped:  "Stopped",
-	Offline:  "Offline",
-}
-
-const (
-	reasonApproval = "needs approval"
-	reasonAnswer   = "needs an answer"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 type Tag struct {
-	Word    Word
+	Word    uilanguage.State
 	Text    string
 	Reason  string
 	Started time.Time
@@ -52,10 +22,10 @@ type Tag struct {
 }
 
 func (t Tag) Name() string {
-	if t.Word == Unknown {
-		return t.Text
+	if t.Word == uilanguage.Unknown {
+		return cmp.Or(t.Text, "Unknown")
 	}
-	return wordText[t.Word]
+	return t.Word.Label().Word
 }
 
 func (t Tag) Label() string {
@@ -65,49 +35,34 @@ func (t Tag) Label() string {
 	return t.Name() + " · " + t.Reason
 }
 
-var itemWords = map[string]Word{
-	"inProgress":       Working,
-	"completed":        Done,
-	"failed":           Failed,
-	"declined":         Declined,
-	"timedOut":         TimedOut,
-	"interrupted":      Stopped,
-	"active":           Working,
-	"awaitingApproval": Waiting,
-	"waitingOnRequest": Waiting,
-	"idle":             Ready,
-	"notLoaded":        Ready,
-	"systemError":      Failed,
-	"disconnected":     Offline,
-}
-
 func ItemTag(status string) Tag {
-	if w, ok := itemWords[status]; ok {
+	if w := uilanguage.Status(status); w != uilanguage.Unknown {
 		return Tag{Word: w}
 	}
 	return Tag{Text: status}
 }
 
-var turnWords = map[string]Word{
-	"inProgress":  Working,
-	"completed":   Done,
-	"failed":      Failed,
-	"interrupted": Stopped,
+func turnWord(status string) uilanguage.State {
+	switch status {
+	case "inProgress", "completed", "failed", "interrupted":
+		return uilanguage.Status(status)
+	}
+	return uilanguage.Unknown
 }
 
 func waitText(reason state.WaitReason) string {
 	switch reason {
 	case state.ApprovalWait:
-		return reasonApproval
+		return uilanguage.NeedsApproval
 	case state.AnswerWait:
-		return reasonAnswer
+		return uilanguage.NeedsAnswer
 	case state.NoWait:
 	}
 	return ""
 }
 
 func pendingReason(tv *state.ThreadView) (string, bool) {
-	var fallback string
+	var pending bool
 	for i := range tv.Requests {
 		r := &tv.Requests[i]
 		if r.Answered {
@@ -116,9 +71,9 @@ func pendingReason(tv *state.ThreadView) (string, bool) {
 		if reason := waitText(state.RequestWait(r.Method)); reason != "" {
 			return reason, true
 		}
-		fallback = reasonApproval
+		pending = true
 	}
-	return fallback, fallback != ""
+	return "", pending
 }
 
 func threadTag(tv *state.ThreadView, phase client.Phase) Tag {
@@ -126,7 +81,7 @@ func threadTag(tv *state.ThreadView, phase client.Phase) Tag {
 		return Tag{Word: recordedOutcome(tv)}
 	}
 	if reason, ok := pendingReason(tv); ok {
-		return Tag{Word: Waiting, Reason: reason}
+		return Tag{Word: uilanguage.Waiting, Reason: reason}
 	}
 	if len(tv.Turns) == 0 {
 		return summaryTag(tv.Thread.Status)
@@ -135,27 +90,27 @@ func threadTag(tv *state.ThreadView, phase client.Phase) Tag {
 	if tv.ActiveTurn != "" || last.Status == "inProgress" {
 		return workingTag(tv, last)
 	}
-	if w, ok := turnWords[last.Status]; ok {
+	if w := turnWord(last.Status); w != uilanguage.Unknown {
 		return Tag{Word: w}
 	}
 	return Tag{Text: last.Status}
 }
 
-func recordedOutcome(tv *state.ThreadView) Word {
+func recordedOutcome(tv *state.ThreadView) uilanguage.State {
 	if _, pending := pendingReason(tv); pending || tv.ActiveTurn != "" || len(tv.Turns) == 0 {
-		return Offline
+		return uilanguage.Offline
 	}
-	if w := turnWords[tv.Turns[len(tv.Turns)-1].Status]; w == Done || w == Failed || w == Stopped {
+	if w := turnWord(tv.Turns[len(tv.Turns)-1].Status); w == uilanguage.Done || w == uilanguage.Failed || w == uilanguage.Stopped {
 		return w
 	}
-	return Offline
+	return uilanguage.Offline
 }
 
 func workingTag(tv *state.ThreadView, last state.TurnView) Tag {
 	if reason := waitText(tv.Thread.Status.Wait); reason != "" {
-		return Tag{Word: Waiting, Reason: reason}
+		return Tag{Word: uilanguage.Waiting, Reason: reason}
 	}
-	t := Tag{Word: Working}
+	t := Tag{Word: uilanguage.Working}
 	if last.StartedAt > 0 {
 		t.Started = time.Unix(last.StartedAt, 0)
 	}
@@ -169,13 +124,13 @@ func summaryTag(status state.ThreadStatus) Tag {
 	switch status.Type {
 	case "active":
 		if reason := waitText(status.Wait); reason != "" {
-			return Tag{Word: Waiting, Reason: reason}
+			return Tag{Word: uilanguage.Waiting, Reason: reason}
 		}
-		return Tag{Word: Working}
-	case "idle", "notLoaded", "":
-		return Tag{Word: Ready}
+		return Tag{Word: uilanguage.Working}
+	case "idle", "notLoaded":
+		return Tag{Word: uilanguage.Ready}
 	case "systemError":
-		return Tag{Word: Failed}
+		return Tag{Word: uilanguage.Failed}
 	}
 	return Tag{Text: status.Type}
 }
@@ -185,6 +140,9 @@ func rowTag(t state.ThreadSummary, tv *state.ThreadView, phase client.Phase) Tag
 		tag := threadTag(tv, phase)
 		tag.Started, tag.Retry = time.Time{}, time.Time{}
 		return tag
+	}
+	if phase == client.PhaseOffline || tv != nil && tv.Offline {
+		return Tag{Word: uilanguage.Offline}
 	}
 	return summaryTag(t.Status)
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 const (
@@ -76,10 +77,10 @@ func (s *Shell) headerTag(f frame) (Tag, bool) {
 		return Tag{}, false
 	}
 	if stalled(f.open) {
-		return Tag{Word: Failed}, true
+		return Tag{Word: uilanguage.Failed}, true
 	}
 	t := threadTag(f.open, f.endpoint.Phase)
-	t.Point = t.Word == Working && !s.anyModal() && !s.requestShowing()
+	t.Point = t.Word == uilanguage.Working && !s.anyModal() && !s.requestShowing()
 	return t, true
 }
 

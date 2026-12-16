@@ -109,7 +109,7 @@ func kittyBlurred(t *testing.T) model {
 
 func TestTurnEndWordFollowsStatus(t *testing.T) {
 	t.Parallel()
-	cases := []struct{ status, word string }{{"completed", "Done"}, {"failed", "Failed"}, {"interrupted", "Stopped"}}
+	cases := []struct{ status, word string }{{"completed", "Done"}, {"failed", "Failed"}, {"interrupted", "Stopped"}, {"", "Unknown"}, {"idle", "Unknown"}, {"inProgress", "Unknown"}, {"future", "Unknown"}}
 	for _, c := range cases {
 		m := kittyBlurred(t)
 		command := m.applyNotification(newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"`+c.status+`"}}`)))

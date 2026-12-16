@@ -5,6 +5,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 func (m *model) commitTool(key string, item rpc.Item, children []string) {
@@ -97,7 +98,7 @@ func firstDiagnostic(lines []string) string {
 func (r *row) output(lines []string, level string) {
 	if level == verbosityFull {
 		r.body, r.dimBody = lines, true
-	} else if word := statusWords[r.state]; word == "Failed" || word == "Declined" {
+	} else if state := uilanguage.Status(r.state); state == uilanguage.Failed || state == uilanguage.Declined {
 		r.diagnostic = firstDiagnostic(lines)
 	}
 }

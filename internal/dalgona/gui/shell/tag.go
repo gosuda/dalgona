@@ -15,6 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 const breathFrameInterval = 40 * time.Millisecond
@@ -35,20 +36,20 @@ type tagDraw struct {
 func drawTag(gtx layout.Context, a tagDraw) layout.Dimensions {
 	p := a.name.Palette()
 	st := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeSmall, Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: p.Dim, MaxLines: 1}
-	if a.tag.Word == Failed {
+	if a.tag.Word == uilanguage.Failed {
 		st.Weight, st.Color = theme.WeightStrong, p.FailedText
 		return labelled(gtx, a.tag.Label(), func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, a.shaper, st, a.tag.Label()) })
 	}
 	var fill color.NRGBA
 	switch {
-	case a.tag.Word == Offline:
+	case a.tag.Word == uilanguage.Offline:
 		st.Color = p.WarningText
-	case a.tag.Word == Working && a.tag.Point:
+	case a.tag.Word == uilanguage.Working && a.tag.Point:
 		fill, st.Color = a.hue.Fill, a.hue.Ink
 	}
 	return labelled(gtx, a.tag.Label(), func(gtx layout.Context) layout.Dimensions {
 		return tagBox(gtx, fill, func(gtx layout.Context) layout.Dimensions {
-			if a.tag.Word != Working {
+			if a.tag.Word != uilanguage.Working {
 				return chrome.PaintText(gtx, a.shaper, st, a.tag.Label())
 			}
 			return liveContent(gtx, st, a)

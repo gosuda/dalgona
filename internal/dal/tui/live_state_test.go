@@ -59,8 +59,8 @@ func TestIdleStatusAfterFailedTurnKeepsFailed(t *testing.T) {
 func TestQuestionLiveRowSaysAnswerNotApproval(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, questionParamsJSON)
-	got := stripANSI(m.liveRow())
-	if !strings.Contains(got, "Waiting for your answer") || strings.Contains(got, "approval") {
+	got := liveRowText(m)
+	if got != "? Waiting needs an answer" {
 		t.Fatalf("live row while a question waits = %q, want the answer wording", got)
 	}
 }

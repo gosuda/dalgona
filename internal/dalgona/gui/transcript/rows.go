@@ -13,6 +13,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
@@ -222,27 +223,11 @@ func childLinks(prev []*childLink, children []state.Child, v *state.View) []*chi
 		if !ok {
 			link = &childLink{key: child.Thread}
 		}
-		link.title, link.state = child.Thread.Thread, "Ready"
-		if summary, found := childSummary(v, child.Thread); found {
-			link.title, link.state = summary.Title(), threadState(summary.Status)
-		}
+		title, tag := shell.ChildStatus(v, child.Thread)
+		link.title, link.state = title, tag.Label()
 		out = append(out, link)
 	}
 	return out
-}
-
-func childSummary(v *state.View, key state.ThreadKey) (state.ThreadSummary, bool) {
-	if tv, ok := v.Thread(key); ok && tv.Thread.ID != "" {
-		return tv.Thread, true
-	}
-	return v.Summary(key)
-}
-
-func threadState(s state.ThreadStatus) string {
-	if s.Type == "active" && s.Wait != state.NoWait {
-		return "Waiting"
-	}
-	return stateWord(s.Type)
 }
 
 func (t *Transcript) sheetFor(p *pane, r *row) sheet {

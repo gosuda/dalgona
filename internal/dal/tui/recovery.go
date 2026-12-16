@@ -75,16 +75,26 @@ func (m *model) uncertainPrompt(msg resultMsg) bool {
 			return false
 		}
 	}
+	m.reportUnknownPrompt(msg)
+	return true
+}
+
+func (m *model) reportUnknownPrompt(msg resultMsg) {
+	interruptUnsent := msg.op != "steer" && m.thread.interruptPending
 	if msg.op != "steer" && m.thread.turnID == "" {
+		m.thread.lastTurnStatus = stateUnknown
 		m.setState(stateUnknown)
 	}
 	r := recovery{detail: "Use " + m.inspectThread() + ".", action: "/resume to inspect before resending"}
-	if m.thread.state == stateDisconnected {
+	if m.thread.state == stateDisconnected && msg.err != nil {
 		r = m.connectionRecovery(failureCause(msg.err))
 	}
 	r.detail = operationLabels[msg.op] + " outcome unknown. The text is in history. " + r.detail
+	if interruptUnsent {
+		m.thread.interruptPending = false
+		r.detail = "The interrupt was not sent. " + r.detail
+	}
 	m.showRecovery(r)
-	return true
 }
 
 func (m *model) providerRecovery(cause, stage string) recovery {

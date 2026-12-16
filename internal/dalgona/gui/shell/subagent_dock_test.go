@@ -164,6 +164,7 @@ func TestSubagentCapsuleReflectsLiveFlatTopologyExcludingRoot(t *testing.T) {
 	h := newHarness(t)
 	parentKey := state.ThreadKey{Endpoint: local, Thread: "parent-topo"}
 	parent := openThread(parentKey, "Parent Topo")
+	parent.Children = []state.Child{{Thread: state.ThreadKey{Endpoint: local, Thread: "missing"}}}
 	parent.Topology = &rpc.TopologyReadResult{
 		Recipe: "boost",
 		Nodes: []rpc.TopologyNode{
@@ -171,6 +172,8 @@ func TestSubagentCapsuleReflectsLiveFlatTopologyExcludingRoot(t *testing.T) {
 			{ID: "plan", Label: "Planner", Role: "slow", State: "done"},
 			{ID: "build", Label: "Builder", Role: "default", State: "working"},
 			{ID: "review", Label: "Reviewer", Role: "advisor", State: "waiting"},
+			{ID: "future", State: "unreported"},
+			{ID: "empty"},
 		},
 	}
 	snap := connectedView(summary(parentKey.Thread, "Parent Topo", ""))
@@ -178,8 +181,116 @@ func TestSubagentCapsuleReflectsLiveFlatTopologyExcludingRoot(t *testing.T) {
 	v := snap.View()
 	h.shell.Adopt(parentKey)
 	h.settle(v)
+	if got := buildSubagentSnapshot(frame{view: v, open: parent}); got.total() != 6 || got.done != 1 {
+		t.Fatalf("missing or unknown agents changed the recorded completion count: %+v", got)
+	}
 	if !h.has("Agents · 1 waiting · 1 working") {
 		t.Fatalf("topology capsule missing expected counts: %v", h.labels())
 	}
 	assertQuiescentFrames(t, h, v, "topology subagent capsule")
+}
+
+func TestSubagentCapsuleMergesTopologyWithChildStatus(t *testing.T) {
+	h := newHarness(t)
+	key := state.ThreadKey{Endpoint: local, Thread: "parent"}
+	parent := openThread(key, "Parent")
+	worker := openThread(state.ThreadKey{Endpoint: local, Thread: "worker"}, "Worker")
+	worker.Thread.Status = state.ThreadStatus{Type: "active"}
+	parent.Children = []state.Child{{Thread: worker.Key}}
+	failed := summary("failed", "Failed", "")
+	failed.Status = state.ThreadStatus{Type: "systemError"}
+	parent.Topology = &rpc.TopologyReadResult{Nodes: []rpc.TopologyNode{
+		{ID: "worker", State: "unsupported"},
+		{ID: "failed"},
+		{ID: "dependency", State: " PenDing "},
+		{ID: "unknown", State: "future"},
+	}}
+	snap := connectedView(summary(key.Thread, "Parent", ""), failed)
+	snap.Threads = []*state.ThreadView{parent, worker}
+	h.shell.Adopt(key)
+	h.settle(snap.View())
+	if !h.has("Agents · 1 waiting · 1 working · 1 failed") {
+		t.Fatalf("dependency or child status miscounted: %v", h.labels())
+	}
+
+	parent.Topology.Nodes[0].State = "running"
+	parent.Topology.Nodes[1].State = "done"
+	worker.Thread.Status.Wait = state.AnswerWait
+	h.frame(snap.View())
+	if !h.has("Agents · 2 waiting · 0 working · 1 failed") {
+		t.Fatalf("running topology masked a new child wait: %v", h.labels())
+	}
+}
+
+func TestSubagentCapsuleUsesTheChildsRequestAndTurn(t *testing.T) {
+	h := newHarness(t)
+	key := state.ThreadKey{Endpoint: local, Thread: "parent"}
+	parent := openThread(key, "Parent")
+	question := openThread(state.ThreadKey{Endpoint: local, Thread: "question"}, "Question")
+	question.Thread.Status = state.ThreadStatus{Type: "active"}
+	question.Requests = []state.RequestView{{Key: state.RequestKey{Request: "reply"}, Method: "item/tool/requestUserInput", Actionable: true}}
+	failed := openThread(state.ThreadKey{Endpoint: local, Thread: "failed"}, "Worker", state.TurnView{ID: "finished", Status: "failed"})
+	failed.Thread.Status = state.ThreadStatus{Type: "idle"}
+	parent.Children = []state.Child{{Thread: question.Key}, {Thread: failed.Key}}
+	parent.Topology = &rpc.TopologyReadResult{Nodes: []rpc.TopologyNode{
+		{ID: "question", State: "running"},
+		{ID: "failed", State: "done"},
+	}}
+	snap := connectedView(summary(key.Thread, "Parent", ""))
+	snap.Threads = []*state.ThreadView{parent, question, failed}
+	h.shell.Adopt(key)
+	h.settle(snap.View())
+	if !h.has("Agents · 1 waiting · 0 working · 1 failed") {
+		t.Fatalf("the topology hid the child's question or failure: %v", h.labels())
+	}
+	question.Requests[0].Answered = true
+	parent.Topology.Nodes[0].State = ""
+	h.now = h.now.Add(subagentCoalesce)
+	h.frame(snap.View())
+	if !h.has("Agents · 0 waiting · 1 working · 1 failed") {
+		t.Fatalf("answered child still requests attention: %v", h.labels())
+	}
+	snap.Endpoints[0].Link.Generation++
+	h.now = h.now.Add(subagentCoalesce)
+	h.frame(snap.View())
+	if !h.has("Agents · 0 waiting · 0 working") || h.has("1 failed") {
+		t.Fatalf("old connection supplied new agent counts: %v", h.labels())
+	}
+}
+
+func TestSubagentCapsuleDoesNotFinishALiveChildFromTopology(t *testing.T) {
+	h := newHarness(t)
+	parent := openThread(state.ThreadKey{Endpoint: local, Thread: "parent"}, "Parent")
+	turn := state.TurnView{ID: "current", Status: "inProgress"}
+	listed := openThread(state.ThreadKey{Endpoint: local, Thread: "listed"}, "Listed", turn)
+	loaded := openThread(state.ThreadKey{Endpoint: local, Thread: "loaded"}, "Loaded", turn)
+	listed.ActiveTurn, loaded.ActiveTurn = turn.ID, turn.ID
+	parent.Children = []state.Child{{Thread: listed.Key}}
+	parent.Topology = &rpc.TopologyReadResult{Nodes: []rpc.TopologyNode{
+		{ID: listed.Key.Thread, State: "done"},
+		{ID: loaded.Key.Thread, State: "completed"},
+		{ID: "dependency", State: "pending"},
+	}}
+	snap := connectedView(summary(parent.Key.Thread, "Parent", ""))
+	snap.Threads = []*state.ThreadView{parent, listed, loaded}
+	h.shell.Adopt(parent.Key)
+	h.settle(snap.View())
+	if !h.has("Agents · 1 waiting · 2 working") {
+		t.Fatalf("topology hid a live child: %v", h.labels())
+	}
+
+	listed.ActiveTurn, listed.Turns[0].Status = "", "completed"
+	parent.Topology.Nodes[0].State = "running"
+	h.now = h.now.Add(subagentCoalesce)
+	h.frame(snap.View())
+	if !h.has("Agents · 1 waiting · 1 working") {
+		t.Fatalf("child completion did not reach the agent count: %v", h.labels())
+	}
+	parent.Topology.Nodes[0].State = "done"
+	snap.Endpoints[0].Link.Generation++
+	h.now = h.now.Add(subagentCoalesce)
+	h.frame(snap.View())
+	if !h.has("Agents · 1 waiting · 0 working") {
+		t.Fatalf("an earlier generation kept the child working: %v", h.labels())
+	}
 }

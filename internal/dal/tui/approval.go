@@ -13,6 +13,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 const decisionArmWindow = 500 * time.Millisecond
@@ -326,7 +327,7 @@ func (m *model) applyRequestResolved(params jsontext.Value) error {
 		}
 		m.noticef("%s", questionResolvedNotice(event.Resolution, card.attempts > 0))
 		if event.Resolution == "timedOut" {
-			m.commit(card.entryKey("question-status")+":timedOut", append(m.gutterRows(strings.Join(card.statusLines("Timed out"), "\n"), nil), ""))
+			m.commit(card.entryKey("question-status")+":timedOut", append(m.gutterRows(strings.Join(card.statusLines(uilanguage.TimedOut.Label().Word), "\n"), nil), ""))
 		}
 	} else {
 		m.noticef("%s", resolvedNotice(event.Resolution))

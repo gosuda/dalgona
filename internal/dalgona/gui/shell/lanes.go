@@ -24,6 +24,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 const (
@@ -82,15 +83,20 @@ func projectLanes(v *state.View) []lane {
 	return lanes
 }
 
-func rowOf(v *state.View, key state.ThreadKey, t state.ThreadSummary, phase client.Phase) laneRow {
-	tv, _ := v.CurrentThread(key)
-	if phase != client.PhaseConnected {
-		tv, _ = v.Thread(key)
+func displayThread(v *state.View, key state.ThreadKey, phase client.Phase) *state.ThreadView {
+	if phase == client.PhaseConnected {
+		tv, _ := v.CurrentThread(key)
+		return tv
 	}
-	tag := rowTag(t, tv, phase)
+	tv, _ := v.Thread(key)
+	return tv
+}
+
+func rowOf(v *state.View, key state.ThreadKey, t state.ThreadSummary, phase client.Phase) laneRow {
+	tag := rowTag(t, displayThread(v, key, phase), phase)
 	row := laneRow{
 		key: key, title: textinput.Escaped(t.Title()), preview: textinput.Escaped(t.Preview), model: textinput.Escaped(t.Model),
-		cwd: t.Cwd, updated: t.UpdatedAt, tag: tag, attention: tag.Word == Waiting,
+		cwd: t.Cwd, updated: t.UpdatedAt, tag: tag, attention: tag.Word == uilanguage.Waiting,
 	}
 	if row.attention {
 		return row

@@ -29,8 +29,9 @@ func (m *model) applyResumed(value any) tea.Cmd {
 	if response.turnRevision != nil && m.thread.id == response.Thread.ID && *response.turnRevision != m.thread.turnRevision {
 		return nil
 	}
-	m.adoptResumed(response)
-	cmd := m.replayResumed(response, held)
+	items, turnStatus := snapshotItems(response.Thread.Turns)
+	m.adoptResumed(response, turnStatus)
+	cmd := m.replayResumed(response, held, items)
 	return tea.Batch(cmd, m.loadParentMeta(m.thread.parentID), m.refreshThreadMentions())
 }
 
@@ -54,7 +55,7 @@ func (m *model) claimPendingResume(response *resumedThread) ([]notificationMsg, 
 	return held, true
 }
 
-func (m *model) adoptResumed(response *resumedThread) {
+func (m *model) adoptResumed(response *resumedThread, turnStatus string) {
 	m.conn.startup = startupNone
 	reconnecting := !m.conn.threadOpen && m.thread.id == response.Thread.ID && m.conn.link.Endpoint != ""
 	m.setThread(response.Thread.ID)
@@ -69,12 +70,12 @@ func (m *model) adoptResumed(response *resumedThread) {
 	m.setThreadParent(response.Thread.ParentThreadID)
 	m.noticeMoved(m.thread.title)
 	state := threadState(response.Thread.Status)
-	m.thread.lastTurnStatus = ""
-	if turns := response.Thread.Turns; len(turns) != 0 {
-		m.thread.lastTurnStatus = turns[len(turns)-1].Status
-		if reconnecting && state == stateIdle {
-			state = turnState(m.thread.lastTurnStatus)
-		}
+	m.thread.lastTurnStatus = turnStatus
+	switch {
+	case (state == stateIdle || state == stateUnknown) && m.thread.lastTurnStatus == stateRunning:
+		state = stateRunning
+	case reconnecting && state == stateIdle && m.thread.lastTurnStatus != "":
+		state = m.thread.lastTurnStatus
 	}
 	m.setState(state)
 	m.live.items = nil
@@ -82,8 +83,7 @@ func (m *model) adoptResumed(response *resumedThread) {
 	m.restoreWorkspaceDraft()
 }
 
-func (m *model) replayResumed(response *resumedThread, held []notificationMsg) tea.Cmd {
-	items := snapshotItems(response.Thread.Turns)
+func (m *model) replayResumed(response *resumedThread, held []notificationMsg, items []turnItem) tea.Cmd {
 	m.out.loads++
 	m.commit(threadKey(m.thread.id, m.out.loads), []string{m.threadSeparator()})
 	if len(items) > maxSettledItems {
@@ -97,14 +97,21 @@ func (m *model) replayResumed(response *resumedThread, held []notificationMsg) t
 	return command
 }
 
-func snapshotItems(turns []rpc.Turn) []turnItem {
+func snapshotItems(turns []rpc.Turn) ([]turnItem, string) {
 	var items []turnItem
+	var status string
 	for _, turn := range turns {
+		if turn.Status == rpc.StatusInProgress {
+			status = stateRunning
+		}
 		for _, item := range turn.Items {
 			items = append(items, turnItem{turn: turn.ID, item: item})
 		}
 	}
-	return items
+	if status == "" && len(turns) != 0 {
+		status = turnState(turns[len(turns)-1].Status)
+	}
+	return items, status
 }
 
 func (m *model) settleResumedItems(items []turnItem) {
@@ -139,7 +146,7 @@ func (m *model) resumeLiveItem(turnID string, item rpc.Item) {
 func (m *model) restoreActiveTurn(response *resumedThread) {
 	m.live.caughtUp = ""
 	for _, turn := range response.Thread.Turns {
-		if turn.Status != "inProgress" {
+		if turn.Status != rpc.StatusInProgress {
 			m.markTurnEnded(turn.ID)
 			continue
 		}
