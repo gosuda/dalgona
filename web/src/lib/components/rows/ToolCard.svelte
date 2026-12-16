@@ -142,16 +142,18 @@ function questionStatus(
 	.tool-item .summary {
 		flex: 1;
 		flex-wrap: wrap;
-		justify-content: flex-start;
 		border-color: transparent;
 		background: transparent;
 		padding: var(--space-1) var(--space-2);
+		transition: none;
+	}
+
+	div.summary, .subject, .meta, .diagnostic {
 		text-align: start;
 		white-space: normal;
 		line-height: var(--leading-body);
 		font-size: var(--size-small);
 		font-weight: var(--weight-text);
-		transition: none;
 	}
 
 	.subject {

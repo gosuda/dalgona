@@ -692,6 +692,9 @@ async function settle() {
 }
 
 async function approval(tab, decision) {
+	const summaries =
+		'document.querySelectorAll("#transcript article.tool-item button.summary:has(> .subject > .command.inline)")';
+	const before = await evaluate(tab, `${summaries}.length`);
 	await say(tab, "approve a long command");
 	await until(
 		tab,
@@ -723,7 +726,11 @@ async function approval(tab, decision) {
 	const expected = decision === "Accept" ? "Done" : "Declined";
 	const actual = await evaluate(
 		tab,
-		`[...document.querySelectorAll("#transcript .command + .meta")].at(-1)?.firstElementChild?.textContent.trim()`,
+		`(() => {
+			const rows = ${summaries};
+			if (rows.length !== ${before + 1}) return;
+			return rows[${before}].querySelector(":scope > .meta > .tag")?.textContent.trim();
+		})()`,
 	);
 	if (actual !== expected)
 		throw new Error(`${decision} command: ${actual} (want ${expected})`);
