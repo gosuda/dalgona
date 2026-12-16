@@ -188,6 +188,42 @@ func checkStreamingCodeBlockScroll(t *testing.T, firstEnd, nextEnd, extension st
 	})
 }
 
+func TestCodeScrollSurvivesReplacingAnotherLine(t *testing.T) {
+	wide := "result := " + strings.Repeat("part+", 32) + "0"
+	source := "```go\nprepare()\n" + wide + "\nbefore()\n```\n"
+	withTranscript(t, assistantTurn(source), func(t *testing.T, h *harness) {
+		h.size = image.Pt(420, 420)
+		h.frame()
+		h.expect(wide, "before()")
+		hit := func() int {
+			t.Helper()
+			pos, ok := h.tr.panes[h.key].hit(h.textPoint("result"))
+			if !ok {
+				t.Fatal("no text hit on the result line")
+			}
+			return pos.Offset
+		}
+		left := hit()
+		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: h.textPoint("result"), Scroll: f32.Pt(160, 0)})
+		h.frame()
+		right := hit()
+		if right <= left {
+			t.Fatalf("horizontal scroll did not advance from %d", left)
+		}
+		h.d.mu.Lock()
+		replacement := assistantTurn(strings.Replace(source, "before()", "after()", 1))(h.d)[0]
+		h.d.mu.Unlock()
+		item := replacement.Items[0]
+		item.ItemRevision += "-revised"
+		h.d.event(h.key.Thread, "item/completed", map[string]any{"turnId": replacement.TurnID, "item": item})
+		h.settle()
+		h.expect(wide, "after()")
+		if got := hit(); got != right {
+			t.Fatalf("editing another line moved the hit from %d to %d", right, got)
+		}
+	})
+}
+
 func TestCodeScrollSurvivesOffscreenWideLineAndClampsOnResize(t *testing.T) {
 	wide := "result := " + strings.Repeat("part+", 32) + "0"
 	source := "```go\nfunc f() {\nif ready {\n" + wide + "\n" + strings.Repeat("step()\n", 48) + "}\n}\n```\n\nAfter"

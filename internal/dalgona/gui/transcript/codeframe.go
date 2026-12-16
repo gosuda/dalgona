@@ -156,7 +156,7 @@ func (t *Transcript) paintCodeRow(f *frame, info *placed, b document.Block, line
 	buttons.viewWidth = codeWidth
 	if buttons.fingerprint != b.Fingerprint || buttons.metric != gtx.Metric || buttons.hidden != ref.Hidden {
 		buttons.fingerprint, buttons.metric, buttons.hidden = b.Fingerprint, gtx.Metric, ref.Hidden
-		buttons.maxWidth, buttons.widest = 0, 0
+		t.remeasureCodeWidth(f, b, buttons)
 	}
 	startY := f.y
 	macro := op.Record(gtx.Ops)
@@ -179,6 +179,20 @@ func (t *Transcript) paintCodeRow(f *frame, info *placed, b document.Block, line
 	info.code = buttons
 	info.scrollX = scrollX
 	info.clipWidth = codeWidth
+}
+
+func (t *Transcript) remeasureCodeWidth(f *frame, b document.Block, buttons *codeButtons) {
+	widest := buttons.widest
+	measured := buttons.maxWidth > 0
+	buttons.maxWidth, buttons.widest = 0, 0
+	if !measured || f.ref.Hidden > 0 || widest == f.ref.Row || widest >= len(b.Rows) {
+		return
+	}
+	probe := *f
+	probe.ref.Row = widest
+	role := f.row.role(f.row.lineOf(b, widest))
+	line := t.shape(textContext(f.gtx, buttons.viewWidth), &probe, b, role)
+	buttons.maxWidth, buttons.widest = line.Width, widest
 }
 
 func (t *Transcript) paintCodeLine(f *frame, b document.Block, line int, buttons *codeButtons, geom image.Point) (*document.RowLayout, image.Point, int) {
