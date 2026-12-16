@@ -318,6 +318,29 @@ func TestNewDispatchesAllBuiltInCompatProfiles(t *testing.T) {
 	}
 }
 
+func TestRouterModelsRejectsMissingListBackend(t *testing.T) {
+	for name, seeds := range map[string][]model.Model{
+		"seeded": {{ID: "seed-only"}},
+		"empty":  nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			router := NewRouter(RouterConfig{
+				ProviderID:     "catalog-test",
+				ListWire:       WireGoogle,
+				FallbackOnList: true,
+				Catalog:        Catalog{Seeded: seeds},
+			})
+			models, err := router.Models(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "catalog-test") || !strings.Contains(err.Error(), "google") {
+				t.Errorf("Models error = %v, want missing Google backend for catalog-test", err)
+			}
+			if len(models) != 0 {
+				t.Errorf("Models offered %v without a listing backend", models)
+			}
+		})
+	}
+}
+
 func TestRouterModelsFallbackAndAuthFailure(t *testing.T) {
 	srv404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
