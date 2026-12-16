@@ -185,11 +185,7 @@ func (s *Service) start(ctx context.Context) error {
 	if err := s.startIntake(ctx); err != nil {
 		return err
 	}
-	s.workers.Add(1)
-	go func() {
-		defer s.workers.Done()
-		s.dispatchLoop(ctx)
-	}()
+	s.workers.Go(func() { s.dispatchLoop(ctx) })
 	return nil
 }
 
@@ -293,22 +289,16 @@ func (s *Service) startIntake(ctx context.Context) error {
 		intake = NewRelayIntake(relay, s.cfg.WebhookSecret, envelopeStore{s: s}, s.deps.Clock, s.deps.Logger)
 		intake.SaveAfter = s.store.SaveRelayAfter
 	}
-	s.workers.Add(1)
-	go func() {
-		defer s.workers.Done()
+	s.workers.Go(func() {
 		if err := poller.Run(ctx, 0); err != nil && ctx.Err() == nil {
 			s.deps.Logger.Error("daltoki: poller stopped", "error", err)
 		}
-	}()
+	})
 	if intake == nil {
 		return nil
 	}
 	after := s.store.LoadRelayAfter()
-	s.workers.Add(1)
-	go func() {
-		defer s.workers.Done()
-		_ = intake.Run(ctx, after)
-	}()
+	s.workers.Go(func() { _ = intake.Run(ctx, after) })
 	return nil
 }
 
