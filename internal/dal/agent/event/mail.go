@@ -1,14 +1,13 @@
 package event
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"maps"
-
-	json "encoding/json/v2"
 )
 
 const (
@@ -405,41 +404,48 @@ func MailPairKey(from, to MailAddress) string {
 }
 
 func MailFingerprint(message MailMessage) string {
-	payload := struct {
-		ID      string      `json:"id"`
-		From    MailAddress `json:"from"`
-		To      MailAddress `json:"to"`
-		PairSeq uint64      `json:"pair_seq"`
-		Text    string      `json:"text"`
-		ReplyTo string      `json:"reply_to"`
-		Hop     uint8       `json:"hop"`
-	}{
-		ID: message.ID, From: message.From, To: message.To, PairSeq: message.PairSeq,
-		Text: message.Text, ReplyTo: message.ReplyTo, Hop: message.Hop,
+	var out bytes.Buffer
+	encoder := jsontext.NewEncoder(&out)
+	for _, token := range []jsontext.Token{
+		jsontext.BeginObject,
+		jsontext.String("id"), jsontext.String(message.ID),
+		jsontext.String("from"), jsontext.BeginObject,
+		jsontext.String("SessionID"), jsontext.String(message.From.SessionID),
+		jsontext.String("AgentID"), jsontext.String(message.From.AgentID),
+		jsontext.EndObject,
+		jsontext.String("to"), jsontext.BeginObject,
+		jsontext.String("SessionID"), jsontext.String(message.To.SessionID),
+		jsontext.String("AgentID"), jsontext.String(message.To.AgentID),
+		jsontext.EndObject,
+		jsontext.String("pair_seq"), jsontext.Uint(message.PairSeq),
+		jsontext.String("text"), jsontext.String(message.Text),
+		jsontext.String("reply_to"), jsontext.String(message.ReplyTo),
+		jsontext.String("hop"), jsontext.Uint(uint64(message.Hop)),
+		jsontext.EndObject,
+	} {
+		if err := encoder.WriteToken(token); err != nil {
+			return ""
+		}
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(raw)
+	sum := sha256.Sum256(bytes.TrimSuffix(out.Bytes(), []byte{'\n'}))
 	return hex.EncodeToString(sum[:])
 }
 
-func foldMailEvent(s *State, seq uint64, e Event) error {
-	if err, handled := foldMailEventCore(s, seq, e); handled {
+func foldMailEvent(s *State, e Event) error {
+	if err, handled := foldMailEventCore(s, e); handled {
 		return err
 	}
-	return foldMailEventRest(s, seq, e)
+	return foldMailEventRest(s, e)
 }
 
-func foldMailEventCore(s *State, seq uint64, e Event) (error, bool) {
+func foldMailEventCore(s *State, e Event) (error, bool) {
 	switch value := e.(type) {
 	case MailOutgoing:
 		return foldMailOutgoing(s, value.Message), true
 	case MailReceived:
 		return foldMailReceived(s, value.Message), true
 	case MailConsumed:
-		return foldMailConsumed(s, seq, value), true
+		return foldMailConsumed(s, value), true
 	case MailSettled:
 		return foldMailSettled(s, value), true
 	case MailRunSet:
@@ -449,7 +455,7 @@ func foldMailEventCore(s *State, seq uint64, e Event) (error, bool) {
 	return nil, false
 }
 
-func foldMailEventRest(s *State, seq uint64, e Event) error {
+func foldMailEventRest(s *State, e Event) error {
 	switch value := e.(type) {
 	case MailAutoStarted:
 		s.ensureMail().AutoTurns++
@@ -516,7 +522,7 @@ func foldMailReceived(s *State, message MailMessage) error {
 	return nil
 }
 
-func foldMailConsumed(s *State, seq uint64, e MailConsumed) error {
+func foldMailConsumed(s *State, e MailConsumed) error {
 	if err := requireTurn(s, e.TurnID); err != nil {
 		return err
 	}

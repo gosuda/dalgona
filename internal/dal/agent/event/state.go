@@ -248,7 +248,7 @@ func foldEventRest(s *State, seq uint64, e Event) error {
 	case TypePromptBase, TypeMemoryUpdated, TypePromptBound:
 		return foldPromptEvent(s, e)
 	case TypeMailOutgoing, TypeMailReceived, TypeMailConsumed, TypeMailSettled, TypeMailRunSet, TypeMailAutoStarted, TypeMailHumanReset, TypeMailHopAdvanced, TypeMailHeld:
-		return foldMailEvent(s, seq, e)
+		return foldMailEvent(s, e)
 	case TypeGuardAction, TypeThreadPresetSet, TypeThreadRoleSet:
 		return foldGuardPresetEvent(s, seq, e)
 	default:
