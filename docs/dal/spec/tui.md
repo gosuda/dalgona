@@ -284,12 +284,14 @@ A scrollable panel MUST right-align a dim `i/n` position counter on the header r
 A panel title MUST use sentence case.
 Every panel body row MUST start after the rail and a two-cell marker slot.
 A selected row MUST put `● ` in that slot, so its label keeps its column.
-A list with details MUST show them in one column, two cells after the widest label.
+At 61 columns or more, a list MUST show details in one column, two cells after the widest label.
 A label column that is cut for room MUST keep at least half the body width.
 A model row MUST NOT repeat a display name that is equal to the model id.
 A hint row MUST write each hint as the key and then the action, and MUST join the hints with ` · `.
 It MUST name each key as the Keys table does, such as `Enter`, `Esc`, `Ctrl+O`, and `↑/↓`.
 The panel MUST wrap hints at ` · ` until all fit or another line would displace the last item or another hint row. A hint wider than the physical row MUST wrap at word boundaries when space permits. Only a word wider than the row MAY split at cell boundaries.
+Below 61 columns, an ordinary panel MUST use one footer with the actual `Esc` action first.
+The panel MUST show the focused description separately instead of repeating descriptions in the list.
 A list panel MUST show at most its panel height minus two item rows.
 Page movement MUST count only visible item rows, excluding the preview and hints.
 The list MUST filter its items by the text of the input line.
@@ -623,7 +625,7 @@ Command triggers MUST use literal ASCII `/`, `!`, and `@` under the shared input
 Unicode lookalikes MUST remain text. Parsing MUST NOT normalize the draft or trim argument payloads.
 The palette MUST list at most 8 matching commands and MUST NOT open for `//`.
 With no matching command, the palette MUST keep its rows and MUST show `No matching command: try /help.` in its first row.
-The palette MUST show the command descriptions in one column.
+At 61 columns or more, the palette MUST show command descriptions in one column. Below 61 columns it MUST show only the focused description when space permits.
 Up and Down MUST move the highlight. With no matching command, Up and Down MUST act on the composer. Tab MUST complete the highlighted command to `/name `, and it MUST keep the text after the token. It MUST keep each chip of the draft. The palette MUST end the first token at a chip.
 Enter on a draft whose first token touches a chip MUST read the token as the command and the chip as its argument.
 Enter MUST run the highlighted command when the draft contains only its first token and the command requires no argument.

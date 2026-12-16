@@ -235,7 +235,11 @@ func (s *screenState) panelBodyCapacity(p *panelView, rows int) int {
 		actionRows -= max(0, len(p.body)-1)
 	}
 	original := p.actions
-	p.actions = s.panelActions(p.actions, actionRows)
+	if s.compactPanel(p.layout) {
+		s.compactActions(p, rows)
+	} else {
+		p.actions = s.panelActions(p.actions, actionRows)
+	}
 	p.actions = p.actions[max(0, len(p.actions)-max(rows-1, 0)):]
 	if p.decision && p.layout == panelApproval && len(p.actions) > 0 && !strings.Contains(p.actions[len(p.actions)-1], approvalReviewKey) {
 		p.actions[len(p.actions)-1] = s.compactApprovalHint(original[len(original)-1])
@@ -287,7 +291,7 @@ func (s *screenState) panelActions(actions []string, rows int) []string {
 }
 
 func (s *screenState) appendHints(lines []string, text string, width int) []string {
-	const sep = " · "
+	const sep = panelHintSeparator
 	limit := max(1, panelRowWidth(s))
 	start, end := 0, 0
 	for hint := range strings.SplitSeq(text, sep) {
@@ -315,10 +319,10 @@ func framePanel(s *screenState, p panelView, rows int) []string {
 	rowTheme := s.dockTheme()
 	width := panelRowWidth(s)
 	bodyRows := s.panelBodyCapacity(&p, rows)
-	start, shown, cue := s.panelWindow(p, bodyRows)
-	if s.hits != nil {
-		s.hits.panel(p, start, len(shown))
+	if s.selectionOnly(p, rows) {
+		return s.shortSelection(p, rows, width)
 	}
+	start, shown, cue := s.panelWindow(p, bodyRows)
 	lines := []string{panelHeader(s, p.title, panelCounter(p, start, bodyRows), width)}
 	marked := p.cursor >= 0
 	for i, line := range shown {
@@ -330,8 +334,11 @@ func framePanel(s *screenState, p panelView, rows int) []string {
 		lines = append(lines, panelEmptyRow(s, width))
 	}
 	lines = s.appendPanelFooter(lines, p.preview, p.actions, width)
-	if s.hits != nil && (p.layout == panelApproval || p.layout == panelConfirm) {
-		s.hits.actions(s, lines, len(p.actions))
+	if s.hits != nil {
+		s.hits.panel(p, start, len(shown))
+		if p.layout == panelApproval || p.layout == panelConfirm {
+			s.hits.actions(s, lines, len(p.actions))
+		}
 	}
 	return lines
 }
@@ -360,6 +367,9 @@ func (s *screenState) appendPanelFooter(lines, preview, actions []string, width 
 }
 
 func (s *screenState) panelWindow(p panelView, rows int) (int, []string, []string) {
+	if s.compactPanel(p.layout) {
+		return compactWindow(p, rows)
+	}
 	start, shown := bodyWindow(p, rows)
 	if rows <= 1 || len(shown) < rows {
 		return start, shown, nil

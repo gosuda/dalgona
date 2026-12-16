@@ -17,11 +17,12 @@ import (
 const activeSuffix = " (active)"
 
 const (
-	listHint   = "↑/↓ choose · Enter select · Esc close"
-	modelHint  = "↑/↓ choose · </> effort · Enter select · Esc close"
-	autoHint   = "Ctrl+T auto · "
-	presetHint = "↑/↓ choose · Tab switch scope · Enter select · Delete reset · Esc close"
-	queueHint  = "↑/↓ move · Esc close"
+	listHint         = "↑/↓ choose · Enter select · Esc close"
+	modelHint        = "↑/↓ choose · </> effort · Enter select · Esc close"
+	modelSaveFailure = "Could not save"
+	autoHint         = "Ctrl+T auto · "
+	presetHint       = "↑/↓ choose · Tab switch scope · Enter select · Delete reset · Esc close"
+	queueHint        = "↑/↓ move · Esc close"
 )
 
 func (m *model) openList(list *listPanel) {
@@ -76,20 +77,75 @@ func (m *model) listRows(view panelView) int {
 func (m *model) listPanelView() panelView {
 	list := m.list
 	items := list.visible(m.listQuery())
-	titleCells := m.listLabelCells(items)
+	compact := m.screen.width <= compactPanelColumns && list.kind != "resume"
+	titleCells := 0
+	if !compact {
+		titleCells = m.listLabelCells(items)
+	}
 	body := make([]string, 0, len(items))
 	for pos, item := range items {
+		if compact {
+			item.detail = ""
+		}
 		body = append(body, m.listLine(item, pos == list.cursor, titleCells))
 	}
 	cursor := list.cursor
 	if len(list.items) == 0 && list.empty != "" {
 		body, cursor = []string{list.empty}, -1
 	}
-	preview := m.resumePreview()
-	if (list.kind == presetKind || list.kind == deciderKind) && cursor >= 0 && cursor < len(items) && m.screen.cells(body[cursor]) > panelBodyWidth(&m.screen) {
-		preview = m.screen.wrap(items[cursor].detail, panelBodyWidth(&m.screen))
+	preview := m.listPreview(items, body, cursor)
+	return panelView{kind: list.kind, layout: panelList, title: list.title, body: body, preview: preview, actions: m.listActions(items), cursor: cursor, scroll: list.scroll}
+}
+
+func (m *model) listPreview(items []listItem, body []string, cursor int) []string {
+	if cursor < 0 || cursor >= len(items) {
+		return nil
 	}
-	return panelView{kind: list.kind, layout: panelList, title: list.title, body: body, preview: preview, actions: []string{list.hint(items)}, cursor: cursor, scroll: list.scroll}
+	if m.list.kind == "resume" {
+		return m.resumePreview()
+	}
+	width := panelBodyWidth(&m.screen)
+	item := items[cursor]
+	if item.detail == "" {
+		return nil
+	}
+	if m.screen.width > compactPanelColumns {
+		if m.list.kind != presetKind && m.list.kind != deciderKind {
+			return nil
+		}
+		if m.screen.cells(body[cursor]) <= width {
+			return nil
+		}
+	}
+	return m.screen.wrap(item.detail, width)
+}
+
+func (m *model) listActions(items []listItem) []string {
+	p := m.list
+	hint := p.hint(items)
+	if m.screen.width > compactPanelColumns {
+		return []string{hint}
+	}
+	escape := "Esc close"
+	switch {
+	case p.pending != "":
+		escape = "Esc back"
+	case m.input.field.value() != "":
+		escape = "Esc clear filter"
+	case p.kind == deciderKind:
+		escape = "Esc back"
+	}
+	if p.err != "" {
+		return []string{p.err, escape}
+	}
+	if p.search != nil && p.search.err != "" {
+		return []string{strings.TrimPrefix(hint, "Tab retry · "), "Tab retry · " + escape}
+	}
+	if status, _, ok := strings.Cut(hint, " Esc clears the filter."); ok {
+		return []string{status, escape}
+	}
+	hint = strings.TrimSuffix(hint, " · Esc close")
+	return []string{strings.Replace(hint, "↑/↓ choose", "↑/↓ move", 1) + panelHintSeparator + escape}
 }
 
 func (p *listPanel) hint(items []listItem) string {
@@ -453,7 +509,7 @@ func (m *model) saveFailed(msg resultMsg) bool {
 	if msg.op != "modelSet" && msg.op != "modelEffort" || m.list == nil || m.list.kind != "model" {
 		return false
 	}
-	m.list.err = sanitizeText("Could not save: " + failureCause(msg.err))
+	m.list.err = singleLine(modelSaveFailure + ": " + failureCause(msg.err))
 	m.list.pendingEffort = ""
 	return true
 }

@@ -79,7 +79,7 @@ func TestOverflowCueKeepsCountAndScrollKeys(t *testing.T) {
 	}
 	for width := 20; width <= 120; width++ {
 		m.screen.width = width
-		lines := framePanel(&m.screen, panelView{layout: panelHelp, body: body, cursor: -1}, 12)
+		lines := framePanel(&m.screen, panelView{layout: panelHelp, body: body, actions: []string{helpHint}, cursor: -1}, 12)
 		if len(lines) != 12 {
 			t.Fatalf("%d: cue changed height to %d", width, len(lines))
 		}
@@ -90,12 +90,24 @@ func TestOverflowCueKeepsCountAndScrollKeys(t *testing.T) {
 		}
 		text := stripANSI(strings.Join(lines, "\n"))
 		count := len(body) - strings.Count(text, "item")
-		for _, hint := range []string{fmt.Sprintf("↓ %d more lines", count), "Ctrl+O full view", "↑/↓ scroll"} {
-			_, rest, found := strings.Cut(text, hint)
-			if !found {
-				t.Fatalf("%d: missing cue %q in %q", width, hint, text)
-			}
-			text = rest
+		requireOverflowCue(t, width, count, text)
+	}
+}
+
+func requireOverflowCue(t *testing.T, width, count int, text string) {
+	t.Helper()
+	if width < 61 {
+		assertContains(t, text, fmt.Sprintf("↓ %d more", count))
+		if strings.Contains(text, "Ctrl+O full view") {
+			t.Fatalf("%d: ordinary cue offers unrelated Review: %q", width, text)
 		}
+		return
+	}
+	for _, hint := range []string{fmt.Sprintf("↓ %d more lines", count), "Ctrl+O full view", "↑/↓ scroll"} {
+		_, rest, found := strings.Cut(text, hint)
+		if !found {
+			t.Fatalf("%d: missing cue %q in %q", width, hint, text)
+		}
+		text = rest
 	}
 }
