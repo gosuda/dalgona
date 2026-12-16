@@ -37,12 +37,12 @@ func TestSidebarCollapseAnimatesThenSettlesToZeroIdleFrames(t *testing.T) {
 	}
 	v := connectedView(manyRows(2)...).View()
 	h.settle(v)
-	if w, collapsed := h.shell.SidebarState(); w != int(sidebarDefaultWidth) || collapsed {
-		t.Fatalf("initial sidebar = (%d, %v), want (%d, false)", w, collapsed, int(sidebarDefaultWidth))
+	if w, collapsed := h.shell.SidebarState(); w != int(theme.RailDefault) || collapsed {
+		t.Fatalf("initial sidebar = (%d, %v), want (%d, false)", w, collapsed, int(theme.RailDefault))
 	}
 	h.press(v, "B", key.ModShortcut)
-	if !savedCollapsed || savedW != int(sidebarDefaultWidth) || !h.woke {
-		t.Fatalf("collapse state = (%d, %v, woke=%v), want (%d, true, true)", savedW, savedCollapsed, h.woke, int(sidebarDefaultWidth))
+	if !savedCollapsed || savedW != int(theme.RailDefault) || !h.woke {
+		t.Fatalf("collapse state = (%d, %v, woke=%v), want (%d, true, true)", savedW, savedCollapsed, h.woke, int(theme.RailDefault))
 	}
 	h.now = h.now.Add(theme.MotionEnter + time.Millisecond)
 	h.frame(v)
@@ -53,8 +53,8 @@ func TestSidebarCollapseAnimatesThenSettlesToZeroIdleFrames(t *testing.T) {
 	h.press(v, "B", key.ModShortcut)
 	h.now = h.now.Add(theme.MotionEnter + time.Millisecond)
 	h.settle(v)
-	if nav := h.region(navigationLabel); nav.Dx() != int(sidebarDefaultWidth) {
-		t.Fatalf("expanded sidebar width = %d, want %d", nav.Dx(), int(sidebarDefaultWidth))
+	if nav := h.region(navigationLabel); nav.Dx() != int(theme.RailDefault) {
+		t.Fatalf("expanded sidebar width = %d, want %d", nav.Dx(), int(theme.RailDefault))
 	}
 }
 
@@ -64,7 +64,7 @@ func TestSidebarResizeEdgeClampsWidthAndPersists(t *testing.T) {
 	h.shell.sidebar.onChange = func(w int, _ bool) { persisted = w }
 	v := connectedView(manyRows(2)...).View()
 	h.settle(v)
-	edgeX := float32(sidebarDefaultWidth)
+	edgeX := float32(theme.RailDefault)
 	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(edgeX, 200)})
 	h.frame(v)
 	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(edgeX+250, 200)})

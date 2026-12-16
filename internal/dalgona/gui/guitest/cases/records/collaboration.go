@@ -3,7 +3,6 @@
 package records
 
 import (
-	"image"
 	"slices"
 	"testing"
 
@@ -59,7 +58,7 @@ func collaboration() []cases.Case {
 
 func openChild(t *testing.T, r *guitest.Rig) {
 	target := r.Size
-	r.Size = image.Pt(r.Metric.Dp(1280), r.Metric.Sp(800))
+	r.Size = recordViewport(r)
 	spawn(t, r, "counter")
 	expect(t, r, "Count titles · Working", "Open")
 	click(t, r, "Open")

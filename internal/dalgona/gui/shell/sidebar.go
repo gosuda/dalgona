@@ -31,9 +31,6 @@ import (
 )
 
 const (
-	sidebarDefaultWidth theme.Dp = 272
-	sidebarResizeEdge   theme.Dp = 4
-
 	sidebarToggleLabel    = "Show sidebar"
 	sidebarCollapseLabel  = "Hide sidebar"
 	waitingFilterLabel    = "Waiting"
@@ -87,7 +84,7 @@ func newSidebarState(width int, collapsed bool, onChange func(int, bool)) sideba
 
 func clampSidebarWidth(w int) int {
 	if w <= 0 {
-		return int(sidebarDefaultWidth)
+		return int(theme.RailDefault)
 	}
 	return min(max(w, int(theme.RailMin)), int(theme.RailMax))
 }
@@ -238,7 +235,7 @@ func (s *Shell) setSidebarWidth(gtx layout.Context, width int) {
 }
 
 func (s *Shell) paintResizeEdge(gtx layout.Context, p theme.Palette, x, height int) {
-	edgeW := chrome.Dp(gtx, sidebarResizeEdge)
+	edgeW := chrome.Dp(gtx, theme.ResizeEdgeWidth)
 	left := max(0, x-edgeW/2)
 	rect := image.Rect(left, 0, left+edgeW, height)
 	s.divider(gtx, p, rect, &s.sidebar.resize, "Sidebar width")

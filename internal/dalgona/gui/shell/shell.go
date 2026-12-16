@@ -591,8 +591,6 @@ type workspaceNote struct {
 	actions                    layout.Widget
 }
 
-const emptyMarkSize theme.Dp = 48
-
 func (s *Shell) workspaceText(gtx layout.Context, f frame, n workspaceNote) layout.Dimensions {
 	p := f.palette
 	kicker := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeCaption, Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.AccentText}
@@ -608,7 +606,7 @@ func (s *Shell) workspaceText(gtx layout.Context, f frame, n workspaceNote) layo
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return row(gtx, theme.Space3,
 						func(gtx layout.Context) layout.Dimensions {
-							return drawMark(gtx, s.shaper, f.theme, Mark{Size: emptyMarkSize, State: CandyIntact, Status: candyWordReady}, &s.emptyMark)
+							return drawMark(gtx, s.shaper, f.theme, Mark{Size: theme.EmptyMarkSize, State: CandyIntact, Status: candyWordReady}, &s.emptyMark)
 						},
 						func(gtx layout.Context) layout.Dimensions {
 							return chrome.PaintText(gtx, s.shaper, note, candyWordReady)

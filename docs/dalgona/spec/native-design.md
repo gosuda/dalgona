@@ -165,6 +165,7 @@ The native client MUST register these additional bindings.
 | `windowDefaultHeight` | 800 dp | Desktop first-open client-area height. |
 | `windowMinWidth` | 320 dp | Small-window width contract. |
 | `windowMinHeight` | 320 dp | Desktop minimum with scrollable panels. |
+| `railDefault` | 272 dp | Navigation width before a user preference. |
 | `railMin` | 200 dp | Minimum docked navigation width. |
 | `railMax` | 420 dp | Maximum docked navigation width. |
 | `transcriptMaxWidth` | 896 dp | Existing `56rem` content maximum. |
@@ -186,6 +187,51 @@ The native client MUST register these additional bindings.
 | `drawerDefaultWidth` | 440 dp | Default width of the docked right inspection drawer. |
 | `drawerMaxWidth` | 680 dp | Maximum drag-resized width of the docked right inspection drawer. |
 | `workspaceMinWidth` | 480 dp | Minimum center workspace width preserved beside the docked drawer. |
+| `leadingWrapped` | 1.4 | Minimum baseline advance in em for multiline text. |
+| `railMaxFraction` | 0.30 | Maximum fraction of the window width for docked navigation. |
+| `headerWideMaxHeight` | 64 dp | Header limit at 1280×800 and default text scale. |
+| `headerCompactMaxHeight` | 80 dp | Header limit at 900×600 and default text scale. |
+| `smallHeaderHeight` | 96 dp | Minimum-window header allocation at 1×. |
+| `smallZoomHeaderHeight` | 80 dp | Minimum-window header allocation at 2×. |
+| `smallReadingHeight` | 96 dp | Minimum-window reading allocation at either text scale. |
+| `smallDockHeight` | 128 dp | Minimum-window idle dock allocation at 1×. |
+| `smallZoomDockHeight` | 144 dp | Minimum-window idle dock allocation at 2×. |
+| `requestToolbarHeight` | 56 dp | Minimum-window toolbar during a decision at 2×. |
+| `requestViewportHeight` | 264 dp | Minimum-window decision area at 2×. |
+| `requestHeadingHeight` | 88 dp | Decision heading and context allocation. |
+| `requestEvidenceHeight` | 64 dp | Scrollable evidence allocation. |
+| `requestFooterHeight` | 112 dp | Decision action allocation including focus clearance. |
+| `resizeEdgeWidth` | 4 dp | Navigation and inspection divider width. |
+| `scrollTrackWidth` | 10 dp | Scrollbar track reservation. |
+| `scrollThumbWidth` | 4 dp | Resting thumb width. |
+| `scrollThumbActiveWidth` | 6 dp | Hovered or dragged thumb width. |
+| `scrollInset` | 2 dp | Space around a scrollbar thumb. |
+| `scrollThumbMinLength` | 28 dp | Minimum thumb length when the track permits. |
+| `terminalCursorWidth` | 2 dp | Terminal bar and underline cursor thickness. |
+| `turnRailWidth` | 18 dp | Turn marker strip width. |
+| `turnRailTickWidth` | 6 dp | Resting turn marker width. |
+| `turnRailTickHeight` | 2 dp | Resting turn marker thickness. |
+| `turnRailActiveTickHeight` | 3 dp | Active or hovered marker thickness. |
+| `emptyMarkSize` | 48 dp | Mark on an empty workspace. |
+| `folderPopoverWidth` | 360 dp | Folder detail width limit. |
+| `tooltipMaxWidth` | 320 dp | Tooltip width limit. |
+| `choiceRowHeight` | 34 dp | Row estimate for completion list previews. |
+| `selectorWidth` | 240 dp | Quick selector width. |
+| `selectorMaxHeight` | 220 dp | Quick selector height limit. |
+| `paletteTopOffset` | 72 dp | Command palette top offset limit. |
+| `paletteMaxWidth` | 620 dp | Command palette width limit. |
+| `paletteListMaxHeight` | 320 dp | Command result list height limit. |
+| `paletteRowHeight` | 38 dp | Command palette row height. |
+| `panelCompactSpan` | 256 dp | Physical panel clearance before text scaling. |
+| `panelCompactTextHeight` | 256 sp | Height threshold for compact padding at the active text scale. |
+| `topologyMinWidth` | 480 dp | Width required for the topology graph. |
+| `topologyCanvasHeight` | 280 dp | Topology graph viewport height. |
+| `findBarWidth` | 460 dp | Find bar width limit. |
+| `filePreviewHeight` | 480 dp | File image preview height limit. |
+| `thumbnailHeight` | 240 dp | Transcript thumbnail height limit. |
+| `figureDefaultHeight` | 180 dp | Initial height for a figure with unknown dimensions. |
+| `figureMinHeight` | 64 dp | Lower bound for a pending figure. |
+| `figureMaxHeight` | 480 dp | Upper bound for a pending figure. |
 
 Native geometry tokens MUST bind the diff-line radius to 3 dp and the nested radius to `max(0, outer radius minus inset)`.
 Send MUST use a 6 dp radius inside the field's 14 dp radius.

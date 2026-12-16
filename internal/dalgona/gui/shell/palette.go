@@ -32,18 +32,14 @@ import (
 )
 
 const (
-	paletteTopOffset   theme.Dp = 72
-	paletteMaxWidth    theme.Dp = 620
-	paletteMaxListH    theme.Dp = 320
-	paletteRowHeight   theme.Dp = 38
-	palettePageStep             = 8
-	paletteMaxRecent            = 12
-	paletteQueryLimit           = 256
-	paletteTitleLabel           = "Command palette"
-	palettePlaceholder          = "Search commands and threads…"
-	paletteEmptyText            = "No matching commands or threads"
-	paletteMovedText            = "The command list changed. Choose a command or thread again."
-	paletteButtonLabel          = "Command palette"
+	palettePageStep    = 8
+	paletteMaxRecent   = 12
+	paletteQueryLimit  = 256
+	paletteTitleLabel  = "Command palette"
+	palettePlaceholder = "Search commands and threads…"
+	paletteEmptyText   = "No matching commands or threads"
+	paletteMovedText   = "The command list changed. Choose a command or thread again."
+	paletteButtonLabel = "Command palette"
 )
 
 type paletteItem struct {
@@ -639,8 +635,8 @@ func (s *Shell) layoutPaletteCard(gtx layout.Context, f frame) {
 	p := f.palette
 	size := gtx.Constraints.Max
 	margin := chrome.Dp(gtx, theme.Space4)
-	width := min(chrome.Dp(gtx, paletteMaxWidth), max(0, size.X-2*margin))
-	top := min(chrome.Dp(gtx, paletteTopOffset), max(margin, size.Y/8))
+	width := min(chrome.Dp(gtx, theme.PaletteMaxWidth), max(0, size.X-2*margin))
+	top := min(chrome.Dp(gtx, theme.PaletteTopOffset), max(margin, size.Y/8))
 	maxCardH := max(0, size.Y-top-margin)
 	rows := s.displayedPaletteRows(f)
 	inner := gtx
@@ -652,7 +648,7 @@ func (s *Shell) layoutPaletteCard(gtx layout.Context, f frame) {
 		return s.paletteFooter(gtx, p)
 	})
 	border := chrome.Dp(gtx, theme.BorderWidth)
-	listBudget := min(chrome.Dp(gtx, paletteMaxListH), max(chrome.Dp(gtx, paletteRowHeight), maxCardH-searchDims.Size.Y-footDims.Size.Y-2*border))
+	listBudget := min(chrome.Dp(gtx, theme.PaletteListMaxHeight), max(chrome.Dp(gtx, theme.PaletteRowHeight), maxCardH-searchDims.Size.Y-footDims.Size.Y-2*border))
 	listGtx := inner
 	listGtx.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, listBudget)}
 	listCall, listDims := chrome.Record(listGtx, func(gtx layout.Context) layout.Dimensions {
@@ -753,7 +749,7 @@ func (s *Shell) paletteRow(gtx layout.Context, p theme.Palette, r paletteItem, i
 				return s.paletteRowContent(gtx, p, r, disabled)
 			})
 		})
-		size := image.Pt(gtx.Constraints.Max.X, max(dims.Size.Y, chrome.Dp(gtx, paletteRowHeight)))
+		size := image.Pt(gtx.Constraints.Max.X, max(dims.Size.Y, chrome.Dp(gtx, theme.PaletteRowHeight)))
 		box := image.Rectangle{Max: size}
 		radius := chrome.Dp(gtx, theme.RadiusControl)
 		if !disabled {

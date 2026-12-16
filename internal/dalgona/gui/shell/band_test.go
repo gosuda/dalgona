@@ -154,7 +154,7 @@ func TestWideBandAtTheDefaultWindowKeepsFolderAndQueue(t *testing.T) {
 	snap, _ := bandSnapshot(nil, []string{"low", "medium"}, usage)
 	size := image.Pt(1280, 800)
 	h, _ := openBand(t, snap, size)
-	workspace := image.Rect(int(sidebarDefaultWidth), 0, size.X, size.Y)
+	workspace := image.Rect(int(theme.RailDefault), 0, size.X, size.Y)
 	for _, want := range []string{"gpt-test", "Effort medium", "Approval ask", "Sandbox off", "dalgona", "2 follow-ups queued", "Context 50% used", markDescription} {
 		n, ok := h.button(want)
 		if !ok {
@@ -169,7 +169,7 @@ func TestWideBandAtTheDefaultWindowKeepsFolderAndQueue(t *testing.T) {
 
 func TestBandLayoutFollowsTheWorkspaceColumnWidth(t *testing.T) {
 	snap, _ := bandSnapshot(nil, []string{"low", "medium"}, nil)
-	for _, tc := range []struct{ rail, column int }{{int(sidebarDefaultWidth), 640}, {int(sidebarDefaultWidth), 641}, {240, 640}, {240, 641}} {
+	for _, tc := range []struct{ rail, column int }{{int(theme.RailDefault), 640}, {int(theme.RailDefault), 641}, {240, 640}, {240, 641}} {
 		width := tc.rail + tc.column
 		h, v := openBand(t, snap, image.Pt(width, 800))
 		h.shell.sidebar.width = tc.rail

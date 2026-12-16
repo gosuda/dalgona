@@ -570,6 +570,7 @@ func goSharedScalars() map[string]goScalarBinding {
 		"radiusCard":            {"RadiusCard", float64(RadiusCard)},
 		"radiusField":           {"RadiusField", float64(RadiusField)},
 		"radiusDecision":        {"RadiusDecision", float64(RadiusDecision)},
+		"radiusDiffLine":        {"RadiusDiffLine", float64(RadiusDiffLine)},
 		"radiusEdit":            {"RadiusEdit", float64(RadiusEdit)},
 		"borderWidth":           {"BorderWidth", float64(BorderWidth)},
 		"controlHeight":         {"ControlHeight", float64(ControlHeight)},
@@ -639,34 +640,80 @@ func goSharedCurves() map[string]goCurveBinding {
 	}
 }
 
-func goNativeOnlyScalars() map[string]float64 {
-	return map[string]float64{
-		"inputTextSize":         float64(InputTextSize),
-		"windowDefaultWidth":    float64(WindowDefaultWidth),
-		"windowDefaultHeight":   float64(WindowDefaultHeight),
-		"windowMinWidth":        float64(WindowMinWidth),
-		"windowMinHeight":       float64(WindowMinHeight),
-		"railMin":               float64(RailMin),
-		"railMax":               float64(RailMax),
-		"transcriptMaxWidth":    float64(TranscriptMaxWidth),
-		"shellStackWidth":       float64(ShellStackWidth),
-		"threadListStackCap":    float64(ThreadListStackCap),
-		"statusCompactWidth":    float64(StatusCompactWidth),
-		"statusDropFolderWidth": float64(StatusDropFolderWidth),
-		"statusDropQueueWidth":  float64(StatusDropQueueWidth),
-		"statusDropEffortWidth": float64(StatusDropEffortWidth),
-		"statusDropMarkWidth":   float64(StatusDropMarkWidth),
-		"followDistance":        float64(FollowDistance),
-		"requestScrollStep":     float64(RequestScrollStep),
-		"modalMaxWidth":         float64(ModalMaxWidth),
-		"idleDockClearance":     float64(IdleDockClearance),
-		"titleBasis":            float64(TitleBasis),
-		"bandMinWidth":          float64(BandMinWidth),
-		"drawerDockWidth":       float64(DrawerDockWidth),
-		"drawerMinWidth":        float64(DrawerMinWidth),
-		"drawerDefaultWidth":    float64(DrawerDefaultWidth),
-		"drawerMaxWidth":        float64(DrawerMaxWidth),
-		"workspaceMinWidth":     float64(WorkspaceMinWidth),
+func goNativeOnlyScalars() map[string]any {
+	return map[string]any{
+		"inputTextSize":            InputTextSize,
+		"windowDefaultWidth":       WindowDefaultWidth,
+		"windowDefaultHeight":      WindowDefaultHeight,
+		"windowMinWidth":           WindowMinWidth,
+		"windowMinHeight":          WindowMinHeight,
+		"railDefault":              RailDefault,
+		"railMin":                  RailMin,
+		"railMax":                  RailMax,
+		"transcriptMaxWidth":       TranscriptMaxWidth,
+		"shellStackWidth":          ShellStackWidth,
+		"threadListStackCap":       ThreadListStackCap,
+		"statusCompactWidth":       StatusCompactWidth,
+		"statusDropFolderWidth":    StatusDropFolderWidth,
+		"statusDropQueueWidth":     StatusDropQueueWidth,
+		"statusDropEffortWidth":    StatusDropEffortWidth,
+		"statusDropMarkWidth":      StatusDropMarkWidth,
+		"followDistance":           FollowDistance,
+		"requestScrollStep":        RequestScrollStep,
+		"modalMaxWidth":            ModalMaxWidth,
+		"idleDockClearance":        IdleDockClearance,
+		"titleBasis":               TitleBasis,
+		"bandMinWidth":             BandMinWidth,
+		"drawerDockWidth":          DrawerDockWidth,
+		"drawerMinWidth":           DrawerMinWidth,
+		"drawerDefaultWidth":       DrawerDefaultWidth,
+		"drawerMaxWidth":           DrawerMaxWidth,
+		"workspaceMinWidth":        WorkspaceMinWidth,
+		"leadingWrapped":           LeadingWrapped,
+		"railMaxFraction":          RailMaxFraction,
+		"headerWideMaxHeight":      HeaderWideMaxHeight,
+		"headerCompactMaxHeight":   HeaderCompactMaxHeight,
+		"smallHeaderHeight":        SmallHeaderHeight,
+		"smallZoomHeaderHeight":    SmallZoomHeaderHeight,
+		"smallReadingHeight":       SmallReadingHeight,
+		"smallDockHeight":          SmallDockHeight,
+		"smallZoomDockHeight":      SmallZoomDockHeight,
+		"requestToolbarHeight":     RequestToolbarHeight,
+		"requestViewportHeight":    RequestViewportHeight,
+		"requestHeadingHeight":     RequestHeadingHeight,
+		"requestEvidenceHeight":    RequestEvidenceHeight,
+		"requestFooterHeight":      RequestFooterHeight,
+		"resizeEdgeWidth":          ResizeEdgeWidth,
+		"scrollTrackWidth":         ScrollTrackWidth,
+		"scrollThumbWidth":         ScrollThumbWidth,
+		"scrollThumbActiveWidth":   ScrollThumbActiveWidth,
+		"scrollInset":              ScrollInset,
+		"scrollThumbMinLength":     ScrollThumbMinLength,
+		"terminalCursorWidth":      TerminalCursorWidth,
+		"turnRailWidth":            TurnRailWidth,
+		"turnRailTickWidth":        TurnRailTickWidth,
+		"turnRailTickHeight":       TurnRailTickHeight,
+		"turnRailActiveTickHeight": TurnRailActiveTickHeight,
+		"emptyMarkSize":            EmptyMarkSize,
+		"folderPopoverWidth":       FolderPopoverWidth,
+		"tooltipMaxWidth":          TooltipMaxWidth,
+		"choiceRowHeight":          ChoiceRowHeight,
+		"selectorWidth":            SelectorWidth,
+		"selectorMaxHeight":        SelectorMaxHeight,
+		"paletteTopOffset":         PaletteTopOffset,
+		"paletteMaxWidth":          PaletteMaxWidth,
+		"paletteListMaxHeight":     PaletteListMaxHeight,
+		"paletteRowHeight":         PaletteRowHeight,
+		"panelCompactSpan":         PanelCompactSpan,
+		"panelCompactTextHeight":   PanelCompactTextHeight,
+		"topologyMinWidth":         TopologyMinWidth,
+		"topologyCanvasHeight":     TopologyCanvasHeight,
+		"findBarWidth":             FindBarWidth,
+		"filePreviewHeight":        FilePreviewHeight,
+		"thumbnailHeight":          ThumbnailHeight,
+		"figureDefaultHeight":      FigureDefaultHeight,
+		"figureMinHeight":          FigureMinHeight,
+		"figureMaxHeight":          FigureMaxHeight,
 	}
 }
 
@@ -757,6 +804,21 @@ func checkNativeSharedRow(t *testing.T, row []string, scalars map[string]goScala
 	}
 }
 
+func nativeScalar(t *testing.T, token any) (float64, string) {
+	t.Helper()
+	switch v := token.(type) {
+	case Dp:
+		return float64(v), "dp"
+	case Sp:
+		return float64(v), "sp"
+	case float32:
+		return float64(v), ""
+	default:
+		t.Fatalf("unsupported native scalar type %T", token)
+		return 0, ""
+	}
+}
+
 func checkNativeDesignV05(t *testing.T, nativeMD string, goConsts map[string]float64, seen map[string]bool) {
 	t.Helper()
 	tables := parseTablesUnderHeading(t, nativeMD, "V05: Native token bindings")
@@ -775,9 +837,10 @@ func checkNativeDesignV05(t *testing.T, nativeMD string, goConsts map[string]flo
 			t.Errorf("V05 native-only token %q missing from Go map", name)
 			continue
 		}
-		v, _ := parseDesignScalar(t, row[1])
-		if math.Abs(v-want) > 1e-6 {
-			t.Errorf("V05 %s=%v != scale.go=%v", name, v, want)
+		v, unit := parseDesignScalar(t, row[1])
+		wantValue, wantUnit := nativeScalar(t, want)
+		if unit != wantUnit || math.Abs(v-wantValue) > 1e-6 {
+			t.Errorf("V05 %s=%v%s != scale.go=%v%s", name, v, unit, wantValue, wantUnit)
 		}
 		goName := pascalCase(name)
 		if _, exists := goConsts[goName]; !exists {
@@ -811,7 +874,7 @@ func checkSharedTokenEntry(t *testing.T, src tokenSources, name, designVal strin
 		}
 		return
 	}
-	cssOnly := map[string]bool{"ease": true, "controlHeightCoarse": true, "radiusDiffLine": true}
+	cssOnly := map[string]bool{"ease": true, "controlHeightCoarse": true}
 	if cssOnly[name] {
 		return
 	}

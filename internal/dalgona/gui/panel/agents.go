@@ -27,10 +27,8 @@ import (
 )
 
 const (
-	topologyNarrowCutoff theme.Dp = 480
-	topologyCanvasHeight theme.Dp = 280
-	topologyCompileLimit          = 2 * time.Second
-	topologyRenderingMsg          = "Rendering topology diagram…"
+	topologyCompileLimit = 2 * time.Second
+	topologyRenderingMsg = "Rendering topology diagram…"
 )
 
 type agentsTab uint8
@@ -224,7 +222,7 @@ func (a *agentsPanel) settle(s *scene) {
 }
 
 func (a *agentsPanel) ensureCompiled(gtx layout.Context, s *scene) {
-	narrow := gtx.Constraints.Max.X < chrome.Dp(gtx, topologyNarrowCutoff)
+	narrow := gtx.Constraints.Max.X < chrome.Dp(gtx, theme.TopologyMinWidth)
 	if !a.loaded || a.tab != agentsTabGraph || narrow {
 		return
 	}
@@ -394,7 +392,7 @@ func (a *agentsPanel) tabBarWidget(s *scene) layout.Widget {
 }
 
 func (a *agentsPanel) graphBody(gtx layout.Context, s *scene) []layout.Widget {
-	narrow := gtx.Constraints.Max.X < chrome.Dp(gtx, topologyNarrowCutoff)
+	narrow := gtx.Constraints.Max.X < chrome.Dp(gtx, theme.TopologyMinWidth)
 	if narrow {
 		out := []layout.Widget{s.note("Graph view requires at least 480dp width; showing wave lanes.")}
 		return append(out, a.waveLaneWidgets(s)...)
@@ -434,7 +432,7 @@ func (a *agentsPanel) toolbarWidget(s *scene) layout.Widget {
 func (a *agentsPanel) canvasWidget(s *scene) layout.Widget {
 	p := s.env.Theme.Palette()
 	return func(gtx layout.Context) layout.Dimensions {
-		h := chrome.Dp(gtx, topologyCanvasHeight)
+		h := chrome.Dp(gtx, theme.TopologyCanvasHeight)
 		box := gtx
 		box.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, h))
 		return a.viewer.Layout(box, p.Canvas, p.Line)

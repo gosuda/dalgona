@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"gioui.org/io/input"
+	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/guitest"
@@ -125,13 +126,18 @@ func (c card) checkOffer(t *testing.T, r *guitest.Rig, req state.RequestView) {
 	}
 }
 
+func inspectionViewport(metric unit.Metric) image.Point {
+	reference := image.Pt(1280, 900)
+	return image.Pt(metric.Dp(unit.Dp(reference.X)), metric.Sp(unit.Sp(reference.Y)))
+}
+
 func (c card) stage(t *testing.T, r *guitest.Rig) image.Point {
 	t.Helper()
 	target := r.Size
 	if target == image.Pt(320, 320) {
 		c.compactStatus(t, r)
 	}
-	resize(t, r, image.Pt(1280, r.Metric.Sp(900)))
+	resize(t, r, inspectionViewport(r.Metric))
 	c.inspect(t, r)
 	return target
 }
@@ -231,7 +237,7 @@ func checkActionBounds(t *testing.T, r *guitest.Rig, n platform.SemanticNode) {
 	if !n.Bounds.Empty() && n.Bounds.Dy() >= 24 {
 		return
 	}
-	if r.Metric.PxPerSp == 1 || r.Size.Y >= r.Metric.Sp(900) {
+	if r.Metric.PxPerSp == 1 || r.Size.Y >= inspectionViewport(r.Metric).Y {
 		t.Fatalf("%q clipped to %v in %v", n.Name, n.Bounds, r.Size)
 	}
 	t.Logf("%q clipped to %v at enlarged text in %v", n.Name, n.Bounds, r.Size)

@@ -25,8 +25,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-const findBarWidth = 460
-
 type finder struct {
 	field      *editor.Editor
 	source     *platform.EditorInput
@@ -104,7 +102,7 @@ func (t *Transcript) layoutFind(gtx layout.Context, env shell.Env, p *pane) {
 	margin := chrome.Dp(gtx, theme.Space4)
 	child := gtx
 	child.Constraints.Min = image.Point{}
-	child.Constraints.Max.X = max(min(gtx.Constraints.Max.X-2*margin, chrome.Dp(gtx, findBarWidth)), 0)
+	child.Constraints.Max.X = max(min(gtx.Constraints.Max.X-2*margin, chrome.Dp(gtx, theme.FindBarWidth)), 0)
 	macro := op.Record(gtx.Ops)
 	dims := t.findBar(child, env)
 	call := macro.Stop()

@@ -34,11 +34,6 @@ const (
 	selectorSandbox
 )
 
-const (
-	selectorPopoverWidth  = 240
-	selectorPopoverHeight = 220
-)
-
 type settingEdit struct {
 	KeyPath       string `json:"keyPath"`
 	Value         any    `json:"value"`
@@ -539,8 +534,8 @@ func (q *quickSelectors) deferPopover(gtx layout.Context, kind selectorKind, st 
 	q.list.Axis = layout.Vertical
 	popGtx := gtx
 	popGtx.Constraints = layout.Constraints{
-		Min: image.Pt(chrome.Dp(gtx, selectorPopoverWidth), 0),
-		Max: image.Pt(chrome.Dp(gtx, selectorPopoverWidth), chrome.Dp(gtx, selectorPopoverHeight)),
+		Min: image.Pt(chrome.Dp(gtx, theme.SelectorWidth), 0),
+		Max: image.Pt(chrome.Dp(gtx, theme.SelectorWidth), chrome.Dp(gtx, theme.SelectorMaxHeight)),
 	}
 	cardCall, cardDims := chrome.Record(popGtx, func(gtx layout.Context) layout.Dimensions {
 		return chrome.Card(gtx, look.theme, theme.RadiusCard, func(gtx layout.Context) layout.Dimensions {

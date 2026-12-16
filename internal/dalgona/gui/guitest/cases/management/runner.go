@@ -92,9 +92,10 @@ func remoteThread(t *testing.T, r *guitest.Rig) {
 	r.Owner.Submit(state.Connect{Endpoint: key.Endpoint})
 	r.Owner.Submit(state.OpenView{Window: guitest.WindowID, Thread: key})
 	r.Shell.Adopt(key)
-	must(t, r.Until("lab thread history", func() bool {
+	must(t, r.Until("lab thread and transcript content", func() bool {
 		tv, ok := r.View.Thread(key)
-		return ok && tv.Live && tv.HistoryComplete && r.View.Lane(key.Endpoint).Loaded
+		return ok && tv.Live && tv.HistoryComplete && r.View.Lane(key.Endpoint).Loaded &&
+			r.ContentReadsSettled(tv) && !r.HasLabel("Loading content") && !r.HasLabel("Formatting…")
 	}))
 	r.Shell.OpenPanel(shell.Route{Panel: "runner", Thread: key})
 	must(t, r.Wait("Local execution: tools run on the host of lab.", "Runners on lab"))

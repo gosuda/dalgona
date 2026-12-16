@@ -608,7 +608,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 The embedded web build ships the Bricolage Grotesque font through `@fontsource-variable/bricolage-grotesque` 5.3.1, imported by `web/src/lib/theme/fonts.css`. Its licence text follows.
 
-The native desktop client embeds static instances in `internal/dalgona/gui/platform/fontfaces`. Their source is `ofl/bricolagegrotesque/BricolageGrotesque[opsz,wdth,wght].ttf` at google/fonts commit `6ce172f74aa355ea43eb964fa4a91570a4d3064d`, font version 1.001, SHA-256 `413e7357809ddd12fd80a96a8a396de0e401638d4acd3cb3e37532f0472ac682`. `just desktop-fonts` makes the weights 600, 650, and 700 at optical size 14 and width 100 with fontTools 4.68.0. `fontfaces/SHA256SUMS` records the digest of each instance.
+The native desktop client embeds static instances in `internal/dalgona/gui/platform/fontfaces`. Their source is `ofl/bricolagegrotesque/BricolageGrotesque[opsz,wdth,wght].ttf` at google/fonts commit `6ce172f74aa355ea43eb964fa4a91570a4d3064d`, font version 1.001, SHA-256 `413e7357809ddd12fd80a96a8a396de0e401638d4acd3cb3e37532f0472ac682`. `just desktop-fonts` makes the weights 600, 650, and 700 at optical size 14 and width 100 with fontTools 4.69.1. `fontfaces/SHA256SUMS` records the digest of each instance.
 
 ```text
 Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage)
@@ -710,7 +710,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 The embedded web build ships the Hanken Grotesk font through `@fontsource-variable/hanken-grotesk` 5.3.1, imported by `web/src/lib/theme/fonts.css`. Its licence text follows.
 
-The native desktop client embeds static instances in `internal/dalgona/gui/platform/fontfaces`. Their source is `ofl/hankengrotesk/HankenGrotesk[wght].ttf` at google/fonts commit `c1eda9233c33ad7775b27efd794f931095cf6133`, font version 3.013, SHA-256 `813b3f8fa0965405669a89b38e51bbefd95eef6b8e20d1cb2d8c10cce062662f`. `just desktop-fonts` makes the weights 400, 600, and 700 with fontTools 4.68.0. `fontfaces/SHA256SUMS` records the digest of each instance.
+The native desktop client embeds static faces in `internal/dalgona/gui/platform/fontfaces`. Both source fonts are version 3.013 from [google/fonts](https://github.com/google/fonts/tree/c1eda9233c33ad7775b27efd794f931095cf6133/ofl/hankengrotesk).
+
+| Source | Weights | Source SHA-256 |
+|---|---|---|
+| `HankenGrotesk[wght].ttf` | 400, 600, 700 | `813b3f8fa0965405669a89b38e51bbefd95eef6b8e20d1cb2d8c10cce062662f` |
+| `HankenGrotesk-Italic[wght].ttf` | 600, 700 | `ae5731726ff75301a3cb63f2e98d1babc77d55ab09fb8e229ca75f5bd46fbe32` |
+
+`just desktop-fonts` generates the faces with fontTools 4.69.1. `fontfaces/SHA256SUMS` records each output digest.
 
 ```text
 Copyright 2021 The Hanken Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk) HankenGrotesk-Italic[wght].ttf: Copyright 2021 The Hanken Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk)

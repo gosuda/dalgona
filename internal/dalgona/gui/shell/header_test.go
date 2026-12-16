@@ -51,7 +51,7 @@ func TestHeaderInlineClickToRenameSubmitsNameSetAndTransientNotice(t *testing.T)
 func findHeaderTitleBounds(t *testing.T, h *harness, label string) image.Rectangle {
 	t.Helper()
 	for _, n := range h.nodes {
-		if n.Desc.Label == label && n.Desc.Bounds.Min.X >= int(sidebarDefaultWidth) {
+		if n.Desc.Label == label && n.Desc.Bounds.Min.X >= int(theme.RailDefault) {
 			return n.Desc.Bounds
 		}
 	}
@@ -122,7 +122,7 @@ func TestWideDockCentersComposerWithinTranscriptMaxWidth(t *testing.T) {
 	if bounds.Dx() > int(theme.TranscriptMaxWidth) {
 		t.Fatalf("composer width = %d, want <= %d", bounds.Dx(), int(theme.TranscriptMaxWidth))
 	}
-	workspaceLeft := int(sidebarDefaultWidth)
+	workspaceLeft := int(theme.RailDefault)
 	leftGap := bounds.Min.X - workspaceLeft
 	rightGap := h.size.X - bounds.Max.X
 	if leftGap <= 0 || rightGap <= 0 || absInt(leftGap-rightGap) > 2 {

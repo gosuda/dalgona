@@ -9,14 +9,15 @@ type (
 )
 
 const (
-	SizeCaption   Sp = 12
-	SizeSmall     Sp = 13
-	SizeLabel     Sp = 14
-	SizeBody      Sp = 15
-	InputTextSize Sp = 16
-	SizeHeading   Sp = 22
-	SizeTitle     Sp = 26
-	SizeDisplay   Sp = 30
+	SizeCaption            Sp = 12
+	SizeSmall              Sp = 13
+	SizeLabel              Sp = 14
+	SizeBody               Sp = 15
+	InputTextSize          Sp = 16
+	PanelCompactTextHeight Sp = 256
+	SizeHeading            Sp = 22
+	SizeTitle              Sp = 26
+	SizeDisplay            Sp = 30
 )
 
 const (
@@ -52,6 +53,7 @@ const (
 )
 
 const (
+	RadiusDiffLine Dp = 3
 	RadiusEdit     Dp = 4
 	RadiusDecision Dp = 7
 	RadiusTag      Dp = 8
@@ -110,6 +112,7 @@ const (
 	WindowDefaultHeight   Dp = 800
 	WindowMinWidth        Dp = 320
 	WindowMinHeight       Dp = 320
+	RailDefault           Dp = 272
 	RailMin               Dp = 200
 	RailMax               Dp = 420
 	TranscriptMaxWidth    Dp = 896
@@ -131,6 +134,62 @@ const (
 	DrawerDefaultWidth    Dp = 440
 	DrawerMaxWidth        Dp = 680
 	WorkspaceMinWidth     Dp = 480
+)
+
+const (
+	LeadingWrapped  float32 = 1.4
+	RailMaxFraction float32 = 0.30
+)
+
+const (
+	HeaderWideMaxHeight    Dp = 64
+	HeaderCompactMaxHeight Dp = 80
+	SmallHeaderHeight      Dp = 96
+	SmallZoomHeaderHeight  Dp = 80
+	SmallReadingHeight     Dp = 96
+	SmallDockHeight        Dp = 128
+	SmallZoomDockHeight    Dp = 144
+	RequestToolbarHeight   Dp = 56
+	RequestViewportHeight  Dp = 264
+	RequestHeadingHeight   Dp = 88
+	RequestEvidenceHeight  Dp = 64
+	RequestFooterHeight    Dp = 112
+)
+
+const (
+	ResizeEdgeWidth          Dp = 4
+	ScrollTrackWidth         Dp = 10
+	ScrollThumbWidth         Dp = 4
+	ScrollThumbActiveWidth   Dp = 6
+	ScrollInset              Dp = 2
+	ScrollThumbMinLength     Dp = 28
+	TerminalCursorWidth      Dp = 2
+	TurnRailWidth            Dp = 18
+	TurnRailTickWidth        Dp = 6
+	TurnRailTickHeight       Dp = 2
+	TurnRailActiveTickHeight Dp = 3
+)
+
+const (
+	EmptyMarkSize        Dp = 48
+	FolderPopoverWidth   Dp = 360
+	TooltipMaxWidth      Dp = 320
+	ChoiceRowHeight      Dp = 34
+	SelectorWidth        Dp = 240
+	SelectorMaxHeight    Dp = 220
+	PaletteTopOffset     Dp = 72
+	PaletteMaxWidth      Dp = 620
+	PaletteListMaxHeight Dp = 320
+	PaletteRowHeight     Dp = 38
+	PanelCompactSpan     Dp = 256
+	TopologyMinWidth     Dp = 480
+	TopologyCanvasHeight Dp = 280
+	FindBarWidth         Dp = 460
+	FilePreviewHeight    Dp = 480
+	ThumbnailHeight      Dp = 240
+	FigureDefaultHeight  Dp = 180
+	FigureMinHeight      Dp = 64
+	FigureMaxHeight      Dp = 480
 )
 
 const (

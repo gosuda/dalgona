@@ -15,15 +15,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-const (
-	scrollbarTrackWidth     theme.Dp = 10
-	scrollbarRestWidth      theme.Dp = 4
-	scrollbarActiveWidth    theme.Dp = 6
-	scrollbarMajorPad       theme.Dp = 2
-	scrollbarMinorPad       theme.Dp = 2
-	scrollbarMinThumbLength theme.Dp = 28
-)
-
 type Scrollbar struct {
 	bar widget.Scrollbar
 }
@@ -42,7 +33,7 @@ func (s *Scrollbar) Layout(gtx layout.Context, p theme.Palette, start, end float
 	if end-start >= 1 || gtx.Constraints.Max.Y <= 0 {
 		return layout.Dimensions{}, 0
 	}
-	trackSize := image.Pt(Dp(gtx, scrollbarTrackWidth), gtx.Constraints.Max.Y)
+	trackSize := image.Pt(Dp(gtx, theme.ScrollTrackWidth), gtx.Constraints.Max.Y)
 	gtx.Constraints = layout.Exact(trackSize)
 	s.bar.Update(gtx, layout.Vertical, start, end)
 	s.paint(gtx, p, trackSize, start, end)
@@ -58,7 +49,7 @@ func (s *Scrollbar) LayoutList(gtx layout.Context, p theme.Palette, list *layout
 	if end-start >= 1 {
 		return dims
 	}
-	trackW := Dp(gtx, scrollbarTrackWidth)
+	trackW := Dp(gtx, theme.ScrollTrackWidth)
 	barGtx := gtx
 	barGtx.Constraints = layout.Exact(image.Pt(trackW, dims.Size.Y))
 	off := op.Offset(image.Pt(max(0, dims.Size.X-trackW), 0)).Push(gtx.Ops)
@@ -85,22 +76,21 @@ func (s *Scrollbar) paintTrackAndThumb(gtx layout.Context, p theme.Palette, size
 	track := clip.Rect(area).Push(gtx.Ops)
 	s.bar.AddTrack(gtx.Ops)
 	track.Pop()
-	majorPad := Dp(gtx, scrollbarMajorPad)
-	minorPad := Dp(gtx, scrollbarMinorPad)
-	trackLen := max(0, size.Y-2*majorPad)
+	inset := Dp(gtx, theme.ScrollInset)
+	trackLen := max(0, size.Y-2*inset)
 	if trackLen <= 0 {
 		return
 	}
-	thumbTop, thumbLen := thumbGeometry(trackLen, start, end, Dp(gtx, scrollbarMinThumbLength))
+	thumbTop, thumbLen := thumbGeometry(trackLen, start, end, Dp(gtx, theme.ScrollThumbMinLength))
 	active := s.Dragging() || s.Hovered()
-	thumbW := Dp(gtx, scrollbarRestWidth)
+	thumbW := Dp(gtx, theme.ScrollThumbWidth)
 	thumbColor := p.Line
 	if active {
-		thumbW = Dp(gtx, scrollbarActiveWidth)
+		thumbW = Dp(gtx, theme.ScrollThumbActiveWidth)
 		thumbColor = p.Strong
 	}
-	thumbX := max(0, size.X-minorPad-thumbW)
-	rect := image.Rect(thumbX, majorPad+thumbTop, thumbX+thumbW, majorPad+thumbTop+thumbLen)
+	thumbX := max(0, size.X-inset-thumbW)
+	rect := image.Rect(thumbX, inset+thumbTop, thumbX+thumbW, inset+thumbTop+thumbLen)
 	FillRRect(gtx, thumbColor, rect, max(1, thumbW/2))
 	ind := clip.Rect(rect).Push(gtx.Ops)
 	s.bar.AddIndicator(gtx.Ops)

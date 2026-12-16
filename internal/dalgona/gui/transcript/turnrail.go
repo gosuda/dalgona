@@ -24,12 +24,8 @@ import (
 const (
 	turnRailMaxMarkers    = 24
 	turnRailPreviewRunes  = 56
-	turnRailStripWidth    = theme.Dp(18)
 	turnRailMarkerHeight  = theme.Space4
-	turnRailTickRestW     = theme.Dp(6)
 	turnRailTickActiveW   = theme.Space3
-	turnRailTickRestH     = theme.Dp(2)
-	turnRailTickActiveH   = theme.Dp(3)
 	turnRailEdgeMargin    = theme.Space1
 	turnRailVerticalInset = theme.Space4
 )
@@ -56,7 +52,7 @@ func (t *Transcript) layoutTurnRail(gtx layout.Context, env shell.Env, p *pane) 
 		return
 	}
 	size := gtx.Constraints.Max
-	stripW := chrome.Dp(gtx, turnRailStripWidth)
+	stripW := chrome.Dp(gtx, theme.TurnRailWidth)
 	edgeX := chrome.Dp(gtx, turnRailEdgeMargin)
 	padY := chrome.Dp(gtx, turnRailVerticalInset)
 	availH := size.Y - 2*padY
@@ -127,14 +123,14 @@ func (t *Transcript) paintRailMarker(gtx layout.Context, env shell.Env, p *pane,
 }
 
 func (t *Transcript) paintRailTick(gtx layout.Context, size image.Point, active, hovered bool) {
-	w := chrome.Dp(gtx, turnRailTickRestW)
-	h := chrome.Dp(gtx, turnRailTickRestH)
+	w := chrome.Dp(gtx, theme.TurnRailTickWidth)
+	h := chrome.Dp(gtx, theme.TurnRailTickHeight)
 	c := t.palette.Line
 	switch {
 	case active:
-		w, h, c = chrome.Dp(gtx, turnRailTickActiveW), chrome.Dp(gtx, turnRailTickActiveH), t.palette.AccentText
+		w, h, c = chrome.Dp(gtx, turnRailTickActiveW), chrome.Dp(gtx, theme.TurnRailActiveTickHeight), t.palette.AccentText
 	case hovered:
-		w, h, c = chrome.Dp(gtx, turnRailTickActiveW), chrome.Dp(gtx, turnRailTickActiveH), t.palette.Strong
+		w, h, c = chrome.Dp(gtx, turnRailTickActiveW), chrome.Dp(gtx, theme.TurnRailActiveTickHeight), t.palette.Strong
 	}
 	y := max(0, (size.Y-h)/2)
 	x := chrome.Dp(gtx, theme.Space1/2)

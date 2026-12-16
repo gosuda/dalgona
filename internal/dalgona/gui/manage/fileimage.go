@@ -12,9 +12,8 @@ import (
 	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
-
-const imageViewHeight = 480
 
 type filePicture struct {
 	header figure.ImageHeader
@@ -105,7 +104,7 @@ func (p *filePicture) caption(hub *figure.Hub) (tone, string) {
 
 func (d *document) imageView(hub *figure.Hub) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		box := image.Pt(gtx.Constraints.Max.X, min(gtx.Constraints.Max.Y, gtx.Dp(unit.Dp(imageViewHeight))))
+		box := image.Pt(gtx.Constraints.Max.X, min(gtx.Constraints.Max.Y, gtx.Dp(unit.Dp(theme.FilePreviewHeight))))
 		d.picture.render(gtx, hub, d.loaded.Data, box)
 		if d.picture.paint == nil {
 			return layout.Dimensions{}

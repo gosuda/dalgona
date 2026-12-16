@@ -19,6 +19,7 @@ import (
 	"gioui.org/unit"
 	"golang.org/x/image/math/fixed"
 
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 	"github.com/gosuda/dalgona/internal/dalgona/vtstate"
 )
 
@@ -303,7 +304,7 @@ func emitCursor(ops *op.Ops, gtx layout.Context, p *Palette, cursor rowCursor, m
 		return 0
 	}
 	cell := image.Rect(cursor.column*m.size.X, 0, (cursor.column+1)*m.size.X, m.size.Y)
-	thickness := max(gtx.Dp(2), 1)
+	thickness := max(gtx.Dp(unit.Dp(theme.TerminalCursorWidth)), 1)
 	switch cursor.shape {
 	case vtstate.CursorUnderline:
 		cell.Min.Y = cell.Max.Y - thickness
@@ -612,7 +613,7 @@ func appendStrikeRuns(dst []decorRun, p *Palette, line Line, cursor rowCursor) [
 }
 
 func emitDecorations(ops *op.Ops, gtx layout.Context, underlines, strikes []decorRun, m cellMetrics) int {
-	lineH := max(gtx.Dp(1), 1)
+	lineH := max(gtx.Dp(unit.Dp(theme.BorderWidth)), 1)
 	count := 0
 	for _, r := range underlines {
 		y := m.baseline + lineH

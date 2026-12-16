@@ -367,7 +367,7 @@ func (b *band) layoutBandButton(gtx layout.Context, shaper *text.Shaper, name th
 func (b *band) deferFolderPopover(gtx layout.Context, s *Shell, name theme.Name, cwd string, anchor image.Point) {
 	p := name.Palette()
 	pad := chrome.Dp(gtx, theme.Space3)
-	maxW := chrome.Dp(gtx, theme.Dp(360))
+	maxW := chrome.Dp(gtx, theme.FolderPopoverWidth)
 	if b.folderText.Text() != cwd {
 		b.folderText.SetText(cwd)
 	}
