@@ -12,6 +12,7 @@ func TestRestartDoesNotRepeatOrJudgeYieldReminder(t *testing.T) {
 	for _, shape := range []string{"unmarked", "verbatim"} {
 		for _, stop := range []string{"before-effort", "after-completion"} {
 			t.Run(shape+"/"+stop, func(t *testing.T) {
+				t.Parallel()
 				checkReminderRestart(t, shape, stop)
 			})
 		}

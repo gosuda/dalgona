@@ -31,6 +31,7 @@ func TestRecipeRunnerIsolatesNestedWorkspace(t *testing.T) {
 }
 
 func (tc nestedWorkspaceCase) run(t *testing.T) {
+	t.Parallel()
 	cwd, snap := runNestedWorkspaceRecipe(t, tc.claim, tc.target)
 	settled := snap.DoneCount
 	if tc.wantFailure {

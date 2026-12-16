@@ -167,6 +167,7 @@ func TestMouseApproval(t *testing.T) {
 	t.Parallel()
 	for label, want := range map[string]string{"y accept": "accept", "a accept for thread": "acceptForSession", "n decline": "decline", "Esc cancel": "cancel"} {
 		t.Run(label, func(t *testing.T) {
+			t.Parallel()
 			answer := make(chan requestAnswer, 1)
 			m := newTestModel(&fakeCaller{}, Options{})
 			m.mouseEnabled = true

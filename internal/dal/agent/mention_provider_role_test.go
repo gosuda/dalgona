@@ -11,6 +11,7 @@ func TestMentionUsesProviderRowWithoutNamedPreset(t *testing.T) {
 	t.Parallel()
 	for provider, row := range model.Presets {
 		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, withCatalog(t), func(h *harness) {
 				h.cfg.Config.Model = provider + "/" + row.Default
 				if err := h.cfg.Auth.SetAPIKey(provider, "sk-catalog-test-key-0001"); err != nil {

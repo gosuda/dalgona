@@ -47,6 +47,7 @@ func TestPanelExitLeavesDecisionsUnanswered(t *testing.T) {
 	t.Parallel()
 	for _, panel := range []string{"approval", "question", "confirmation", "review"} {
 		t.Run(panel, func(t *testing.T) {
+			t.Parallel()
 			checkDecisionExit(t, panel)
 		})
 	}

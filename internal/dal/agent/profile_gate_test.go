@@ -257,12 +257,14 @@ func profileCases() []profileCase {
 }
 
 func TestProfileEditCompletionCarriesHashlineObject(t *testing.T) {
+	t.Parallel()
 	for _, test := range profileCases() {
 		t.Run(test.row+"/"+test.name, test.run)
 	}
 }
 
 func TestProfileEditCompletionPutsMembersInContractOrder(t *testing.T) {
+	t.Parallel()
 	t.Run("C15/non-profiled tool omits hashline meta", requireNonProfiledOmitsHashline)
 }
 
@@ -280,6 +282,7 @@ func requireNonProfiledOmitsHashline(t *testing.T) {
 }
 
 func TestLegacyEditCompletionHasNoMeta(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		reply Reply
@@ -316,6 +319,7 @@ func requireLegacyRefusalHasNoMeta(t *testing.T) {
 }
 
 func TestRefusalCompletionCarriesOutcome(t *testing.T) {
+	t.Parallel()
 	t.Run("C15/plan error", requirePlanErrorCarriesOutcome)
 	t.Run("AUTH-01 L-08/user decline", requireDeclineKeepsItsText)
 	t.Run("AUTH-01/in-band decline after planning", requireInBandDecline)
@@ -359,6 +363,7 @@ func requireAnsweredRefusal(t *testing.T, reply Reply, text string, want hashlin
 }
 
 func TestPrePlanRefusalCarriesNoObject(t *testing.T) {
+	t.Parallel()
 	t.Run("C15/invalid arguments", requireInvalidArgumentsHaveNoObject)
 	t.Run("C15/tool not found", requireUnknownToolHasNoObject)
 	t.Run("C15/in-band tool not found", requireInBandPrePlanDenial)
@@ -518,6 +523,7 @@ func requireInBandCancelBeforePlanning(t *testing.T) {
 }
 
 func TestRecoveredDeclineCompletionCarriesNoObject(t *testing.T) {
+	t.Parallel()
 	t.Run("C15/recovered decline", requireRecoveredDeclineHasNoObject)
 }
 

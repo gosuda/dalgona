@@ -12,6 +12,7 @@ func TestVendorOversizedSuccessCannotApproveValidPrefix(t *testing.T) {
 	t.Parallel()
 	for _, v := range hostileVendors() {
 		t.Run(v.name, func(t *testing.T) {
+			t.Parallel()
 			body := v.validBody("0.75")
 			body += strings.Repeat(" ", (1<<20)-len(body))
 			result, err := v.ask(t, serveBody(body))

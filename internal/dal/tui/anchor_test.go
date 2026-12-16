@@ -31,6 +31,7 @@ func TestDockPositionRejectsStaleCursorReply(t *testing.T) {
 		{name: "caret moved", apply: func(m *model) { m.input.composer.SetValue("x") }},
 	} {
 		t.Run(change.name, func(t *testing.T) {
+			t.Parallel()
 			m := anchorTestModel()
 			if m.anchorDock() == nil {
 				t.Fatal("missing cursor query")

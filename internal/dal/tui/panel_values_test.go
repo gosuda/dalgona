@@ -12,6 +12,7 @@ func TestNarrowPanelValues(t *testing.T) {
 	t.Parallel()
 	for _, size := range []tea.WindowSizeMsg{{Width: 36, Height: 11}, {Width: 40, Height: 12}, {Width: 44, Height: 13}} {
 		t.Run(fmt.Sprintf("%dx%d", size.Width, size.Height), func(t *testing.T) {
+			t.Parallel()
 			m := reviewModel(t, size.Width, 3)
 			m, _ = drive(t, m, size)
 			m.openList(&listPanel{
@@ -25,6 +26,7 @@ func TestNarrowPanelValues(t *testing.T) {
 			assertContains(t, dockText(m), "< high >", "Enter select", "Esc close")
 		})
 		t.Run(fmt.Sprintf("settings-%dx%d", size.Width, size.Height), func(t *testing.T) {
+			t.Parallel()
 			m := reviewModel(t, size.Width, 3)
 			m, _ = drive(t, m, size)
 			m.openSettings()
@@ -42,6 +44,7 @@ func TestPanelValuesSurviveWidthCap(t *testing.T) {
 	t.Parallel()
 	for _, width := range []int{60, 100, 150} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			t.Parallel()
 			m := newTestModel(nil, Options{})
 			m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: 30})
 			detail := "default " + strings.Repeat("provider/model · ", 6) + "advisor last-model"

@@ -69,7 +69,10 @@ func TestCompileBuiltinRecipesAndTopologySnapshot(t *testing.T) {
 		t.Fatalf("BuiltinRecipes = %v, want %v", got, want)
 	}
 	for _, recipe := range scripthost.BuiltinRecipes() {
-		t.Run(recipe, func(t *testing.T) { assertCompiledBuiltinRecipe(t, recipe) })
+		t.Run(recipe, func(t *testing.T) {
+			t.Parallel()
+			assertCompiledBuiltinRecipe(t, recipe)
+		})
 	}
 	swarmPlan, err := scripthost.Compile(scripthost.CompileInput{Recipe: "swarm", Goal: "Lease test"})
 	if err != nil {
@@ -112,6 +115,7 @@ func TestNegativeControl3CompileRejectsOverlappingParallelWritesAndCycles(t *tes
 	}
 	for _, tc := range overlapCases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			_, err := scripthost.Compile(scripthost.CompileInput{
 				Recipe: "boost",
 				Goal:   "Reject overlap",

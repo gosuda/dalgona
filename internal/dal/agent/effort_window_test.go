@@ -19,6 +19,7 @@ func TestDelegatedAutoEffortChangesOnlyOnCacheSafeModels(t *testing.T) {
 		{"gpt-6.1-sol", "high"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
+			t.Parallel()
 			judge := &effortJudge{answers: []string{"low", "high"}}
 			h := newHarness(t, judge.configure, func(h *harness) {
 				h.cfg.Config.Model = "openai/" + tc.id

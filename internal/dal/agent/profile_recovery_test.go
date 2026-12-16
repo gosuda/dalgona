@@ -12,6 +12,7 @@ const (
 )
 
 func TestUnobservedRangeOutputEndsWithTheSentence(t *testing.T) {
+	t.Parallel()
 	t.Run("E-02 E05 OBS-03/through the approval gate", func(t *testing.T) {
 		t.Parallel()
 		h := newProfileHarness(t, "hashline-enhanced")

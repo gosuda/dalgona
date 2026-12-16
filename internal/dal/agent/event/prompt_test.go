@@ -52,6 +52,7 @@ func TestPromptFoldRejectsUnknownAndChangedBindings(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			prefix := []event.Event{event.PromptBase{Generation: 1, Content: "base"}, event.TurnStarted{TurnID: "t"}}
 			if _, err := foldEvents(t, append(prefix, test.tail...)...); err == nil {
 				t.Fatal("invalid generation reference was accepted")
@@ -91,6 +92,7 @@ func TestPromptContentValidation(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			var value event.Event = event.PromptBase{Generation: 1, Content: test.content}
 			if test.kind == "memory.updated" {
 				value = event.MemoryUpdated{Generation: 1, Content: test.content}

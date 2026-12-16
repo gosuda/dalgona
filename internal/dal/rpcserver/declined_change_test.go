@@ -26,6 +26,7 @@ func TestDeclinedEditWireKeepsOnlyTargetsAndReason(t *testing.T) {
 		{"masked", "user", "declined by user", `{"path":"dir/ghp_` + strings.Repeat("a", 36) + `.md"}`, []any{"dir/[REDACTED:github_token].md"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			store := &argsStore{data: map[string]string{"edit": tc.args}}
 			tr, sink := emissionTracker(t, store.load)
 			call := event.ToolCall{ID: "p", Name: "patch", Args: jsontext.Value(tc.args)}

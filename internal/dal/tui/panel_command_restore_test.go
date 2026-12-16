@@ -41,6 +41,7 @@ func TestPanelCommandNeverSubmitsDraftOrDropsChips(t *testing.T) {
 	for _, panel := range []string{"machines", "queue", "picker", "settings", "login", "info", "help", "review"} {
 		for _, draft := range []string{"empty", "text", "image", "both"} {
 			t.Run(panel+"/"+draft, func(t *testing.T) {
+				t.Parallel()
 				checkPanelCommand(t, panel, draft)
 			})
 		}

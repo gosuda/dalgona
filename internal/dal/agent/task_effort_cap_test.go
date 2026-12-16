@@ -18,6 +18,7 @@ func TestTaskCannotSelectMaxEffort(t *testing.T) {
 		"openai/gpt-child:MAX": `{"prompt":"inspect","model":"openai/gpt-child:MAX","effort":"low"}`,
 	} {
 		t.Run(value, func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, withCatalog(t))
 			h.host.cacheModels("openai", []model.Model{{ID: "gpt-child", Efforts: []string{"max"}}})
 			parent := h.start()

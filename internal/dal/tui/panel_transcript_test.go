@@ -69,6 +69,7 @@ func TestPanelErrorsExplainRecoveryWithoutWireCodes(t *testing.T) {
 	} {
 		for _, width := range []int{60, 120} {
 			t.Run(fmt.Sprintf("%s/%d", op, width), func(t *testing.T) {
+				t.Parallel()
 				m := newTestModel(nil, Options{})
 				m.screen.width, m.screen.height = width, 30
 				err := errors.New("rpc error -32603: offline")

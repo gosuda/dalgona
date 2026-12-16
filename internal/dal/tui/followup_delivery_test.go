@@ -35,6 +35,7 @@ func TestInterruptedQueueDeliversOnlyAcceptedDraftsInOrderToConfirmedThread(t *t
 		{"/new", "t9"},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				checkHeldDelivery(t, tc.command, tc.destination)
 			})

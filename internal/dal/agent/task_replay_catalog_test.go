@@ -16,6 +16,7 @@ func TestTaskCapDoesNotRejectRecordedYield(t *testing.T) {
 		"suffix":   `{"prompt":"inspect","model":"openai/gpt-child:max"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, withCatalog(t))
 			h.host.cacheModels("openai", []model.Model{{ID: "gpt-child", Efforts: []string{"max"}}})
 			parent := h.start()

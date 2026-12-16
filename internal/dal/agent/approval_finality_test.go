@@ -55,6 +55,7 @@ func TestApprovalFirstAnswerAloneControlsExecution(t *testing.T) {
 		{"last_window_exits", "", ReplyAccept, "decline", "initial"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, withApproval(config.ApprovalAsk))
 			h.write("counter", "initial\n")
 			thread := h.start()
@@ -88,6 +89,7 @@ func TestApprovalCannotTransferAcrossClearOrThreads(t *testing.T) {
 	t.Parallel()
 	for _, boundary := range []string{"clear", "other_thread"} {
 		t.Run(boundary, func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, withApproval(config.ApprovalAsk))
 			h.write("counter", "initial\n")
 			owner := h.start()

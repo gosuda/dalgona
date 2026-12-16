@@ -45,6 +45,7 @@ func TestParseAndValidateDAGContracts(t *testing.T) {
 	}
 	for _, tc := range validCases {
 		t.Run("valid/"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			if _, err := scripthost.Parse(jsontext.Value(tc.raw)); err != nil {
 				t.Fatalf("Parse(%s) = %v, want nil", tc.name, err)
 			}
@@ -72,6 +73,7 @@ func TestParseAndValidateDAGContracts(t *testing.T) {
 
 	for _, tc := range rejectCases {
 		t.Run("reject/"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			_, err := scripthost.Parse(jsontext.Value(tc.raw))
 			if err == nil || err.Error() != tc.wantErr {
 				t.Fatalf("Parse() = %v, want %q", err, tc.wantErr)
@@ -128,7 +130,10 @@ func TestCompileDeclarativeRecipesAndTopology(t *testing.T) {
 		t.Fatalf("BuiltinRecipes = %v, want %v", got, want)
 	}
 	for _, name := range scripthost.BuiltinRecipes() {
-		t.Run(name, func(t *testing.T) { assertCompiledDeclarativeRecipe(t, name) })
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertCompiledDeclarativeRecipe(t, name)
+		})
 	}
 	assertSwarmLeasePolicy(t)
 	assertRejectInvalidSliceEditStyle(t)
@@ -404,6 +409,7 @@ func TestNodeProfilesInheritParentUnlessPresetSelectsModel(t *testing.T) {
 		{"smol", "openai/gpt-test"},
 	} {
 		t.Run(tc.profile, func(t *testing.T) {
+			t.Parallel()
 			assertNodeProfileModel(t, tc.profile, tc.want)
 		})
 	}

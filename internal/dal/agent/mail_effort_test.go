@@ -17,6 +17,7 @@ func TestAutomaticMailNeverJudgesPeerText(t *testing.T) {
 		{"later turn retains pick", []string{"low", "low"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			judge := &effortJudge{answers: []string{"low", "xhigh"}}
 			h := newHarness(t, judge.configure, func(h *harness) { h.cfg.Config.Reasoning = config.ReasoningAuto })
 			h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", CacheSafeEffort: true, Efforts: []string{"max", "low", "medium", "xhigh"}}})

@@ -403,6 +403,7 @@ func TestFormatAgentsCapsuleFixedSlots(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if got := formatAgentsCapsule(tc.waiting, tc.working, tc.failed); got != tc.want {
 				t.Fatalf("formatAgentsCapsule(%d, %d, %d) = %q, want %q", tc.waiting, tc.working, tc.failed, got, tc.want)
 			}

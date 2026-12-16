@@ -8,8 +8,14 @@ import (
 
 func TestExplicitEffortCacheWarning(t *testing.T) {
 	t.Parallel()
-	t.Run("unsafe", func(t *testing.T) { checkEffortWarning(t, false) })
-	t.Run("safe", func(t *testing.T) { checkEffortWarning(t, true) })
+	t.Run("unsafe", func(t *testing.T) {
+		t.Parallel()
+		checkEffortWarning(t, false)
+	})
+	t.Run("safe", func(t *testing.T) {
+		t.Parallel()
+		checkEffortWarning(t, true)
+	})
 }
 
 func checkEffortWarning(t *testing.T, safe bool) {

@@ -117,6 +117,7 @@ func TestExitLineNamesResumeCommand(t *testing.T) {
 		{name: "Dalgona named remote", product: "dalgona", machine: "Remote label", remote: "work", command: "dalgona --remote work"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			m := initializedModel(t, "/work")
 			m.conn.product = tc.product
 			m.conn.machine, m.conn.remote = tc.machine, tc.remote

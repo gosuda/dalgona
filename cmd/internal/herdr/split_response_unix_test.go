@@ -14,6 +14,7 @@ func TestIncompleteSplitNeverStartsPane(t *testing.T) {
 	const valid = `{"result":{"pane":{"pane_id":"p1"}}}`
 	for end := range len(valid) {
 		t.Run("prefix-"+strconv.Itoa(end), func(t *testing.T) {
+			t.Parallel()
 			checkSplitCommand(t, valid[:end], "")
 		})
 	}
@@ -23,12 +24,17 @@ func TestIncompleteSplitNeverStartsPane(t *testing.T) {
 		"duplicate-result": valid[:len(valid)-1] + `,"result":{}}`,
 		"over-limit":       valid + strings.Repeat(" ", 65537-len(valid)),
 	} {
-		t.Run(name, func(t *testing.T) { checkSplitCommand(t, reply, "") })
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkSplitCommand(t, reply, "")
+		})
 	}
 	t.Run("at-limit", func(t *testing.T) {
+		t.Parallel()
 		checkSplitCommand(t, valid+strings.Repeat(" ", 65536-len(valid)), "p1")
 	})
 	t.Run("siblings", func(t *testing.T) {
+		t.Parallel()
 		checkSplitCommand(t, `{"pane_id":"wrong","result":{"pane":{"other":[],"pane_id":"p1","more":{}},"extra":true},"last":0}`, "p1")
 	})
 }

@@ -18,6 +18,7 @@ func TestMachineFlagsOverrideOnlyTheDefaultSelection(t *testing.T) {
 		{name: "empty remote unchanged", remote: "default-remote", flags: []string{"--remote="}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			resume := []string{"--resume", "same-thread"}
 			selection, rest, err := splitMachineFlags(append(tc.flags, resume...))
 			if err != nil {
@@ -88,6 +89,7 @@ func TestPresetAndWorktreeFlagsPassThrough(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			selection, rest, err := splitMachineFlags(tc.args)
 			if err != nil {
 				t.Fatalf("splitMachineFlags(%q) = %v", tc.args, err)

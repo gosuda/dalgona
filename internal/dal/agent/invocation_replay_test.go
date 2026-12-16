@@ -140,6 +140,7 @@ func TestInBandReplayBypassesReachedLoopGuard(t *testing.T) {
 }
 
 func TestInBandChangedPayloadIsInvocationMismatch(t *testing.T) {
+	t.Parallel()
 	t.Run("REP-03/changed payload", func(t *testing.T) {
 		t.Parallel()
 		h, thread, w := inBandProfileWorker(t, config.ApprovalYolo)
@@ -210,6 +211,7 @@ func TestInBandCancelledWaiterKeepsOwnerRunning(t *testing.T) {
 }
 
 func TestInBandEditFollowsEditReviewSetting(t *testing.T) {
+	t.Parallel()
 	t.Run("enabled", func(t *testing.T) {
 		t.Parallel()
 		checkInBandEditReview(t, true)
@@ -259,6 +261,7 @@ func seededInvocationStarted(identity, path string) event.HashlineInvocationStar
 }
 
 func TestRecoverReplaysSettledInvocation(t *testing.T) {
+	t.Parallel()
 	t.Run("REP-01/recovery", func(t *testing.T) {
 		t.Parallel()
 		h := newProfileHarness(t, "hashline-light")
@@ -308,6 +311,7 @@ func TestRecoverReplayDoesNotBindEchoedReference(t *testing.T) {
 }
 
 func TestRecoverUnsettledInvocationIsIndeterminate(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, current, state string }{
 		{"before", "old\n", tool.PathBefore},
 		{"after", "new\n", tool.PathAfter},
@@ -435,6 +439,7 @@ func TestRecoverReusedCallIDReportsOnlyCurrentInvocationPaths(t *testing.T) {
 }
 
 func TestRecoverRefusesPendingInvocationFromEarlierOpen(t *testing.T) {
+	t.Parallel()
 	t.Run("REP-07/pending call from an earlier open", func(t *testing.T) {
 		t.Parallel()
 		h := newProfileHarness(t, "hashline-light")
@@ -455,6 +460,7 @@ func TestRecoverRefusesPendingInvocationFromEarlierOpen(t *testing.T) {
 }
 
 func TestInvocationFingerprintBindsTuple(t *testing.T) {
+	t.Parallel()
 	t.Run("C16/fingerprint tuple", func(t *testing.T) {
 		t.Parallel()
 		profile := tool.Profile{Style: "hashline-light", Version: 1}

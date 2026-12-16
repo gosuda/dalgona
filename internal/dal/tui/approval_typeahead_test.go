@@ -11,6 +11,7 @@ func TestApprovalTypeaheadCannotAuthorizeAfterArming(t *testing.T) {
 	t.Parallel()
 	for _, elapsed := range []time.Duration{500 * time.Millisecond, 501 * time.Millisecond} {
 		t.Run(elapsed.String(), func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				run := startEmulated(80, 24, nil)
 				defer run.stop()

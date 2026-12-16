@@ -538,6 +538,7 @@ func TestEncodeRequestSendsImageAfterToolResults(t *testing.T) {
 	t.Parallel()
 	for _, text := range []string{"look", ""} {
 		t.Run("text="+text, func(t *testing.T) {
+			t.Parallel()
 			checkImageAfterToolResults(t, text)
 		})
 	}
