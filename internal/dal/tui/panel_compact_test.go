@@ -131,12 +131,55 @@ func assertFocusedHit(t *testing.T, m model, label string, index int) {
 
 func TestCompactPanelKeepsSelectedHitAtShortHeights(t *testing.T) {
 	t.Parallel()
-	for _, height := range []int{5, 6, 7, 8, 12} {
-		m := narrowPanelModel(t, 40, height)
-		m.openList(longList(20))
-		m.list.cursor = 14
-		assertFrame(t, m.dockLines(), 40, height)
-		assertFocusedHit(t, m, m.list.items[14].label, 14)
+	for _, width := range []int{40, 60, 61, 80, 120} {
+		for _, height := range []int{5, 6, 7, 8, 12} {
+			t.Run(fmt.Sprintf("%dx%d", width, height), func(t *testing.T) {
+				t.Parallel()
+				checkShortSelection(t, width, height)
+			})
+		}
+	}
+}
+
+func checkShortSelection(t *testing.T, width, height int) {
+	t.Helper()
+	m := narrowPanelModel(t, width, height)
+	m.openList(longList(20))
+	m.list.cursor = 13
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	assertFrame(t, m.dockLines(), width, height)
+	assertFocusedHit(t, m, m.list.items[14].label, 14)
+	rows := m.panelLines()
+	if len(rows) != height-4 {
+		t.Fatalf("unexpected panel height: %q", rows)
+	}
+	if height >= 6 {
+		assertContains(t, stripANSI(rows[len(rows)-1]), "Esc close")
+	}
+	if height >= 7 {
+		assertContains(t, stripANSI(rows[0]), "╭─ ", "15/20")
+	}
+}
+
+func TestShortPanelKeepsStatusWhenThereIsNoSelection(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{61, 80, 120} {
+		m := narrowPanelModel(t, width, 7)
+		p := &infoPanel{kind: infoBtw, title: "Side question", cursor: -1, body: []string{"Previous answer"}, actions: []string{"Enter ask · Esc close"}}
+		m.openInfo(p)
+		p.err = "Request failed"
+		assertContains(t, dockText(m), p.err, "Esc close")
+		p.err, p.status = "", "Answer pending"
+		assertContains(t, dockText(m), p.status, "Esc close")
+	}
+}
+
+func TestShortListFailureKeepsReasonWithEscape(t *testing.T) {
+	t.Parallel()
+	for _, height := range []int{6, 7} {
+		m := narrowPanelModel(t, 80, height)
+		m.openList(&listPanel{kind: "advisor", title: "Advisor", items: []listItem{{label: "Current"}}, err: "Advisor unavailable"})
+		assertContains(t, dockText(m), "Current", "Esc close", "Advisor unavailable")
 	}
 }
 
@@ -155,7 +198,7 @@ func (c *failedPickerWrite) Call(ctx context.Context, method string, params, res
 func TestCompactPickerSaveFailureKeepsSelectionAndEscape(t *testing.T) {
 	t.Parallel()
 	for _, key := range []string{"model", "model_reasoning_effort"} {
-		for _, size := range []tea.WindowSizeMsg{{Width: 40, Height: 6}, {Width: 40, Height: 7}, {Width: 40, Height: 16}, {Width: 60, Height: 16}} {
+		for _, size := range []tea.WindowSizeMsg{{Width: 40, Height: 6}, {Width: 40, Height: 7}, {Width: 40, Height: 16}, {Width: 60, Height: 16}, {Width: 61, Height: 6}, {Width: 120, Height: 6}} {
 			t.Run(fmt.Sprintf("%s/%dx%d", key, size.Width, size.Height), func(t *testing.T) {
 				t.Parallel()
 				checkCompactPickerFailure(t, key, size)

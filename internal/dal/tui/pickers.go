@@ -122,7 +122,7 @@ func (m *model) listPreview(items []listItem, body []string, cursor int) []strin
 
 func (m *model) listActions(items []listItem) []string {
 	p, icons := m.list, m.iconSet()
-	compact := m.screen.width <= compactPanelColumns
+	compact := m.screen.compactPanel(panelList)
 	if p.err != "" {
 		if compact {
 			return []string{p.err, m.listEscape()}

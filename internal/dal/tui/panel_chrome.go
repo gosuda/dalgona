@@ -12,7 +12,9 @@ const (
 )
 
 func (s *screenState) compactPanel(layout panelKind) bool {
-	return s.width <= compactPanelColumns && layout != panelConfirm && !decisionPanel(layout)
+	rows := panelRows(layout, s.height)
+	short := rows <= 2 || rows == 3 && layout == panelList
+	return (s.width <= compactPanelColumns || short) && layout != panelConfirm && !decisionPanel(layout)
 }
 
 func (s *screenState) compactActions(p *panelView, rows int) {
@@ -27,14 +29,21 @@ func (s *screenState) compactActions(p *panelView, rows int) {
 	if !strings.HasPrefix(hints, "Esc ") && !strings.Contains(hints, panelHintSeparator+"Esc ") && !strings.Contains(hints, s.iconSet().separator+"Esc ") {
 		return
 	}
-	if last > 0 {
-		if p.kind == "model" {
-			p.actions = []string{s.compactSaveHint(p, hints, rows)}
-			return
-		}
-		p.preview = append(p.actions[:last:last], p.preview...)
+	p.actions = []string{s.compactFooter(p, rows, p.actions[:last:last], hints)}
+}
+
+func (s *screenState) compactFooter(p *panelView, rows int, status []string, hints string) string {
+	if len(status) == 0 {
+		return s.compactHint(hints)
 	}
-	p.actions = []string{s.compactHint(hints)}
+	if p.kind == "model" && strings.HasPrefix(status[0], modelSaveFailure) {
+		return s.compactSaveHint(p, hints, rows)
+	}
+	if p.layout == panelList && rows <= 3 && len(status) == 1 {
+		return s.compactHint(hints) + s.iconSet().separator + status[0]
+	}
+	p.preview = append(status, p.preview...)
+	return s.compactHint(hints)
 }
 
 func (s *screenState) compactSaveHint(p *panelView, escape string, rows int) string {

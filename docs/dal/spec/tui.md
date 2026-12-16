@@ -298,7 +298,10 @@ On a terminal that does not answer, input and output remain available, but physi
 
 ## Panels
 
-A list panel MUST show its title in the first row and its hint in the last row.
+A list panel MUST show its title first and its hint last, except for the short selection layout below.
+At window heights 5 and 6, an ordinary panel with a selected item MUST show that item instead of the header at every width.
+The item MUST retain its click target. At height 6, the second row MUST show the current Esc action and any model save failure.
+This exception excludes confirmations, decisions and panels without a selection.
 A panel frame MUST use rounded faint rails (`╭─ `, `│`, and `╰─ `).
 A panel width MUST cap at 78 cells and shrink to the window width minus one cell on narrower windows. Header, body, and footer rows MUST obey that cap.
 A scrollable panel MUST right-align a dim `i/n` position counter on the header row when room permits, adding no row.
@@ -312,8 +315,10 @@ A hint row MUST write each hint as the key and then the action, and MUST join th
 It MUST name each key as the Keys table does, such as `Enter`, `Esc`, `Ctrl+O`, and `↑/↓`.
 The panel MUST wrap hints at ` · ` until all fit or another line would displace the last item or another hint row. A hint wider than the physical row MUST wrap at word boundaries when space permits. Only a word wider than the row MAY split at cell boundaries.
 Below 61 columns, an ordinary panel MUST use one footer with the actual `Esc` action first.
+At any width, this rule applies when two panel rows fit or a list has three panel rows.
+A wider panel without a selection MUST keep its status or error above the hint when three rows fit.
 Below 61 columns, the panel MUST show only the focused description, separate from the list.
-A list panel MUST show at most its panel height minus two item rows.
+Outside the short selection layout, a list panel MUST show at most its panel height minus two item rows.
 Page movement MUST count only visible item rows, excluding the preview and hints.
 The list MUST filter its items by the text of the input line.
 The list MUST rank items with the shared completion ranker.
@@ -393,7 +398,7 @@ The bar MUST use narrow glyphs and fall back to ASCII outside the Nerd icon set.
 The model picker MUST cut the model label and details before cutting the selected effort.
 The model panel MUST offer `auto` exactly as `model/list` supplies it and MUST NOT add it.
 Enter MUST write `model` with `config/value/write`, and MUST write `model_reasoning_effort` after it when the effort changed.
-A failed write MUST keep the model picker open and MUST show `Could not save` in its hint row.
+A failed write MUST keep the model picker open and show `Could not save` whenever a hint row fits.
 
 The dalgona settings panel MUST list 18 settings in the order of [the interactive settings](config.md). Reduce motion MUST follow Notifications.
 The dal settings panel MUST omit Edit review, Memory, and LSP from display, navigation, and saves. It MUST keep the remaining 15 settings in order.
