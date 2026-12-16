@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { advisorLabel, kindLabel, stateKey, stateWords } from "./labels";
+import { advisorLabel, kindLabel, stateKey } from "./labels";
+import { stateWords } from "./language.generated";
 import {
 	acceptThreadStatus,
 	activeRequest,

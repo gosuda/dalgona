@@ -2,7 +2,12 @@
 import StateTag from "#lib/components/StateTag.svelte";
 import { handoffFocus, messageOrTranscript } from "#lib/focus.ts";
 import { threadHue } from "#lib/hue.ts";
-import { type StateKey, stateKey, threadTitle } from "#lib/labels.ts";
+import {
+	type StateKey,
+	stateKey,
+	threadTitle,
+	waitingReason,
+} from "#lib/labels.ts";
 import { oneLine } from "#lib/oneLine.ts";
 import { groupThreadsByProject, isThreadWaiting } from "#lib/sidebar.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
@@ -222,7 +227,7 @@ function clearFilters(): void {
 											{/if}
 											{#if waiting}
 												<span class="attention-cue">
-													{bubbled ? "Subagent waiting" : "Needs attention"}
+													{bubbled ? "Subagent waiting" : (waitingReason(thread.activeFlags) ?? "Needs attention")}
 												</span>
 											{/if}
 											<time datetime={new Date(thread.updatedAt * 1000).toISOString()}>

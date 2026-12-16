@@ -1,6 +1,6 @@
 <script lang="ts">
 import StateTag from "#lib/components/StateTag.svelte";
-import { stateKey, threadTitle } from "#lib/labels.ts";
+import { stateKey, threadTitle, waitingReason } from "#lib/labels.ts";
 import type { ThreadSummary } from "#lib/types.ts";
 
 interface Props {
@@ -17,9 +17,17 @@ let { childIds, threads, onOpen }: Props = $props();
 	<ul>
 		{#each childIds as childId (childId)}
 			{@const child = threads.find((thread) => thread.id === childId)}
+			{@const status = child ? stateKey(child.status, child.activeFlags) : null}
 			<li>
 				<span class="child-title">{child ? threadTitle(child) : childId}</span>
-				<StateTag state={stateKey(child?.status ?? "unknown", child?.activeFlags ?? []) ?? "idle"} />
+				{#if status === null}
+					<span>{child?.status ?? "Status unavailable"}</span>
+				{:else}
+					<StateTag state={status} />
+					{#if status === "awaitingApproval"}
+						<span>{waitingReason(child?.activeFlags)}</span>
+					{/if}
+				{/if}
 				<button type="button" onclick={() => onOpen(childId)}>Open</button>
 			</li>
 		{/each}

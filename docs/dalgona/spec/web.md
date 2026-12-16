@@ -156,6 +156,8 @@ No real browser or IME evidence is recorded.
 - The sidebar MUST group threads by working directory (`cwd`) and provide an inline filter field and a `Waiting` triage toggle.
 - Threads waiting on an approval or question MUST stay visible regardless of the sidebar filter and show a `Waiting` word tag with an attention cue.
 - Waiting attention from a known subagent thread MUST bubble up to its ancestor thread in the sidebar.
+- A waiting row MUST identify the first known reason as `needs approval` or `needs an answer`.
+- Child rows MUST preserve unknown status words and show `Status unavailable` when the child summary is missing.
 - At 52rem or narrower the transcript MUST NOT be a scroll container. Wheel input MUST scroll the document.
 - The open thread has an inline-start bar, a strong title, and a fill so it stays distinct under forced colours.
 - At 320px nothing MUST clip or scroll sideways. Long tokens wrap anywhere.

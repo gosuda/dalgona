@@ -1,4 +1,5 @@
-import { countLabel, stateKey, stateWords } from "#lib/labels.ts";
+import { countLabel, stateKey } from "#lib/labels.ts";
+import { stateWords } from "#lib/language.generated.ts";
 import type { JsonValue, TranscriptItem } from "#lib/types.ts";
 
 const verbosityLevels = ["low", "medium", "high"] as const;

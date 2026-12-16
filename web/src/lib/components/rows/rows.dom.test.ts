@@ -133,6 +133,46 @@ describe("transcript rows", () => {
 		);
 	});
 
+	test("distinguishes missing, unknown and waiting child status", () => {
+		const child = {
+			title: "",
+			preview: "",
+			updatedAt: 0,
+			model: null,
+			cwd: "/work",
+		};
+		const { container } = render(Transcript, {
+			props: props([], {
+				childThreadIds: ["missing", "unknown", "answer", "approval"],
+				threads: [
+					{ ...child, id: "unknown", title: "Index", status: "unknown" },
+					{
+						...child,
+						id: "answer",
+						status: "active",
+						activeFlags: ["waitingOnUserInput"],
+					},
+					{
+						...child,
+						id: "approval",
+						status: "active",
+						activeFlags: ["waitingOnApproval"],
+					},
+				],
+			}),
+		});
+		const rows = container.querySelectorAll(".subagents li");
+		expect(rows).toHaveLength(4);
+		expect(rows[0]?.textContent).toContain("Status unavailable");
+		expect(rows[0]?.querySelector(".tag")).toBeNull();
+		expect(rows[1]?.textContent).toContain("unknown");
+		expect(rows[1]?.querySelector(".tag")).toBeNull();
+		expect(rows[2]?.textContent).toContain("Waiting");
+		expect(rows[2]?.textContent).toContain("needs an answer");
+		expect(rows[3]?.textContent).toContain("Waiting");
+		expect(rows[3]?.textContent).toContain("needs approval");
+	});
+
 	test("subagent rows open the child thread", async () => {
 		const onOpenThread = vi.fn();
 		render(Transcript, {

@@ -3,7 +3,8 @@ import DiffCard from "#lib/components/DiffCard.svelte";
 import Markdown from "#lib/components/Markdown.svelte";
 import Panel from "#lib/components/panels/Panel.svelte";
 import { formatDuration } from "#lib/format.ts";
-import { stateKey, stateWords } from "#lib/labels.ts";
+import { stateKey } from "#lib/labels.ts";
+import { stateWords } from "#lib/language.generated.ts";
 import { approvalText } from "#lib/text/display.ts";
 import type { JsonValue, OutputPage, TranscriptItem } from "#lib/types.ts";
 import {

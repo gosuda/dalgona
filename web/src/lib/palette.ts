@@ -4,7 +4,8 @@ import {
 	slashCommands,
 } from "./commands";
 import type { Span } from "./completion";
-import { stateKey, stateWords, threadTitle } from "./labels";
+import { stateKey, threadTitle } from "./labels";
+import { stateWords } from "./language.generated";
 import { type Ranked, rankItems } from "./rank-items";
 import { isThreadWaiting, projectKey, projectLabels } from "./sidebar";
 import type { ThreadSummary } from "./types";

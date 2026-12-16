@@ -346,6 +346,7 @@ The state words are written in sentence case. The terminal's state-word field MU
 |Declined|`dim`. An item status, not a state.|
 |Ready|`dim`. The thread waits for a prompt.|
 |Stopped|`dim`. Shown for an interrupted turn.|
+|Timed out|`dim`. A request or item expired without a reply.|
 |Offline|`warning-text`. Shown when the connection to the daemon is lost.|
 
 The terminal reserves the live row at idle. Its state word starts at cell two, after the mark slot. A diagnostic replaces the idle word or follows the activity tag at cell eleven. High context · 85%+ takes priority over `Stuck · <n> fails`, then Verified. Warnings use `warning-text` and Verified uses `dim`. Diagnostics take precedence over hints and activity when space runs out. If the row drops, the diagnostic prefixes the composer, shortened to leave editing space.

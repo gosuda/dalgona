@@ -22,12 +22,8 @@ import Transcript from "#lib/components/Transcript.svelte";
 import { messageOrTranscript } from "#lib/focus.ts";
 import { threadHue } from "#lib/hue.ts";
 import { isImeKey } from "#lib/ime.ts";
-import {
-	type StateKey,
-	stateKey,
-	stateWords,
-	threadTitle,
-} from "#lib/labels.ts";
+import { type StateKey, stateKey, threadTitle } from "#lib/labels.ts";
+import { stateWords } from "#lib/language.generated.ts";
 import type { PaletteAction } from "#lib/palette.ts";
 import { isQuestionRequest } from "#lib/question.ts";
 import {
