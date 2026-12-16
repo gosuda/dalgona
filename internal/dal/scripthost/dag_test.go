@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
@@ -360,6 +362,126 @@ func TestRunWaveSkipsSerialNodesOnParallelFailure(t *testing.T) {
 	}
 	if serialRan.Load() {
 		t.Fatal("serial node ran after parallel batch failure in same wave")
+	}
+}
+
+func TestRunCancellationNeverStartsQueuedWork(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		nodes      []scripthost.Node
+		wantStarts int32
+	}{
+		{"already interrupted", []scripthost.Node{
+			{ID: "write_a", Prompt: "write a", Writes: []string{"pkg/a/**"}},
+			{ID: "write_b", Prompt: "write b", Writes: []string{"pkg/b/**"}},
+		}, 0},
+		{"interrupted reader", []scripthost.Node{
+			{ID: "read_a", Prompt: "read a"},
+			{ID: "read_b", Prompt: "read b"},
+			{ID: "after", Prompt: "after", Needs: []string{"read_a", "read_b"}},
+		}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.wantStarts == 0 {
+				cancel()
+			}
+			plan := scripthost.CompiledPlan{Graph: scripthost.Graph{Nodes: tc.nodes}}
+			var starts atomic.Int32
+			res, err := scripthost.Run(ctx, nil, scripthost.Config{}, plan, scripthost.RunSpec{
+				MaxParallel: 1,
+				Leases:      scripthost.NewLeaseTable(scripthost.LeasePolicy{MaxStagnationFailures: 1}),
+				Worker: func(_ context.Context, in scripthost.WorkerInput) (scripthost.WorkerOutput, error) {
+					starts.Add(1)
+					cancel()
+					return scripthost.WorkerOutput{Text: in.Node.ID}, nil
+				},
+			})
+			if !errors.Is(err, context.Canceled) || errors.Is(err, scripthost.ErrStagnation) {
+				t.Errorf("interruption returned %v", err)
+			}
+			if starts.Load() != tc.wantStarts || len(res.Outputs) != 0 || res.Final != "" {
+				t.Errorf("started %d, want %d and no results; outputs=%v final=%q", starts.Load(), tc.wantStarts, res.Outputs, res.Final)
+			}
+		})
+	}
+}
+
+func TestRunFailedWaveKeepsCommittedBase(t *testing.T) {
+	t.Parallel()
+	plan := scripthost.CompiledPlan{Graph: scripthost.Graph{Nodes: []scripthost.Node{
+		{ID: "base", Prompt: "base"},
+		{ID: "good", Prompt: "good", Needs: []string{"base"}},
+		{ID: "bad", Prompt: "bad", Needs: []string{"base"}},
+		{ID: "writer", Prompt: "writer", Needs: []string{"base"}, Writes: []string{"pkg/**"}},
+		{ID: "child", Prompt: "child", Needs: []string{"good", "writer"}},
+	}}}
+	cause := errors.New("failed reader")
+	var last agent.TopologySnapshot
+	var starts atomic.Int32
+	res, err := scripthost.Run(t.Context(), nil, scripthost.Config{}, plan, scripthost.RunSpec{
+		Worker: func(_ context.Context, in scripthost.WorkerInput) (scripthost.WorkerOutput, error) {
+			starts.Add(1)
+			switch in.Node.ID {
+			case "bad":
+				return scripthost.WorkerOutput{}, cause
+			case "writer", "child":
+				t.Errorf("started %s after failure", in.Node.ID)
+			}
+			return scripthost.WorkerOutput{Text: in.Node.ID + "-out"}, nil
+		},
+		OnSnapshot: func(snap agent.TopologySnapshot) { last = snap },
+	})
+	if !errors.Is(err, cause) || starts.Load() != 3 {
+		t.Fatalf("Run err=%v starts=%d", err, starts.Load())
+	}
+	if !maps.Equal(res.Outputs, map[string]string{"base": "base-out"}) || res.Final != "base-out" {
+		t.Errorf("expected only the committed base, got outputs=%v final=%q", res.Outputs, res.Final)
+	}
+	checkStoppedWave(t, res.Snapshot)
+	checkStoppedWave(t, last)
+}
+
+func checkStoppedWave(t *testing.T, snap agent.TopologySnapshot) {
+	t.Helper()
+	states := map[string]string{}
+	for _, node := range snap.Nodes {
+		states[node.ID] = node.State
+	}
+	want := map[string]string{"base": "done", "bad": "failed", "good": "stopped", "writer": "stopped", "child": "stopped"}
+	if !maps.Equal(states, want) || snap.ActiveCount != 0 || snap.DoneCount != 1 || snap.FailedCount != 1 {
+		t.Errorf("incorrect terminal topology: %+v", snap)
+	}
+}
+
+func TestRunDependencyPromptBoundsUTF8Prefix(t *testing.T) {
+	t.Parallel()
+	plan := scripthost.CompiledPlan{Graph: scripthost.Graph{Nodes: []scripthost.Node{
+		{ID: "src", Prompt: "upstream"},
+		{ID: "dst", Prompt: "downstream", Needs: []string{"src"}},
+	}}}
+	for _, prefix := range []string{strings.Repeat("a", 16382), strings.Repeat("b", 16380) + "\U0001D11E"} {
+		dep := prefix + "\U0001D11E" + "tail"
+		var dst scripthost.WorkerInput
+		res, err := scripthost.Run(t.Context(), nil, scripthost.Config{}, plan, scripthost.RunSpec{
+			Worker: func(_ context.Context, in scripthost.WorkerInput) (scripthost.WorkerOutput, error) {
+				if in.Node.ID == "dst" {
+					dst = in
+					return scripthost.WorkerOutput{Text: "complete"}, nil
+				}
+				return scripthost.WorkerOutput{Text: dep}, nil
+			},
+		})
+		if err != nil || dst.DependsOn["src"] != dep || res.Outputs["src"] != dep || res.Final != "complete" {
+			t.Fatalf("lost full dependency: run error=%v final=%q", err, res.Final)
+		}
+		_, text, _ := strings.Cut(dst.Prompt, "\n\nResult of src:\n")
+		if !utf8.ValidString(dst.Prompt) || text != prefix {
+			t.Errorf("prompt kept %d bytes, want %d on a character boundary", len(text), len(prefix))
+		}
 	}
 }
 

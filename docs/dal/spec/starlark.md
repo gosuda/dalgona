@@ -216,6 +216,10 @@ Persisted `script.started` and `script.completed` events and their blobs MUST ma
 
 The built-in `boost` verifier MUST run checks in an isolated worktree and claim only `.dalgona-verify/**`. The runner MUST discard verifier scratch changes after checking the claims. Planning and critique nodes MUST remain read-only. A failed or interrupted child turn MUST fail its node before the runner accepts output, applies changes, or schedules dependants. A failed child turn's node error MUST carry the same `child turn failed: <model>: <error>` text as the `task` result.
 
+Each dependency MUST contribute at most 16384 bytes to a worker prompt. The runner MUST cut valid UTF-8 only between characters. The worker's dependency map MUST keep the full output.
+
+After interruption, the runner MUST stop dispatching queued nodes and wait for active workers. An interrupted or failed wave MUST NOT publish its outputs. Earlier completed waves MUST keep their outputs. An interruption MUST NOT count toward the worker's repeated failure limit. The final topology MUST mark unfinished nodes as stopped and retain completed and failed states.
+
 Before spawning a writer, the standalone runner MUST record its worktree path, creation identity and base commit. Recovery of an unapplied wave MUST collect the patch from that same worktree against the recorded base and check the original write claims. Missing or mismatched worktrees MUST fail the run. A replacement at the same path and commit MUST NOT qualify as the original worktree. Recovery MUST NOT pair an earlier yield with a fresh worktree. The runner MUST record successful wave application before removing its worktrees so later recovery can reuse outputs without applying those patches again. If recording fails, the runner MUST retain the original worktrees.
 
 A node schema MUST validate the yielded data, not its transport envelope. The runner MUST treat plain assistant text as the node output.

@@ -81,4 +81,6 @@ One caller's timeout MUST NOT release other callers or interrupt a committed del
 
 Without a nonempty `operationId`, each `/run` MUST start a fresh run with distinct child thread IDs. This rule also applies to identical requests. Retrying the same target on the same thread with the same nonempty `operationId` MUST preserve the run ID.
 
+Both runners MUST follow the [shared recipe rules](../../dal/spec/starlark.md#shared-compiler-and-built-in-recipes) for dependency text and interrupted waves. After failure or interruption, the last topology update and the returned snapshot MUST agree. The active count MUST be zero.
+
 Live topology updates MUST emit flat `dalgona/topology/updated` payloads. Clients MUST render Wave-grouped `/agents` cards and an opt-in 4-palette D2 `Graph` tab.

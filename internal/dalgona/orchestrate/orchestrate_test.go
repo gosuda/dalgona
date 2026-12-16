@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/scripthost"
@@ -690,5 +691,110 @@ func TestRunDefaultParallelCapsAtFour(t *testing.T) {
 	}
 	if maxActive.Load() != 4 {
 		t.Fatalf("maxActive = %d, want defaultParallel=4", maxActive.Load())
+	}
+}
+
+func compileProgressPlan(t *testing.T, nodes []scripthost.Node) scripthost.CompiledPlan {
+	t.Helper()
+	plan, err := scripthost.Compile(scripthost.CompileInput{Graph: &scripthost.Graph{Nodes: nodes}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan
+}
+
+func TestRunCancelDoesNotStartFurtherWork(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("interrupt")
+	for _, tc := range []struct {
+		name       string
+		inWorker   bool
+		wantStarts int32
+	}{
+		{name: "beforeNode"}, {name: "inWorker", inWorker: true, wantStarts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			plan := compileProgressPlan(t, []scripthost.Node{{ID: "a", Prompt: "first"}, {ID: "b", Prompt: "other"}, {ID: "c", Prompt: "last", Needs: []string{"b"}}})
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			var starts atomic.Int32
+			res, err := orchestrate.Run(ctx, plan, orchestrate.RunSpec{
+				Leases:      scripthost.NewLeaseTable(scripthost.LeasePolicy{MaxStagnationFailures: 1}),
+				MaxParallel: 1,
+				BeforeNode: func(context.Context, scripthost.Node) error {
+					if !tc.inWorker {
+						cancel(cause)
+					}
+					return nil
+				},
+				Worker: func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+					starts.Add(1)
+					cancel(cause)
+					return orchestrate.WorkerOutput{Text: in.Node.ID}, nil
+				},
+			})
+			if errors.Is(err, scripthost.ErrStagnation) {
+				t.Errorf("operator interruption counted as worker failure: %v", err)
+			}
+			if !errors.Is(err, cause) || starts.Load() != tc.wantStarts || len(res.Outputs) != 0 || res.Snapshot.ActiveCount != 0 {
+				t.Errorf("err = %v, starts = %d (want %d), outputs = %v, active = %d; want cause, no extra starts, no publication, zero active",
+					err, starts.Load(), tc.wantStarts, res.Outputs, res.Snapshot.ActiveCount)
+			}
+		})
+	}
+}
+
+func TestRunFailedWaveStopsUnpublishedNodes(t *testing.T) {
+	t.Parallel()
+	plan := compileProgressPlan(t, []scripthost.Node{
+		{ID: "ok", Prompt: "read"},
+		{ID: "bad", Prompt: "attempt"},
+		{ID: "down", Prompt: "later", Needs: []string{"bad"}},
+	})
+	cause := errors.New("failed reader")
+	var starts atomic.Int32
+	var last agent.TopologySnapshot
+	res, err := orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		OnSnapshot: func(snap agent.TopologySnapshot) { last = snap },
+		Worker: func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			starts.Add(1)
+			if in.Node.ID == "bad" {
+				return orchestrate.WorkerOutput{}, cause
+			}
+			return orchestrate.WorkerOutput{Text: "work"}, nil
+		},
+	})
+	if !errors.Is(err, cause) || starts.Load() != 2 || len(res.Outputs) != 0 {
+		t.Errorf("failed wave: err=%v starts=%d outputs=%v", err, starts.Load(), res.Outputs)
+	}
+	for _, snap := range []agent.TopologySnapshot{last, res.Snapshot} {
+		if snap.ActiveCount != 0 || snap.FailedCount != 1 || snap.DoneCount != 0 {
+			t.Errorf("terminal snapshot: %+v", snap)
+		}
+	}
+}
+
+func TestRunKeepsWholeCharactersAndFullDependency(t *testing.T) {
+	t.Parallel()
+	plan := compileProgressPlan(t, []scripthost.Node{
+		{ID: "a", Prompt: "first"},
+		{ID: "b", Prompt: "last", Needs: []string{"a"}},
+	})
+	prefix := strings.Repeat("x", 16383)
+	output := prefix + "한tail"
+	res, err := orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		Worker: func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			if in.Node.ID == "a" {
+				return orchestrate.WorkerOutput{Text: output}, nil
+			}
+			if !utf8.ValidString(in.Prompt) || !strings.HasSuffix(in.Prompt, prefix) || in.DependsOn["a"] != output {
+				t.Error("the prompt split a character or the worker lost the full dependency")
+			}
+			return orchestrate.WorkerOutput{Text: "complete"}, nil
+		},
+	})
+	if err != nil || res.Outputs["a"] != output || res.Outputs["b"] != "complete" {
+		t.Errorf("dependency run: err=%v output length=%d final=%q", err, len(res.Outputs["a"]), res.Final)
 	}
 }

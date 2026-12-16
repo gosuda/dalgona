@@ -8,11 +8,11 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -155,18 +155,14 @@ func runPlanWaves(ctx context.Context, fx *effects, runID string, plan CompiledP
 	if spec.RepoDir != "" && graphHasWrites(plan.Graph) {
 		workspace, err := ResolveRecipeWorkspace(spec.RepoDir)
 		if err != nil {
-			return st.result(), err
+			return st.finish(err)
 		}
 		st.workspace = workspace
 	}
-	if err := st.executeWaves(ctx); err != nil {
-		return st.result(), err
-	}
-	return st.result(), nil
+	return st.finish(st.executeWaves(ctx))
 }
 
 type runState struct {
-	mu          sync.Mutex
 	fx          *effects
 	runID       string
 	plan        CompiledPlan
@@ -219,18 +215,28 @@ func newRunState(fx *effects, runID string, plan CompiledPlan, spec RunSpec) *ru
 	}
 }
 
-func (st *runState) result() RunResult {
-	st.mu.Lock()
-	defer st.mu.Unlock()
+func (st *runState) finish(err error) (RunResult, error) {
+	if err != nil {
+		StopUnfinished(st.snap.Nodes)
+		st.emitSnapshot()
+	}
 	return RunResult{
 		Recipe:   st.plan.Recipe,
-		Outputs:  maps.Clone(st.outputs),
+		Outputs:  st.outputs,
 		Final:    st.finalOut,
-		Snapshot: st.snapshotLocked(),
+		Snapshot: st.snapshot(),
+	}, err
+}
+
+func StopUnfinished(nodes []agent.TopologyNode) {
+	for i := range nodes {
+		if nodes[i].State == nodeStateRunning || nodes[i].State == nodeStatePending {
+			nodes[i].State = "stopped"
+		}
 	}
 }
 
-func (st *runState) snapshotLocked() agent.TopologySnapshot {
+func (st *runState) snapshot() agent.TopologySnapshot {
 	snap := st.snap.Clone()
 	snap.ActiveCount, snap.DoneCount, snap.FailedCount = agent.CountTopologyNodes(snap.Nodes)
 	snap.D2Source = agent.RenderTopologyD2(snap)
@@ -238,17 +244,16 @@ func (st *runState) snapshotLocked() agent.TopologySnapshot {
 }
 
 func (st *runState) emitSnapshot() {
-	if st.spec.OnSnapshot == nil {
-		return
+	if st.spec.OnSnapshot != nil {
+		st.spec.OnSnapshot(st.snapshot())
 	}
-	st.mu.Lock()
-	snap := st.snapshotLocked()
-	st.mu.Unlock()
-	st.spec.OnSnapshot(snap)
 }
 
 func (st *runState) executeWaves(ctx context.Context) error {
 	for len(st.done) < len(st.plan.Graph.Nodes) {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
 		wave := st.nextReadyWave()
 		if len(wave) == 0 {
 			return errors.New("scripthost: no runnable nodes remaining")
@@ -288,7 +293,7 @@ func (st *runState) runWave(ctx context.Context, wave []Node) error {
 	outcomes := make([]nodeOutcome, 0, len(wave))
 	if len(parallel) > 0 {
 		parallelOutcomes := st.runParallelNodes(ctx, parallel)
-		if firstOutcomeError(parallelOutcomes) != nil {
+		if ctx.Err() != nil || firstOutcomeError(parallelOutcomes) != nil {
 			return st.settleWave(ctx, parallelOutcomes)
 		}
 		outcomes = append(outcomes, parallelOutcomes...)
@@ -360,30 +365,50 @@ func (st *runState) partitionWave(wave []Node) (parallel, serial []scheduledNode
 	return parallel, serial
 }
 
-func (st *runState) runParallelNodes(ctx context.Context, items []scheduledNode) []nodeOutcome {
-	limit := st.spec.MaxParallel
+func RunWaveWorkers(ctx context.Context, count, limit int, run func(int)) {
 	if limit <= 0 {
 		limit = defaultParallel
 	}
-	sem := make(chan struct{}, min(limit, len(items)))
-	outcomes := make([]nodeOutcome, len(items))
-	var wg sync.WaitGroup
-	for i, item := range items {
-		wg.Add(1)
-		go func(idx int, work scheduledNode) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			outcomes[idx] = st.runOneNode(ctx, work, "")
-		}(i, item)
+	width := min(limit, count)
+	ready := make(chan int)
+	var workers sync.WaitGroup
+	workers.Add(width)
+	for range width {
+		go func() {
+			defer workers.Done()
+			for i := range ready {
+				if ctx.Err() != nil {
+					return
+				}
+				run(i)
+			}
+		}()
 	}
-	wg.Wait()
+	defer workers.Wait()
+	defer close(ready)
+	for i := range count {
+		select {
+		case <-ctx.Done():
+			return
+		case ready <- i:
+		}
+	}
+}
+
+func (st *runState) runParallelNodes(ctx context.Context, items []scheduledNode) []nodeOutcome {
+	outcomes := make([]nodeOutcome, len(items))
+	RunWaveWorkers(ctx, len(items), st.spec.MaxParallel, func(i int) {
+		outcomes[i] = st.runOneNode(ctx, items[i], "")
+	})
 	return outcomes
 }
 
 func (st *runState) runSerialNodes(ctx context.Context, items []scheduledNode, baseCommit string) []nodeOutcome {
 	outcomes := make([]nodeOutcome, 0, len(items))
 	for _, item := range items {
+		if ctx.Err() != nil {
+			break
+		}
 		outcomes = append(outcomes, st.runOneNode(ctx, item, baseCommit))
 	}
 	return outcomes
@@ -393,26 +418,29 @@ func (st *runState) runOneNode(ctx context.Context, work scheduledNode, baseComm
 	start := time.Now()
 	releaseLease, err := st.acquireNodeLease(ctx, work.node.ID)
 	if err != nil {
-		return st.failNodeOutcome(work.node, start, err)
+		return st.failNodeOutcome(ctx, work.node, start, err)
 	}
 	defer releaseLease()
 	wt, err := st.nodeWorktree(ctx, work, baseCommit)
 	if err != nil {
-		return st.failNodeOutcome(work.node, start, err)
+		return st.failNodeOutcome(ctx, work.node, start, err)
 	}
 	out, patch, err := st.executeNode(ctx, work, wt)
 	if err != nil {
-		return st.failNodeOutcome(work.node, start, err)
+		return st.failNodeOutcome(ctx, work.node, start, err)
 	}
 	st.leases.ClearFailure(work.node.ID)
 	return nodeOutcome{node: work.node, output: out, patch: patch, elapsed: time.Since(start)}
 }
 
 func (st *runState) executeNode(ctx context.Context, work scheduledNode, wt NodeWorktree) (WorkerOutput, []byte, error) {
-	in := st.buildWorkerInput(work.node, wt.Workspace(st.workspace))
+	in := work.node.WorkerInput(wt.Workspace(st.workspace), st.outputs)
 	out, err := st.invokeWorker(ctx, work, in)
 	if err != nil {
 		return WorkerOutput{}, nil, fmt.Errorf("scripthost: node %s: %w", work.node.ID, err)
+	}
+	if cause := context.Cause(ctx); cause != nil {
+		return WorkerOutput{}, nil, cause
 	}
 	if len(work.node.Schema) > 0 && !OutputMatches(work.node.Schema, out.Text) {
 		return WorkerOutput{}, nil, fmt.Errorf("graph: node %q output does not match its schema", work.node.ID)
@@ -428,6 +456,9 @@ func (st *runState) executeNode(ctx context.Context, work scheduledNode, wt Node
 }
 
 func (st *runState) invokeWorker(ctx context.Context, work scheduledNode, in WorkerInput) (WorkerOutput, error) {
+	if err := context.Cause(ctx); err != nil {
+		return WorkerOutput{}, err
+	}
 	if st.spec.Worker != nil {
 		return st.spec.Worker(ctx, in)
 	}
@@ -592,57 +623,62 @@ func runLeaseHeartbeat(ctx context.Context, done chan<- struct{}, leases *LeaseT
 	}
 }
 
-func (st *runState) failNodeOutcome(node Node, start time.Time, err error) nodeOutcome {
-	if stagErr := st.leases.RecordFailure(node.ID, err.Error()); stagErr != nil {
-		err = errors.Join(err, stagErr)
+func (t *LeaseTable) NodeFailure(ctx context.Context, id string, err error) error {
+	if cause := context.Cause(ctx); cause != nil {
+		if errors.Is(err, cause) {
+			return err
+		}
+		if errors.Is(err, ctx.Err()) {
+			return errors.Join(err, cause)
+		}
 	}
-	return nodeOutcome{node: node, elapsed: time.Since(start), err: err}
+	if repeated := t.RecordFailure(id, err.Error()); repeated != nil {
+		return errors.Join(err, repeated)
+	}
+	return err
 }
 
-func (st *runState) buildWorkerInput(node Node, workspace string) WorkerInput {
-	st.mu.Lock()
+func (st *runState) failNodeOutcome(ctx context.Context, node Node, start time.Time, err error) nodeOutcome {
+	return nodeOutcome{node: node, elapsed: time.Since(start), err: st.leases.NodeFailure(ctx, node.ID, err)}
+}
+
+func (node Node) WorkerInput(workspace string, outputs map[string]string) WorkerInput {
 	deps := make(map[string]string, len(node.Needs))
-	for _, need := range node.Needs {
-		deps[need] = st.outputs[need]
-	}
-	st.mu.Unlock()
-	return WorkerInput{
-		Node:      node,
-		Prompt:    composeNodePrompt(node, deps),
-		Workspace: workspace,
-		DependsOn: deps,
-	}
-}
-
-func composeNodePrompt(node Node, deps map[string]string) string {
 	var b strings.Builder
 	b.WriteString(node.Prompt)
 	for _, need := range node.Needs {
+		text := outputs[need]
+		deps[need] = text
 		b.WriteString("\n\nResult of ")
 		b.WriteString(need)
 		b.WriteString(":\n")
-		b.WriteString(boundedNeedText(deps[need], depOutputLimit))
+		b.WriteString(dependencyPrefix(text))
 	}
-	return b.String()
+	return WorkerInput{Node: node, Prompt: b.String(), Workspace: workspace, DependsOn: deps}
 }
 
-func boundedNeedText(text string, limit int) string {
-	if len(text) <= limit {
+func dependencyPrefix(text string) string {
+	if len(text) <= depOutputLimit {
 		return text
 	}
-	return text[:limit]
+	end := depOutputLimit
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end]
 }
 
 func (st *runState) settleWave(ctx context.Context, outcomes []nodeOutcome) error {
 	patches, firstErr := st.collectWaveResults(outcomes)
 	if firstErr != nil {
-		st.emitSnapshot()
 		return firstErr
+	}
+	if err := context.Cause(ctx); err != nil {
+		return err
 	}
 	if len(patches) > 0 {
 		if err := ApplyPatchesAtomic(ctx, st.workspace.Root, patches); err != nil {
 			st.markFailed(outcomes...)
-			st.emitSnapshot()
 			return err
 		}
 	}
@@ -676,16 +712,12 @@ func (st *runState) collectWaveResults(outcomes []nodeOutcome) ([][]byte, error)
 }
 
 func (st *runState) markNodes(nodes []Node, state string) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	for _, n := range nodes {
 		st.snap.Nodes[st.nodeIdx[n.ID]].State = state
 	}
 }
 
 func (st *runState) markFailed(outcomes ...nodeOutcome) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	for _, o := range outcomes {
 		idx := st.nodeIdx[o.node.ID]
 		st.snap.Nodes[idx].State = nodeStateFailed
@@ -694,8 +726,6 @@ func (st *runState) markFailed(outcomes ...nodeOutcome) {
 }
 
 func (st *runState) recordWaveSuccess(outcomes []nodeOutcome) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	for _, o := range outcomes {
 		idx := st.nodeIdx[o.node.ID]
 		st.snap.Nodes[idx].State = nodeStateDone
