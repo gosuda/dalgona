@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -409,6 +410,45 @@ func TestPostToolValidatesArgsAtPublicSeam(t *testing.T) {
 	post := tools[0]
 	assertPostArgRejections(t, ctx, post)
 	assertPostArgAcceptances(t, ctx, post)
+}
+
+func TestPostToolClosedBoundThreadFailsWithoutDelivery(t *testing.T) {
+	t.Parallel()
+	fx := testFixture(t)
+	sender, err := fx.host.Start(t.Context(), agent.ThreadSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := PostboxTools(agent.ContextWithThread(t.Context(), sender), fx.svc)[0]
+	var turnCtx context.Context
+	err = sender.RunExternalTurn(t.Context(), "send mail", func(ctx context.Context) error {
+		turnCtx = ctx
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sender.Close(); err != nil {
+		t.Fatal(err)
+	}
+	bound := context.WithoutCancel(turnCtx)
+
+	call := tool.Call{ID: "closed", Name: "post", Args: jsontext.Value(`{"to":"` + fx.idB + `","text":"not sent"}`)}
+	interrupted, cancel := context.WithCancel(bound)
+	cancel()
+	for _, tc := range []struct {
+		ctx  context.Context
+		want tool.FailureKind
+	}{
+		{bound, tool.FailureInternal},
+		{interrupted, tool.FailureNone},
+	} {
+		result, runErr := post.Run(tc.ctx, call, tool.Env{})
+		if !errors.Is(runErr, agent.ErrClosed) || result.OK || result.Failure != tc.want || len(result.Output) != 0 {
+			t.Fatalf("post on closed sender: result=%+v err=%v, want ErrClosed with failure %q and no receipt or refusal", result, runErr, tc.want)
+		}
+	}
+	requirePostboxStatus(t, fx.svc, fx.idB, PostboxStatus{})
 }
 
 func assertPostArgRejections(t *testing.T, ctx context.Context, post tool.Tool) {
