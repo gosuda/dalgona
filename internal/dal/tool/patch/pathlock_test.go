@@ -1,6 +1,7 @@
 package patch
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -32,28 +33,55 @@ func TestCommitRechecksItsPathsUnderTheirLocks(t *testing.T) {
 		eachProfile(t, item.name, func(t *testing.T, style Style) {
 			f := newRowFixture(t, "one\ntwo\n")
 			plan := planProfile(t, f.env, style, profileInput("f.txt", f.ref, item.operations))
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
 			held := []string{filepath.Join(f.cwd, item.locked)}
 			pathLocks.acquire(held)
+			release := sync.OnceFunc(func() { pathLocks.release(held) })
+			defer release()
 			done := make(chan error, 1)
 			go func() {
-				_, err := plan.Apply(t.Context())
+				_, err := plan.Apply(ctx)
 				done <- err
 			}()
+			waitForPathContender(ctx, t, held[0], done)
+
+			writeFixture(t, f.cwd, item.locked, "other thread\n")
+			release()
 			select {
 			case err := <-done:
-				pathLocks.release(held)
-				t.Fatalf("commit ended behind a held path lock: %v", err)
-			case <-time.After(50 * time.Millisecond):
-			}
-			writeFixture(t, f.cwd, item.locked, "other thread\n")
-			pathLocks.release(held)
-			if err := <-done; err == nil || !strings.HasSuffix(err.Error(), item.refusal) {
-				t.Fatalf("commit after another writer took %s: %v, want %q", item.locked, err, item.refusal)
+				if err == nil || !strings.HasSuffix(err.Error(), item.refusal) {
+					t.Fatalf("commit after another writer took %s: %v, want %q", item.locked, err, item.refusal)
+				}
+			case <-ctx.Done():
+				t.Fatalf("commit did not finish after unlocking %s: %v", item.locked, context.Cause(ctx))
 			}
 			if actual := readFixture(t, f.cwd, item.locked); actual != "other thread\n" {
 				t.Fatalf("%s holds %q after the refused commit", item.locked, actual)
 			}
 		})
+	}
+}
+
+func waitForPathContender(ctx context.Context, t *testing.T, path string, done <-chan error) {
+	t.Helper()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("commit ended behind a held path lock: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("commit never reached the held path %s: %v", path, context.Cause(ctx))
+		case <-tick.C:
+		}
+		pathLocks.mu.Lock()
+		contended := pathLocks.locks[path].users > 1
+		pathLocks.mu.Unlock()
+		if contended {
+			return
+		}
 	}
 }
 
