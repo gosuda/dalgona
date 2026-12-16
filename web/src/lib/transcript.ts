@@ -464,7 +464,7 @@ function lowerEntryText(entry: TranscriptEntry): string {
 export function findTranscriptMatches(
 	entries: readonly TranscriptEntry[],
 	query: string,
-	offset = 0,
+	offset: number = 0,
 ): readonly string[] {
 	const needle = query.trim().toLowerCase();
 	if (needle === "") return [];
