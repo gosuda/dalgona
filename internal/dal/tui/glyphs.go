@@ -25,13 +25,12 @@ type iconSet struct {
 }
 
 var unicodeIcons = &iconSet{
-	chromeGlyphs: chromeGlyphs{
-		solid: "▪", hollow: "▫", prompt: "›",
-		rule: dockHairlineChar, topRail: panelTopRail, sideRail: panelSideRail, blankRail: panelBlankRail, bottomRail: panelBottomRail,
-		focusRail: panelFocusRail, focusMark: panelFocusMark,
-		separator: panelHintSeparator, overflow: "↓", ellipsis: "…",
-		up: "↑", down: "↓", left: "←", right: "→", upDown: "↑/↓", leftRight: "←/→",
-	},
+	solid: "▪", hollow: "▫", prompt: "›",
+	rule: dockHairlineChar, topRail: panelTopRail, sideRail: panelSideRail, blankRail: panelBlankRail, bottomRail: panelBottomRail,
+	focusRail: panelFocusRail, focusMark: panelFocusMark,
+	separator: panelHintSeparator, overflow: "↓", ellipsis: "…",
+	up: "↑", down: "↓", left: "←", right: "→", upDown: "↑/↓", leftRight: "←/→",
+
 	effort:   [4]string{"⣀", "⣤", "⣶", "⣿"},
 	approval: map[string]string{"ask": "?", "auto": "✓", "yolo": "!"},
 	sandbox:  map[string]string{"read-only": "⊠", "workspace-write": "⊡", "off": "⊘"},
@@ -50,14 +49,13 @@ var nerdIcons = &iconSet{
 }
 
 var asciiIcons = &iconSet{
-	chromeGlyphs: chromeGlyphs{
-		ascii: true,
-		solid: "*", hollow: "o", prompt: ">",
-		rule: "-", topRail: "+- ", sideRail: "| ", blankRail: "|", bottomRail: "+- ",
-		focusRail: "> ", focusMark: "* ",
-		separator: " : ", overflow: "v", ellipsis: "...",
-		up: "Up", down: "Down", left: "Left", right: "Right", upDown: "Up/Down", leftRight: "Left/Right",
-	},
+	ascii: true,
+	solid: "*", hollow: "o", prompt: ">",
+	rule: "-", topRail: "+- ", sideRail: "| ", blankRail: "|", bottomRail: "+- ",
+	focusRail: "> ", focusMark: "* ",
+	separator: " : ", overflow: "v", ellipsis: "...",
+	up: "Up", down: "Down", left: "Left", right: "Right", upDown: "Up/Down", leftRight: "Left/Right",
+
 	effort:   [4]string{"1", "2", "3", "4"},
 	approval: map[string]string{"ask": "?", "auto": "A", "yolo": "!"},
 	sandbox:  map[string]string{"read-only": "R", "workspace-write": "W", "off": "X"},
