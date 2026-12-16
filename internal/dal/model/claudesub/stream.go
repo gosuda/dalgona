@@ -15,8 +15,10 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 
 	model "github.com/gosuda/dalgona/llm"
 )
@@ -145,6 +147,7 @@ type cliOutcome struct {
 	consumeErr error
 	waitErr    error
 	stderr     string
+	stopSent   bool
 }
 
 func (p *Provider) runCLICommand(ctx context.Context, in cliExecParams) model.AttemptResult {
@@ -152,11 +155,18 @@ func (p *Provider) runCLICommand(ctx context.Context, in cliExecParams) model.At
 	if err != nil {
 		return model.AttemptResult{Err: fmt.Errorf("claudesub: stdout pipe: %w", err)}
 	}
-	stderrPipe, err := in.cmd.StderrPipe()
-	if err != nil {
-		return model.AttemptResult{Err: fmt.Errorf("claudesub: stderr pipe: %w", err)}
-	}
+	var stderr diagnosticPrefix
+	in.cmd.Stderr = &stderr
+	in.cmd.WaitDelay = killGraceTimeout
 	in.cmd.Stdin = bytes.NewReader(in.stdinData)
+	var stopSent atomic.Bool
+	if cancel := in.cmd.Cancel; cancel != nil {
+		in.cmd.Cancel = func() error {
+			stopErr := cancel()
+			stopSent.Store(stopErr == nil)
+			return stopErr
+		}
+	}
 	if err := in.cmd.Start(); err != nil {
 		return model.AttemptResult{Err: in.gate.Error(ctx, fmt.Errorf("claudesub: start claude: %w", err))}
 	}
@@ -166,29 +176,62 @@ func (p *Provider) runCLICommand(ctx context.Context, in cliExecParams) model.At
 	if in.bridge != nil {
 		in.bridge.setIdleControl(idleBody.Pause, idleBody.Resume)
 	}
-	stderrCh := readAllAsync(stderrPipe)
 	consumeErr := consumeStreamLines(ctx, in.gate, idleBody, in.state)
+	if consumeErr != nil {
+		if killErr := in.cmd.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+			consumeErr = errors.Join(consumeErr, killErr)
+		}
+	}
 	waitErr := in.cmd.Wait()
-	stderr := strings.TrimSpace(<-stderrCh)
 
 	return finishCLIResult(ctx, in.gate, in.state, cliOutcome{
 		consumeErr: consumeErr,
 		waitErr:    waitErr,
-		stderr:     stderr,
+		stderr:     strings.TrimSpace(stderr.text.String()),
+		stopSent:   stopSent.Load(),
 	})
 }
 
+func (out cliOutcome) streamError(ctx context.Context, gate *model.StartGate, state *streamDecoder) error {
+	if err := gate.Error(ctx, out.consumeErr); err != nil {
+		return err
+	}
+	if state.resultErr != nil {
+		return state.resultErr
+	}
+	if state.done && successfulCLIExit(out.waitErr) {
+		return nil
+	}
+	if out.waitErr != nil {
+		return out.exitError(ctx)
+	}
+	return formatMissingResultError(out.stderr)
+}
+
+func (out cliOutcome) exitError(ctx context.Context) error {
+	if !out.stopSent {
+		return formatWaitError(out.waitErr, out.stderr)
+	}
+	cause := context.Cause(ctx)
+	if errors.Is(out.waitErr, ctx.Err()) {
+		return cause
+	}
+	exit, ok := errors.AsType[*exec.ExitError](out.waitErr)
+	if !ok {
+		return formatWaitError(out.waitErr, out.stderr)
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signal() == os.Kill {
+		return cause
+	}
+	failure := formatWaitError(out.waitErr, out.stderr)
+	if runtime.GOOS == "windows" && exit.ExitCode() == 1 {
+		return errors.Join(cause, failure)
+	}
+	return failure
+}
+
 func finishCLIResult(ctx context.Context, gate *model.StartGate, state *streamDecoder, out cliOutcome) model.AttemptResult {
-	err := gate.Error(ctx, out.consumeErr)
-	if err == nil && state.resultErr != nil {
-		err = state.resultErr
-	}
-	if err == nil && out.waitErr != nil {
-		err = formatWaitError(out.waitErr, out.stderr)
-	}
-	if err == nil && !state.done {
-		err = formatMissingResultError(out.stderr)
-	}
+	err := out.streamError(ctx, gate, state)
 	status := state.failureStatus
 	if err != nil && status == 0 {
 		status = classifyErrorStatus(err.Error())
@@ -480,8 +523,7 @@ func consumeStreamLines(ctx context.Context, gate *model.StartGate, r io.Reader,
 		line, err := readLine(reader)
 		trimmed := bytes.TrimSpace(line)
 		if len(trimmed) > 0 {
-			gate.FirstEvent()
-			if handleErr := decoder.handleLine(trimmed); handleErr != nil {
+			if handleErr := decoder.handleLine(gate, trimmed); handleErr != nil {
 				return handleErr
 			}
 		}
@@ -511,18 +553,21 @@ func readLine(reader *bufio.Reader) ([]byte, error) {
 	}
 }
 
-func (d *streamDecoder) handleLine(line []byte) error {
+func (d *streamDecoder) handleLine(gate *model.StartGate, line []byte) error {
 	var msg ndjsonLine
 	if err := json.Unmarshal(line, &msg); err != nil {
 		return nil
 	}
 	switch msg.Type {
+	case "system":
+		gate.FirstEvent()
 	case "stream_event":
-		d.sawStreamEv = true
-		d.handleStreamEvent(msg.Event)
+		d.handleStreamEvent(gate, msg.Event)
 	case "assistant":
+		gate.FirstEvent()
 		return d.handleAssistant(line, msg)
 	case "result":
+		gate.FirstEvent()
 		d.handleResult(line, msg)
 	}
 	return nil
@@ -558,7 +603,7 @@ type ndjsonUsage struct {
 	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
 }
 
-func (d *streamDecoder) handleStreamEvent(raw jsontext.Value) {
+func (d *streamDecoder) handleStreamEvent(gate *model.StartGate, raw jsontext.Value) {
 	var ev struct {
 		Type    string `json:"type"`
 		Message struct {
@@ -572,9 +617,11 @@ func (d *streamDecoder) handleStreamEvent(raw jsontext.Value) {
 		} `json:"delta"`
 		Usage *ndjsonUsage `json:"usage"`
 	}
-	if err := json.Unmarshal(raw, &ev); err != nil {
+	if err := json.Unmarshal(raw, &ev); err != nil || ev.Type == "" {
 		return
 	}
+	gate.FirstEvent()
+	d.sawStreamEv = true
 	switch ev.Type {
 	case "message_start":
 		d.mergeUsage(ev.Message.Usage, true)
