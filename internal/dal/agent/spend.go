@@ -293,15 +293,23 @@ func AggregateJournalSpend(store *journal.Store, cache *SpendCache, cfg config.C
 	}
 	sessions := make(map[string]*CachedSessionSpend, len(heads))
 	for _, head := range heads {
-		entry, loadErr := cache.GetOrLoad(head.ID, head.HeadSeq, func() ([]event.Seqd, error) {
-			return replayJournalSessionEvents(store, head.ID)
-		})
+		entry, loadErr := cache.loadJournal(store, head.ID, head.HeadSeq)
 		if loadErr != nil {
 			return SpendLedger{}, loadErr
 		}
 		sessions[head.ID] = entry
 	}
 	return ReduceSpend(sessions, cfg, threadID), nil
+}
+
+func (h *Host) ThreadSpend(info ThreadInfo) (*CachedSessionSpend, error) {
+	return h.spend.loadJournal(h.journal, info.ID, info.Head)
+}
+
+func (c *SpendCache) loadJournal(store *journal.Store, id string, head uint64) (*CachedSessionSpend, error) {
+	return c.GetOrLoad(id, head, func() ([]event.Seqd, error) {
+		return replayJournalSessionEvents(store, id)
+	})
 }
 
 func replayJournalSessionEvents(store *journal.Store, sessionID string) ([]event.Seqd, error) {

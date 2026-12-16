@@ -1,6 +1,7 @@
 package rpcserver
 
 import (
+	"bytes"
 	"context"
 	json "encoding/json/v2"
 	"log/slog"
@@ -339,7 +340,7 @@ func appendOversizedJournalLine(t *testing.T, home, threadID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, writeErr := f.WriteString(strings.Repeat("x", maxJournalScanBytes+1024) + "\n")
+	_, writeErr := f.WriteString(strings.Repeat("x", (16<<20)+1024) + "\n")
 	_ = f.Close()
 	if writeErr != nil {
 		t.Fatal(writeErr)
@@ -363,7 +364,7 @@ func assertRevertedForkUsage(t *testing.T, c *wireClient, parentID, childID stri
 	}
 }
 
-func TestUsageReadExcludesRevertedAndInheritedForkSpendAndChecksScannerErr(t *testing.T) {
+func TestUsageReadExcludesRevertedAndInheritedForkSpendAndRejectsOversizedRecords(t *testing.T) {
 	r := newRig(t, config.ApprovalAuto)
 	r.cfg.Config.Models = map[string]config.ModelSpec{
 		"openai/gpt-test": {Price: &model.Price{InputMicros: 1_000_000, OutputMicros: 2_000_000}},
@@ -395,7 +396,52 @@ func TestUsageReadExcludesRevertedAndInheritedForkSpendAndChecksScannerErr(t *te
 	appendOversizedJournalLine(t, r.home, bigThread)
 	res := c.call(rpc.MethodUsageRead, map[string]any{})
 	if res.Error == nil {
-		t.Fatalf("usage/read with oversized journal line succeeded (%s), want error from scanner.Err()", res.Result)
+		t.Fatalf("usage/read with oversized journal line succeeded (%s), want a journal read error", res.Result)
+	}
+}
+
+func TestUsageReadStopsAtDamagedRecordWithoutCachingThePrefix(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	const modelID = "openai/gpt-test"
+	r.cfg.Config.Models = map[string]config.ModelSpec{modelID: {Price: &model.Price{InputMicros: 1_000_000}}}
+	reopen(t, r)
+	const marker = "unique second prompt"
+	id := seedUsageThread(t, r, modelID,
+		event.TurnStarted{TurnID: "one"},
+		event.UserMessage{TurnID: "one", ItemID: "u1", Kind: "prompt", Text: "first"},
+		event.AssistantMessage{TurnID: "one", ItemID: "a1", Text: "first answer", StopReason: "stop", Usage: event.Usage{Input: 1_000_000}},
+		event.TurnCompleted{TurnID: "one", Status: "completed"},
+		event.TurnStarted{TurnID: "two"},
+		event.UserMessage{TurnID: "two", ItemID: "u2", Kind: "prompt", Text: marker},
+		event.AssistantMessage{TurnID: "two", ItemID: "a2", Text: "second answer", StopReason: "stop", Usage: event.Usage{Input: 1_000_000}},
+		event.TurnCompleted{TurnID: "two", Status: "completed"},
+	)
+	path := filepath.Join(r.cfg.Config.Home, "sessions", id, "journal.jsonl")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(original, []byte(marker)) != 1 {
+		t.Fatal("expected a unique second prompt in the test journal")
+	}
+	damaged := bytes.Replace(original, []byte(marker), []byte("edited second prompt"), 1)
+	c := r.connect()
+	for _, tc := range []struct {
+		records []byte
+		cost    string
+		input   int64
+	}{
+		{damaged, "1.0000", 1_000_000},
+		{original, "2.0000", 2_000_000},
+	} {
+		if err := os.WriteFile(path, tc.records, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var got rpc.UsageReadResult
+		c.ok(rpc.MethodUsageRead, map[string]any{"threadId": id}, &got)
+		if got.TotalCostUSD != tc.cost || got.ThreadCostUSD != tc.cost || len(got.Models) != 1 || got.Models[0].InputTokens != tc.input {
+			t.Errorf("verified spend = %s/%s, models %+v; want %s for %d input tokens", got.TotalCostUSD, got.ThreadCostUSD, got.Models, tc.cost, tc.input)
+		}
 	}
 }
 

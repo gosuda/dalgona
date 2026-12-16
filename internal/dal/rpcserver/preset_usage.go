@@ -1,15 +1,10 @@
 package rpcserver
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -21,8 +16,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	model "github.com/gosuda/dalgona/llm"
 )
-
-const maxJournalScanBytes = 16 << 20
 
 func presetUsageMethods() map[string]method {
 	return map[string]method{
@@ -695,13 +688,9 @@ type spendSummary struct {
 
 func (s *server) aggregateSpend(cfg config.Config, threadID string) (spendSummary, error) {
 	threads := s.host.AllThreads()
-	cache := s.host.SpendCache()
 	sessions := make(map[string]*agent.CachedSessionSpend, len(threads))
 	for _, info := range threads {
-		path := filepath.Join(cfg.Home, "sessions", info.ID, "journal.jsonl")
-		entry, err := cache.GetOrLoad(info.ID, info.Head, func() ([]event.Seqd, error) {
-			return scanSessionEvents(path, info.ID)
-		})
+		entry, err := s.host.ThreadSpend(info)
 		if err != nil {
 			return spendSummary{}, err
 		}
@@ -724,57 +713,4 @@ func (s *server) aggregateSpend(cfg config.Config, threadID string) (spendSummar
 		threadMicros: ledger.ThreadMicros,
 		rows:         wire,
 	}, nil
-}
-
-func scanSessionEvents(path, sessionID string) ([]event.Seqd, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("usage: open %s: %w", sessionID, err)
-	}
-	defer func() { _ = file.Close() }()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxJournalScanBytes)
-	var records []event.Seqd
-	var fallbackSeq uint64
-	for scanner.Scan() {
-		fallbackSeq++
-		if rec, ok := scanSessionLine(scanner.Bytes(), fallbackSeq); ok {
-			records = append(records, rec)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("usage: scan %s: %w", sessionID, err)
-	}
-	return records, nil
-}
-
-func scanSessionLine(line []byte, fallbackSeq uint64) (event.Seqd, bool) {
-	seq, rawEv := extractJournalRecord(line)
-	if len(rawEv) == 0 {
-		return event.Seqd{}, false
-	}
-	ev, err := event.Decode(rawEv)
-	if err != nil {
-		return event.Seqd{}, false
-	}
-	if seq == 0 {
-		seq = fallbackSeq
-	}
-	return event.Seqd{Seq: seq, Event: ev}, true
-}
-
-type journalLineEnvelope struct {
-	Seq uint64         `json:"seq"`
-	Ev  jsontext.Value `json:"ev"`
-}
-
-func extractJournalRecord(line []byte) (uint64, jsontext.Value) {
-	var env journalLineEnvelope
-	if err := json.Unmarshal(line, &env); err != nil {
-		return 0, nil
-	}
-	return env.Seq, env.Ev
 }

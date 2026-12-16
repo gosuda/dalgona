@@ -274,6 +274,7 @@ The usage RPC MUST report the selected thread's cost and the total without count
 For a nonzero thread head, usage MUST include only events through that sequence.
 The cache MUST NOT publish an incomplete read or replace a newer head with an older one.
 At journal damage or an undecodable event, the ledger MUST count only the [verified prefix](journal.md).
+The usage RPC MUST use the same journal verification as replay and MUST still report input and record size errors.
 
 ## Stream integrity and liveness (TTSR)
 
