@@ -342,7 +342,7 @@ type liveField struct {
 	cells int
 }
 
-func stateWord(state string, lastTurn time.Duration) string {
+func stateWord(state, lastTurnStatus string) string {
 	switch state {
 	case stateRunning:
 		return "Working"
@@ -355,7 +355,7 @@ func stateWord(state string, lastTurn time.Duration) string {
 	case stateDisconnected:
 		return "Offline"
 	case stateIdle:
-		if lastTurn > 0 {
+		if lastTurnStatus == rpc.StatusCompleted {
 			return "Done"
 		}
 		return "Ready"
@@ -522,8 +522,20 @@ func (s *screenState) padLeft(text string, n int) string {
 	return strings.Repeat(" ", max(0, n-s.cells(text))) + text
 }
 
+func (m *model) displayStateWord() string {
+	if m.thread.state == stateUnknown {
+		return "Unknown"
+	}
+	if m.thread.state == stateIdle && m.thread.id == "" {
+		if word := m.startupWord(); word != "" {
+			return word
+		}
+	}
+	return stateWord(m.thread.state, m.thread.lastTurnStatus)
+}
+
 func (m *model) liveTag() string {
-	word := stateWord(m.thread.state, m.thread.lastTurn)
+	word := m.displayStateWord()
 	if word == "" {
 		return strings.Repeat(" ", liveTagCells)
 	}
@@ -641,13 +653,21 @@ func (m *model) liveText() string {
 	case coverNone:
 	}
 	if m.notice != "" {
-		notice := m.noticeLine()
+		notice := m.visibleNotice()
 		if m.noticeError {
 			return m.screen.dockTheme().paintBold(roleFailedText, notice)
 		}
 		return notice
 	}
 	return m.activity()
+}
+
+func (m *model) visibleNotice() string {
+	notice := m.noticeLine()
+	if m.noticeAction != "" && m.noticePrinted && m.screen.cells(notice) > m.liveFreeWidth() {
+		return m.noticeAction
+	}
+	return notice
 }
 
 func (m *model) noticeLine() string {

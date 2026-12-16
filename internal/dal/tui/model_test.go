@@ -81,10 +81,11 @@ func TestModelShowsConnectionLoss(t *testing.T) {
 	t.Parallel()
 	m := newModel(new(fakeCaller), Options{}, nil)
 	m.thread.id = "t1"
+	m.conn.product, m.thread.title = "dalgona", "Plan revision"
 	m = loseLink(t, m, errors.New("EOF"))
 	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"x","items":[],"status":"completed"}}`)))
 	assertContains(t, strings.Join(strings.Fields(m.View().Content), " "), "Offline")
-	assertShown(t, m, "connection lost: EOF; restart the TUI, then /resume t1")
+	assertContains(t, m.notice, "Connection lost: EOF", "Restart dalgona", "/resume", "Plan revision", "before resending")
 }
 
 func drive(t *testing.T, m model, msg tea.Msg) (model, tea.Cmd) {

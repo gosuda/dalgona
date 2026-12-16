@@ -142,7 +142,6 @@ func (env CLIEnv) exit(err error) int {
 func (env CLIEnv) parse(args []string) (cliFlags, error) {
 	var f cliFlags
 	fs := flag.NewFlagSet(string(env.Product), flag.ContinueOnError)
-	fs.SetOutput(env.Stderr)
 	fs.Func("p", "run one turn with `prompt` and exit", func(v string) error {
 		f.prompt, f.headless = v, true
 		return nil
@@ -157,25 +156,42 @@ func (env CLIEnv) parse(args []string) (cliFlags, error) {
 	fs.StringVar(&f.approval, "approval", "", "approval mode: auto, ask, or yolo")
 	fs.StringVar(&f.sandbox, "sandbox", "", "sandbox mode: read-only, workspace-write, or off")
 	fs.StringVar(&f.dir, "C", "", "run in `dir`")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return f, err
-		}
-		return f, errUsage
+	if err := env.parseFlags(fs, args); err != nil {
+		return f, err
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(env.Stderr, "%s: unexpected argument %q\n", env.Product, fs.Arg(0))
-		return f, errUsage
+		return f, env.flagProblem(fs.Name(), fmt.Sprintf("unexpected argument %q", fs.Arg(0)))
 	}
-	return f, f.validate(env)
+	if problem := f.problem(); problem != "" {
+		return f, env.flagProblem(fs.Name(), problem)
+	}
+	return f, nil
 }
 
-func (f cliFlags) validate(env CLIEnv) error {
-	if problem := f.problem(); problem != "" {
-		fmt.Fprintf(env.Stderr, "%s: %s\n", env.Product, problem)
-		return errUsage
+func (env CLIEnv) parseFlags(fs *flag.FlagSet, args []string) error {
+	fs.SetOutput(io.Discard)
+	err := fs.Parse(args)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if errors.Is(err, flag.ErrHelp) {
+		fs.SetOutput(env.Stderr)
+		fs.Usage()
+		return err
+	}
+	problem := err.Error()
+	if name, ok := strings.CutPrefix(problem, "flag provided but not defined: "); ok {
+		problem = fmt.Sprintf("unknown flag %q", name)
+	}
+	if problem == "flag needs an argument: -p" {
+		problem = "-p needs a prompt"
+	}
+	return env.flagProblem(fs.Name(), problem)
+}
+
+func (env CLIEnv) flagProblem(command, problem string) error {
+	fmt.Fprintf(env.Stderr, "%s: %s; run %s -h\n", command, strings.Join(strings.Fields(problem), " "), command)
+	return errUsage
 }
 
 func (f cliFlags) problem() string {
@@ -300,7 +316,6 @@ func (env CLIEnv) parseLogin(args []string) (loginRequest, error) {
 		request.provider, args = args[0], args[1:]
 	}
 	fs := flag.NewFlagSet(string(env.Product)+" login", flag.ContinueOnError)
-	fs.SetOutput(env.Stderr)
 	fs.Func("api-key", "store `key` for an API-key provider (use - to read from stdin or prompt)", func(v string) error {
 		request.apiKey = v
 		request.hasAPIKey = true
@@ -308,11 +323,8 @@ func (env CLIEnv) parseLogin(args []string) (loginRequest, error) {
 	})
 	fs.BoolVar(&request.device, "device-auth", false, "sign in to chatgpt with a device code on a host without a browser")
 	fs.BoolVar(&request.add, "add", false, "add a credential slot instead of replacing existing slots")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return request, err
-		}
-		return request, errUsage
+	if err := env.parseFlags(fs, args); err != nil {
+		return request, err
 	}
 	return env.finalizeLoginParse(request, fs)
 }
@@ -610,13 +622,9 @@ func (env CLIEnv) parseLogout(args []string) (logoutRequest, error) {
 		req.provider, args = args[0], args[1:]
 	}
 	fs := flag.NewFlagSet(string(env.Product)+" logout", flag.ContinueOnError)
-	fs.SetOutput(env.Stderr)
 	fs.IntVar(&req.slot, "slot", -1, "remove only the 0-based credential `slot`")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return req, err
-		}
-		return req, errUsage
+	if err := env.parseFlags(fs, args); err != nil {
+		return req, err
 	}
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "slot" {

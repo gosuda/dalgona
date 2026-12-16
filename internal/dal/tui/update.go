@@ -96,6 +96,9 @@ func (m *model) reduce(msg tea.Msg) tea.Cmd {
 	before := m.input.draft().Value()
 	notice := m.notice
 	command := m.handleMsg(msg)
+	if m.startupLoginPending() {
+		command = tea.Batch(command, m.offerStartupLogin())
+	}
 	m.syncHistory()
 	command = tea.Batch(command, m.syncResumeSearch(), m.syncSettings())
 	if m.input.panelDraft == nil && m.input.composer.Value() != before {
@@ -610,7 +613,7 @@ func (m *model) recallNewer() bool {
 
 func (m *model) escape() tea.Cmd {
 	if m.thread.state == stateDisconnected {
-		m.errorf("%s", m.conn.lost)
+		m.showRecovery(recovery{detail: m.conn.lost, action: m.connectionAction()})
 		return nil
 	}
 	if !m.turnLive() {
@@ -628,11 +631,12 @@ func (m *model) escape() tea.Cmd {
 
 func (m *model) loseConnection(cause error) {
 	m.setState(stateDisconnected)
-	m.conn.lost = fmt.Sprintf("connection lost: %v; restart the TUI, then %s", cause, m.resumeHint())
+	r := m.connectionRecovery(failureCause(cause))
+	m.conn.lost = r.detail
 	m.clearActiveTimers()
 	m.clearHint()
 	m.abandonApprovals(fmt.Errorf("connection lost: %w", cause))
-	m.errorf("%s", m.conn.lost)
+	m.showRecovery(r)
 }
 
 func (m *model) idleEscape() tea.Cmd {
@@ -894,6 +898,7 @@ func (m model) frame() tea.View {
 
 func (m *model) noticef(format string, args ...any) {
 	m.notice = sanitizeText(fmt.Sprintf(format, args...))
+	m.noticeAction = ""
 	m.noticeError = false
 	m.noticeRetry = false
 }

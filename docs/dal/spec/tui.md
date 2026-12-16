@@ -91,7 +91,7 @@ The composer shows `› ` in the thread hue, then the typed text. The terminal c
 States are `idle`, `running`, `awaiting approval`, `awaiting input`, `interrupted`, `failed`, and `disconnected`. Each state MUST appear as text. Color MUST NOT be the only signal. Live text MUST be cut to one row, and a cut text MUST end with `...`, except where fewer than 3 cells remain. At 40 columns no line may exceed 39 cells.
 
 The state words are `Working`, `Waiting`, `Stopped`, `Failed`, `Offline`, `Ready`, and `Done`. `running` shows `Working`, `awaiting approval` and `awaiting input` show `Waiting`, `interrupted` shows `Stopped`, `disconnected` shows `Offline`, and `idle` is named `Ready`, or `Done` after a completed turn. An idle live row MUST show its state in `dim` unless a diagnostic replaces it.
-The state tag starts at cell zero and its word starts at cell two.
+A confirmed completion MUST show `Done` in the live row and window title even when the duration is zero or absent. The state tag starts at cell zero and its word starts at cell two.
 The client MUST show one diagnostic when applicable, in priority order: `High context · 85%+`, `Stuck · <n> fails`, then `Verified`.
 A diagnostic replaces the idle word or follows the ten-cell activity tag and one space in a twenty-cell field.
 When both cannot fit, the diagnostic MUST take the tag position.
@@ -109,7 +109,12 @@ The TUI follows one thread. The first thread it sees, from a response or a notif
 
 A `/resume` or `/fork` load of another thread MUST print a separator row, `── <title> ──`, under the key `thread:<threadId>:<n>`. A `/new` load MUST print the row `started <title>` under the same key form. Earlier items of a long thread MUST print their cut note under the key `earlier:<threadId>:<n>`. A resumed thread MUST replay at most its newest 200 items. Its cut note MUST read `<N> earlier items not shown; the replay keeps the newest 200`.
 
-When the connection of `dal` ends, the TUI MUST enter `disconnected` and show `connection lost: <cause>; restart the TUI, then /resume <thread>`. When a read from the connection failed, `<cause>` MUST be that read error. In Dalgona, a machine that goes offline MUST enter `disconnected` and show `Machine <name>: offline: <cause>; use /machines to connect`. A later notification MUST NOT leave `disconnected`.
+When the connection of `dal` ends, the TUI MUST enter `disconnected` and name the cause and the product to restart.
+When a read from the connection failed, `<cause>` MUST be that read error.
+In Dalgona, a machine that goes offline MUST enter `disconnected`, name the machine and cause, and offer `/machines` to reconnect.
+A later notification MUST NOT leave `disconnected`.
+A disconnected client MAY show a local thread confirmation but MUST NOT execute its action.
+Before resending, the client MUST direct the user to inspect the thread with `/resume`.
 
 ## Status band
 
@@ -459,7 +464,13 @@ In a window of fewer than two rows, the client MUST NOT start a print. The rows 
 The client MUST show an empty view until the first row prints. After the welcome row prints, the client MUST show the dock and status band subject to Layout.
 
 A failed `initialize` MUST print one row that starts with `Could not start:`.
-When thread creation fails because no model is configured, the client MUST offer `/model` and `/preset`.
+On first start without a configured model, the client MUST open the provider list once and preserve the draft.
+Closing the list MUST leave `/login` available.
+After login, the client MUST offer `/model` or `/preset` and start the first thread only after configuration succeeds.
+If an explicit new thread has no model, the client MUST offer `/model` and `/preset`.
+Authentication errors MUST direct the user to `/login` and exhausted quota to `/model`.
+For an unknown outcome, the client MUST offer `/resume` to inspect the thread before sending again.
+An invalid flag MUST produce one diagnostic naming the product's help command.
 
 The client MUST print one thread row for every thread load, also when the same thread loads again. A reload MUST NOT print an item row again.
 

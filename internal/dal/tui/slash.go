@@ -20,10 +20,10 @@ func (m *model) executeSlash(name, argument string) tea.Cmd {
 		m.quit()
 		return nil
 	}
-	if cmd, handled := m.machineSlashCommand(name, argument); handled {
+	if cmd, handled := m.localSlashCommand(name, argument); handled {
 		return cmd
 	}
-	if name != "help" && m.machineOffline() {
+	if m.machineOffline() {
 		return nil
 	}
 	if cmd, handled := m.slashPanelCommand(name, argument); handled {
@@ -73,8 +73,15 @@ func (m *model) slashHumaneCommand(name, argument string) (tea.Cmd, bool) {
 	}
 }
 
-func (m *model) machineSlashCommand(name, argument string) (tea.Cmd, bool) {
-	if name != "machines" {
+func (m *model) localSlashCommand(name, argument string) (tea.Cmd, bool) {
+	switch name {
+	case "help":
+		m.openHelp()
+		return nil, true
+	case confirmNew, confirmClear, confirmCompact:
+		return m.executeThreadCommand(name), true
+	case "machines":
+	default:
 		return nil, false
 	}
 	action := parseMachineAction(argument)
@@ -94,9 +101,6 @@ func (m *model) slashPanelCommand(name, argument string) (tea.Cmd, bool) {
 		return m.mailCommand(argument), true
 	case "settings":
 		m.openSettings()
-		return nil, true
-	case "help":
-		m.openHelp()
 		return nil, true
 	default:
 		return m.slashHumanePanelCommand(name)
@@ -126,11 +130,11 @@ func (m *model) executeThreadCommand(name string) tea.Cmd {
 		return nil
 	}
 	switch name {
-	case "new":
+	case confirmNew:
 		m.openNewConfirm()
 	case confirmClear:
 		m.openClearConfirm()
-	case "compact":
+	case confirmCompact:
 		m.openCompactConfirm()
 	case "tree", "revert", "fork":
 		return m.executeTreeSlash(name)

@@ -55,6 +55,7 @@ func (m *model) claimPendingResume(response *resumedThread) ([]notificationMsg, 
 }
 
 func (m *model) adoptResumed(response *resumedThread) {
+	m.conn.startup = startupNone
 	reconnecting := !m.conn.threadOpen && m.thread.id == response.Thread.ID && m.conn.link.Endpoint != ""
 	m.setThread(response.Thread.ID)
 	m.conn.threadOpen = true
@@ -68,8 +69,12 @@ func (m *model) adoptResumed(response *resumedThread) {
 	m.setThreadParent(response.Thread.ParentThreadID)
 	m.noticeMoved(m.thread.title)
 	state := threadState(response.Thread.Status)
-	if turns := response.Thread.Turns; reconnecting && state == stateIdle && len(turns) != 0 {
-		state = turnState(turns[len(turns)-1].Status)
+	m.thread.lastTurnStatus = ""
+	if turns := response.Thread.Turns; len(turns) != 0 {
+		m.thread.lastTurnStatus = turns[len(turns)-1].Status
+		if reconnecting && state == stateIdle {
+			state = turnState(m.thread.lastTurnStatus)
+		}
 	}
 	m.setState(state)
 	m.live.items = nil
@@ -170,6 +175,7 @@ func (m *model) applyNewThread(msg resultMsg) tea.Cmd {
 	if !ok {
 		return m.unexpectedResult("new thread")
 	}
+	m.conn.startup = startupNone
 	m.resetPendingResume("")
 	m.setThread(response.Thread.ID)
 	m.conn.threadOpen = true

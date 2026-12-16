@@ -259,8 +259,14 @@ func rowCount(history, screen string, row string) int {
 
 func leakedLine(history string, dock []string) string {
 	for _, line := range dock {
-		if text := strings.TrimSpace(ansi.Strip(line)); text != "" && strings.Contains(history, text) {
-			return text
+		text := strings.TrimSpace(ansi.Strip(line))
+		if text == "" {
+			continue
+		}
+		for row := range strings.SplitSeq(history, "\n") {
+			if strings.TrimSpace(row) == text {
+				return text
+			}
 		}
 	}
 	return ""

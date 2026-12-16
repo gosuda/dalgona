@@ -79,8 +79,9 @@ func TestElapsedOfNextTurnDropsPreviousTurnStart(t *testing.T) {
 	clock.advance(5 * time.Second)
 	requireElapsed(t, m, "5s", "first turn")
 	m, _ = drive(t, m, turnCompletedMsg())
-	if m.thread.lastTurn != 5*time.Second {
-		t.Fatalf("a turn/completed with no durationMs took %v, want the 5s since Enter", m.thread.lastTurn)
+	requireElapsed(t, m, "", "after completing the first turn")
+	if got := stripANSI(m.liveRow()); !strings.Contains(got, "Done") {
+		t.Fatalf("after completing the first turn: live row = %q, want it to contain %q", got, "Done")
 	}
 	clock.advance(time.Second)
 	m = sendTyped(t, m, "b")
@@ -88,6 +89,41 @@ func TestElapsedOfNextTurnDropsPreviousTurnStart(t *testing.T) {
 	clock.advance(79 * time.Millisecond)
 	m, _ = drive(t, m, turnStartedAt("turn-2", clock.now))
 	requireElapsed(t, m, "79 ms", "second turn after its turn/started")
+}
+
+func TestZeroDurationCompletionKeepsDone(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		started bool
+	}{
+		{name: "with an observed start", started: true},
+		{name: "without an observed start", started: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, clock := elapsedModel(t)
+			m = playTerminal(m)
+			if tc.started {
+				m, _ = drive(t, m, turnStartedAt("turn-1", clock.now))
+			}
+			m, _ = drive(t, m, turnCompletedMsg())
+			m, _ = drive(t, m, newNotification("thread/status/changed", []byte(`{"threadId":"t1","status":{"type":"idle"},"seq":3}`)))
+			requireIdleOutcome(t, &m, "Done")
+			m.setThread("t2")
+			requireIdleOutcome(t, &m, "Ready")
+		})
+	}
+}
+
+func requireIdleOutcome(t *testing.T, m *model, word string) {
+	t.Helper()
+	label := strings.TrimSpace(stripANSI(m.liveTag()))
+	title := m.View().WindowTitle
+	if label != word || !strings.HasSuffix(title, " · "+word) || !strings.Contains(stripANSI(m.liveRow()), word) {
+		t.Fatalf("live state %q and title %q, want %q", label, title, word)
+	}
 }
 
 func TestElapsedOfQueuedFollowupStartsAtZero(t *testing.T) {

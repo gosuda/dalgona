@@ -459,19 +459,26 @@ func (f *machineForm) view(screen *screenState, working bool, notice string) pan
 		}
 		return view
 	}
+	escape := "Esc close"
+	if screen.width < 61 {
+		escape = "Esc back"
+	}
 	if f.step < len(f.fields()) {
 		view.body = []string{f.fields()[f.step]}
-		view.actions = []string{"Enter continue · Esc close"}
+		view.actions = []string{"Enter continue · " + escape}
 		if notice != "" {
 			view.body = append(view.body, notice)
 		}
 		return view
 	}
 	view.body = f.consentLines(screen)
-	view.actions = []string{"Enter confirm · Esc close"}
+	view.actions = []string{"Enter confirm · " + escape}
 	if !f.consentVisible(screen) {
 		view.body = []string{"Enlarge the terminal to review and confirm"}
 		view.actions = []string{"Esc stop setup"}
+		if screen.width < 61 {
+			view.actions = []string{escape}
+		}
 	}
 	return view
 }
@@ -516,10 +523,10 @@ func (m *model) machineInput(width int) (string, int) {
 }
 
 func (m *model) machineOffline() bool {
-	if m.conn.link.Endpoint == "" || m.conn.client != nil {
+	if m.thread.state != stateDisconnected && (m.conn.link.Endpoint == "" || m.conn.client != nil) {
 		return false
 	}
-	m.errorf("%s", m.conn.lost)
+	m.showRecovery(recovery{detail: m.conn.lost, action: m.connectionAction()})
 	return true
 }
 
@@ -527,7 +534,18 @@ func (m *model) threadReady() bool {
 	if m.thread.id != "" && (m.conn.link.Endpoint == "" || m.conn.threadOpen) {
 		return true
 	}
-	m.noticef("thread is not ready; wait for startup or use /new to retry")
+	switch m.conn.startup {
+	case startupInitial, startupOpening:
+		m.noticef("Starting thread · draft kept")
+	case startupSignIn:
+		m.noticef("/login to sign in")
+	case startupModel:
+		m.noticef("/model or /preset to choose a model")
+	case startupFailed:
+		m.noticef("/new to try again · thread did not start")
+	case startupNone:
+		m.noticef("thread is not ready; wait for startup or use /new to retry")
+	}
 	return false
 }
 

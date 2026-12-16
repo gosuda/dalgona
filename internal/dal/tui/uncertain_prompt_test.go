@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -22,12 +23,25 @@ func TestPromptLostOnAMachineLinkIsNotRestored(t *testing.T) {
 		if got := m.input.composer.Value(); got != "" || len(m.queue) != 0 {
 			t.Fatalf("%s: draft %q and queue %q, want neither refilled with a prompt whose outcome is unknown", op, got, queuedTexts(m.queue))
 		}
-		if m.thread.state != stateFailed {
-			t.Fatalf("%s: state = %q, want %q", op, m.thread.state, stateFailed)
+		if m.thread.state == stateFailed || !m.noticeError || strings.Contains(strings.ToLower(m.notice), "retry") {
+			t.Fatalf("%s: uncertain delivery was treated as a rejection: %s, %q", op, m.thread.state, m.notice)
 		}
-		if want := op + " outcome unknown; inspect the thread before sending again. The text is in history."; m.notice != want || !m.noticeError {
-			t.Fatalf("%s: notice = %q (error %v), want error notice %q", op, m.notice, m.noticeError, want)
+		assertContains(t, m.notice, "outcome unknown", "/resume", "before resending", "history")
+	}
+}
+
+func TestExplicitUnknownOutcomeNeverRestoresOrRequeues(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"send", "steer", "followup"} {
+		m := linkedModel()
+		m.thread.title = "Review estimates"
+		m.input.composer.SetValue("new draft")
+		m.queue = []followup{{text: "later"}}
+		m.applyResult(resultMsg{op: op, text: "already sent", err: rpc.NativeKind(rpc.ErrorUnknownOutcome)})
+		if m.input.composer.Value() != "new draft" || len(m.queue) != 1 || m.queue[0].text != "later" {
+			t.Fatalf("%s restored text with an unknown effect: composer %q, queue %v", op, m.input.composer.Value(), m.queue)
 		}
+		assertContains(t, m.notice, "outcome unknown", "/resume", "Review estimates", "before resending", "history")
 	}
 }
 

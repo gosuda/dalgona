@@ -137,8 +137,16 @@ func workspaceDraftPath(cwd string) (string, bool) {
 	return filepath.Join(cacheDir, "dalgona", "drafts", name), true
 }
 
+func (c editor) commandDraft() bool {
+	if !c.readsSlash() {
+		return false
+	}
+	start := c.slashStart() + 1
+	return !slices.Contains(c.text[start:slashTokenEnd(c, start)], '/')
+}
+
 func (m *model) writableDraftPath() (string, bool) {
-	if m.input.panelDraft != nil {
+	if m.input.panelDraft != nil || (m.thread.id == "" && m.input.composer.commandDraft()) {
 		return "", false
 	}
 	return workspaceDraftPath(m.workDir())
@@ -159,6 +167,9 @@ func (m *model) saveWorkspaceDraft() {
 	}
 	err := writeFileAtomic(path, []byte(text))
 	if err == nil {
+		if m.thread.id == "" {
+			m.input.draftRestored = m.workDir()
+		}
 		m.input.draftFailure = ""
 		return
 	}
@@ -186,6 +197,9 @@ func (m *model) clearWorkspaceDraft() {
 }
 
 func (m *model) removeWorkspaceDraft(path string) {
+	if m.thread.id == "" && m.input.draftRestored != m.workDir() {
+		return
+	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		m.errorf("Draft removal failed: %s. Check cache permissions.", failureCause(err))
 		return

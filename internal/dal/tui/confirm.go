@@ -130,7 +130,7 @@ func (m *model) confirmKey(key string) tea.Cmd {
 }
 
 func (m *model) confirmed(c confirmation) tea.Cmd {
-	if busyThreadCommands[c.kind] && m.busyRefusal(c.kind) {
+	if m.machineOffline() || m.busyRefusal(c.kind) {
 		return nil
 	}
 	switch c.kind {
@@ -157,7 +157,7 @@ func (m *model) clearContext(threadID string) tea.Cmd {
 		m.noticef("thread changed; run /clear again")
 		return nil
 	}
-	if m.machineOffline() || !m.threadReady() {
+	if !m.threadReady() {
 		return nil
 	}
 	params := rpc.ThreadCompactStartParams{ThreadID: threadID}

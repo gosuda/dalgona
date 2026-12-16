@@ -308,7 +308,7 @@ func (m *model) applyLoginCompleted(params jsontext.Value) (tea.Cmd, error) {
 		if m.deciderLogin != "" && event.Provider == m.deciderLogin {
 			m.noticef("Signed in to %s. Open /preset, select Decider and choose %s", event.Provider, event.Provider)
 		} else {
-			m.noticef("Signed in to %s. Run /model to choose a model", event.Provider)
+			m.signedIn(cmp.Or(event.Provider, event.Target.ID))
 		}
 		m.deciderLogin = ""
 		return m.loadLevels(), nil
@@ -439,7 +439,7 @@ func (m *model) applyTurnCompleted(params jsontext.Value) (tea.Cmd, error) {
 	m.thread.turnID = ""
 	m.thread.turnEffort = nil
 	m.thread.turnRevision++
-	m.recordCompletedTurn(event.Turn)
+	m.thread.lastTurnStatus = event.Turn.Status
 	m.recordCandyTurnEnd(event.Turn.ID, event.Turn.Status)
 	m.setState(turnState(event.Turn.Status))
 	notify := m.notify(m.notifyLine(turnWord(event.Turn.Status)))
@@ -483,14 +483,6 @@ func (m *model) settleReasoning(threadID, turnID string) {
 		m.settleItem(key, item.snapshot(), nil)
 		m.out.printed[key] = struct{}{}
 	}
-}
-
-func (m *model) recordCompletedTurn(turn rpc.Turn) {
-	m.thread.lastTurn = time.Duration(turn.DurationMs) * time.Millisecond
-	if m.thread.lastTurn == 0 && !m.thread.turnStartedAt.IsZero() {
-		m.thread.lastTurn = m.now().Sub(m.thread.turnStartedAt)
-	}
-	m.thread.turnStartedAt = time.Time{}
 }
 
 func (m *model) recordCandyTurnEnd(turnID, status string) {
@@ -791,7 +783,7 @@ func (m *model) setThread(id string) {
 	m.thread.turnRevision++
 	m.thread.seq = 0
 	m.thread.completedTurns = nil
-	m.thread.lastTurn = 0
+	m.thread.lastTurnStatus = ""
 	m.clearActiveTimers()
 	m.live.plan = nil
 	m.live.resolved = nil
@@ -902,6 +894,9 @@ func turnWord(status string) string {
 
 func (m *model) setState(state string) {
 	if m.thread.state != stateDisconnected {
+		if state == stateRunning && !m.turnActiveState() {
+			m.thread.lastTurnStatus = ""
+		}
 		m.thread.state = state
 	}
 	if !m.turnActiveState() {

@@ -332,30 +332,43 @@ func (m *machineModel) machineUnavailable(s *machineSession, cause error) {
 		view.expireMachineLink()
 	}
 	view.setState(stateDisconnected)
-	view.conn.lost = s.phaseMessage(cause)
-	view.noticef("%s", view.conn.lost)
+	r := s.phaseMessage(cause)
+	view.conn.lost = r.detail
+	if r.action != "" {
+		view.showRecovery(r)
+	} else {
+		view.noticef("%s", r.detail)
+	}
 	if phase := view.conn.machinePhase; !view.out.started && (cause != nil || phase == "offline") {
 		view.guardCommit("machine:"+phase, []string{view.conn.lost})
+		view.noticePrinted = true
 	}
 }
 
-func (s *machineSession) phaseMessage(cause error) string {
+func (s *machineSession) phaseMessage(cause error) recovery {
 	name, phase := s.model.conn.machine, s.model.conn.machinePhase
+	reason := ""
+	if cause != nil {
+		reason = singleLine(failureCause(cause))
+	}
+	if phase == "offline" {
+		return s.model.connectionRecovery(reason)
+	}
 	if name == "" {
-		if cause == nil {
-			return "Local backend: " + phase
+		if reason == "" {
+			return recovery{detail: "Local backend: " + phase}
 		}
-		return "Could not connect to the local backend: " + sanitizeText(cause.Error())
+		return recovery{detail: "Could not connect to the local backend: " + reason}
 	}
 	detail := fmt.Sprintf("Machine %s: %s", name, phase)
-	if cause != nil {
-		detail += ": " + sanitizeText(cause.Error())
+	if reason != "" {
+		detail += ": " + reason
 	}
 	switch phase {
-	case "idle", "offline", "failed", "incompatible":
-		return detail + "; use /machines to connect"
+	case "idle", "failed", "incompatible":
+		return recovery{detail: detail + "; use /machines to connect", action: "/machines to connect"}
 	}
-	return detail
+	return recovery{detail: detail}
 }
 
 func (m *model) expireMachineLink() {

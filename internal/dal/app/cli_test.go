@@ -80,6 +80,60 @@ func TestResultLineEncodesExactShape(t *testing.T) {
 	}
 }
 
+func TestCLIFlagFailuresNameProductHelpOnce(t *testing.T) {
+	t.Parallel()
+	for _, product := range []config.Product{config.ProductDal, config.ProductDalgona} {
+		for _, tc := range []struct {
+			args []string
+			flag string
+		}{
+			{[]string{"-p"}, "-p needs a prompt"},
+			{[]string{"--unknown"}, "unknown"},
+			{[]string{"--unknown\nmore"}, "unknown"},
+			{[]string{"--resume"}, "-resume"},
+			{[]string{"--sandbox", "bad"}, "-sandbox"},
+			{[]string{"--approval", "bad"}, "-approval"},
+			{[]string{"--resume", "t1", "-c"}, "-c"},
+			{[]string{"-json=not-bool"}, "-json"},
+			{[]string{"stray"}, "stray"},
+		} {
+			var stderr, stdout bytes.Buffer
+			env := CLIEnv{Product: product, Stderr: &stderr, Stdout: &stdout}
+			code := RunCLI(t.Context(), env, tc.args)
+			out := stderr.String()
+			if code != 2 || stdout.Len() != 0 || bytes.Count(stderr.Bytes(), []byte("\n")) != 1 ||
+				!bytes.HasPrefix(stderr.Bytes(), []byte(string(product)+": ")) || !bytes.Contains(stderr.Bytes(), []byte(tc.flag)) ||
+				!bytes.HasSuffix(stderr.Bytes(), []byte("; run "+string(product)+" -h\n")) {
+				t.Errorf("%s %q: code %d, stdout %q, stderr %q", product, tc.args, code, stdout.String(), out)
+			}
+		}
+	}
+}
+
+func TestCLIExplicitHelpKeepsFlagDescriptions(t *testing.T) {
+	t.Parallel()
+	for _, product := range []config.Product{config.ProductDal, config.ProductDalgona} {
+		for _, arg := range []string{"-h", "--help"} {
+			checkCLIHelp(t, product, arg)
+		}
+	}
+}
+
+func checkCLIHelp(t *testing.T, product config.Product, arg string) {
+	t.Helper()
+	var stderr, stdout bytes.Buffer
+	env := CLIEnv{Product: product, Stderr: &stderr, Stdout: &stdout}
+	code := RunCLI(t.Context(), env, []string{arg})
+	if code != 0 || stdout.Len() != 0 || bytes.Count(stderr.Bytes(), []byte("\n")) < 5 {
+		t.Errorf("%s %s: code %d, stdout %q, stderr %q", product, arg, code, stdout.String(), stderr.String())
+	}
+	for _, want := range []string{"Usage of " + string(product), "-p prompt", "-sandbox", "-resume"} {
+		if !bytes.Contains(stderr.Bytes(), []byte(want)) {
+			t.Errorf("%s %s: missing %q in %q", product, arg, want, stderr.String())
+		}
+	}
+}
+
 func TestParseRejectsBadModes(t *testing.T) {
 	for _, args := range [][]string{{"--approval", "never"}, {"--sandbox", "bogus"}, {"--resume", "x", "-c"}, {"stray"}} {
 		var stderr bytes.Buffer

@@ -64,6 +64,7 @@ type model struct {
 	out            outState
 	watchdog       uiWatchdog
 	notice         string
+	noticeAction   string
 	noticeError    bool
 	noticeRetry    bool
 	noticePrinted  bool
@@ -106,6 +107,8 @@ type connInfo struct {
 	machine        string
 	machinePhase   string
 	threadOpen     bool
+	startup        startupPhase
+	loginHandled   bool
 	foreground     bool
 	remote         string
 	opts           Options
@@ -140,7 +143,7 @@ type threadInfo struct {
 	turnStartedAt    time.Time
 	turnSent         bool
 	interruptPending bool
-	lastTurn         time.Duration
+	lastTurnStatus   string
 	effort           string
 	turnEffort       *string
 	turnEffortAuto   bool

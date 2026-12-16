@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-const connectionLostRow = "connection lost: EOF; restart the TUI, then /resume t1"
+const connectionLostRow = "Connection lost: EOF"
 
 type openWork struct {
 	caller   *fakeCaller
@@ -78,6 +78,7 @@ func waitingModel(t *testing.T) (model, openWork) {
 	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
 	work := openWork{caller: new(fakeCaller), approved: make(chan requestAnswer, 1), asked: make(chan requestAnswer, 1)}
 	m := newTestModel(work.caller, Options{})
+	m.conn.product = "dal"
 	m.conn.clock = func() time.Time { return now }
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
 	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
@@ -110,8 +111,9 @@ func TestDisconnectClearsRetryWaitAndCards(t *testing.T) {
 	assertErrorAnswer(t, "the approval request", work.approved)
 	assertErrorAnswer(t, "the question request", work.asked)
 	assertNoQuestionRow(t, m)
+	assertContains(t, m.notice, connectionLostRow, "Restart dal", "/resume", "before resending", "draft")
 	row := liveRowText(m)
-	if !strings.Contains(row, connectionLostRow) || strings.Contains(row, "rate limited") {
+	if !strings.Contains(row, "Restart dal") || strings.Contains(row, "rate limited") {
 		t.Fatalf("live row = %q, want the connection notice and no countdown", row)
 	}
 	m, command := drive(t, m, m.screen.spin.Tick())
@@ -142,7 +144,7 @@ func TestEscAfterDisconnectShowsNoticeAndSendsNoInterrupt(t *testing.T) {
 	}
 
 	assertNoInterrupt(t, work.caller)
-	if row := liveRowText(m); !strings.Contains(row, connectionLostRow) {
+	if row := liveRowText(m); !strings.Contains(row, "Restart dal") {
 		t.Fatalf("live row after Esc = %q, want the connection notice", row)
 	}
 }
@@ -151,6 +153,7 @@ func TestDisconnectReplacesPendingKeyHint(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
 	m := runningModel(caller)
+	m.conn.product = "dal"
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	if m.hint.pending != "interrupt" {
@@ -160,7 +163,7 @@ func TestDisconnectReplacesPendingKeyHint(t *testing.T) {
 	m = loseLink(t, m, errors.New("EOF"))
 
 	row := liveRowText(m)
-	if strings.Contains(row, "Esc again to interrupt") || !strings.Contains(row, connectionLostRow) {
+	if strings.Contains(row, "Esc again to interrupt") || !strings.Contains(row, "Restart dal") {
 		t.Fatalf("live row = %q, want the connection notice in place of the key hint", row)
 	}
 	_, _ = drive(t, m, press(tea.KeyEscape, 0, ""))

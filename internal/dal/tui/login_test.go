@@ -142,6 +142,29 @@ func openLoginPanel(t *testing.T, client caller, argument string) model {
 	return m
 }
 
+func TestNarrowLoginEscapeClearsFilterBeforeClosing(t *testing.T) {
+	t.Parallel()
+	for _, loading := range []bool{true, false} {
+		m := newTestModel(new(fakeCaller), Options{})
+		m.screen.width, m.screen.height = 40, 12
+		m.openLogin("")
+		if !loading {
+			m.applyProviders(resultMsg{op: "providers", value: providerList()})
+		}
+		m, _ = drive(t, m, press('z', 0, "z"))
+		assertContains(t, strings.Join(m.loginPanelView().actions, " "), "Esc clear filter")
+		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+		if m.login == nil || m.login.filter != "" {
+			t.Fatalf("loading=%v: first Esc closed the filtered list or left its filter", loading)
+		}
+		assertContains(t, strings.Join(m.loginPanelView().actions, " "), "Esc close")
+		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+		if m.login != nil {
+			t.Fatalf("loading=%v: Esc did not close the unfiltered list", loading)
+		}
+	}
+}
+
 func assertOperationID(t *testing.T, id string) {
 	t.Helper()
 	if _, err := rpc.OperationTime(id); err != nil {

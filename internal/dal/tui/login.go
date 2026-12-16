@@ -71,7 +71,22 @@ func (p *loginPanel) move(delta, count int) {
 	p.cursor = (p.cursor + delta + count) % count
 }
 
+func (m *model) startupLoginPending() bool {
+	return m.conn.startup == startupSignIn && !m.conn.loginHandled && m.thread.id == ""
+}
+
+func (m *model) offerStartupLogin() tea.Cmd {
+	if m.pendingState().target != "" || m.thread.state == stateDisconnected || m.leaving {
+		return nil
+	}
+	if m.panelOpen() || m.review != nil || m.input.panelDraft != nil || m.input.popup != nil || m.input.composer.commandDraft() {
+		return nil
+	}
+	return m.openLogin("")
+}
+
 func (m *model) openLogin(provider string) tea.Cmd {
+	m.conn.loginHandled = true
 	m.deciderLogin = ""
 	m.login = &loginPanel{loading: true, want: sanitizeText(provider)}
 	m.input.field = textField{}
@@ -79,8 +94,21 @@ func (m *model) openLogin(provider string) tea.Cmd {
 }
 
 func (m *model) closeLogin() {
+	if m.conn.startup == startupSignIn {
+		m.noticef("/login to sign in")
+	}
 	m.login = nil
 	m.input.field = textField{}
+}
+
+func (m *model) signedIn(provider string) {
+	if m.conn.startup == startupSignIn || m.conn.startup == startupModel {
+		m.conn.startup = startupModel
+		m.noticef("Signed in to %s. Choose /model or /preset.", provider)
+		m.noticeAction = "/model or /preset"
+		return
+	}
+	m.noticef("Signed in to %s. Run /model to choose a model", provider)
 }
 
 func (m *model) closeWaitingLogin() {
@@ -268,9 +296,16 @@ func (m *model) loginPanelView() panelView {
 func (m *model) loginProvidersView() panelView {
 	panel := m.login
 	view := panelView{kind: "login", layout: panelLogin, title: "Log in to a provider", cursor: -1}
+	if m.conn.startup == startupSignIn {
+		view.title = "No model yet · choose a provider"
+	}
+	hint := loginProvidersHint
+	if m.screen.width < 61 && panel.filter != "" {
+		hint = strings.TrimSuffix(hint, "Esc close") + "Esc clear filter"
+	}
+	view.actions = loginActions(panel.err, hint)
 	if panel.loading {
 		view.body = []string{"Loading providers…"}
-		view.actions = loginActions(panel.err, loginProvidersHint)
 		return view
 	}
 	items := panel.filteredProviders()
@@ -279,11 +314,9 @@ func (m *model) loginProvidersView() panelView {
 	}
 	if len(items) == 0 {
 		view.body = append(view.body, "No matching providers.")
-		view.actions = loginActions(panel.err, loginProvidersHint)
 		return view
 	}
 	m.appendGroupedProviderRows(&view, items, panel.cursor)
-	view.actions = loginActions(panel.err, loginProvidersHint)
 	return view
 }
 

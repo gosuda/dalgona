@@ -53,6 +53,9 @@ func (m *model) setPresetWithScope(name, scope string, reset bool) tea.Cmd {
 	if reset {
 		label = "inherited (" + presetScopeLabel(scope) + ")"
 	}
+	if !reset && m.conn.startup == startupModel {
+		return m.call("presetSet", rpc.MethodPresetSet, params, new(rpc.PresetListResult), label)
+	}
 	return m.call("presetSet", rpc.MethodPresetSet, params, nil, label)
 }
 
@@ -239,19 +242,20 @@ func (m *model) submitRoleOverride() tea.Cmd {
 }
 
 func (m *model) applyPresetSet(msg resultMsg) tea.Cmd {
+	showingPresets := m.list != nil && m.list.kind == presetKind
 	if msg.err != nil {
 		text := fmt.Sprintf("Preset failed: %s.", failureCause(msg.err))
 		if data, _ := rpc.ErrorDataOf(msg.err); data.Stage != "signin" {
 			text += " Run /preset to list presets."
 		}
-		if m.list != nil && m.list.kind == presetKind {
+		if showingPresets {
 			m.list.err = sanitizeText(text)
 			return nil
 		}
 		m.errorf("%s", text)
 		return nil
 	}
-	if m.list != nil && m.list.kind == presetKind {
+	if showingPresets {
 		m.closeList()
 	}
 	if roleRes, ok := msg.value.(*rpc.RoleSetResult); ok {
@@ -263,6 +267,9 @@ func (m *model) applyPresetSet(msg resultMsg) tea.Cmd {
 		return m.loadLevels()
 	}
 	m.noticef("preset set to %s", msg.text)
+	if result, ok := msg.value.(*rpc.PresetListResult); ok {
+		return tea.Batch(m.loadLevels(), m.startConfiguredThread(result.Roles[rpc.PresetRoleDefault].Model))
+	}
 	return m.loadLevels()
 }
 

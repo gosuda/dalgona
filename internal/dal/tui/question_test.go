@@ -576,7 +576,7 @@ func TestWaitingOnUserInputState(t *testing.T) {
 	if m.thread.state != stateAwaitingInput {
 		t.Fatalf("state = %q", m.thread.state)
 	}
-	if got := stateWord(m.thread.state, 0); got != "Waiting" {
+	if got := stateWord(m.thread.state, ""); got != "Waiting" {
 		t.Fatalf("word = %q", got)
 	}
 }

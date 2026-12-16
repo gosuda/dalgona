@@ -46,7 +46,14 @@ func boundedContext(done <-chan struct{}, timeout time.Duration) (context.Contex
 }
 
 func (m *model) call(op, method string, params, result any, text string) tea.Cmd {
-	return m.callRPC(method, params, resultMsg{op: op, value: result, text: text})
+	reply := resultMsg{op: op, value: result, text: text}
+	if m.conn.startup == startupModel && m.pendingState().target == "" {
+		switch op {
+		case "modelSet", "modelEffort", "presetSet":
+			reply.seq = m.resetPendingResume("")
+		}
+	}
+	return m.callRPC(method, params, reply)
 }
 
 func (m *model) callTurnStart(op string, params rpc.TurnStartParams, prompt followup) tea.Cmd {
@@ -174,6 +181,35 @@ func (m *model) loadLevels() tea.Cmd {
 	return m.call("levels", "model/list", rpc.ModelListParams{}, new(rpc.ModelListResponse), "")
 }
 
+type startupPhase uint8
+
+const (
+	startupNone startupPhase = iota
+	startupInitial
+	startupSignIn
+	startupModel
+	startupOpening
+	startupFailed
+)
+
+func (m *model) startupWord() string {
+	switch m.conn.startup {
+	case startupInitial, startupOpening:
+		return "Starting"
+	case startupSignIn:
+		return "Sign in"
+	case startupModel:
+		return "Setup"
+	case startupFailed:
+		return "Failed"
+	case startupNone:
+		if m.conn.machinePhase == "connected" {
+			return "Setup"
+		}
+	}
+	return ""
+}
+
 func (m *model) startThread() tea.Cmd {
 	if m.conn.opts.Latest {
 		return m.callSeq(m.resetPendingResume(""), "latest", "thread/list", rpc.ThreadListParams{Limit: 1}, new(rpc.ThreadListResponse))
@@ -181,10 +217,15 @@ func (m *model) startThread() tea.Cmd {
 	if m.conn.opts.ThreadID != "" {
 		return m.resumeThread(m.conn.opts.ThreadID)
 	}
-	return m.newThread()
+	command := m.newThread()
+	m.conn.startup = startupInitial
+	return command
 }
 
 func (m *model) newThread() tea.Cmd {
+	if m.thread.id == "" {
+		m.conn.startup = startupOpening
+	}
 	sandbox := cmp.Or(m.conn.opts.Sandbox, m.prefs["sandbox.mode"], "workspace-write")
 	params := rpc.ThreadStartParams{
 		Model:          m.thread.modelName,
@@ -276,7 +317,12 @@ func (m *model) slashSubmit(composer editor, text string) (string, tea.Cmd, bool
 			return "", nil, true
 		}
 		m.input.composer.SetValue("")
-		return "", m.executeSlash(name, arg), true
+		listSeq := m.listSeq
+		command := m.executeSlash(name, arg)
+		if m.supersedesStartupLogin(name, command, listSeq) {
+			m.conn.loginHandled = true
+		}
+		return "", command, true
 	case slashUnknown:
 		m.noticef("unknown command /%s; start with // to send it as a prompt", name)
 		return "", nil, true
@@ -284,6 +330,20 @@ func (m *model) slashSubmit(composer editor, text string) (string, tea.Cmd, bool
 		return arg, nil, false
 	}
 	return text, nil, false
+}
+
+func (m *model) supersedesStartupLogin(name string, command tea.Cmd, previousList int) bool {
+	if m.conn.startup != startupInitial && m.conn.startup != startupSignIn {
+		return false
+	}
+	if command == nil || m.panelOpen() {
+		return false
+	}
+	switch name {
+	case "model", "preset", "machines":
+		return true
+	}
+	return m.listSeq != previousList || m.pendingState().target != ""
 }
 
 func (m *model) sendPrompt(text string, items []rpc.InputItem) tea.Cmd {
@@ -507,10 +567,13 @@ func (m *model) quietNotice(word string) {
 }
 
 func quietWord(state string) string {
+	if state == stateUnknown {
+		return "outcome unknown"
+	}
 	if state == stateIdle {
 		return "idle"
 	}
-	return strings.ToLower(stateWord(state, 0))
+	return strings.ToLower(stateWord(state, ""))
 }
 
 func (m *model) applyResult(msg resultMsg) tea.Cmd {
@@ -562,7 +625,7 @@ func (m *model) stalePreludeThread(msg resultMsg) bool {
 	switch msg.op {
 	case confirmClear:
 		return msg.text != m.thread.id || msg.value != m.thread.turnRevision
-	case "new", "fork", "latest", "sandboxStatus":
+	case "new", "fork", "latest", "sandboxStatus", "modelSet", "modelEffort", "presetSet":
 		return msg.seq != 0 && msg.seq != m.pendingState().seq
 	default:
 		return false
@@ -588,7 +651,7 @@ func (m *model) applySuccessResult(msg resultMsg) tea.Cmd {
 		return m.applyInitialize(msg.value)
 	case "latest":
 		return m.applyLatestResult(msg)
-	case "settings", "settingsSave":
+	case "settings", "settingsSave", "modelSet", "modelEffort":
 		return m.applyConfigResult(msg)
 	case "rewind":
 		m.applyRewind(msg.text)
@@ -618,6 +681,12 @@ func (m *model) applyLatestResult(msg resultMsg) tea.Cmd {
 func (m *model) applyConfigResult(msg resultMsg) tea.Cmd {
 	if msg.op == "settings" {
 		return m.applySettings(msg.value)
+	}
+	if msg.op == "modelSet" || msg.op == "modelEffort" {
+		if next := m.applyModelResult(msg); next != nil {
+			return next
+		}
+		return m.startConfiguredThread(m.thread.modelName)
 	}
 	return m.applySettingsSaved(msg)
 }
@@ -758,14 +827,20 @@ func (m *model) applyConfirmation(msg resultMsg) tea.Cmd {
 		m.noticef("files changed by later turns are not reverted")
 	case "leaf":
 		m.noticef("active branch changed; files changed by later turns are not reverted")
-	case "modelSet", "modelEffort":
-		return m.applyModelResult(msg)
 	case "steer":
 		m.noticef("New instruction accepted.")
 	case "rename":
 		m.noticef("thread renamed to %s", msg.text)
 	}
 	return nil
+}
+
+func (m *model) startConfiguredThread(modelName string) tea.Cmd {
+	if m.conn.startup != startupModel || modelName == "" || m.thread.id != "" || m.pendingState().target != "" {
+		return nil
+	}
+	m.thread.modelName = modelName
+	return m.newThread()
 }
 
 func (m *model) applyInterrupt(msg resultMsg) tea.Cmd {
@@ -807,33 +882,53 @@ func (m *model) applyResultError(msg resultMsg) tea.Cmd {
 
 func (m *model) promptFailure(msg resultMsg) tea.Cmd {
 	m.restorePrompt(msg)
-	cause := failureCause(msg.err)
-	if msg.op == "new" && cause == "agent: no model is configured; pick one with /model" {
-		m.errorf("New thread failed: no model is configured. Choose one with /model or select a preset with /preset.")
-		return nil
+	if msg.op == "new" {
+		return m.threadStartFailure(msg.err)
 	}
+	cause := failureCause(msg.err)
 	switch msg.op {
 	case "keywords":
 		m.errorf("Keyword highlighting failed: %s. You can send prompts. Restart to retry.", cause)
 	case "resumed":
 		m.errorf("Resume failed: %s. Run /resume to pick a thread, or /new.", cause)
+	case "send", "steer", "followup":
+		data, _ := rpc.ErrorDataOf(msg.err)
+		m.showRecovery(m.promptRecovery(operationLabels[msg.op], cause, data.Stage))
 	default:
 		m.errorf("%s failed: %s. Retry, use %s, or start a thread with /new.", cmp.Or(operationLabels[msg.op], "Request"), cause, m.resumeHint())
 	}
 	return nil
 }
 
-func (m *model) uncertainPrompt(msg resultMsg) bool {
-	if m.conn.link.Endpoint == "" || (msg.op != "send" && msg.op != "steer" && msg.op != "followup") {
-		return false
+func (m *model) threadStartFailure(err error) tea.Cmd {
+	cause := failureCause(err)
+	initial := m.conn.startup == startupInitial
+	if m.thread.id == "" {
+		m.conn.startup = startupFailed
+		m.resetPendingResume("")
 	}
-	if _, rejected := errors.AsType[*rpc.RPCError](msg.err); rejected {
-		return false
+	if cause != "agent: no model is configured; pick one with /model" {
+		data, _ := rpc.ErrorDataOf(err)
+		r := providerRecovery(cause, data.Stage)
+		if r.action == "" {
+			r = recovery{detail: "Use /new to try again.", action: "/new to try again"}
+		}
+		r.detail = "New thread failed: " + singleLine(cause) + ". " + r.detail
+		m.showRecovery(r)
+		return nil
 	}
-	m.setState(stateFailed)
-	m.thread.turnStartedAt = time.Time{}
-	m.errorf("%s outcome unknown; inspect the thread before sending again. The text is in history.", msg.op)
-	return true
+	if !initial {
+		m.errorf("New thread failed: no model is configured. Choose one with /model or select a preset with /preset.")
+		return nil
+	}
+	m.conn.startup = startupSignIn
+	if m.startupLoginPending() {
+		if command := m.offerStartupLogin(); command != nil {
+			return command
+		}
+	}
+	m.noticef("/login to sign in")
+	return nil
 }
 
 func (m *model) restorePrompt(msg resultMsg) {

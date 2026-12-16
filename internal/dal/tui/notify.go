@@ -14,7 +14,7 @@ func (m *model) windowTitle() string {
 	if m.conn.machine != "" {
 		name += " · " + m.conn.machine
 	}
-	return sanitizeText(name + " · " + m.thread.title + " · " + stateWord(m.thread.state, m.thread.lastTurn))
+	return sanitizeText(name + " · " + m.thread.title + " · " + m.displayStateWord())
 }
 
 func (m *model) notifyLine(what string) string {
