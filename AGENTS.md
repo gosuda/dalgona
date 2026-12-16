@@ -17,6 +17,7 @@
 
 ## Contracts
 
+- Always use the latest stable Go release for binaries, tests, and libraries. Before Go work, compare [Go releases](https://go.dev/dl/?mode=json), `go version`, and the `go` directive in [go.mod](go.mod). If they differ, update the toolchain, module minimum, and [dependency record](docs/dal/decisions/dependencies.md) together. Do not use a separate `toolchain` directive or a preview release.
 - Run `just verify` from [justfile](justfile) before every commit.
 - `just verify` runs headless checks only. When you change `cmd/dalgona-gui` or `internal/dalgona/gui`, also run `just desktop-check` (or `just desktop-check-static` without a display server, setting `PKG_CONFIG=/usr/bin/pkg-config` on Linux if `pkg-config` is shadowed). `cmd/dal` and `cmd/dalgona` MUST NOT import `gioui.org`.
 - Keep the package boundaries in [.golangci.yml](.golangci.yml): `internal/dal`, `llm`, and `cmd/dal` MUST NOT import `internal/dalgona`. Add a decision in the [decision index](docs/README.md#decisions) in the same commit for any new cross-boundary import.

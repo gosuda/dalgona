@@ -67,8 +67,8 @@ func (m *moduleFile) addLine(line, block string) string {
 			return "tool"
 		}
 		m.tools = append(m.tools, rest)
-	case "toolchain":
-		m.toolchain = rest
+	case "go":
+		m.toolchain = "go" + rest
 	}
 	return block
 }
@@ -390,9 +390,7 @@ const backtick = "`"
 
 const cleanGoMod = `module github.com/gosuda/dalgona
 
-go 1.27.0
-
-toolchain go1.27.4
+go 1.27.4
 
 tool (
 	github.com/evilmartians/lefthook/v2

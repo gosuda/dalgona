@@ -42,6 +42,10 @@ A new merge-group ref MUST start with an isolated cache instead of restoring ano
 
 ## Verification
 
+CI and box builds MUST select the latest stable Go release and disable automatic toolchain switching.
+The lint job MUST reject a `go.mod` minimum that differs from the installed stable release.
+The binary, library and test builds MUST use that same release.
+
 `just verify` MUST run `verify-go` and `verify-shared`.
 The CI jobs MUST together run every check from the full verification command.
 

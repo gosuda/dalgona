@@ -7,6 +7,9 @@ name: "Box image"
 permissions:
   contents: "read"
 
+env:
+  GOTOOLCHAIN: local
+
 concurrency:
   group: "${{ github.workflow }}-${{ github.ref }}"
   cancel-in-progress: true
@@ -55,7 +58,8 @@ jobs:
           NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
         id: go
         with:
-          go-version-file: "go.mod"
+          go-version: stable
+          check-latest: true
           cache: false
       - name: "Verify isolated Go cache paths"
         id: cache_paths
@@ -121,7 +125,8 @@ jobs:
           NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
         id: go
         with:
-          go-version-file: "go.mod"
+          go-version: stable
+          check-latest: true
           cache: false
       - name: "Verify isolated Go cache paths"
         id: cache_paths

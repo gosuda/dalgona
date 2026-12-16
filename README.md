@@ -45,7 +45,7 @@ Contents:
 
 Install these prerequisites before building from source:
 
-- Go toolchain `1.27.5` (`go 1.27.4` with `toolchain go1.27.5` in [go.mod](go.mod))
+- The [latest stable Go release](https://go.dev/dl/) for binaries, tests, and libraries. [go.mod](go.mod) sets the minimum version.
 - `just` to run repository tasks in [justfile](justfile)
 - For the Web UI: Node.js `26.15.0` ([ci.yml](.github/workflows/ci.yml)) and `pnpm` `12.29.0` ([web/package.json](web/package.json))
 
@@ -315,7 +315,7 @@ Dalgona-only tables such as `[daltoki]`, `[runners.<name>]`, `[remotes.<name>]`,
 
 ## Development
 
-Install Go `1.27.5`, `just`, `uv` (for Python 3.15 style and hashline model checks), Node.js `26.15.0`, and `pnpm` `12.29.0`. Run the verification suites from the repository root:
+Install the latest stable Go release, `just`, `uv` (for Python 3.15 style and hashline model checks), Node.js `26.15.0`, and `pnpm` `12.29.0`. Run the verification suites from the repository root:
 
 ```sh
 just web
