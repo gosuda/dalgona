@@ -41,7 +41,11 @@ func loadTextCorpus(t *testing.T) textCorpus {
 
 func malformedFrames(t *testing.T, c textCorpus) map[string][]byte {
 	t.Helper()
-	frames := map[string][]byte{"leading_bom": []byte("\xef\xbb\xbf" + `{"id":1,"method":"probe","params":{"text":"a"}}`)}
+	frames := map[string][]byte{
+		"leading_bom":         []byte("\xef\xbb\xbf" + `{"id":1,"method":"probe","params":{"text":"a"}}`),
+		"trailing_delimiters": []byte(`{"id":1,"method":"probe","params":{"text":""}}}}`),
+		"truncated_field":     []byte(`{"id":1,"method":"probe","params":{"text":"truncated}}`),
+	}
 	for _, e := range c.InvalidEncodings {
 		var text []byte
 		switch e.Encoding {

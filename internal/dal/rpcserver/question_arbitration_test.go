@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/tool/exec"
 )
@@ -22,6 +23,7 @@ func askSubscriber(t *testing.T, r *rig, thread *agent.Thread, initialize string
 	t.Helper()
 	serverEnd, clientEnd := memPipe()
 	served := serveBubbleWindow(t, t.Context(), r, thread, serverEnd)
+	served.watch.tracker.beginTurn(event.TurnStarted{TurnID: "turn"})
 	t.Cleanup(func() { _ = served.conn.Close() })
 	if _, err := served.server.negotiate(t.Context(), []byte(initialize)); err != nil {
 		t.Fatal(err)
@@ -36,8 +38,8 @@ func (w *rawWindow) offer() (jsontext.Value, rpc.ToolRequestUserInputParams) {
 		w.t.Fatalf("received %d offers, want one", len(w.requests))
 	}
 	request := <-w.requests
-	var params rpc.ToolRequestUserInputParams
-	if err := json.Unmarshal(request.Params, &params); err != nil {
+	params, err := rpc.DecodeInputOffer(request.Params)
+	if err != nil {
 		w.t.Fatal(err)
 	}
 	return request.ID, params

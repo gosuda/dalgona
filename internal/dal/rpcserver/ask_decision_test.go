@@ -88,16 +88,29 @@ func checkSelectionSubset(t *testing.T, questions []asktool.Question, picked, no
 	checkModelDecisions(t, asktool.Format(questions, reply).Output, modelDecisions{Outcome: "answered", Answers: map[string]modelDecision{"q1": want}})
 }
 
+func expectedOptionNote(value string) (string, bool) {
+	var note string
+	valid := jsontext.Value(value).Kind() == '"' && json.Unmarshal([]byte(value), &note) == nil && utf8.RuneCountInString(note) <= 2000 && !strings.ContainsRune(note, 0)
+	return note, valid
+}
+
 func FuzzStructuredAskNotePreservesScalars(f *testing.F) {
 	for _, value := range []string{`"\ud83d\ude00"`, `"\ud800"`, `"\udc00"`, `"\ufffd"`, `"\u0000"`, `"\r\n\u001b[31"`, `null`, `"truncated`, `"` + strings.Repeat("界", 2000) + `"`, `"` + strings.Repeat("界", 2001) + `"`} {
 		f.Add(value)
 	}
+	f.Add(`""}}}}`)
 	questions := testQuestionList()
 	f.Fuzz(func(t *testing.T, value string) {
+		if !jsontext.Value(value).IsValid() {
+			quoted, err := jsontext.AppendQuote(nil, value)
+			if err != nil {
+				return
+			}
+			value = string(quoted)
+		}
 		raw := jsontext.Value(`{"answers":{"q1":{"picks":["o1"],"optionNotes":{"o1":` + value + `}}}}`)
-		var note string
-		valid := len(raw) <= 1<<20 && jsontext.Value(value).Kind() == '"' && json.Unmarshal([]byte(value), &note) == nil &&
-			utf8.RuneCountInString(note) <= 2000 && !strings.ContainsRune(note, 0)
+		note, valid := expectedOptionNote(value)
+		valid = valid && len(raw) <= 1<<20
 		reply, problem := readDecisions(questions, raw)
 		if valid != (problem == nil) {
 			t.Fatalf("valid = %v, correction = %#v", valid, problem)

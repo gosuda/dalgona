@@ -19,6 +19,7 @@ type (
 		OptOutNotificationMethods      []string          `json:"optOutNotificationMethods,omitzero"`
 		RequestAttestation             bool              `json:"requestAttestation,omitzero"`
 		RequiredHumanApproval          bool              `json:"requiredHumanApproval,omitzero"`
+		StructuredAsk                  bool              `json:"structuredAsk,omitzero"`
 		DalgonaNative                  *NativeCapability `json:"dalgonaNative,omitzero"`
 	}
 	InitializeParams struct {

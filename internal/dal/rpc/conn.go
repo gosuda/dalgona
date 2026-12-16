@@ -73,8 +73,9 @@ type Conn struct {
 }
 
 type clientMessage struct {
-	env  envelope
-	wait []*pendingCall
+	env        envelope
+	receivedAt time.Time
+	wait       []*pendingCall
 }
 
 type serverTask struct {
@@ -433,7 +434,11 @@ func (c *Conn) forwardClientEnvelope(e envelope) bool {
 	if c.clientMessages == nil {
 		return false
 	}
-	msg := clientMessage{env: e, wait: c.takeBarriers()}
+	msg := clientMessage{env: e}
+	if len(e.ID) > 0 {
+		msg.receivedAt = time.Now()
+	}
+	msg.wait = c.takeBarriers()
 	select {
 	case c.clientMessages <- msg:
 	case <-c.closed:
@@ -809,6 +814,7 @@ type responderKey struct{}
 type (
 	orderedRequestsKey struct{}
 	deliveredKey       struct{}
+	receivedAtKey      struct{}
 )
 
 func WithOrderedRequests(ctx context.Context) context.Context {
@@ -828,6 +834,13 @@ func ClientResponder(ctx context.Context) func(result any) error {
 		return respond
 	}
 	return func(any) error { return errors.New("rpc: no server request to answer") }
+}
+
+func ClientRequestTime(ctx context.Context) time.Time {
+	if received, ok := ctx.Value(receivedAtKey{}).(time.Time); ok {
+		return received
+	}
+	return time.Now()
 }
 
 func ClientRequestID(ctx context.Context) (string, error) {

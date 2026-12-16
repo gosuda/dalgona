@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"time"
 )
 
 func (c *Conn) clientDispatchLoop() {
@@ -21,7 +22,7 @@ func (c *Conn) clientDispatchLoop() {
 			if !c.awaitBarriers(msg.wait) {
 				return
 			}
-			c.dispatchClientMessage(msg.env)
+			c.dispatchClientMessage(msg)
 		case <-c.closed:
 			return
 		}
@@ -40,9 +41,10 @@ func (c *Conn) awaitBarriers(wait []*pendingCall) bool {
 	return true
 }
 
-func (c *Conn) dispatchClientMessage(e envelope) {
+func (c *Conn) dispatchClientMessage(msg clientMessage) {
+	e := msg.env
 	if len(e.ID) > 0 {
-		c.dispatchClientRequest(e)
+		c.dispatchClientRequest(e, msg.receivedAt)
 		return
 	}
 	c.cancelClientRequest(e)
@@ -53,9 +55,10 @@ type clientReq struct {
 	cancel context.CancelFunc
 }
 
-func (c *Conn) dispatchClientRequest(e envelope) {
+func (c *Conn) dispatchClientRequest(e envelope, receivedAt time.Time) {
 	ctx, cancel := context.WithCancel(c.ctx)
 	ctx = context.WithValue(ctx, requestIDKey{}, e.ID)
+	ctx = context.WithValue(ctx, receivedAtKey{}, receivedAt)
 	ctx = context.WithValue(ctx, responderKey{}, func(result any) error { return c.respond(e.ID, result) })
 	delivered := make(chan struct{})
 	deliver := sync.OnceFunc(func() { close(delivered) })

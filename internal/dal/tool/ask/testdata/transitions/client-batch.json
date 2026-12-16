@@ -1,0 +1,51 @@
+{
+  "threadId": "t1",
+  "turnId": "turn-1",
+  "itemId": "ask-batch",
+  "isBlocking": true,
+  "expiresAt": 1800000300000,
+  "serverTime": 1800000048000,
+  "questions": [
+    {
+      "id": "q1",
+      "header": "Storage",
+      "question": "Where should drafts live?",
+      "context": "Choose where to keep this draft.",
+      "isOther": true,
+      "isSecret": false,
+      "multiSelect": false,
+      "default": {"picks": ["o2"]},
+      "options": [
+        {"id": "o1", "label": "Memory", "description": "Clears on exit."},
+        {"id": "o2", "label": "Disk", "description": "Survives a restart.", "preview": "drafts/current.txt"}
+      ]
+    },
+    {
+      "id": "q2",
+      "header": "Retention",
+      "question": "How many days should we keep drafts?",
+      "input": "number",
+      "placeholder": "Days",
+      "min": 1,
+      "max": 30,
+      "isOther": false,
+      "isSecret": false,
+      "multiSelect": false,
+      "default": {"text": "7"},
+      "options": null
+    },
+    {
+      "id": "q3",
+      "header": "Copies",
+      "question": "Which copies should we retain?",
+      "isOther": true,
+      "isSecret": false,
+      "multiSelect": true,
+      "default": {},
+      "options": [
+        {"id": "o1", "label": "Local", "description": "On this device."},
+        {"id": "o2", "label": "Archive", "description": "In the archive."}
+      ]
+    }
+  ]
+}
