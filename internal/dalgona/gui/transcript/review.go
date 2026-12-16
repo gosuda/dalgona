@@ -93,6 +93,9 @@ func (r *reviewer) busy() bool {
 }
 
 func (t *Transcript) openReview(gtx layout.Context, target *row, opener event.Tag) {
+	if target.entry.privateAsk() {
+		return
+	}
 	find, err := platform.NewEditor(textinput.Policy{
 		Lines: textinput.SingleLine,
 		Limit: textinput.Limit{Unit: textinput.Bytes, Max: document.PageBytes},
@@ -117,14 +120,7 @@ func (t *Transcript) openReview(gtx layout.Context, target *row, opener event.Ta
 	r.find, r.refocus, r.lastFocus = find, false, nil
 	r.pane = newPane(target.entry.Thread)
 	r.pane.pinTop = true
-	r.fields = nil
-	members := []Entry{target.entry}
-	if target.entry.Kind == KindGroup {
-		members = target.entry.Members
-	}
-	for _, m := range members {
-		r.fields = append(r.fields, t.viewFields(m)...)
-	}
+	r.fields = t.viewFields(target.entry)
 	r.mountReview(gtx, target)
 }
 

@@ -733,7 +733,7 @@ func (w *modelWorld) answerSome() {
 		tv, _ := v.Thread(key)
 		for _, r := range tv.Requests {
 			if r.Actionable {
-				w.handle(Answer{Request: r.Key, Result: jsontext.Value(`{"decision":"accept"}`)})
+				w.handle(Answer{Link: tv.Link, Request: r.Key, Arrival: r.Arrival, Result: jsontext.Value(`{"decision":"accept"}`)})
 				return
 			}
 		}

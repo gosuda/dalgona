@@ -3,6 +3,7 @@
 package decision
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -34,8 +36,8 @@ func TestChildRequestsJoinTheOpenThreadQueueInArrivalOrder(t *testing.T) {
 	}
 	h.click("Allow once", semantic.Button)
 	h.frame(sceneWith(parent, childView))
-	if got := h.onlyAnswer().Request; got != early.Key {
-		t.Fatalf("answered %+v, want the child request %+v", got, early.Key)
+	if got := h.onlyAnswer(); got.Request != early.Key || got.Link != childView.Link {
+		t.Fatalf("answered %v on %v, want child request %v on %v", got.Request, got.Link, early.Key, childView.Link)
 	}
 }
 
@@ -125,6 +127,237 @@ func TestPermissionCardClosesWhenTheServerResolvesIt(t *testing.T) {
 		if !h.dock.FocusReleased() || h.dock.FocusReleased() {
 			t.Fatalf("%s must release focus exactly once", resolution)
 		}
+	}
+}
+
+func nextLink(rv state.RequestView) *state.ThreadView {
+	tv := thread(rv)
+	tv.Link.Generation++
+	return tv
+}
+
+func nextArrival(rv state.RequestView) *state.ThreadView {
+	rv.Arrival++
+	return thread(rv)
+}
+
+func TestPermissionReplacementRejectsQueuedInput(t *testing.T) {
+	t.Run("reconnect", func(t *testing.T) { checkPermissionInput(t, nextLink) })
+	t.Run("redelivery", func(t *testing.T) { checkPermissionInput(t, nextArrival) })
+}
+
+func checkPermissionInput(t *testing.T, replace func(state.RequestView) *state.ThreadView) {
+	for _, tc := range []struct {
+		name  string
+		queue func(*harness)
+		want  string
+	}{
+		{"click", func(h *harness) { h.click("Allow once", semantic.Button) }, "allowOnce"},
+		{"accessibility", func(h *harness) {
+			n := h.ax.Find(h.t, "Allow once", platform.RoleButton)
+			h.ax.Request(h.t, n, platform.ActionActivate)
+		}, "allowOnce"},
+		{"escape", func(h *harness) { h.press(key.NameEscape) }, "decline"},
+		{"shortcut", func(h *harness) { h.pressMod(key.NameReturn, key.ModShortcut) }, "allowOnce"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.ax = accesstest.New()
+			rv := request("permission", methodPermission, 7, permissionParams)
+			sc := sceneWith(thread(rv))
+			h.frame(sc)
+			h.frame(sc)
+			tc.queue(h)
+			next := replace(rv)
+			h.frame(sceneWith(next))
+			h.frame(sceneWith(next))
+			if len(h.submitted) != 0 {
+				t.Fatalf("old permission input reached the replacement: %v", h.submitted)
+			}
+			h.checkReplacement("Allow workspace access?")
+			tc.queue(h)
+			h.frame(sceneWith(next))
+			got := h.onlyAnswer()
+			if got.Request != rv.Key || got.Link != next.Link || got.Arrival != next.Requests[0].Arrival || decisionOf(t, got.Result) != tc.want {
+				t.Fatalf("fresh permission input sent %+v, want %s on %v at arrival %d", got, tc.want, next.Link, next.Requests[0].Arrival)
+			}
+		})
+	}
+}
+
+func (h *harness) checkReplacement(title string) {
+	h.t.Helper()
+	if len(h.announced) != 2 || h.announced[1] != h.announced[0] || h.announced[1].Kind != platform.AnnounceDecision {
+		h.t.Fatalf("want one announcement per delivery, got %v", h.announced)
+	}
+	heading := h.ax.Find(h.t, title, platform.RoleHeading)
+	if h.ax.Tree.Snapshot().Focus() != heading.ID || h.dock.FocusReleased() {
+		h.t.Fatal("the new heading did not retain dock focus")
+	}
+}
+
+func TestRetryCannotCrossRequestLinks(t *testing.T) {
+	t.Run("reconnect", func(t *testing.T) { checkRetryInput(t, nextLink) })
+	t.Run("redelivery", func(t *testing.T) { checkRetryInput(t, nextArrival) })
+}
+
+func checkRetryInput(t *testing.T, replace func(state.RequestView) *state.ThreadView) {
+	h := newHarness(t)
+	rv := request("retry", methodCommand, 1, "")
+	rv.Params, rv.Actionable, rv.Err = nil, false, errors.New("digest mismatch")
+	h.frame(sceneWith(thread(rv)))
+	h.click("Retry", semantic.Button)
+	sc := sceneWith(replace(rv))
+	h.frame(sc)
+	h.frame(sc)
+	if len(h.submitted) != 0 {
+		t.Fatalf("obsolete Retry acted on the replacement: %v", h.submitted)
+	}
+	h.click("Retry", semantic.Button)
+	h.frame(sc)
+	if len(h.submitted) != 1 || h.submitted[0] != (state.RetryDetails{Request: rv.Key}) {
+		t.Fatalf("fresh Retry submitted %v", h.submitted)
+	}
+}
+
+func TestPermissionReplacementDiscardsDeclineNote(t *testing.T) {
+	h := newHarness(t)
+	h.ax = accesstest.New()
+	rv := request("permission", methodPermission, 1, permissionParams)
+	h.last = sceneWith(thread(rv))
+	h.frame(h.last)
+	h.action("Decline with note…")
+	h.frame(h.last)
+	h.ime.insert("old note")
+	h.frame(h.last)
+	if h.ax.Find(t, "Decline note", platform.RoleTextField).Value != "old note" {
+		t.Fatal("the original decline note did not reach its editor")
+	}
+	h.press(key.NameReturn)
+	next := nextLink(rv)
+	h.last = sceneWith(next)
+	h.frame(h.last)
+	h.frame(h.last)
+	if len(h.submitted) != 0 || h.showsExactly("Decline with note") {
+		t.Fatalf("old decline editor remained active: %v", h.submitted)
+	}
+	h.action("Decline")
+	got := h.onlyAnswer()
+	if len(h.submitted) != 1 || got.Link != next.Link || got.Request != rv.Key || decisionOf(t, got.Result) != "decline" {
+		t.Fatalf("expected a fresh decline without steering: %v", h.submitted)
+	}
+}
+
+func TestBasicOptionActivationStaysWithItsCard(t *testing.T) {
+	h := newHarness(t)
+	h.ax = accesstest.New()
+	sc, rv := questionScene(choiceParams)
+	h.frame(sc)
+	h.checkOptionReplacement(rv, "windows", platform.RoleCheckBox)
+}
+
+func TestStructuredOptionActivationStaysWithItsCard(t *testing.T) {
+	h := newHarness(t)
+	rv := h.offer(clientBatch(t))
+	h.frame(h.last)
+	h.checkOptionReplacement(rv, "Memory", platform.RoleRadioButton)
+}
+
+func (h *harness) checkOptionReplacement(rv state.RequestView, name string, role platform.Role) {
+	h.t.Helper()
+	old := h.ax.Find(h.t, name, role)
+	if old.Disabled || old.Checked {
+		h.t.Fatalf("expected an enabled, unselected %q option on the original card", name)
+	}
+
+	replacement := nextLink(rv)
+	next := sceneWith(replacement)
+	h.frame(next, old)
+	h.frame(next)
+	current := h.ax.Find(h.t, name, role)
+	if current.Checked || len(h.submitted) != 0 {
+		h.t.Fatalf("old activation reached the replacement: %q checked=%t, submitted=%v", name, current.Checked, h.submitted)
+	}
+
+	replacement.Requests[0].Params = rv.Params.Clone()
+	refreshed := sceneWith(replacement)
+	h.frame(refreshed, current)
+	h.frame(refreshed)
+	if !h.ax.Find(h.t, name, role).Checked || len(h.submitted) != 0 {
+		h.t.Fatalf("fresh activation must select %q across a same-link refresh without submitting: %v", name, h.submitted)
+	}
+}
+
+func TestQuestionReplacementRejectsOldEditorSubmission(t *testing.T) {
+	t.Run("reconnect", func(t *testing.T) { checkQuestionSubmission(t, nextLink) })
+	t.Run("redelivery", func(t *testing.T) { checkQuestionSubmission(t, nextArrival) })
+}
+
+func checkQuestionSubmission(t *testing.T, replace func(state.RequestView) *state.ThreadView) {
+	h := newHarness(t)
+	h.ax = accesstest.New()
+	sc, rv := questionScene(freeParams)
+	h.last = sc
+	h.frame(h.last)
+	h.typeInto("Answer for Name", "old")
+	h.frame(h.last)
+	h.press(key.NameReturn)
+	next := replace(rv)
+	h.last = sceneWith(next)
+	h.frame(h.last)
+	h.frame(h.last)
+	if len(h.submitted) != 0 {
+		t.Fatal("a queued editor submission answered the replacement")
+	}
+	if h.ax.Find(t, "Answer for Name", platform.RoleTextField).Value != "" {
+		t.Fatal("the new question displayed the old draft")
+	}
+	h.typeInto("Answer for Name", "new")
+	h.frame(h.last)
+	h.action("Submit")
+	got := h.onlyAnswer()
+	values := answersOf(t, got.Result)["q1"]
+	if got.Link != next.Link || got.Request != rv.Key || got.Arrival != next.Requests[0].Arrival || len(values) != 1 || values[0] != "new" {
+		t.Fatal("the new question did not send just its own draft for its own delivery")
+	}
+}
+
+func TestAskReplacementResetsDraftAndReclaimsEditorFocus(t *testing.T) {
+	t.Run("reconnect", func(t *testing.T) { checkAskReplacement(t, nextLink) })
+	t.Run("redelivery", func(t *testing.T) { checkAskReplacement(t, nextArrival) })
+}
+
+func checkAskReplacement(t *testing.T, replace func(state.RequestView) *state.ThreadView) {
+	h := newHarness(t)
+	offer := clientBatch(t)
+	offer.Questions = offer.Questions[:1]
+	rv := h.offer(offer)
+	h.frame(h.last)
+	h.step("Note for Storage", semantic.Editor)
+	h.ime.insert("private")
+	h.textInputFocused = true
+	h.frame(h.last)
+	rv.Params = rv.Params.Clone()
+	h.frame(sceneWith(thread(rv)))
+	note := h.ax.Find(t, "Note for Storage", platform.RoleTextField)
+	if note.Value != "private" || h.ax.Tree.Snapshot().Focus() != note.ID || len(h.announced) != 1 {
+		t.Fatal("same-link refresh lost the edited note or stole focus")
+	}
+	h.click("Dismiss", semantic.Button)
+	next := replace(rv)
+	h.last = sceneWith(next)
+	h.frame(h.last)
+	h.textInputFocused = false
+	h.frame(h.last)
+	if len(h.submitted) != 0 || h.ax.Find(t, "Note for Storage", platform.RoleTextField).Value != "" {
+		t.Fatal("a stale dismissal or private note reached the new Ask")
+	}
+	h.checkReplacement("Storage")
+	h.action("Review")
+	h.action("Submit")
+	h.assertReply(1, rv.Key, `{"answers":{"q1":{"picks":["o2"]}}}`)
+	if got := h.onlyAnswer(); got.Link != next.Link || got.Arrival != next.Requests[0].Arrival {
+		t.Fatalf("Ask reply used %v at arrival %d, want %v at arrival %d", got.Link, got.Arrival, next.Link, next.Requests[0].Arrival)
 	}
 }
 

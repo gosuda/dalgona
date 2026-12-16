@@ -53,6 +53,8 @@ func openLiveTail(t *testing.T, h *harness) (string, rpc.ItemHeader) {
 	tail := strings.Repeat("live output with CRLF\r\n", 27000)
 	publishLiveTail(h, item, tail)
 	h.settle()
+	h.click("Details")
+	h.settle()
 	h.click("Open full text")
 	h.frame()
 	r := h.tr.review

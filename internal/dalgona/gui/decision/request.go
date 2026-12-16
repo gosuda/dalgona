@@ -85,22 +85,28 @@ func parse(method string, params jsontext.Value) details {
 }
 
 func parseQuestions(params jsontext.Value, into *rpc.ToolRequestUserInputParams) (kind, error) {
-	if err := json.Unmarshal(params, into); err != nil {
+	offer, err := rpc.DecodeInputOffer(params)
+	if err != nil {
 		return kindQuestion, err
 	}
-	if len(into.Questions) == 0 {
+	*into = offer
+	if len(offer.Questions) == 0 {
 		return kindQuestion, errNoQuestions
 	}
-	if len(into.Questions) == 1 {
-		q := into.Questions[0]
-		switch {
-		case q.Kind == questionKindSandboxChoice && hasOptionIDs(q, optionAccept, optionDangerousAccept):
-			return kindSandbox, nil
-		case q.Kind == questionKindRootGrant && hasOptionIDs(q, optionGrantOnce, optionGrantThread, optionDeny):
-			return kindRootGrant, nil
-		}
+	if offer.Structured() || len(offer.Questions) != 1 {
+		return kindQuestion, nil
 	}
-	return kindQuestion, nil
+	return hostQuestionKind(offer.Questions[0]), nil
+}
+
+func hostQuestionKind(q rpc.ToolRequestUserInputQuestion) kind {
+	switch {
+	case q.Kind == questionKindSandboxChoice && hasOptionIDs(q, optionAccept, optionDangerousAccept):
+		return kindSandbox
+	case q.Kind == questionKindRootGrant && hasOptionIDs(q, optionGrantOnce, optionGrantThread, optionDeny):
+		return kindRootGrant
+	}
+	return kindQuestion
 }
 
 func optionByID(q rpc.ToolRequestUserInputQuestion, id string) (rpc.ToolRequestUserInputOption, bool) {

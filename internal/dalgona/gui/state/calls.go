@@ -158,7 +158,7 @@ func (m *machine) freeWorker(ep *endpointState) {
 
 func (m *machine) current(key ThreadKey, link client.Link) (*endpointState, *threadState, bool) {
 	ep, ts := m.thread(key)
-	if ts == nil || !ep.live || ep.link != link {
+	if ts == nil || !ep.connectedOn(link) {
 		return nil, nil, false
 	}
 	return ep, ts, true
@@ -168,6 +168,9 @@ func (m *machine) open(ep *endpointState, ts *threadState) {
 	if ts.opening != 0 {
 		ts.refresh = true
 		return
+	}
+	if ts.subscribedAt.IsZero() {
+		ts.subscribedAt = time.Now()
 	}
 	params := openParams{ThreadID: ts.key.Thread}
 	if ts.proj != nil && !ts.proj.retired && ts.proj.stream == ep.stream && ts.cut.phase == cutKnown {
@@ -187,6 +190,7 @@ func (c openCall) resume(m *machine, r resultMsg) {
 		return
 	}
 	ts.opening = 0
+	defer m.releaseUnclaimed(ep)
 	if expired(r.err) && c.replace != "" && ts.proj != nil {
 		ts.cut.restore()
 		ts.proj.retired = true
@@ -197,7 +201,7 @@ func (c openCall) resume(m *machine, r resultMsg) {
 		m.openFailed(ep, ts, r.err)
 		return
 	}
-	if err := m.establish(ep, ts, r.raw, c); err != nil {
+	if err := m.establish(ep, ts, r, c); err != nil {
 		m.resync(ep, err)
 		return
 	}
@@ -208,7 +212,7 @@ func (c openCall) resume(m *machine, r resultMsg) {
 
 func (m *machine) releaseOrphan(c openCall, r resultMsg) {
 	ep, ok := m.endpoints[c.key.Endpoint]
-	if r.err != nil || !ok || !ep.live || ep.link != c.link {
+	if r.err != nil || !ok || !ep.connectedOn(c.link) {
 		return
 	}
 	snap, err := decode[rpc.HistorySnapshot](r.raw)
@@ -237,8 +241,8 @@ func (m *machine) openFailed(ep *endpointState, ts *threadState, err error) {
 	}
 }
 
-func (m *machine) establish(ep *endpointState, ts *threadState, raw jsontext.Value, call openCall) error {
-	snap, err := decode[rpc.HistorySnapshot](raw)
+func (m *machine) establish(ep *endpointState, ts *threadState, result resultMsg, call openCall) error {
+	snap, err := decode[rpc.HistorySnapshot](result.raw)
 	if err != nil {
 		return err
 	}
@@ -256,13 +260,15 @@ func (m *machine) establish(ep *endpointState, ts *threadState, raw jsontext.Val
 	}
 	meta.turnEffort = nil
 	m.meta[ts.key] = meta
+	previous := ts.proj
 	ts.proj, ts.queue, ts.fetching, ts.paging, ts.err, ts.pageErr, ts.missing = newProjection(snap, cut), nil, 0, 0, nil, nil, false
+	m.reconcileRequests(ep, ts, previous)
 	ts.pages = pageStore{}
 	if ts.starting != snap.ActiveTurnID {
 		ts.starting = ""
 	}
 	m.touch(ts)
-	m.stamp(ep, ts)
+	m.stamp(ep, ts, result.at)
 	for _, e := range apply {
 		if err := m.applyLive(ep, ts, e); err != nil {
 			return err
@@ -333,11 +339,7 @@ func (m *machine) release(ep *endpointState, ts *threadState) {
 	delete(ep.threads, ts.key.Thread)
 	delete(ep.statuses, ts.key.Thread)
 	delete(m.cache, ts.key)
-	if ts.proj != nil {
-		for _, rq := range ts.proj.requests {
-			delete(m.arrivals, RequestKey{Thread: ThreadKey{Endpoint: ep.id, Thread: rq.owner(ts.key.Thread)}, Request: rq.id})
-		}
-	}
+	m.releaseRequests(ep, ts)
 	if ep.live && ts.proj != nil && ts.proj.stream == ep.stream {
 		m.call(ep, releaseCall{}, methodClose, historyParams{HistoryID: ts.proj.historyID})
 	}
@@ -379,27 +381,54 @@ func (c detailsCall) resume(m *machine, r resultMsg) {
 	}
 	rq.read = 0
 	data, err := checkContent(c.summary, r.data, r.err)
-	rq.params, rq.err = verifiedRequest(rq.owner(c.key.Thread), data, err)
+	rq.params, rq.err = rq.verifiedRequest(rq.owner(c.key.Thread), data, err)
 	m.touch(ts)
 }
 
 var errRequestIdentity = errors.New("request details do not belong to this thread")
 
-func verifiedRequest(thread string, data []byte, err error) (jsontext.Value, error) {
+type requestDetails struct {
+	ThreadID   string `json:"threadId"`
+	TurnID     string `json:"turnId"`
+	ItemID     string `json:"itemId"`
+	questions  int
+	structured bool
+}
+
+func (r *request) verifiedRequest(thread string, data []byte, err error) (jsontext.Value, error) {
 	if err != nil {
 		return nil, err
 	}
 	if !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
 		return nil, errRequestIdentity
 	}
-	params, err := decode[threadParams](data)
+	details, err := requestIdentity(r.method, data)
 	if err != nil {
 		return nil, err
 	}
-	if params.ThreadID != "" && params.ThreadID != thread {
+	if details.ThreadID != "" && details.ThreadID != thread {
 		return nil, errRequestIdentity
 	}
-	return jsontext.Value(data), nil
+	r.structured = details.structured
+	if details.ThreadID == thread && details.TurnID != "" && details.ItemID != "" {
+		r.target = ItemKey{Turn: details.TurnID, Item: details.ItemID}
+		r.questions = details.questions
+	}
+	return data, nil
+}
+
+func requestIdentity(method string, data jsontext.Value) (requestDetails, error) {
+	if method != methodQuestion {
+		return decode[requestDetails](data)
+	}
+	offer, err := rpc.DecodeInputOffer(data)
+	return requestDetails{
+		ThreadID:   offer.ThreadID,
+		TurnID:     offer.TurnID,
+		ItemID:     offer.ItemID,
+		questions:  len(offer.Questions),
+		structured: offer.Structured(),
+	}, err
 }
 
 func (m *machine) fetchParams(ep *endpointState, ts *threadState, ref rpc.ContentReference) uint64 {

@@ -96,12 +96,6 @@ type tableColKey struct {
 func (r *row) detachFrameSources() {
 	r.turn.Items = nil
 	r.entry.Item.Tail, r.entry.Item.Changes = nil, nil
-	if r.entry.Kind == KindGroup {
-		for i := range r.entry.Members {
-			it := &r.entry.Members[i].Item
-			it.Tail, it.Changes = nil, nil
-		}
-	}
 }
 
 func identity(thread state.ThreadKey, turn, item string) document.Identity {
@@ -146,21 +140,6 @@ func (t *Transcript) desired(tv *state.ThreadView, p *pane, v *state.View) []*ro
 	return out
 }
 
-func groupRowItem(first string) string {
-	return "\x00group:" + first
-}
-
-func (t *Transcript) routineTool(e Entry) bool {
-	return toolKind(e.Kind) && e.Facts.status == rpc.StatusCompleted && !e.Failed() && !e.Live() && e.Item.Review == nil && !t.awaiting(e) && !t.expired(e)
-}
-
-func memberPresentation(m Entry, level Level) Presentation {
-	if level == LevelLow {
-		return present(m, LevelMedium)
-	}
-	return present(m, level)
-}
-
 func rowExpanded(p *pane, r *row) bool {
 	if expanded, set := p.expanded[r.id]; set {
 		return expanded
@@ -169,16 +148,10 @@ func rowExpanded(p *pane, r *row) bool {
 }
 
 func (t *Transcript) turnRows(out []*row, p *pane, key state.ThreadKey, turn state.TurnView, latest bool) []*row {
-	entries := orderTurn(key, turn, t.factsOf)
-	switch t.level {
-	case LevelLow:
-		entries = groupTools(entries)
-	case LevelMedium:
-		entries = groupRoutineTools(entries, t.routineTool)
-	case LevelHigh:
-	}
-	for _, e := range entries {
-		out = t.appendEntryRows(out, p, turn, latest, e)
+	for _, e := range orderTurn(key, turn, t.factsOf) {
+		r := p.row(identity(key, turn.ID, e.Item.Key.Item), synthNone)
+		r.entry, r.pres, r.turn, r.latest = e, present(e, t.level), turn, latest
+		out = append(out, r)
 	}
 	for _, kind := range []synth{synthOutcome, synthReview, synthPlan} {
 		if !turnShows(kind, turn, latest) {
@@ -186,36 +159,6 @@ func (t *Transcript) turnRows(out []*row, p *pane, key state.ThreadKey, turn sta
 		}
 		r := p.row(identity(key, turn.ID, synthItems[kind]), kind)
 		r.turn, r.latest = turn, latest
-		out = append(out, r)
-	}
-	return out
-}
-
-func (t *Transcript) appendEntryRows(out []*row, p *pane, turn state.TurnView, latest bool, e Entry) []*row {
-	if e.Kind == KindGroup {
-		gid := identity(e.Thread, turn.ID, groupRowItem(e.Item.Key.Item))
-		r := p.row(gid, synthNone)
-		r.entry, r.pres, r.turn, r.latest = e, Presentation{Mode: ModeLine}, turn, latest
-		out = append(out, r)
-		if p.expanded[gid] {
-			out = t.appendGroupMembers(out, p, turn, latest, e.Members)
-		}
-		return out
-	}
-	pres := present(e, t.level)
-	if pres.Mode == ModeHidden {
-		return out
-	}
-	r := p.row(identity(e.Thread, turn.ID, e.Item.Key.Item), synthNone)
-	r.entry, r.pres, r.turn, r.latest = e, pres, turn, latest
-	return append(out, r)
-}
-
-func (t *Transcript) appendGroupMembers(out []*row, p *pane, turn state.TurnView, latest bool, members []Entry) []*row {
-	for _, m := range members {
-		m.Nested = true
-		r := p.row(identity(m.Thread, turn.ID, m.Item.Key.Item), synthNone)
-		r.entry, r.pres, r.turn, r.latest = m, memberPresentation(m, t.level), turn, latest
 		out = append(out, r)
 	}
 	return out
@@ -333,20 +276,10 @@ func (t *Transcript) sheetFor(p *pane, r *row) sheet {
 
 func (t *Transcript) entrySheet(p *pane, r *row) sheet {
 	read := reader{loader: t.loader, thread: r.entry.Thread, item: r.entry.Item, touched: &r.touched}
-	if r.entry.Kind == KindGroup {
-		return groupSheet(t, r.entry)
-	}
 	return buildSheet(sheetInput{
 		entry: r.entry, pres: r.pres, read: read, expanded: rowExpanded(p, r),
 		diffSplit: r.diffActions.split, diffFull: r.diffActions.full,
 	})
-}
-
-func groupSheet(t *Transcript, e Entry) sheet {
-	summary := groupSummary(e.Members, func(m Entry) int {
-		return fileCount(sheetInput{entry: m, read: reader{loader: t.loader, thread: m.Thread, item: m.Item}})
-	})
-	return sheet{format: document.FormatNotice, groupSummary: summary, groupDuration: groupDuration(e.Members), full: true}
 }
 
 func outcomeSheet(r *row) sheet {
@@ -383,10 +316,6 @@ func planSheet(steps []rpc.TurnPlanStep) sheet {
 		}
 	}
 	return sheet{format: document.FormatNotice, source: strings.Join(lines, "\n"), roles: roles}
-}
-
-func singleLine(s string) string {
-	return strings.ReplaceAll(s, "\n", " ")
 }
 
 func childrenSheet(children []*childLink) sheet {
@@ -539,7 +468,7 @@ func (r *row) bodiesUnchanged() bool {
 }
 
 func (r *row) eligible(expanded bool) bool {
-	return r.synth == synthNone && r.entry.Kind != KindGroup && r.entry.Item.Header.ItemRevision != "" && (!r.sheet.args || !expanded)
+	return r.synth == synthNone && r.entry.Item.Header.ItemRevision != "" && (!r.sheet.args || !expanded)
 }
 
 func (t *Transcript) prepareRow(p *pane, r *row) {

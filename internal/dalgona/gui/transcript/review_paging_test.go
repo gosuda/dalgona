@@ -38,6 +38,9 @@ func TestMixedSpillCopyPagesTruncatedAndColdRows(t *testing.T) {
 	want := strings.Join(mixedCopySources(), "\n\n")
 	withTranscript(t, mixedCopyTurn, func(t *testing.T, h *harness) {
 		defer h.tr.Close()
+		for _, id := range []string{"first", "ordinary", "last"} {
+			h.tr.panes[h.key].rows[identity(h.key, "u1", id)].toggle.Click()
+		}
 		h.settle()
 		h.router.Source().Execute(key.FocusCmd{Tag: h.tr.FocusTag()})
 		h.keyPress("A", key.ModShortcut)
@@ -134,6 +137,7 @@ func TestMultiRowSpillSelectionStreamsExactBytes(t *testing.T) {
 		t.Run(variant, func(t *testing.T) {
 			withTranscript(t, spillAndMessage, func(t *testing.T, h *harness) {
 				defer h.tr.Close()
+				h.click("Details")
 				h.settleUntil("Showing the last 10 of 30000 lines.")
 				h.tap(h.textPoint("row 30000"), 0)
 				p := h.tr.panes[h.key]
@@ -201,6 +205,7 @@ func (h *harness) copyMultiRowSpill(t *testing.T, b *body, unreadablePage bool, 
 
 func checkSpillPageRelease(t *testing.T, h *harness, cancel bool) {
 	t.Helper()
+	h.click("Details")
 	h.settleUntil("Showing the last 10 of 30000 lines.")
 	row := h.tr.panes[h.key].rows[identity(h.key, "u1", "c1")]
 	b := row.sheet.sources[0]

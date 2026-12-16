@@ -24,11 +24,17 @@ func (d *Dock) detailItems(ps paints, f frame) []layout.Widget {
 		return []layout.Widget{d.note(ps, "The request details are not shown because they did not load.")}
 	case p.view.Params == nil:
 		return []layout.Widget{d.note(ps, "Loading the exact request details from "+p.endpoint+".")}
+	case c.details.kind == kindQuestion && c.details.malformed != nil:
+		return []layout.Widget{d.note(ps, "Question details unavailable.")}
 	case c.details.malformed != nil:
 		n := platform.SemanticNode{ID: "request-details", Name: "Request details", Value: string(p.view.Params), Role: platform.RoleCode}
 		return []layout.Widget{codeText(ps, n, theme.SizeCaption)}
 	}
-	return d.kindItems(ps, f)
+	items := d.kindItems(ps, f)
+	if queued := d.waitingAsks(ps); queued != nil {
+		items = append(items, queued)
+	}
+	return items
 }
 
 func (d *Dock) kindItems(ps paints, f frame) []layout.Widget {

@@ -4,7 +4,6 @@ package transcript
 
 import (
 	"context"
-	json "encoding/json/v2"
 	"image/color"
 	"io"
 	"slices"
@@ -64,51 +63,39 @@ type diffControls struct {
 	scroll                                         [4]widget.Clickable
 }
 
-type requestTarget struct {
-	ThreadID string `json:"threadId"`
-	TurnID   string `json:"turnId"`
-	ItemID   string `json:"itemId"`
+const questionMethod = "item/tool/requestUserInput"
+
+type callFact struct {
+	questions  int
+	resolution string
 }
 
 func (t *Transcript) trackRequests(tv *state.ThreadView) {
 	clear(t.waiting)
 	for _, rq := range tv.Requests {
-		if rq.Answered || len(rq.Params) == 0 {
+		if rq.Turn == "" || rq.Item == "" {
 			continue
 		}
-		target, ok := t.targets[rq.Key]
-		if !ok {
-			if json.Unmarshal(rq.Params, &target) != nil {
-				target = requestTarget{}
-			}
-			t.targets[rq.Key] = target
+		id := identity(rq.Key.Thread, rq.Turn, rq.Item)
+		if rq.Method == questionMethod {
+			t.observed[id] = callFact{questions: rq.QuestionCount}
 		}
-		if target.ItemID != "" {
-			t.waiting[state.ItemKey{Turn: target.TurnID, Item: target.ItemID}] = true
+		if !rq.Answered {
+			t.waiting[id] = true
 		}
 	}
 }
 
 func (t *Transcript) trackResolved(tv *state.ThreadView) {
-	clear(t.timedOut)
 	for _, rs := range tv.Resolved {
-		if rs.Resolution != statusTimedOut || rs.Item == "" {
+		if rs.Turn == "" || rs.Item == "" {
 			continue
 		}
-		key := state.ItemKey{Item: rs.Item}
-		if target, ok := t.targets[rs.Key]; ok && target.ItemID == rs.Item {
-			key.Turn = target.TurnID
+		if rs.Method == questionMethod || rs.Resolution == statusTimedOut {
+			id := identity(rs.Key.Thread, rs.Turn, rs.Item)
+			t.observed[id] = callFact{questions: rs.QuestionCount, resolution: rs.Resolution}
 		}
-		t.timedOut[key] = true
 	}
-}
-
-func (t *Transcript) awaiting(e Entry) bool {
-	return t.waiting[e.Item.Key]
-}
-
-func (t *Transcript) expired(e Entry) bool {
-	return t.timedOut[e.Item.Key] || t.timedOut[state.ItemKey{Item: e.Item.Key.Item}]
 }
 
 func (t *Transcript) footer(gtx layout.Context, f *frame) layout.Dimensions {
@@ -123,7 +110,7 @@ func (t *Transcript) footer(gtx layout.Context, f *frame) layout.Dimensions {
 	if note := t.fieldStatus(env, r.field); note != nil {
 		add(note)
 	}
-	if review := r.entry.Item.Review; r.synth == synthNone && review != nil {
+	if review := r.entry.Item.Review; r.synth == synthNone && review != nil && !r.entry.privateAsk() {
 		add(t.reviewLine(env, review))
 	}
 	actions := t.actions(gtx, f)
@@ -279,7 +266,7 @@ func (t *Transcript) rowActions(gtx layout.Context, env shell.Env, r *row, add f
 }
 
 func (t *Transcript) entryActions(gtx layout.Context, r *row, add func(*widget.Clickable, string, bool, func())) {
-	headerOpen := r.entry.Kind == KindThinking || r.entry.Kind == KindGroup
+	headerOpen := r.entry.Kind == KindThinking
 	if !headerOpen && (r.sheet.full || r.entry.Kind == KindOther) {
 		add(&r.open, "Open full text", false, func() { t.openReview(gtx, r, &r.open) })
 	}
@@ -393,6 +380,9 @@ func (t *Transcript) codeSource(r *row, block int, b document.Block, action stri
 }
 
 func (t *Transcript) outputSource(r *row) (string, bool) {
+	if r.entry.privateAsk() {
+		return "", false
+	}
 	read := reader{loader: t.loader, thread: r.entry.Thread, item: r.entry.Item}
 	ft := read.output("aggregatedOutput")
 	if r.entry.Kind == KindTool {

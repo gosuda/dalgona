@@ -164,6 +164,7 @@ func checkFindPrevNextAndShortcuts(t *testing.T, h *harness) {
 
 func TestFindNamesTheItemsThatAreOnlyPartlyLoaded(t *testing.T) {
 	withTranscript(t, spilled, func(t *testing.T, h *harness) {
+		h.click("Details")
 		h.settleUntil("Showing the last 10 of 9600 lines.")
 		h.tap(f32.Pt(10, 40), 0)
 		h.keyPress("F", key.ModShortcut)

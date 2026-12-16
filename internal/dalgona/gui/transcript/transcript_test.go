@@ -33,6 +33,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -357,6 +358,7 @@ func (h *harness) frame() {
 		Close:         func() {},
 		Announce:      func(a platform.Announcement) { h.announced = append(h.announced, a) },
 	}
+	chrome.FillRect(gtx, env.Theme.Palette().Canvas, image.Rectangle{Max: gtx.Constraints.Max})
 	h.tr.Layout(gtx, env)
 	if h.after != nil {
 		h.after(gtx)
@@ -461,8 +463,10 @@ func commandTurn(d *daemon) []rpc.HistoryTurn {
 
 func TestTranscriptRendersEachRowKindFromPagedContent(t *testing.T) {
 	withTranscript(t, commandTurn, func(t *testing.T, h *harness) {
+		h.click("Details")
+		h.settle()
 		h.expect("You", "build it", "Keywords: build", "Image 1 · image/png · 2.0 KiB", "Rewind to here",
-			"dalgona", "Plan", "All done.", "$ make test", "exit 2 · 1s", "line 25", "Showing the last 10 of 25 lines.",
+			"dalgona", "Plan", "All done.", "$ make test", "exit 2", "1500 ms", "line 25", "Showing the last 10 of 25 lines.",
 			"Open full text", "second turn reply", outcomeStopped)
 		if h.has("line 15") {
 			t.Fatal("the medium command tail shows more than its last ten lines")
@@ -630,6 +634,7 @@ func (h *harness) settleUntil(label string) {
 
 func TestViewerPagesSpilledOutputAndRetriesTheFailedCursor(t *testing.T) {
 	withTranscript(t, spilled, func(t *testing.T, h *harness) {
+		h.click("Details")
 		total := uint64(600<<10) / 64 * 64
 		h.settleUntil("Showing the last 10 of 9600 lines.")
 		reads := slices.Sorted(slices.Values(h.d.readsOf("c1.aggregatedOutput")))
@@ -703,12 +708,36 @@ func TestViewerDistinguishesMissingFromEmptyOutput(t *testing.T) {
 	})
 }
 
+func TestOnlyDynamicAskSuppressesReviewAnnouncements(t *testing.T) {
+	withTranscript(t, func(d *daemon) []rpc.HistoryTurn {
+		meta := map[string]any{"tool": "ask", "status": rpc.StatusCompleted}
+		return []rpc.HistoryTurn{frozenTurn("u1", rpc.StatusCompleted, d.header("private", rpc.KindDynamic, meta), d.header("support", rpc.KindMCP, meta))}
+	}, func(t *testing.T, h *harness) {
+		for _, id := range []string{"private", "support"} {
+			h.d.event("t1", "dalgona/tool/judged", map[string]any{"threadId": "t1", "turnId": "u1", "itemId": id, "verdict": "flagged", "summary": id + " review", "by": "judge"})
+		}
+		h.settle()
+		h.expect("support review")
+		var reviews []string
+		for _, notice := range h.announced {
+			if strings.HasSuffix(notice.Text, " review") {
+				reviews = append(reviews, notice.Text)
+			}
+		}
+		if h.has("private review") || !slices.Equal(reviews, []string{"support review"}) {
+			t.Fatalf("ask reviews crossed the item kind boundary: %q", reviews)
+		}
+	})
+}
+
 func TestLiveReviewLineUsesTheServerSummaryAndAnnouncesOnce(t *testing.T) {
 	change := func(d *daemon) []rpc.HistoryTurn {
 		changes := `[{"path":"a.go","kind":{"type":"update"},"diff":"@@ -1 +1 @@\n-old\n+new\n","additions":1,"deletions":1}]`
 		return []rpc.HistoryTurn{frozenTurn("u1", rpc.StatusCompleted, d.header("f1", rpc.KindFileChange, map[string]any{"status": rpc.StatusCompleted}, fieldData{name: "changes", data: changes, json: true}))}
 	}
 	withTranscript(t, change, func(t *testing.T, h *harness) {
+		h.click("Details")
+		h.settle()
 		h.expect("diff a.go · Changed · +1 −1", "-old", "+new", "Collapse file")
 		if h.has("Edit looks risky: check the guard") {
 			t.Fatal("history invented a live review verdict")
@@ -820,24 +849,15 @@ func TestSelectionAcrossRowsCopiesSourceText(t *testing.T) {
 	})
 }
 
-func TestVerbositySettingSwitchesPresentation(t *testing.T) {
-	cases := map[string]func(h *harness){
-		"high": func(h *harness) {
-			h.expect("line 1", "line 25")
-			if h.has("Showing the last 10 of 25 lines.") {
-				h.t.Fatal("high verbosity truncated a successful command")
-			}
-		},
-		"low": func(h *harness) {
-			h.expect("Ran 1 command", "You", "All done.")
-			if h.has("$ make test") {
-				h.t.Fatal("low verbosity showed a grouped command row")
-			}
-		},
-	}
-	for level, check := range cases {
+func TestToolCallsStayClosedAtEveryVerbosity(t *testing.T) {
+	for _, level := range []string{"low", "medium", "high"} {
 		t.Run(level, func(t *testing.T) {
-			withTranscriptAt(t, level, commandTurn, func(t *testing.T, h *harness) { check(h) })
+			withTranscriptAt(t, level, commandTurn, func(t *testing.T, h *harness) {
+				h.expect("You", "All done.", "Shell", "$ make test", "Done", "exit 2", "1500 ms", "Details")
+				if h.has("line 1") || h.has("line 25") || h.has("Open full text") {
+					t.Fatal("verbosity disclosed command output or full-text actions")
+				}
+			})
 		})
 	}
 }

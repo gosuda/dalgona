@@ -60,8 +60,8 @@ func TestCorrectionWarningReopensTheAnswerUntilTheRequestResolves(t *testing.T) 
 		link := p.link("local")
 		replies := p.request(link, p.next(link), "t1", "req-1")
 		key := RequestKey{Thread: localThread, Request: "req-1"}
-		synctest.Wait()
-		p.owner.Submit(Answer{Request: key, Result: jsontext.Value(badAnswer)})
+		arrival := onlyRequest(t, threadView(t, p, localThread)).Arrival
+		p.owner.Submit(Answer{Link: link, Request: key, Arrival: arrival, Result: jsontext.Value(badAnswer)})
 		expectAnswer(t, replies, badAnswer)
 		warnAnswer(p, "req-1")
 		warnAnswer(p, "req-resolved-earlier")
@@ -69,8 +69,8 @@ func TestCorrectionWarningReopensTheAnswerUntilTheRequestResolves(t *testing.T) 
 		if rq := onlyRequest(t, tv); !correctable(rq) || tv.Warning != "" {
 			t.Fatalf("after the warning the request is %+v and the thread warning %q", rq, tv.Warning)
 		}
-		p.owner.Submit(Answer{Request: key, Result: jsontext.Value(goodAnswer)})
-		p.owner.Submit(Answer{Request: key, Result: jsontext.Value(badAnswer)})
+		p.owner.Submit(Answer{Link: link, Request: key, Arrival: arrival, Result: jsontext.Value(goodAnswer)})
+		p.owner.Submit(Answer{Link: link, Request: key, Arrival: arrival, Result: jsontext.Value(badAnswer)})
 		tv = threadView(t, p, localThread)
 		expectCorrections(t, p, "req-1 "+goodAnswer)
 		if rq := onlyRequest(t, tv); !rq.Answered || rq.Actionable || rq.Warning != nil {
@@ -143,8 +143,62 @@ func TestChildRequestsShowInTheOpenParentAndAnswerThroughIt(t *testing.T) {
 		if rq.Key != child || !rq.Actionable {
 			t.Fatalf("the parent lists %+v, want the actionable child request %v", rq, child)
 		}
-		p.owner.Submit(Answer{Request: child, Result: jsontext.Value(`{"decision":"accept"}`)})
+		p.owner.Submit(Answer{Link: link, Request: child, Arrival: rq.Arrival, Result: jsontext.Value(`{"decision":"accept"}`)})
 		expectAnswer(t, replies, `{"decision":"accept"}`)
+	})
+}
+
+func TestParentSnapshotCannotSwallowChildResolution(t *testing.T) {
+	withOwner(t, func(t *testing.T, p *fakePort) {
+		parent := ThreadKey{Endpoint: "local", Thread: "parent"}
+		p.owner.Submit(OpenView{Window: "parent", Thread: parent})
+		synctest.Wait()
+		link := p.link("local")
+		p.event(link, parent.Thread, "dalgona/thread/childSpawned", rpc.ChildSpawnedNotification{ThreadID: parent.Thread, ChildID: "t1"})
+		batch := questionBatch(t, p, "child-question")
+		key := RequestKey{Thread: localThread, Request: batch.RequestID}
+		first := deliverQuestion(p, link, batch)
+		before := onlyRequest(t, threadView(t, p, parent))
+
+		open := holdSandboxReply(p, methodOpen)
+		p.owner.Submit(Refresh{Thread: parent})
+		synctest.Wait()
+		open <- answer{result: rpc.HistorySnapshot{
+			HistoryID: "parent-3", Thread: rpc.Thread{ID: parent.Thread}, PathRevision: "path",
+			StreamID: streamOf(link), CutOrdinal: "3", PendingRequests: []rpc.PendingRequest{},
+		}}
+		tv := threadView(t, p, parent)
+		kept := onlyRequest(t, tv)
+		if tv.Cut != 3 || kept.Key != key || !kept.Actionable {
+			t.Fatalf("parent at cut %d shows %+v, want the live child question at cut 3", tv.Cut, kept)
+		}
+		expectSameQuestion(t, kept, before)
+		expectUnanswered(t, first)
+		p.event(link, "t1", methodResolved, rpc.ServerRequestResolvedNotification{ThreadID: "t1", RequestID: batch.RequestID, Resolution: resolutionAnswered})
+		if got := threadView(t, p, parent).Requests; len(got) != 0 {
+			t.Errorf("parent still shows the child question resolved at ordinal 3: %+v", got)
+		}
+		expectWithdrawn(t, first)
+
+		p.owner.Submit(OpenView{Window: "child", Thread: localThread})
+		synctest.Wait()
+		open <- questionSnapshot(link, "4", batch)
+		pending := onlyRequest(t, threadView(t, p, localThread))
+		if pending.Actionable || pending.Arrival == before.Arrival {
+			t.Errorf("child snapshot inherited the resolved delivery %d: %+v", before.Arrival, pending)
+		}
+		wire := newQuestionWire(t, p, link)
+		close(wire.release)
+		wire.send(p, link, "t1", batch)
+		fresh := onlyRequest(t, threadView(t, p, localThread))
+		if fresh.Key != key || !fresh.Actionable {
+			t.Fatalf("new callback did not enable %v: %+v", key, fresh)
+		}
+		expectSameQuestion(t, fresh, pending)
+		submitQuestion(t, p, link, before, "3")
+		wire.expect(t, "", nil)
+		wire.expect(t, batch.RequestID, submitQuestion(t, p, link, fresh, "7"))
+		expectCorrections(t, p)
 	})
 }
 
@@ -162,8 +216,8 @@ func TestRequestAnsweredBeforeTheTransportWaitsStillReplies(t *testing.T) {
 				result, err := p.owner.Requested(ctx, link, rpc.MethodRequest, header)
 				out <- answer{result: result, err: err}
 			}()
-			synctest.Wait()
-			p.owner.Submit(Answer{Request: RequestKey{Thread: localThread, Request: "req-early"}, Result: jsontext.Value(`{"decision":"accept"}`)})
+			rq := onlyRequest(t, threadView(t, p, localThread))
+			p.owner.Submit(Answer{Link: link, Request: rq.Key, Arrival: rq.Arrival, Result: jsontext.Value(`{"decision":"accept"}`)})
 			expectAnswer(t, out, `{"decision":"accept"}`)
 		})
 	})
@@ -216,16 +270,16 @@ func TestLateAnswersNeitherReplyAgainNorBringTheRequestBack(t *testing.T) {
 		link := p.link("local")
 		replies := p.request(link, p.next(link), "t1", "req-1")
 		key := RequestKey{Thread: localThread, Request: "req-1"}
-		synctest.Wait()
-		p.owner.Submit(Answer{Request: key, Result: jsontext.Value(`{"decision":"accept"}`)})
+		arrival := onlyRequest(t, threadView(t, p, localThread)).Arrival
+		p.owner.Submit(Answer{Link: link, Request: key, Arrival: arrival, Result: jsontext.Value(`{"decision":"accept"}`)})
 		expectAnswer(t, replies, `{"decision":"accept"}`)
-		p.owner.Submit(Answer{Request: key, Result: jsontext.Value(`{"decision":"decline"}`)})
+		p.owner.Submit(Answer{Link: link, Request: key, Arrival: arrival, Result: jsontext.Value(`{"decision":"decline"}`)})
 		tv := threadView(t, p, localThread)
 		if rq := onlyRequest(t, tv); !rq.Answered || rq.Actionable {
 			t.Fatalf("after a second answer the request is %+v, want answered and not actionable", rq)
 		}
 		p.event(link, "t1", methodResolved, rpc.ServerRequestResolvedNotification{ThreadID: "t1", RequestID: "req-1", Resolution: resolutionAnswered})
-		p.owner.Submit(Answer{Request: key, Result: jsontext.Value(`{"decision":"decline"}`)})
+		p.owner.Submit(Answer{Link: link, Request: key, Arrival: arrival, Result: jsontext.Value(`{"decision":"decline"}`)})
 		tv = threadView(t, p, localThread)
 		want := []string{"This request is no longer waiting for an answer", "This request can no longer be answered from here"}
 		if got := noticeTexts(settled(p)); !slices.Equal(got, want) || len(tv.Requests) != 0 {
@@ -279,7 +333,7 @@ func TestRepeatedRequestIdentifierIsOneCardOnItsConnectionAndAnotherOnASecondEnd
 		if got := len(p.calls(methodDetails)); got != 2 {
 			t.Fatalf("%d details reads, want one for each endpoint", got)
 		}
-		p.owner.Submit(Answer{Request: localKey, Result: jsontext.Value(`{"decision":"accept"}`)})
+		p.owner.Submit(Answer{Link: local, Request: localKey, Arrival: mine.Arrival, Result: jsontext.Value(`{"decision":"accept"}`)})
 		synctest.Wait()
 		expectFirstDeliveryAnswered(t, first, again)
 		theirs = onlyRequest(t, threadView(t, p, boxThread))
@@ -287,7 +341,7 @@ func TestRepeatedRequestIdentifierIsOneCardOnItsConnectionAndAnotherOnASecondEnd
 			t.Fatalf("the answer on local changed the box card to %+v", theirs)
 		}
 		expectUnanswered(t, other)
-		p.owner.Submit(Answer{Request: boxKey, Result: jsontext.Value(`{"decision":"decline"}`)})
+		p.owner.Submit(Answer{Link: box, Request: boxKey, Arrival: theirs.Arrival, Result: jsontext.Value(`{"decision":"decline"}`)})
 		expectAnswer(t, other, `{"decision":"decline"}`)
 	})
 }
@@ -322,9 +376,11 @@ func TestChildRequestWithParentAndChildOpenInTwoWindowsIsOneCardAndOneUpdate(t *
 			t.Fatalf("parent and child list actionable requests %v, want only %v", got, key)
 		}
 		updated := 0
+		var arrival uint64
 		for _, pair := range [][2]*ThreadView{{parent, parentAfter}, {child, childAfter}} {
 			if pair[1].Applied != pair[0].Applied {
 				updated++
+				arrival = onlyRequest(t, pair[1]).Arrival
 				if pair[1].Applied != at {
 					t.Fatalf("%v applied up to %d, want the request ordinal %d", pair[1].Key, pair[1].Applied, at)
 				}
@@ -333,7 +389,7 @@ func TestChildRequestWithParentAndChildOpenInTwoWindowsIsOneCardAndOneUpdate(t *
 		if updated != 1 || len(p.calls(methodDetails)) != 1 {
 			t.Fatalf("the child request updated %d projections and made %d details reads, want one of each", updated, len(p.calls(methodDetails)))
 		}
-		p.owner.Submit(Answer{Request: key, Result: jsontext.Value(`{"decision":"accept"}`)})
+		p.owner.Submit(Answer{Link: link, Request: key, Arrival: arrival, Result: jsontext.Value(`{"decision":"accept"}`)})
 		expectAnswer(t, replies, `{"decision":"accept"}`)
 	})
 }
@@ -361,8 +417,8 @@ func TestEqualParentIdsOnTwoEndpointsKeepTheirOwnChildLinks(t *testing.T) {
 		if got := actionable(mine); !slices.Equal(got, []RequestKey{key}) || len(theirs.Requests) != 0 {
 			t.Fatalf("local t1 lists %v and box t1 lists %+v; want only %v on local", got, theirs.Requests, key)
 		}
-		p.owner.Submit(Answer{Request: key, Result: jsontext.Value(`{"decision":"accept"}`)})
+		p.owner.Submit(Answer{Link: local, Request: key, Arrival: onlyRequest(t, mine).Arrival, Result: jsontext.Value(`{"decision":"accept"}`)})
 		expectAnswer(t, owned, `{"decision":"accept"}`)
-		expectUnanswered(t, stray)
+		expectWithdrawn(t, stray)
 	})
 }

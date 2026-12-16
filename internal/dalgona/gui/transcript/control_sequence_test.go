@@ -37,6 +37,11 @@ func TestRecordedOutputShowsControlSequencesAsTextAndExecutesNone(t *testing.T) 
 	var opened []string
 	deps := Deps{OpenLink: func(target string) error { opened = append(opened, target); return nil }}
 	withTranscriptDeps(t, "high", deps, controlRows, func(t *testing.T, h *harness) {
+		p := h.tr.panes[h.key]
+		for _, id := range []string{"c1", "d1"} {
+			p.rows[identity(h.key, "u1", id)].toggle.Click()
+		}
+		h.settle()
 		h.expect(sgrLine, clipboardLine, linkLine, markupLine, toolLine)
 		if mime, content, ok := h.router.WriteClipboard(); ok {
 			t.Fatalf("drawing recorded output wrote %q to the clipboard as %q", content, mime)

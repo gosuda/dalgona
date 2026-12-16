@@ -50,12 +50,12 @@ func TestWindowDoesNotRetainThePublishedFrameSourceSnapshot(t *testing.T) {
 		row := h.tr.paneFor(key).row(identity(key, "turn", "command"), synthNone)
 		tail := state.ItemView{Tail: []byte("a frame-local projection")}
 		row.turn.Items = []state.ItemView{tail}
-		row.entry = Entry{Kind: KindGroup, Item: tail, Members: []Entry{{Item: tail}}}
+		row.entry = Entry{Kind: KindCommand, Item: tail}
 		h.frame()
 		if h.tr.env.View != nil {
 			t.Fatal("the window pins the state's entire source snapshot after the frame")
 		}
-		if row.turn.Items != nil || row.entry.Item.Tail != nil || row.entry.Members[0].Item.Tail != nil {
+		if row.turn.Items != nil || row.entry.Item.Tail != nil {
 			t.Fatal("the inactive pane pins shared live source slices outside layout")
 		}
 	})
@@ -136,6 +136,8 @@ func checkFinishedMarkdownSave(t *testing.T, h *harness, path string, source *do
 
 func checkWindowSourceBudget(t *testing.T, h *harness, saved *document.Document) {
 	t.Helper()
+	h.click("Details")
+	h.settle()
 	h.click("Open full text")
 	r := h.tr.review
 	if !r.active() {

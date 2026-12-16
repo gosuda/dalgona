@@ -3,7 +3,9 @@
 package decision
 
 import (
+	"encoding/json/jsontext"
 	"slices"
+	"strconv"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -72,19 +74,22 @@ func (d *Dock) Layout(gtx layout.Context, env shell.Env) layout.Dimensions {
 
 func (d *Dock) layoutScene(gtx layout.Context, env shell.Env, sc scene) layout.Dimensions {
 	d.announceResolved(env, sc)
-	d.queued = sc.queue
+	d.setQueue(sc.queue)
 	d.prune(sc)
 	if len(sc.queue) == 0 {
 		d.hide()
 		return d.layoutUnsupported(gtx, env, sc.unknown)
 	}
 	p := d.active(sc.queue)
-	c := d.cardFor(p.view.Key)
+	c := d.cardFor(gtx, env, p)
 	c.refresh(p)
 	d.trim(p.view.Key)
 	d.lock(c)
 	d.arrive(env, p, c)
 	ps := paints{shaper: env.Shaper, theme: env.Theme, palette: env.Theme.Palette(), point: env.Theme.Point(env.Thread.Thread), still: env.Still}
+	if c.ask != nil {
+		return d.layoutAsk(gtx, env, ps, frame{pending: p, card: c, total: len(sc.queue), unknown: sc.unknown, focus: !env.Modal})
+	}
 	c.updateAnswers(gtx, env, p)
 	d.updateDecline(gtx, env, p, c)
 	acts := c.actions(p)
@@ -97,7 +102,7 @@ func (d *Dock) layoutScene(gtx layout.Context, env shell.Env, sc scene) layout.D
 
 func (d *Dock) semanticCard(gtx layout.Context, ps paints, f frame) layout.Dimensions {
 	k := f.pending.view.Key
-	id := access.Path("decision", string(k.Thread.Endpoint), k.Thread.Thread, k.Request)
+	id := access.Path("decision", string(k.Thread.Endpoint), k.Thread.Thread, k.Request, strconv.FormatUint(f.card.serial, 10))
 	n := platform.SemanticNode{ID: platform.NodeID(id), Role: platform.RoleDialog, Name: f.card.details.title()}
 	return access.Group(gtx, n, access.Actions{}, func(gtx layout.Context) layout.Dimensions { return d.layoutCard(gtx, ps, f) })
 }
@@ -108,13 +113,17 @@ func (d *Dock) announceResolved(env shell.Env, sc scene) {
 			continue
 		}
 		if r, ok := sc.resolution(p.view.Key); ok {
-			env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: resolutionText(r, p.endpoint)})
+			env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: resolvedNotice(r, p)})
 		}
 	}
 }
 
 func (d *Dock) prune(sc scene) {
-	for key := range d.cards {
+	for key, c := range d.cards {
+		if c.ask != nil && sc.offline == key.Thread.Endpoint && sc.offline != "" {
+			d.drop(key)
+			continue
+		}
 		if sc.queued(key) {
 			continue
 		}
@@ -129,14 +138,19 @@ func (d *Dock) drop(key state.RequestKey) {
 	d.recent = slices.DeleteFunc(d.recent, func(k state.RequestKey) bool { return k == key })
 }
 
-func (d *Dock) cardFor(key state.RequestKey) *card {
-	d.recent = slices.DeleteFunc(d.recent, func(k state.RequestKey) bool { return k == key })
-	d.recent = append(d.recent, key)
-	c, ok := d.cards[key]
-	if !ok {
-		d.serial++
-		c = &card{key: key, serial: d.serial}
-		d.cards[key] = c
+func (d *Dock) cardFor(gtx layout.Context, env shell.Env, p pending) *card {
+	keyID := p.view.Key
+	d.recent = slices.DeleteFunc(d.recent, func(k state.RequestKey) bool { return k == keyID })
+	d.recent = append(d.recent, keyID)
+	old := d.cards[keyID]
+	if old != nil && old.link == p.link && old.arrival == p.view.Arrival {
+		return old
+	}
+	d.serial++
+	c := &card{key: keyID, link: p.link, arrival: p.view.Arrival, serial: d.serial}
+	d.cards[keyID] = c
+	if old != nil && keyID == d.shownID && !env.Modal && (!env.TextInputFocused || old.textInputFocused(gtx)) {
+		gtx.Execute(key.FocusCmd{Tag: &c.title})
 	}
 	return c
 }
@@ -160,8 +174,8 @@ func (d *Dock) hide() {
 }
 
 func (d *Dock) arrive(env shell.Env, p pending, c *card) {
-	if p.view.Key != d.shownID {
-		d.shownID, d.wantFocus = p.view.Key, true
+	if p.view.Key != d.shownID || !c.announced {
+		d.shownID, d.wantFocus = p.view.Key, !env.TextInputFocused
 		d.details.Position, d.outer.Position = layout.Position{}, layout.Position{}
 		d.enter.Trigger()
 	}
@@ -202,7 +216,7 @@ func (d *Dock) keys(gtx layout.Context, env shell.Env, p pending, c *card, acts 
 		if !ok {
 			return
 		}
-		if e, isKey := ev.(key.Event); isKey && e.State == key.Press {
+		if e, isKey := ev.(key.Event); isKey && e.State == key.Press && !d.wantFocus {
 			d.press(gtx, env, p, c, e.Name)
 		}
 	}
@@ -220,7 +234,7 @@ func (d *Dock) globalApproveKey(gtx layout.Context, env shell.Env, p pending, c 
 		if !ok {
 			return
 		}
-		if e, isKey := ev.(key.Event); isKey && e.State == key.Press {
+		if e, isKey := ev.(key.Event); isKey && e.State == key.Press && !d.wantFocus {
 			d.act(env, p, c, acts[0])
 			return
 		}
@@ -238,11 +252,15 @@ func (d *Dock) act(env shell.Env, p pending, c *card, a action) {
 	if !c.open(p) {
 		return
 	}
-	env.Submit(state.Answer{Request: p.view.Key, Result: a.reply(c)})
+	c.send(env, p, a.reply(c))
 	if a.label == "Decline" {
 		d.steerDeclineNote(env, p, c)
 	}
-	c.sent, c.sentWarning, c.sentLink = true, p.view.Warning, p.link
+}
+
+func (c *card) send(env shell.Env, p pending, payload jsontext.Value) {
+	env.Submit(state.Answer{Link: c.link, Request: c.key, Arrival: c.arrival, Result: payload})
+	c.sent, c.sentWarning = true, p.view.Warning
 }
 
 func (d *Dock) press(gtx layout.Context, env shell.Env, p pending, c *card, name key.Name) {
@@ -334,6 +352,9 @@ func (c *card) fields() []event.Tag {
 }
 
 func (c *card) textInputFocused(gtx layout.Context) bool {
+	if c.ask != nil {
+		return c.ask.editorFocused(gtx)
+	}
 	if c.declineFieldFocused(gtx) {
 		return true
 	}
@@ -346,5 +367,8 @@ func (c *card) textInputFocused(gtx layout.Context) bool {
 }
 
 func (c *card) holds(gtx layout.Context) bool {
+	if c.ask != nil {
+		return c.ask.focused(gtx) != nil
+	}
 	return slices.ContainsFunc(c.owners(len(c.clicks)), gtx.Focused) || slices.ContainsFunc(c.fields(), gtx.Focused)
 }

@@ -501,6 +501,54 @@ func queueSandboxChoiceBehindContent(t *testing.T, p *fakePort) chan<- answer {
 	return content
 }
 
+func TestQueuedResolutionRejectsStaleAnswerOnReusedID(t *testing.T) {
+	withOwner(t, func(t *testing.T, p *fakePort) {
+		p.owner.Submit(OpenView{Window: "reader", Thread: localThread})
+		settled(p)
+		link := p.link("local")
+		wire := newQuestionWire(t, p, link)
+		close(wire.release)
+		offer := p.pending("reused", "item/commandExecution/requestApproval", []byte(`{"threadId":"t1","command":"make test"}`))
+		wire.send(p, link, "t1", offer)
+		old := onlyRequest(t, threadView(t, p, localThread))
+		if !old.Actionable {
+			t.Fatal("the original approval was not actionable")
+		}
+
+		content := queueSandboxChoiceBehindContent(t, p)
+		resolvedAt := p.next(link)
+		ordinal := rpc.FormatDecimal(resolvedAt)
+		event := rpc.EventParams{
+			StreamID: streamOf(link), FirstOrdinal: ordinal, LastOrdinal: ordinal, ThreadID: "t1", Method: methodResolved,
+			Params: mustJSON(t, rpc.ServerRequestResolvedNotification{ThreadID: "t1", RequestID: offer.RequestID, Resolution: resolutionAnswered}),
+		}
+		frame := mustJSON(t, map[string]any{"jsonrpc": "2.0", "method": rpc.MethodEvent, "params": event})
+		if _, err := wire.server.Write(append(frame, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		wire.send(p, link, "t1", offer)
+		for _, r := range threadView(t, p, localThread).Requests {
+			if r.Arrival == old.Arrival && r.Actionable {
+				t.Errorf("the replacement sender reactivated resolved arrival %d", old.Arrival)
+			}
+		}
+		p.owner.Submit(Answer{Link: link, Request: old.Key, Arrival: old.Arrival, Result: jsontext.Value(`{"decision":"accept"}`)})
+		wire.expect(t, "", nil)
+
+		open := holdSandboxReply(p, methodOpen)
+		content <- answer{err: rpc.NativeKind(rpc.ErrorExpired)}
+		open <- questionSnapshot(link, rpc.FormatDecimal(resolvedAt+1), offer)
+		fresh := onlyRequest(t, threadView(t, p, localThread))
+		if fresh.Key != old.Key || fresh.Arrival == old.Arrival || !fresh.Actionable {
+			t.Fatalf("after the new snapshot, want a fresh actionable delivery of %v, got %+v", old.Key, fresh)
+		}
+		const decline = `{"decision":"decline"}`
+		p.owner.Submit(Answer{Link: link, Request: fresh.Key, Arrival: fresh.Arrival, Result: jsontext.Value(decline)})
+		wire.expect(t, offer.RequestID, jsontext.Value(decline))
+		expectCorrections(t, p)
+	})
+}
+
 func TestQueuedSandboxChoiceSurvivesContentExpiry(t *testing.T) {
 	withOwner(t, func(t *testing.T, p *fakePort) {
 		startConfinedThread(t, p)
@@ -936,8 +984,8 @@ func TestPlanAdvisorChildPatchAndWarningEventsReachTheView(t *testing.T) {
 		{"dalgona/advisor/note", rpc.AdvisorNoteNotification{ThreadID: key.Thread, Advisor: "critic", Severity: "warn", Note: "check the loop", Delivery: "inline"}},
 		{"dalgona/thread/childSpawned", rpc.ChildSpawnedNotification{ThreadID: key.Thread, ChildID: "child-1", Cwd: "/work"}},
 		{"dalgona/sandbox/chosen", rpc.SandboxChosenNotification{ThreadID: key.Thread, Cause: "missing", Choice: "dangerously_accept"}},
-		{"warning", warningNote{Message: "invalid text: answer: too long", RequestID: th.pending[0], Reason: "too long", Field: "answer"}},
-		{"warning", warningNote{Message: "disk almost full"}},
+		{"warning", rpc.WarningNotification{Message: "invalid text: answer: too long", RequestID: th.pending[0], Reason: "too long", Field: "answer"}},
+		{"warning", rpc.WarningNotification{Message: "disk almost full"}},
 	}
 	for _, e := range events {
 		w.emit(d, key.Thread, e.method, e.params)

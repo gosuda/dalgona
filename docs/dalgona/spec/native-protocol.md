@@ -126,6 +126,8 @@ The GUI sends this addition inside `initialize.params.capabilities`:
 {"dalgonaNative":{"version":1,"delivery":"ordered-v1"}}
 ```
 
+The GUI MUST also request `structuredAsk: true` in that same capabilities object for structured model questions.
+
 Successful negotiation adds `dalgonaNative` to the initialization result.
 It contains `{version:1, delivery:"ordered-v1", daemonInstanceId, streamId}`.
 Both identifiers are fresh after daemon restart. The stream identifier is fresh for every connection.
@@ -177,7 +179,8 @@ A missing feature or unsupported checkpoint version makes that endpoint incompat
 The GUI MUST mark only that endpoint incompatible and offer its backend update. Other endpoint sessions MUST stay unchanged.
 
 Negotiation applies to one connection only.
-Clients that omit the native capability retain existing notifications and response schemas.
+Clients that omit the native capability retain existing notifications, response schemas, and basic-question behavior.
+Structured question delivery is independent of native event envelopes.
 The implementation MUST add native decoding to the shared wire owner.
 It MUST NOT require a second parallel connection for new features.
 
@@ -478,9 +481,33 @@ It does not archive the thread, destroy a runner, stop a terminal, or interrupt 
 Repeated unsubscribe is harmless and returns the appropriate status.
 Unsubscribe withdraws the decision requests that this connection holds for that thread, on native and legacy connections.
 A later answer from this connection to a withdrawn request has no effect.
+The GUI MUST discard queued answers and correction results from a withdrawn subscription.
+A new delivery on the same connection MAY reuse the request ID, but MUST NOT inherit the previous card's input.
 
 Approvals retain the core server request schemas and first-answer-wins behavior.
 Questions retain those schemas and the first-valid-answer rule in [Ask tool](../../dal/spec/ask.md).
+
+Structured model questions require `structuredAsk: true` on the same connection, independently of native delivery.
+Basic windows receive only ordinary choices and free text under [Ask tool](../../dal/spec/ask.md).
+Unsupported windows MUST count as unable to answer rather than receiving unsupported structured questions.
+Legacy host prompts retain their untimed basic reply format.
+
+A structured countdown MUST use the offer's `expiresAt - serverTime` at receipt, less monotonic local elapsed time.
+Each replay MUST restart from the remaining time supplied by that delivery's host-clock samples.
+Only the host MUST decide expiry.
+At local zero, the GUI MUST disable actions, retain the draft, and wait for the host instead of sending defaults or dismissing.
+A response dispatched before local expiry MUST remain pending rather than being recalled or replaced by defaults.
+A host timeout MAY use only explicit default picks or nonempty default text from the original offer.
+
+Basic questions MUST answer with `answers` mapping question IDs to objects containing `answers` lists of exact labels and typed text.
+Structured answers MUST use the option IDs, text, Other, per-question notes, and option notes defined by the original offer.
+Basic label order MUST follow the offer and precede typed text.
+Structured picks MUST be distinct and follow offer order.
+A per-question skip MUST use an empty answer object and MAY include its separate note.
+An empty answers object MUST dismiss the whole batch.
+A structured answer batch MUST NOT bypass Review before Submit.
+Dirty dismissal MUST request confirmation before sending that empty object.
+
 The GUI MUST distinguish approval decisions from freeform user questions.
 It MUST NOT answer a stale request after `serverRequest/resolved`.
 The shared connection owner MUST cancel the matching request context when the resolved notification appears inside a native envelope.
@@ -489,7 +516,9 @@ Question text validation and correction warnings MUST follow the [core protocol]
 The typed question lifecycle MUST keep its response sender and draft after the first send until resolution.
 A matching correction warning MUST permit another response under the same request ID and original deadline.
 It MUST NOT create another question, consume the pending waiter, or add a journal event.
-The shared connection owner MUST migrate its current one-response callback path for this lifecycle.
+The shared connection owner MUST retain the response sender and private draft through this lifecycle.
+Resolution of a structured question MUST report its outcome without identifying a winning client or local answer content.
+Local submission MUST NOT become an authoritative result merely because resolution follows it.
 Native envelope ordering MUST preserve each warning and resolution without reopening an already resolved card.
 
 Reconciliation preserves pending request identifiers at the snapshot cut.

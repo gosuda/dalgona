@@ -48,6 +48,7 @@ type (
 		link    client.Link
 		thread  ThreadKey
 		request string
+		arrival uint64
 		result  jsontext.Value
 	}
 	cancelEffect  struct{ ticket uint64 }
@@ -76,15 +77,23 @@ type (
 	arrivalMsg struct {
 		link   client.Link
 		params jsontext.Value
+		at     time.Time
 	}
 	awaitMsg struct {
 		link    client.Link
 		request string
 		waiter  chan<- reply
+		done    <-chan struct{}
+	}
+	waiterCanceled struct {
+		awaitMsg
+		err error
 	}
 	respondedMsg struct {
+		link    client.Link
 		thread  ThreadKey
 		request string
+		arrival uint64
 		err     error
 	}
 	resultMsg struct {
@@ -93,6 +102,7 @@ type (
 		raw      jsontext.Value
 		data     []byte
 		err      error
+		at       time.Time
 	}
 	leaseMsg struct {
 		thread  ThreadKey
@@ -109,11 +119,19 @@ type (
 	}
 )
 
-func (msg seedMsg) apply(m *machine)          { m.seed(msg.endpoints) }
-func (msg phaseMsg) apply(m *machine)         { m.phase(msg.change) }
-func (msg notifyMsg) apply(m *machine)        { m.notified(msg) }
-func (msg arrivalMsg) apply(m *machine)       { m.arrived(msg) }
-func (msg awaitMsg) apply(m *machine)         { m.awaited(msg) }
+func (msg seedMsg) apply(m *machine)    { m.seed(msg.endpoints) }
+func (msg phaseMsg) apply(m *machine)   { m.phase(msg.change) }
+func (msg notifyMsg) apply(m *machine)  { m.notified(msg) }
+func (msg arrivalMsg) apply(m *machine) { m.arrived(msg) }
+func (msg awaitMsg) apply(m *machine) {
+	ep := m.endpoints[msg.link.Endpoint]
+	if ep == nil || !ep.connectedOn(msg.link) {
+		m.bind(nil, msg)
+		return
+	}
+	m.bind(ep.responders[msg.request], msg)
+}
+
 func (msg respondedMsg) apply(m *machine)     { m.responded(msg) }
 func (msg resultMsg) apply(m *machine)        { m.resume(msg) }
 func (msg leaseMsg) apply(m *machine)         { m.renewLease(msg) }

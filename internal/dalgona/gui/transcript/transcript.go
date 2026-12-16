@@ -41,7 +41,8 @@ const (
 var errResident = errors.New("transcript documents stay resident; nothing to page")
 
 type factKey struct {
-	item     string
+	thread   state.ThreadKey
+	item     state.ItemKey
 	revision string
 	kind     string
 }
@@ -59,9 +60,8 @@ type Transcript struct {
 	env              shell.Env
 	palette          theme.Palette
 	ctrl             control
-	waiting          map[state.ItemKey]bool
-	timedOut         map[state.ItemKey]bool
-	targets          map[state.RequestKey]requestTarget
+	waiting          map[document.Identity]bool
+	observed         map[document.Identity]callFact
 	figures          map[document.Key]*figureState
 	formulas         map[formulaKey]*gmath.Layout
 	exports          exporter
@@ -82,9 +82,8 @@ func New(deps Deps) *Transcript {
 		panes:    map[state.ThreadKey]*pane{},
 		facts:    map[factKey]facts{},
 		geometry: document.NewCache[*document.RowLayout](document.GeometryBudget),
-		waiting:  map[state.ItemKey]bool{},
-		timedOut: map[state.ItemKey]bool{},
-		targets:  map[state.RequestKey]requestTarget{},
+		waiting:  map[document.Identity]bool{},
+		observed: map[document.Identity]callFact{},
 	}
 }
 
@@ -189,7 +188,7 @@ func (p *pane) followEnd() {
 }
 
 func (t *Transcript) factsOf(it state.ItemView) facts {
-	key := factKey{item: it.Key.Item, revision: it.Header.ItemRevision, kind: it.Header.Type}
+	key := factKey{thread: t.env.Thread, item: it.Key, revision: it.Header.ItemRevision, kind: it.Header.Type}
 	if f, ok := t.facts[key]; ok && key.revision != "" {
 		return f
 	}
@@ -242,8 +241,8 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 	p := t.paneFor(env.Thread)
 	p.frame++
 	p.pxPerDp = max(gtx.Metric.PxPerDp, 0.01)
-	t.trackRequests(tv)
 	t.trackResolved(tv)
+	t.trackRequests(tv)
 	if status, done := t.exports.take(); done {
 		t.notice = status
 	}
@@ -675,7 +674,7 @@ func (p *pane) announceReviews(env shell.Env, turn state.TurnView) {
 		p.once(env, "review\x00"+turn.ID+"\x00"+turn.Review.Summary, platform.Announcement{Kind: platform.AnnounceCompletion, Text: turn.Review.Summary})
 	}
 	for _, it := range turn.Items {
-		if it.Review != nil && it.Review.Summary != "" {
+		if it.Review != nil && it.Review.Summary != "" && !readFacts(it.Header).privateAsk {
 			p.once(env, "review\x00"+turn.ID+"\x00"+it.Key.Item+"\x00"+it.Review.Summary, platform.Announcement{Kind: platform.AnnounceCompletion, Text: it.Review.Summary})
 		}
 	}
@@ -1371,7 +1370,7 @@ func (t *Transcript) openLatest(gtx layout.Context, p *pane) {
 	}
 	for i := len(p.order) - 1; i >= 0; i-- {
 		r := p.order[i]
-		if r.synth == synthNone && !r.entry.Live() {
+		if r.synth == synthNone && !r.entry.Live() && !r.entry.privateAsk() {
 			t.openReview(gtx, r, &t.focus)
 			return
 		}

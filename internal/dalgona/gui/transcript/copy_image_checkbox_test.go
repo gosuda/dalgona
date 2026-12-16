@@ -19,6 +19,8 @@ import (
 
 func TestCopySelectAllLoadsCompleteSource(t *testing.T) {
 	withTranscript(t, spillTurn, func(t *testing.T, h *harness) {
+		h.click("Details")
+		h.settle()
 		h.tap(h.textPoint("row 30000"), 0)
 		h.keyPress("A", key.ModShortcut)
 		h.keyPress("C", key.ModShortcut)

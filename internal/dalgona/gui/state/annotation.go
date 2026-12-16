@@ -35,12 +35,6 @@ type (
 		Reason  string
 		Field   string
 	}
-	warningNote struct {
-		Message   string `json:"message"`
-		RequestID string `json:"requestId,omitzero"`
-		Reason    string `json:"reason,omitzero"`
-		Field     string `json:"field,omitzero"`
-	}
 	patchNote struct {
 		TurnID  string           `json:"turnId"`
 		ItemID  string           `json:"itemId"`
@@ -51,23 +45,24 @@ type (
 		Cwd string
 	}
 	ResolvedRequest struct {
-		Key          RequestKey
-		Method       string
-		Item         string
-		Resolution   string
-		AnsweredHere bool
+		Key           RequestKey
+		Method        string
+		Turn          string
+		Item          string
+		QuestionCount int
+		Resolution    string
+		AnsweredHere  bool
 	}
 	resolvedNote struct {
 		id           string
 		thread       string
 		method       string
-		item         string
+		target       ItemKey
+		questions    int
 		resolution   string
 		answeredHere bool
+		unattributed bool
 		read         uint64
-	}
-	itemParams struct {
-		ItemID string `json:"itemId"`
 	}
 )
 
@@ -137,7 +132,7 @@ func normalizeSandboxChoice(choice string) string {
 }
 
 func (p *projection) applyWarning(raw jsontext.Value) error {
-	note, err := decode[warningNote](raw)
+	note, err := decode[rpc.WarningNotification](raw)
 	if err != nil {
 		return err
 	}
@@ -146,9 +141,26 @@ func (p *projection) applyWarning(raw jsontext.Value) error {
 		return nil
 	}
 	if rq := p.request(note.RequestID); rq != nil {
-		rq.warning = &AnswerWarning{Message: note.Message, Reason: note.Reason, Field: note.Field}
+		rq.correct(note)
 	}
 	return nil
+}
+
+func (r *request) mayBeModelAsk() bool {
+	return r.method == methodQuestion && (r.params == nil || r.structured)
+}
+
+func (r *request) acceptsWarning(note rpc.WarningNotification) bool {
+	if !r.mayBeModelAsk() {
+		return true
+	}
+	return r.answered && r.warning == nil && note.ThreadID == r.thread && note.Field != "" && note.Reason != "" && note.Message != ""
+}
+
+func (r *request) correct(note rpc.WarningNotification) {
+	if r.acceptsWarning(note) {
+		r.warning = &AnswerWarning{Message: note.Message, Reason: note.Reason, Field: note.Field}
+	}
 }
 
 func (p *projection) applyRetryWait(raw jsontext.Value, at time.Time) error {
@@ -165,23 +177,16 @@ func (p *projection) applyRetryWait(raw jsontext.Value, at time.Time) error {
 }
 
 func (p *projection) resolve(r *request, resolution string) {
-	note := resolvedNote{id: r.id, thread: r.owner(p.thread.ID), method: r.method, item: requestItem(r.params), resolution: resolution, answeredHere: r.answered, read: r.read}
+	unattributed := r.mayBeModelAsk()
+	note := resolvedNote{
+		id: r.id, thread: r.owner(p.thread.ID), method: r.method, target: r.target, questions: r.questions,
+		resolution: resolution, answeredHere: r.answered && !unattributed, unattributed: unattributed, read: r.read,
+	}
 	p.resolved = append(p.resolved, note)
 	if over := len(p.resolved) - resolvedLimit; over > 0 {
 		p.resolved = slices.Delete(p.resolved, 0, over)
 	}
 	p.lastResolved = &note
-}
-
-func requestItem(params jsontext.Value) string {
-	if params == nil {
-		return ""
-	}
-	item, err := decode[itemParams](params)
-	if err != nil {
-		return ""
-	}
-	return item.ItemID
 }
 
 func (p *projection) applyToolReview(raw jsontext.Value) error {

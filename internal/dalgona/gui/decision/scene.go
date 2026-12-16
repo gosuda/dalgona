@@ -5,6 +5,7 @@ package decision
 import (
 	"cmp"
 	"slices"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -16,6 +17,8 @@ type pending struct {
 	link     client.Link
 	child    string
 	endpoint string
+	deadline time.Time
+	offer    *details
 }
 
 type scene struct {
@@ -23,6 +26,7 @@ type scene struct {
 	unknown  []pending
 	resolved []state.ResolvedRequest
 	covered  map[state.ThreadKey]bool
+	offline  client.EndpointID
 }
 
 type threads func(state.ThreadKey) (*state.ThreadView, bool)
@@ -49,6 +53,9 @@ func endpointLabel(endpoints []state.EndpointView, id client.EndpointID) string 
 
 func collect(open *state.ThreadView, lookup threads, label string) scene {
 	sc := scene{covered: map[state.ThreadKey]bool{}}
+	if open.Offline {
+		sc.offline = open.Key.Endpoint
+	}
 	seen := map[state.RequestKey]bool{}
 	holders := []*state.ThreadView{open}
 	for _, c := range open.Children {

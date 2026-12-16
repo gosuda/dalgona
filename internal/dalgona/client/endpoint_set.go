@@ -573,7 +573,11 @@ func (l *link) open(ctx context.Context, dial func(context.Context) (io.ReadWrit
 		l.cancel()
 		return err
 	}
-	l.conn = rpc.Dial(l.route.ctx, rwc, l.route)
+	delivery := l.route.ctx
+	if protocol == ProtocolNative {
+		delivery = rpc.WithOrderedRequests(delivery)
+	}
+	l.conn = rpc.Dial(delivery, rwc, l.route)
 	if err = l.initialize(ctx, build, protocol); err != nil {
 		_ = l.close()
 		return err
@@ -615,7 +619,7 @@ func (l *link) close() error {
 func handshake(ctx context.Context, conn *rpc.Conn) (rpc.NativeSession, rpc.Capabilities, error) {
 	params := rpc.InitializeParams{
 		ClientInfo:   rpc.ClientInfo{Name: "dalgona", Title: "dalgona desktop", Version: config.Version()},
-		Capabilities: &rpc.InitializeCapabilities{DalgonaNative: &rpc.NativeCapability{Version: rpc.NativeVersion, Delivery: rpc.NativeDelivery}},
+		Capabilities: &rpc.InitializeCapabilities{DalgonaNative: &rpc.NativeCapability{Version: rpc.NativeVersion, Delivery: rpc.NativeDelivery}, StructuredAsk: true},
 	}
 	var initialized rpc.InitializeResult
 	if err := conn.Initialize(ctx, params, &initialized); err != nil {

@@ -159,13 +159,12 @@ func (t *Transcript) sectionTitle(e Entry) (string, string) {
 		return "Command", meta
 	case KindThinking:
 		return "Thinking", meta
-	case KindUser, KindAssistant, KindFileChange, KindTool, KindAdvisor, KindPlanItem, KindCompaction, KindOther, KindGroup:
+	case KindUser, KindAssistant, KindFileChange, KindTool, KindAdvisor, KindPlanItem, KindCompaction, KindOther:
 	}
 	return cmp.Or(headerTitle(&row{entry: e, synth: synthNone}), kindLabel(e.Item.Header.Type)), meta
 }
 
 func fieldSpecs(e Entry) []fieldSpec {
-	code := document.FormatCode
 	switch e.Kind {
 	case KindUser:
 		return []fieldSpec{{name: "text", label: "Message", format: document.FormatNotice}}
@@ -173,13 +172,9 @@ func fieldSpecs(e Entry) []fieldSpec {
 		return []fieldSpec{{name: "text", label: "Message", format: document.FormatMarkdown}}
 	case KindThinking:
 		return []fieldSpec{{name: "content", label: "Thinking", format: document.FormatNotice}}
-	case KindCommand:
-		return []fieldSpec{{name: "command", label: "Command", format: code}, {name: "aggregatedOutput", label: "Output", format: code}}
-	case KindFileChange:
-		return []fieldSpec{{name: "changes", label: "Diffs", format: document.FormatPatch, convert: fullDiff}}
-	case KindTool, KindAdvisor:
+	case KindCommand, KindFileChange, KindTool, KindAdvisor:
 		return toolSpecs(e)
-	case KindPlanItem, KindCompaction, KindOther, KindGroup:
+	case KindPlanItem, KindCompaction, KindOther:
 	}
 	specs := make([]fieldSpec, 0, len(e.Item.Header.Contents))
 	for _, ref := range e.Item.Header.Contents {
@@ -190,10 +185,18 @@ func fieldSpecs(e Entry) []fieldSpec {
 
 func toolSpecs(e Entry) []fieldSpec {
 	code := document.FormatCode
-	args := fieldSpec{name: "arguments", label: "Arguments", format: code, pretty: true}
-	if e.Facts.tool == toolEval {
-		args.convert, args.pretty = evalCode, false
+	switch {
+	case e.privateAsk():
+		return nil
+	case e.Kind == KindCommand:
+		return []fieldSpec{{name: "command", label: "Command", format: code}, {name: "aggregatedOutput", label: "Output", format: code}}
+	case e.Kind == KindFileChange:
+		if e.status() == rpc.StatusDeclined {
+			return []fieldSpec{{name: "arguments", label: "Proposed paths", format: code, pretty: true}, {name: "aggregatedOutput", label: "Reason", format: code}}
+		}
+		return []fieldSpec{{name: "changes", label: "Diffs", format: document.FormatPatch, convert: fullDiff}}
 	}
+	args := fieldSpec{name: "arguments", label: "Arguments", format: code, pretty: true}
 	switch e.Item.Header.Type {
 	case rpc.KindMCP:
 		return []fieldSpec{args, {name: "result", label: "Result", format: code, convert: contentText}, {name: "error", label: "Error", format: code}}

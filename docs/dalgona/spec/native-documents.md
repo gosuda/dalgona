@@ -728,7 +728,8 @@ That button saves the same source that Copy code copies, without the clipboard s
 
 ## D13. Distinguish terminal state from command logs
 
-Command cards MUST render recorded command output as document content.
+Explicit command disclosure MUST render recorded command output as document content.
+Collapsed command records MUST keep recorded output bodies hidden until explicit disclosure.
 Their output MUST NOT accept terminal input or claim an interactive session.
 The current `command/exec` protocol explicitly lacks TTY, input streaming, and resize support.
 

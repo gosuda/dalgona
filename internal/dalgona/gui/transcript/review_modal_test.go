@@ -23,6 +23,8 @@ func TestFullTextTrapsKeyboardAndRestoresOpener(t *testing.T) {
 }
 
 func checkReviewModal(t *testing.T, h *harness) {
+	h.click("Details")
+	h.settle()
 	h.ax = accesstest.New()
 	h.frame()
 	opener := h.ax.Find(t, "Open full text", platform.RoleButton)
@@ -138,6 +140,8 @@ func TestFullTextReviewDoesNotStealExternalFocus(t *testing.T) {
 		return []rpc.HistoryTurn{frozenTurn("u", rpc.StatusCompleted, d.header("cmd", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}))}
 	}
 	withTranscript(t, turn, func(t *testing.T, h *harness) {
+		h.click("Details")
+		h.settle()
 		h.frame()
 		h.click("Open full text")
 		h.frame()

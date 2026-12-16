@@ -45,7 +45,7 @@ func TestVisibleToolArgumentCopyEnforcesProjectionBudget(t *testing.T) {
 	for _, tc := range argumentCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			withTranscriptAt(t, "high", toolArgumentTurn(tc.raw), func(t *testing.T, h *harness) {
-				h.click("Arguments")
+				h.click("Details")
 				checkVisibleArgumentProjection(t, h, tc.oversize)
 				startArgumentCopy(t, h)
 				checkArgumentClipboard(t, h, wantedArguments, tc.oversize)
@@ -76,7 +76,7 @@ func TestFullTextRefusedArgumentsKeepsExactRawCopy(t *testing.T) {
 	raw := deepArguments()
 	withTranscriptAt(t, "high", toolArgumentTurn(raw), func(t *testing.T, h *harness) {
 		defer h.tr.Close()
-		h.click("Arguments")
+		h.click("Details")
 		checkVisibleArgumentProjection(t, h, true)
 		startArgumentCopy(t, h)
 		checkArgumentClipboard(t, h, "", true)
@@ -198,6 +198,9 @@ func checkVisibleArgumentProjection(t *testing.T, h *harness, oversize bool) {
 
 func makeArgumentsCold(t *testing.T, h *harness) {
 	t.Helper()
+	h.tr.panes[h.key].rows[identity(h.key, "tool", "call")].toggle.Click()
+	h.tr.panes[h.key].rows[identity(h.key, "last", "spill")].toggle.Click()
+	h.settle()
 	h.size = image.Pt(800, 120)
 	h.frame()
 	p := h.tr.panes[h.key]
@@ -208,7 +211,6 @@ func makeArgumentsCold(t *testing.T, h *harness) {
 		t.Fatal("the tool fixture must be cached but outside the viewport")
 	}
 	p.discardSource(r, h.tr.loader)
-	p.expanded[r.id] = true
 	h.frame()
 	if !r.sourceEvicted || !p.expanded[r.id] {
 		t.Fatal("rebuilding the pane did not keep the expanded tool cold")

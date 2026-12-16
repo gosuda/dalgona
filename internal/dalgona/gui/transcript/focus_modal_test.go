@@ -254,6 +254,8 @@ func TestTranscriptFullTextOverlaySuppressesApprovalAndHelp(t *testing.T) {
 	rig.shell.Adopt(tk)
 	rig.settle(v)
 
+	rig.click(v, "Details", semantic.Button)
+	rig.settle(v)
 	rig.click(v, "Open full text", semantic.Button)
 	rig.settle(v)
 	if !rig.has("Full text") {

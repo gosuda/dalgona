@@ -95,6 +95,8 @@ func TestAccessibilityRangeFailureExposesRetry(t *testing.T) {
 
 func accessStudyRange(t *testing.T, h *harness) (platform.SemanticNode, readCall) {
 	t.Helper()
+	h.click("Details")
+	h.settle()
 	h.ax = accesstest.New()
 	h.frame()
 	n := h.ax.Find(t, studyRangeName, platform.RoleDocument)

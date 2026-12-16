@@ -17,6 +17,9 @@ func TestDeclinedChangeShowsProposedPathsAndReasonWithoutDiff(t *testing.T) {
 		return []rpc.HistoryTurn{frozenTurn("u1", rpc.StatusCompleted, item)}
 	}
 	withTranscript(t, change, func(t *testing.T, h *harness) {
+		h.expect("Declined", "notes.md", "declined by decider: outside scope")
+		h.click("Details")
+		h.settle()
 		h.expect("Declined", "notes.md", "next.md", "declined by decider: outside scope")
 		if h.has("Changed") || h.has("Collapse file") {
 			t.Fatal("declined proposal rendered as an applied change")

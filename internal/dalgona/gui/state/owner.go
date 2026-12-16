@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -64,29 +65,50 @@ func requestIDOf(method string, params jsontext.Value) (string, error) {
 	return header.Details.RequestID, nil
 }
 
+type requestDelivery struct {
+	arrival arrivalMsg
+	await   awaitMsg
+}
+
+func (d requestDelivery) apply(m *machine) {
+	m.bind(m.arrived(d.arrival), d.await)
+}
+
 func (o *Owner) Requested(ctx context.Context, link client.Link, method string, params jsontext.Value) (any, error) {
+	at := rpc.ClientRequestTime(ctx)
 	requestID, err := requestIDOf(method, params)
 	if err != nil {
 		return nil, err
 	}
 	waiter := make(chan reply, 1)
-	if !o.post(arrivalMsg{link: link, params: params}) {
+	await := awaitMsg{link: link, request: requestID, waiter: waiter, done: ctx.Done()}
+	if !o.post(requestDelivery{arrival: arrivalMsg{link: link, params: params, at: at}, await: await}) {
 		return nil, rpc.NativeKind(rpc.ErrorUnavailable)
 	}
-	if !o.post(awaitMsg{link: link, request: requestID, waiter: waiter}) {
-		return nil, rpc.NativeKind(rpc.ErrorUnavailable)
-	}
-	select {
-	case r := <-waiter:
-		if r.err != nil {
-			return nil, r.err
+	rpc.Delivered(ctx)
+	done := ctx.Done()
+	for {
+		select {
+		case r := <-waiter:
+			if r.err != nil {
+				return nil, r.err
+			}
+			return r.result, nil
+		case <-done:
+			done = nil
+			o.post(waiterCanceled{awaitMsg: await, err: requestCancellation(ctx, requestID)})
+		case <-o.done:
+			return nil, rpc.NativeKind(rpc.ErrorUnavailable)
 		}
-		return r.result, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-o.done:
-		return nil, rpc.NativeKind(rpc.ErrorUnavailable)
 	}
+}
+
+func requestCancellation(ctx context.Context, requestID string) error {
+	id, err := rpc.ClientRequestID(ctx)
+	if err == nil && id == requestID && errors.Is(ctx.Err(), context.Canceled) {
+		return rpc.ErrResponded
+	}
+	return ctx.Err()
 }
 
 func (o *Owner) Run(ctx context.Context, port Port) error {
@@ -204,7 +226,11 @@ func (e callEffect) run(o *Owner) {
 	go func() {
 		var raw jsontext.Value
 		err := o.port.Call(ctx, e.link, e.method, e.params, &raw)
-		o.post(resultMsg{ticket: e.ticket, endpoint: e.link.Endpoint, raw: raw, err: err})
+		msg := resultMsg{ticket: e.ticket, endpoint: e.link.Endpoint, raw: raw, err: err}
+		if e.method == methodOpen {
+			msg.at = time.Now()
+		}
+		o.post(msg)
 	}()
 }
 
@@ -243,7 +269,7 @@ func (e respondEffect) run(o *Owner) {
 		ctx, cancel := context.WithTimeout(parent, metadataDeadline)
 		defer cancel()
 		if err := o.port.Respond(ctx, e.link, e.request, e.result); err != nil {
-			o.post(respondedMsg{thread: e.thread, request: e.request, err: err})
+			o.post(respondedMsg{thread: e.thread, request: e.request, arrival: e.arrival, link: e.link, err: err})
 		}
 	}()
 }
