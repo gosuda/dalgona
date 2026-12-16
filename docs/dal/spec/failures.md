@@ -26,6 +26,8 @@ Tools mark only their own machinery. `exec` marks a missing runner, a process th
 
 Advisor sessions capture with origin `side`. Other sessions capture with origin `main`. The host calls the product sink once after each committed record. `dalgona` passes the consented reporter queue and `dal` passes none. A refused capture, such as a failed write, is logged and never reaches the sink.
 
+The store MUST check the record and its local correlation file before it removes older records. An unreadable or conflicting destination MUST stop capture. A retry MUST restore a missing file without announcing a new failure. New records and retries MUST enforce the same retention limits, even if an interruption left both files in place. A local correlation file without a public record MUST count toward the byte limit. Retention MUST NOT remove that file on its own. If a selected public record disappears or changes identity, retention MUST report the conflict before removing its local correlation file. The store MUST NOT evict older records if publication fails. A failed write MUST NOT expose an incomplete record or replace another occurrence’s files.
+
 ## Record shape
 
 ```go

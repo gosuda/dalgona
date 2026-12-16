@@ -1,6 +1,7 @@
 package failure
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -388,16 +389,22 @@ func testStore(t *testing.T, product string, notice *strings.Builder) *Store {
 	return store
 }
 
+func captureRecord(t *testing.T, store *Store, input Input) Record {
+	t.Helper()
+	record, err := store.Capture(t.Context(), input)
+	if err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	return record
+}
+
 func TestCaptureAtomicPublication(t *testing.T) {
 	var notice strings.Builder
 	store := testStore(t, "dalgona", &notice)
 	input := testInput()
 	input.ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	input.Time = time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-	record, err := store.Capture(context.Background(), input)
-	if err != nil {
-		t.Fatalf("Capture: %v", err)
-	}
+	record := captureRecord(t, store, input)
 	assertRecordFilePrivate(t, store.dir, record.ID)
 	assertNoStagingLeft(t, store.dir)
 	assertCaptureIdempotent(t, store, input, record, &notice)
@@ -492,6 +499,298 @@ func writeRawRecord(t *testing.T, dir, id string, at time.Time) {
 	}
 }
 
+func TestCapturePreservesHistoryWhenTheDestinationIsUnreadable(t *testing.T) {
+	t.Parallel()
+	for name, destination := range map[string]func(string) string{"record": recordFilename, "correlation": localFilename} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkRejectedCapture(t, destination)
+		})
+	}
+}
+
+func checkRejectedCapture(t *testing.T, destination func(string) string) {
+	t.Helper()
+	var notice strings.Builder
+	store := testStore(t, "dal", &notice)
+	previous := strings.Repeat("1", 32)
+	writeRawRecord(t, store.dir, previous, store.now().Add(-15*24*time.Hour))
+	input := testInput()
+	input.Product, input.ID = "dal", strings.Repeat("2", 32)
+	if err := os.Mkdir(filepath.Join(store.dir, destination(input.ID)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := store.Capture(t.Context(), input)
+	if err == nil || !strings.Contains(notice.String(), "details were not written") {
+		t.Fatalf("capture of an unreadable destination returned %v, notice %q", err, notice.String())
+	}
+	records, err := store.List(t.Context(), Query{ID: previous})
+	if err != nil || len(records) != 1 || records[0].ID != previous {
+		t.Fatalf("rejected capture evicted the previous record: %v, %v", records, err)
+	}
+	if _, err = os.Lstat(filepath.Join(store.dir, localFilename(input.ID)+".tmp")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed capture staged a sidecar: %v", err)
+	}
+	assertNoStagingLeft(t, store.dir)
+}
+
+func TestCaptureRetriesRequireBothFiles(t *testing.T) {
+	t.Parallel()
+	var notice strings.Builder
+	store := testStore(t, "dalgona", &notice)
+	input := testInput()
+	input.ID = strings.Repeat("3", 32)
+	record := captureRecord(t, store, input)
+	sidecar := filepath.Join(store.dir, localFilename(record.ID))
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(sidecar, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	notice.Reset()
+	if _, err := store.Capture(t.Context(), input); err == nil || !strings.Contains(notice.String(), "details were not written") {
+		t.Fatalf("retry hid a broken sidecar: %v, %q", err, notice.String())
+	}
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	notice.Reset()
+	again := captureRecord(t, store, input)
+	if again.Fingerprint != record.Fingerprint || notice.Len() != 0 {
+		t.Fatalf("repair changed the occurrence or repeated its notice: %q, %q", again.Fingerprint, notice.String())
+	}
+	assertLocalCorrelation(t, store, record)
+}
+
+func TestCaptureRetryFinishesInterruptedRotation(t *testing.T) {
+	t.Parallel()
+	var notice strings.Builder
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	opts := Options{Home: t.TempDir(), Product: "dal", Masker: mapMasker{}, Notice: &notice, Now: func() time.Time { return now }}
+	store, err := Open(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := testInput()
+	input.Product, input.ID, input.Time = opts.Product, strings.Repeat("b", 32), now.Add(-time.Minute)
+	captureRecord(t, store, input)
+	seedRecentHistory(t, store.dir, input.Time)
+	notice.Reset()
+
+	reopened, err := Open(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPublicRecordRestored(t, reopened, input, &notice)
+}
+
+func TestCaptureRestorationCountsUnrelatedOrphanBytes(t *testing.T) {
+	t.Parallel()
+	var notice strings.Builder
+	store := testStore(t, "dalgona", &notice)
+	input := testInput()
+	input.ID, input.Time = strings.Repeat("a", 32), store.now().UTC()
+	other := input
+	other.ID, other.Correlation.CallID = strings.Repeat("b", 32), "other-call"
+	captureRecord(t, store, other)
+	if err := os.Remove(filepath.Join(store.dir, recordFilename(other.ID))); err != nil {
+		t.Fatal(err)
+	}
+	wantCount := seedRestorationOneByteOverLimit(t, store, input, other.ID)
+	notice.Reset()
+
+	captureRecord(t, store, input)
+	summary, err := store.Summary(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Bytes > maxCommitted || summary.Count != wantCount {
+		t.Fatalf("restoration retained %d bytes and %d records, want at most %d bytes and exactly %d records", summary.Bytes, summary.Count, maxCommitted, wantCount)
+	}
+	local, err := store.Local(t.Context(), other.ID)
+	if err != nil || local.Correlation != other.Correlation {
+		t.Fatalf("unrelated orphan correlation = %+v, %v", local.Correlation, err)
+	}
+	assertRestoredPair(t, store, input, &notice)
+}
+
+func TestCaptureRefusesMissingPlannedEviction(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	home := t.TempDir()
+	old, input := testInput(), testInput()
+	old.ID, old.Time = strings.Repeat("a", 32), now.Add(-2*time.Hour)
+	input.ID, input.Time = strings.Repeat("b", 32), now
+	path := filepath.Join(home, "failures", recordFilename(old.ID))
+	var remove bool
+	clock := func() time.Time {
+		if remove {
+			remove = false
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return now
+	}
+	store, err := Open(t.Context(), Options{Home: home, Product: input.Product, Masker: mapMasker{}, Now: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureRecord(t, store, old)
+	seedRestorationOneByteOverLimit(t, store, input, old.ID)
+	remove = true
+	if _, err = store.Capture(t.Context(), input); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("credited an unremoved sidecar: got %v, want a missing eviction error", err)
+	}
+	local, err := store.Local(t.Context(), old.ID)
+	if err != nil || local.Correlation != old.Correlation {
+		t.Fatalf("unpaired metadata changed: %+v, %v", local.Correlation, err)
+	}
+	captureRecord(t, store, input)
+	summary, err := store.Summary(t.Context())
+	if err != nil || summary.Bytes > maxCommitted {
+		t.Fatalf("retry after lost eviction retained %d bytes: %v", summary.Bytes, err)
+	}
+}
+
+func TestCaptureDoesNotRemoveReplacementDuringEviction(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	old, input := testInput(), testInput()
+	old.ID, old.Time = strings.Repeat("c", 32), now.Add(-15*24*time.Hour)
+	input.ID, input.Time = strings.Repeat("d", 32), now
+	path := filepath.Join(home, "failures", recordFilename(old.ID))
+	var replace bool
+	clock := func() time.Time {
+		if replace {
+			replace = false
+			if err := os.Rename(path, filepath.Join(home, "saved")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("replacement"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return now
+	}
+	store, err := Open(t.Context(), Options{Home: home, Product: input.Product, Masker: mapMasker{}, Now: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := captureRecord(t, store, old)
+	replace = true
+	if _, err := store.Capture(t.Context(), input); !errors.Is(err, errOccurrenceConflict) {
+		t.Fatalf("changed eviction target: got %v, want conflict", err)
+	}
+	if contents, err := os.ReadFile(path); err != nil || string(contents) != "replacement" {
+		t.Fatalf("replacement changed: %q, %v", contents, err)
+	}
+	assertLocalCorrelation(t, store, previous)
+}
+
+func seedRestorationOneByteOverLimit(t *testing.T, store *Store, input Input, orphanID string) int {
+	t.Helper()
+	record := captureRecord(t, store, input)
+	remaining := int64(maxCommitted + 1)
+	for _, name := range []string{recordFilename(record.ID), localFilename(record.ID), localFilename(orphanID)} {
+		info, err := os.Stat(filepath.Join(store.dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		remaining -= info.Size()
+	}
+	if err := os.Remove(filepath.Join(store.dir, recordFilename(record.ID))); err != nil {
+		t.Fatal(err)
+	}
+	record.Time = record.Time.Add(-time.Hour)
+	padded := bytes.Repeat([]byte{' '}, maxRecordBytes)
+	count := 0
+	for remaining > 0 {
+		count++
+		record.ID = fmt.Sprintf("%032x", count)
+		encoded, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := min(remaining, int64(maxRecordBytes))
+		if int64(len(encoded)) > size {
+			t.Fatalf("record needs %d bytes, only %d available", len(encoded), size)
+		}
+		copy(padded, encoded)
+		if err := os.WriteFile(filepath.Join(store.dir, recordFilename(record.ID)), padded[:size], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		remaining -= size
+	}
+	return count
+}
+
+func TestCaptureRestoresPublicRecordAtCapacity(t *testing.T) {
+	t.Parallel()
+	t.Run("same store", func(t *testing.T) {
+		t.Parallel()
+		var notice strings.Builder
+		store, input := orphanedRecordAtCapacity(t, &notice)
+		assertPublicRecordRestored(t, store, input, &notice)
+	})
+	t.Run("reopened store", func(t *testing.T) {
+		t.Parallel()
+		var notice strings.Builder
+		store, input := orphanedRecordAtCapacity(t, &notice)
+		reopened, err := Open(t.Context(), Options{Home: filepath.Dir(store.dir), Product: input.Product, Masker: mapMasker{}, Notice: &notice})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertPublicRecordRestored(t, reopened, input, &notice)
+	})
+}
+
+func orphanedRecordAtCapacity(t *testing.T, notice *strings.Builder) (*Store, Input) {
+	t.Helper()
+	store := testStore(t, "dal", notice)
+	input := testInput()
+	input.Product, input.ID, input.Time = "dal", strings.Repeat("a", 32), store.now().UTC()
+	record := captureRecord(t, store, input)
+	if err := os.Remove(filepath.Join(store.dir, recordFilename(record.ID))); err != nil {
+		t.Fatal(err)
+	}
+	seedRecentHistory(t, store.dir, input.Time)
+	notice.Reset()
+	return store, input
+}
+
+func seedRecentHistory(t *testing.T, dir string, at time.Time) {
+	t.Helper()
+	for i := range maxRecords {
+		writeRawRecord(t, dir, fmt.Sprintf("%032x", i+1), at.Add(time.Duration(i-maxRecords)*time.Minute))
+	}
+}
+
+func assertPublicRecordRestored(t *testing.T, store *Store, input Input, notice *strings.Builder) {
+	t.Helper()
+	assertRetentionCap(t, store, input)
+	assertRestoredPair(t, store, input, notice)
+}
+
+func assertRestoredPair(t *testing.T, store *Store, input Input, notice *strings.Builder) {
+	t.Helper()
+	if notice.Len() != 0 {
+		t.Fatalf("restoration repeated the notice: %q", notice.String())
+	}
+	records, err := store.List(t.Context(), Query{ID: input.ID})
+	if err != nil || len(records) != 1 {
+		t.Fatalf("restored occurrence %s = %+v, %v", input.ID, records, err)
+	}
+	record := records[0]
+	if record.ID != input.ID || !record.Time.Equal(input.Time) || record.Error != input.Err.Error() {
+		t.Fatalf("restoration changed the occurrence: %+v", record)
+	}
+	assertLocalCorrelation(t, store, record)
+}
+
 func TestFailureRetention(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	home := t.TempDir()
@@ -517,8 +816,8 @@ func seedRetentionHistory(t *testing.T, dir string, base time.Time) {
 
 func assertRetentionCap(t *testing.T, store *Store, input Input) {
 	t.Helper()
-	if _, err := store.Capture(context.Background(), input); err != nil {
-		t.Fatal(err)
+	if got := captureRecord(t, store, input); !got.Time.Equal(input.Time) {
+		t.Fatalf("capture returned time %v, want %v", got.Time, input.Time)
 	}
 	summary, err := store.Summary(context.Background())
 	if err != nil {

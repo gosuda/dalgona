@@ -45,12 +45,6 @@ type Summary struct {
 	Latest time.Time
 }
 
-type frozenRecord struct {
-	record  Record
-	encoded []byte
-	local   []byte
-}
-
 type Store struct {
 	dir       string
 	product   string
@@ -59,8 +53,7 @@ type Store struct {
 	now       func() time.Time
 	notice    io.Writer
 	recordsMu sync.Mutex
-	frozen    map[string]frozenRecord
-	notified  map[string]bool
+	frozen    map[string]builtStoreRecord
 }
 
 func Open(ctx context.Context, options Options) (*Store, error) {
@@ -86,14 +79,13 @@ func Open(ctx context.Context, options Options) (*Store, error) {
 		now = time.Now
 	}
 	store := &Store{
-		dir:      dir,
-		product:  options.Product,
-		version:  options.Version,
-		masker:   options.Masker,
-		now:      now,
-		notice:   options.Notice,
-		frozen:   map[string]frozenRecord{},
-		notified: map[string]bool{},
+		dir:     dir,
+		product: options.Product,
+		version: options.Version,
+		masker:  options.Masker,
+		now:     now,
+		notice:  options.Notice,
+		frozen:  map[string]builtStoreRecord{},
 	}
 	store.removeStaging()
 	return store, nil
@@ -183,18 +175,13 @@ func (s *Store) Capture(ctx context.Context, input Input) (Record, error) {
 }
 
 func (s *Store) captureLocked(ctx context.Context, input Input) (Record, error) {
-	id := input.ID
-	if id == "" {
-		generated, err := NewID()
+	if input.ID == "" {
+		id, err := NewID()
 		if err != nil {
 			return Record{}, err
 		}
-		id = generated
+		input.ID = id
 	}
-	if kept, ok := s.frozen[id]; ok {
-		return s.replayFrozen(id, kept), nil
-	}
-	input.ID = id
 	built, err := s.build(ctx, input)
 	if err != nil {
 		if isStorageError(err) {
@@ -202,47 +189,62 @@ func (s *Store) captureLocked(ctx context.Context, input Input) (Record, error) 
 		}
 		return Record{}, err
 	}
-	if handled, record, reuseErr := s.reuseCommitted(id, built); reuseErr != nil || handled {
-		return record, reuseErr
-	}
-	if rotateErr := s.rotate(built.encoded, built.local); rotateErr != nil {
-		s.notify("failure log unavailable; details were not written")
-		return Record{}, fmt.Errorf("failure: write local record: %w", rotateErr)
-	}
-	return s.commitPublished(id, built)
-}
-
-func (s *Store) replayFrozen(id string, kept frozenRecord) Record {
-	s.writeFileIfMissing(recordFilename(id), kept.encoded)
-	s.writeFileIfMissing(localFilename(id), kept.local)
-	return kept.record
-}
-
-func (s *Store) reuseCommitted(id string, built builtStoreRecord) (bool, Record, error) {
-	existing, readErr := os.ReadFile(filepath.Join(s.dir, recordFilename(id)))
-	if readErr != nil {
-		return false, Record{}, nil
-	}
-	if string(existing) == string(built.encoded) {
-		s.frozen[id] = frozenRecord(built)
-		s.writeFileIfMissing(localFilename(id), built.local)
-		return true, built.record, nil
-	}
-	return true, Record{}, errOccurrenceConflict
-}
-
-func (s *Store) commitPublished(id string, built builtStoreRecord) (Record, error) {
-	if err := s.publish(built); err != nil {
+	if err = s.ensureStored(built); err != nil {
 		if errors.Is(err, errOccurrenceConflict) {
 			return Record{}, err
 		}
 		s.notify("failure log unavailable; details were not written")
 		return Record{}, fmt.Errorf("failure: write local record: %w", err)
 	}
-	s.frozen[id] = frozenRecord(built)
-	s.notify("failure recorded; run " + s.product + " failures")
-	s.notified[id] = true
+	s.frozen[input.ID] = built
 	return built.record, nil
+}
+
+func (s *Store) ensureStored(built builtStoreRecord) error {
+	id := built.record.ID
+	files := [...]recordFile{{name: localFilename(id), content: built.local}, {name: recordFilename(id), content: built.encoded}}
+	missing := files[:0]
+	for _, file := range files {
+		present, err := s.matchesFile(file.name, file.content)
+		if err != nil {
+			return err
+		}
+		if !present {
+			missing = append(missing, file)
+		}
+	}
+	if err := s.retain(built, missing); err != nil {
+		return err
+	}
+	if _, replay := s.frozen[id]; len(missing) == len(files) && !replay {
+		s.notify("failure recorded; run " + s.product + " failures")
+	}
+	return nil
+}
+
+func (s *Store) matchesFile(name string, expected []byte) (bool, error) {
+	path := filepath.Join(s.dir, name)
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, fs.ErrInvalid
+	}
+	if info.Size() != int64(len(expected)) {
+		return false, errOccurrenceConflict
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	if string(raw) != string(expected) {
+		return false, errOccurrenceConflict
+	}
+	return true, nil
 }
 
 func (s *Store) notify(message string) {
@@ -259,6 +261,9 @@ type builtStoreRecord struct {
 }
 
 func (s *Store) build(ctx context.Context, input Input) (builtStoreRecord, error) {
+	if kept, ok := s.frozen[input.ID]; ok {
+		return kept, nil
+	}
 	if input.Time.IsZero() {
 		input.Time = s.now().UTC()
 	}
@@ -317,29 +322,64 @@ func (s *Store) localBytes(record Record, input Input) ([]byte, error) {
 	return encoded, nil
 }
 
-func (s *Store) publish(built builtStoreRecord) error {
+type recordFile struct {
+	name    string
+	content []byte
+	staged  string
+	linked  bool
+}
+
+func (s *Store) publish(files []recordFile) error {
 	root, err := os.OpenRoot(s.dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	random, err := publishRandom()
-	if err != nil {
-		return err
+	defer removeStagingFiles(root, files)
+	for i := range files {
+		staging := ".pending-" + rand.Text()
+		if err = writeStagedRecord(root, staging, files[i].content); err != nil {
+			return err
+		}
+		files[i].staged = staging
 	}
-	staging := ".pending-" + built.record.ID + "-" + hex.EncodeToString(random[:])
-	if err := writeStagedRecord(root, staging, built.encoded); err != nil {
-		return err
+	for i := range files {
+		if err = s.linkFile(root, &files[i]); err != nil {
+			return errors.Join(err, undoPublication(root, files[:i]))
+		}
 	}
-	return s.linkStagedRecord(root, staging, built)
+	return nil
 }
 
-func publishRandom() ([8]byte, error) {
-	var random [8]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return [8]byte{}, err
+func removeStagingFiles(root *os.Root, files []recordFile) {
+	for _, file := range files {
+		if file.staged != "" {
+			_ = root.Remove(file.staged)
+		}
 	}
-	return random, nil
+}
+
+func undoPublication(root *os.Root, linked []recordFile) error {
+	for _, file := range linked {
+		if !file.linked {
+			continue
+		}
+		src, err := root.Lstat(file.staged)
+		if err != nil {
+			return err
+		}
+		dst, err := root.Lstat(file.name)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(src, dst) {
+			continue
+		}
+		if err = root.Remove(file.name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeStagedRecord(root *os.Root, staging string, encoded []byte) error {
@@ -361,66 +401,17 @@ func writeStagedRecord(root *os.Root, staging string, encoded []byte) error {
 	return nil
 }
 
-func (s *Store) linkStagedRecord(root *os.Root, staging string, built builtStoreRecord) error {
-	target := filepath.Join(s.dir, recordFilename(built.record.ID))
-	if err := os.Link(filepath.Join(s.dir, staging), target); err != nil {
-		_ = root.Remove(staging)
-		return s.linkConflict(target, root, built, err)
+func (s *Store) linkFile(root *os.Root, file *recordFile) error {
+	err := root.Link(file.staged, file.name)
+	file.linked = err == nil
+	if !errors.Is(err, fs.ErrExist) {
+		return err
 	}
-	_ = root.Remove(staging)
-	s.syncParent()
-	return s.publishSidecar(root, built.record.ID, built.local)
-}
-
-func (s *Store) linkConflict(target string, root *os.Root, built builtStoreRecord, linkErr error) error {
-	if !errors.Is(linkErr, fs.ErrExist) {
-		return linkErr
-	}
-	existing, readErr := os.ReadFile(target)
-	if readErr != nil {
+	present, readErr := s.matchesFile(file.name, file.content)
+	if readErr != nil || present {
 		return readErr
 	}
-	if string(existing) != string(built.encoded) {
-		return errOccurrenceConflict
-	}
-	return s.publishSidecar(root, built.record.ID, built.local)
-}
-
-func (s *Store) publishSidecar(root *os.Root, id string, local []byte) error {
-	name := localFilename(id)
-	existing, err := os.ReadFile(filepath.Join(s.dir, name))
-	if err == nil {
-		if string(existing) == string(local) {
-			return nil
-		}
-	}
-	staged, err := root.OpenFile(name+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := staged.Write(local); err != nil {
-		_ = staged.Close()
-		return err
-	}
-	if err := staged.Sync(); err != nil {
-		_ = staged.Close()
-		return err
-	}
-	if err := staged.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(filepath.Join(s.dir, name+".tmp"), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(filepath.Join(s.dir, name+".tmp"), filepath.Join(s.dir, name))
-}
-
-func (s *Store) writeFileIfMissing(name string, data []byte) {
-	path := filepath.Join(s.dir, name)
-	if _, err := os.Lstat(path); err == nil {
-		return
-	}
-	_ = os.WriteFile(path, data, 0o600)
+	return err
 }
 
 func (s *Store) syncParent() {
@@ -433,105 +424,129 @@ func (s *Store) syncParent() {
 }
 
 type committedRecord struct {
-	id    string
-	at    time.Time
-	bytes int64
+	id     string
+	at     time.Time
+	public os.FileInfo
+	local  os.FileInfo
 }
 
-func (s *Store) rotate(encoded, local []byte) error {
+func (r committedRecord) size() int64 {
+	n := r.public.Size()
+	if r.local != nil {
+		n += r.local.Size()
+	}
+	return n
+}
+
+func (r committedRecord) compare(other committedRecord) int {
+	if order := r.at.Compare(other.at); order != 0 {
+		return order
+	}
+	return strings.Compare(r.id, other.id)
+}
+
+func (s *Store) retain(built builtStoreRecord, missing []recordFile) error {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return err
 	}
-	now := s.now()
-	kept, total := s.scanCommitted(entries, now)
-	incoming := int64(len(encoded) + len(local))
-	kept = s.evictOverflow(kept, total, incoming)
-	s.evictAged(kept, now)
+	kept, total, err := s.historyExcept(entries, built.record.ID)
+	if err != nil {
+		return err
+	}
+	total += int64(len(built.encoded) + len(built.local))
+	cutoff := s.now().Add(-maxAge)
+	var count int
+	for count < len(kept) && (len(kept)-count >= maxRecords || total > maxCommitted || kept[count].at.Before(cutoff)) {
+		total -= kept[count].size()
+		count++
+	}
+	if total > maxCommitted {
+		return errors.New("local metadata exceeds the failure storage limit")
+	}
+	return s.commitFiles(missing, kept[:count])
+}
+
+func (s *Store) commitFiles(missing []recordFile, oldest []committedRecord) error {
+	if len(missing) != 0 {
+		if err := s.publish(missing); err != nil {
+			return err
+		}
+	}
+	for _, entry := range oldest {
+		if err := s.removeRecord(entry); err != nil {
+			return err
+		}
+	}
+	if len(missing) != 0 || len(oldest) != 0 {
+		s.syncParent()
+	}
 	return nil
 }
 
-func (s *Store) scanCommitted(entries []os.DirEntry, now time.Time) ([]committedRecord, int64) {
+func (s *Store) historyExcept(entries []os.DirEntry, current string) ([]committedRecord, int64, error) {
 	var kept []committedRecord
 	var total int64
 	for _, entry := range entries {
-		if !recordName.MatchString(entry.Name()) {
+		name := entry.Name()
+		if !isSummaryEntry(name) {
 			continue
 		}
-		if !ownedFile(s.dir, entry.Name()) {
+		id, _, _ := strings.Cut(name[len("failure-"):], ".")
+		if id == current {
 			continue
 		}
-		id := entry.Name()[len("failure-") : len(entry.Name())-len(".json")]
-		info, infoErr := entry.Info()
-		if infoErr != nil {
-			continue
-		}
-		kept, total = s.appendCommitted(kept, total, id, info, now)
-	}
-	slices.SortFunc(kept, func(a, b committedRecord) int {
-		if a.at.Equal(b.at) {
-			return strings.Compare(a.id, b.id)
-		}
-		if a.at.Before(b.at) {
-			return -1
-		}
-		return 1
-	})
-	return kept, total
-}
-
-func (s *Store) appendCommitted(kept []committedRecord, total int64, id string, info os.FileInfo, now time.Time) ([]committedRecord, int64) {
-	at := info.ModTime()
-	if raw, readErr := os.ReadFile(filepath.Join(s.dir, recordFilename(id))); readErr == nil {
-		if at.IsZero() {
-			at = now
-		}
-		var decoded Record
-		if decodeErr := json.Unmarshal(raw, &decoded); decodeErr == nil && !decoded.Time.IsZero() {
-			at = decoded.Time
-		}
-	}
-	size := info.Size()
-	if side, sideErr := os.Lstat(filepath.Join(s.dir, localFilename(id))); sideErr == nil {
-		size += side.Size()
-	}
-	return append(kept, committedRecord{id: id, at: at, bytes: size}), total + size
-}
-
-func (s *Store) evictOverflow(kept []committedRecord, total, incoming int64) []committedRecord {
-	for len(kept) > 0 && (len(kept) >= maxRecords || total+incoming > maxCommitted) {
-		oldest := kept[0]
-		kept = kept[1:]
-		total -= s.removeRecord(oldest.id)
-	}
-	return kept
-}
-
-func (s *Store) evictAged(kept []committedRecord, now time.Time) {
-	for len(kept) > 0 && now.Sub(kept[0].at) > maxAge {
-		oldest := kept[0]
-		kept = kept[1:]
-		s.removeRecord(oldest.id)
-	}
-}
-
-func (s *Store) removeRecord(id string) int64 {
-	var freed int64
-	for _, name := range []string{recordFilename(id), localFilename(id)} {
-		path := filepath.Join(s.dir, name)
-		info, err := os.Lstat(path)
+		info, err := entry.Info()
 		if err != nil {
+			return nil, 0, err
+		}
+		if !info.Mode().IsRegular() {
 			continue
 		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			continue
+		total += info.Size()
+		if recordName.MatchString(name) {
+			kept = append(kept, committedRecord{id: id, at: s.recordTime(info), public: info})
+		} else if last := len(kept) - 1; last >= 0 && kept[last].id == id {
+			kept[last].local = info
 		}
-		if freedSize := info.Size(); freedSize >= 0 {
-			freed += freedSize
-		}
-		_ = os.Remove(path)
 	}
-	return freed
+	slices.SortFunc(kept, committedRecord.compare)
+	return kept, total, nil
+}
+
+func (s *Store) recordTime(info os.FileInfo) time.Time {
+	raw, err := os.ReadFile(filepath.Join(s.dir, info.Name()))
+	var record Record
+	if err == nil && json.Unmarshal(raw, &record) == nil && !record.Time.IsZero() {
+		return record.Time
+	}
+	return info.ModTime()
+}
+
+func (s *Store) removeRecord(r committedRecord) error {
+	if err := s.removePlannedFile(r.public); err != nil {
+		return err
+	}
+	if r.local == nil {
+		return nil
+	}
+	err := s.removePlannedFile(r.local)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) removePlannedFile(want os.FileInfo) error {
+	path := filepath.Join(s.dir, want.Name())
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(want, info) || info.Size() != want.Size() {
+		return errOccurrenceConflict
+	}
+	return os.Remove(path)
 }
 
 func (s *Store) removeStaging() {
