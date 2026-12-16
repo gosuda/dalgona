@@ -1491,6 +1491,8 @@ When running under the dalgona daemon, `dalgona/topology/read` merges the thread
 The daemon wires an opt-in read-only LSP bridge in [lsp.go](../../../internal/dalgona/daemon/lsp.go) for `dalgona/lsp/query`.
 The bridge pools long-lived server sessions by workspace root and command with bounded idle eviction and clean shutdown on daemon close.
 Pooled sessions sync file text incrementally with `didOpen` and `didChange`.
+When a query fails and the bridge retires its server, queued queries MUST NOT reuse that server.
+A query that times out in the queue MUST NOT interrupt the active query.
 The LSP reader handles server-to-client requests and notifications without matching them against pending client request identifiers.
 When `[lsp].enabled` is `false`, no server matches the file language, or the configured binary is missing, `dalgona/lsp/query` MUST return `{available:false}`.
 Every LSP query uses a short bounded timeout and MUST NOT block agent turns or send mutating requests.

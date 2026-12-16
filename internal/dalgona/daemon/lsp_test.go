@@ -644,15 +644,17 @@ func TestLSPPoolEvictsBrokenEntryWithQueuedCallerWithoutLeakingProcess(t *testin
 	defer func() { _ = pool.close() }()
 
 	q := rpc.LSPQueryParams{Cwd: cwd, Op: "hover", Path: "main.go", Line: 1, Col: 1}
+	run := func() {
+		res, queryErr := pool.query(t.Context(), cfg, q)
+		if queryErr != nil || res.Available {
+			t.Errorf("query on failed server = %+v, %v, want unavailable", res, queryErr)
+		}
+	}
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		_, _ = pool.query(t.Context(), cfg, q)
-	})
+	wg.Go(run)
 
 	waitForFileExists(t, startedPath, 3*time.Second)
-	wg.Go(func() {
-		_, _ = pool.query(t.Context(), cfg, q)
-	})
+	wg.Go(run)
 
 	waitForPoolInUse(t, pool, 2, 3*time.Second)
 	writeFileStrict(t, releasePath, "go")

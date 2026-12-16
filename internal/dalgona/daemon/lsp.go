@@ -154,14 +154,19 @@ func (p *lspPool) runPooledQuery(ctx context.Context, run lspRunSpec) (rpc.LSPQu
 		return rpc.LSPQueryResult{Available: false}, nil
 	}
 	broken := false
+	semHeld := false
 	defer func() {
-		if stale := p.release(entry, broken); stale != nil {
+		stale := p.release(entry, broken)
+		if semHeld {
+			<-entry.sem
+		}
+		if stale != nil {
 			stale.close()
 		}
 	}()
 	select {
 	case entry.sem <- struct{}{}:
-		defer func() { <-entry.sem }()
+		semHeld = true
 	case <-qctx.Done():
 		return rpc.LSPQueryResult{Available: false}, nil
 	}
