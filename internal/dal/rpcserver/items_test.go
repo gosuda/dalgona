@@ -184,7 +184,7 @@ func (p projectionPair) requireNormalizedPlan(t *testing.T) {
 	t.Helper()
 	const method = "turn/plan/updated"
 	notes := p.standard.collect()
-	events := p.native.eventsUntil(methodTurnCompleted)
+	events := p.native.eventsThroughTurnCompletion()
 	i := slices.IndexFunc(notes, func(n message) bool { return n.Method == method })
 	j := slices.IndexFunc(events, func(e rpc.Event) bool { return e.Method == method })
 	if i < 0 || j < 0 {
@@ -286,7 +286,7 @@ func (p projectionPair) requirePlanSequence(t *testing.T, want [][]rpc.TurnPlanS
 			standard = append(standard, plan(note.Params))
 		}
 	}
-	for _, ev := range p.native.eventsUntil(methodTurnCompleted) {
+	for _, ev := range p.native.eventsThroughTurnCompletion() {
 		if ev.Method == method {
 			native = append(native, plan(ev.Params))
 		}

@@ -118,7 +118,7 @@ func refuseBadAnswer(t *testing.T, c *nativeClient, threadID string, request mes
 func collectAskOutput(t *testing.T, c *nativeClient) string {
 	t.Helper()
 	output := ""
-	for _, event := range c.eventsUntil("turn/completed") {
+	for _, event := range c.eventsThroughTurnCompletion() {
 		if event.Method == "serverRequest/resolved" && fieldOf(t, event.Params, "resolution") != "answered" {
 			t.Fatalf("question resolved as %s", fieldOf(t, event.Params, "resolution"))
 		}
