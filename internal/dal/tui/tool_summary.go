@@ -1,0 +1,139 @@
+package tui
+
+import (
+	"strings"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/textinput"
+)
+
+func (m *model) commitTool(key string, item rpc.Item, children []string) {
+	summary := m.callRow(key, item, verbosityMedium)
+	var full []string
+	if isAskItem(item) {
+		delete(m.live.asks, key)
+	} else {
+		full = withAttachments(item, m.renderSettled(item, children, verbosityFull))
+	}
+	m.commitSummary(key, summary, full)
+}
+
+func (m *model) commitSummary(key string, summary row, full []string) {
+	lines := m.renderRow(summary)
+	if full == nil {
+		full = lines
+	}
+	if m.keepEntry(key, full) {
+		m.queueCommit(heldCommit{lines: lines, summary: &summary})
+	}
+}
+
+func (m *model) callRow(key string, item rpc.Item, level string) row {
+	switch {
+	case item.Type == rpc.KindCommand:
+		return m.commandRow(item, level)
+	case item.Type == rpc.KindFileChange:
+		return fileSummary(item)
+	case item.Type == rpc.KindMCP:
+		return m.mcpRow(item, level)
+	case isAskItem(item):
+		return m.askRow(key, item)
+	case item.Tool == evalTool:
+		return m.evalRow(item, level)
+	case item.Tool == subagentTool:
+		return m.subagentRow(item, nil, level)
+	default:
+		return m.toolRow(item, level)
+	}
+}
+
+func (m *model) rowSuffix(r row, room int) string {
+	s := &m.screen
+	meta := m.rowMeta(r)
+	if meta != "" {
+		meta = " " + s.pad(meta, rowMetaCells-1)
+	}
+	required := s.cells(r.subject) + s.cells(meta)
+	if r.diagnostic != "" {
+		required += s.cells(r.diagnostic) + 3
+	}
+	if r.duration != "" && required+rowDurationCells <= room {
+		return meta + s.padLeft(s.theme.paint(roleDim, r.duration), rowDurationCells)
+	}
+	if required > room && (!strings.HasPrefix(r.meta, "exit ") || r.meta == "exit 0") {
+		return ""
+	}
+	if required > room {
+		return " " + m.rowMeta(r)
+	}
+	return meta
+}
+
+func (s *screenState) rowSubject(r row, room int) string {
+	if r.diagnostic == "" {
+		return s.fit(r.subject, room)
+	}
+	if r.subject == "" || room < 8 {
+		return s.fit(r.diagnostic, room)
+	}
+	free := room - 3
+	target := min(s.cells(r.subject), max(free/2, free-s.cells(r.diagnostic)))
+	return s.fit(r.subject, target) + " · " + s.fit(r.diagnostic, free-target)
+}
+
+func firstDiagnostic(lines []string) string {
+	for _, line := range lines {
+		if text := strings.TrimSpace(line); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+func (r *row) output(lines []string, level string) {
+	if level == verbosityFull {
+		r.body, r.dimBody = lines, true
+	} else if r.state == "Failed" || r.state == "Declined" {
+		r.diagnostic = firstDiagnostic(lines)
+	}
+}
+
+func fileSummary(item rpc.Item) row {
+	r := row{label: "Change", state: statusWord(item.Status), duration: durationText(item.DurationMs)}
+	if len(item.Changes) == 0 {
+		return proposedChange(item, r)
+	}
+	first := item.Changes[0]
+	r.label, r.subject = changeLabel(first.Kind), firstLine(textinput.ApprovalText(first.Path))
+	if len(item.Changes) > 1 {
+		r.label = "Changed"
+		r.subject = pluralText(len(item.Changes), "file") + " · " + r.subject
+	}
+	r.output(itemBody(item), verbosityMedium)
+	for _, change := range item.Changes {
+		if change.DiffOmitted {
+			r.meta = "diff omitted"
+			return r
+		}
+		r.additions += change.Additions
+		r.deletions += change.Deletions
+	}
+	r.hasCounts = true
+	return r
+}
+
+func proposedChange(item rpc.Item, r row) row {
+	r.output(itemBody(item), verbosityMedium)
+	if item.Status != rpc.StatusDeclined {
+		return r
+	}
+	targets := declinedEditTargets(item.Arguments)
+	if len(targets) == 0 {
+		return r
+	}
+	r.label, r.subject = "", firstLine(textinput.ApprovalText(targets[0]))
+	if len(targets) > 1 {
+		r.subject = pluralText(len(targets), "file") + " · " + r.subject
+	}
+	return r
+}

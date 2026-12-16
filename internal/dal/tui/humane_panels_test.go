@@ -696,7 +696,7 @@ func TestAdaptiveASTDiffHeaderPreservesVerbatimDiff(t *testing.T) {
 
 	m := humaneModel(t, new(humaneCaller), "")
 	item := rpc.Item{Type: "fileChange", ID: "fc1", Status: "completed", Changes: []rpc.FileChange{change}}
-	rendered := stripANSI(strings.Join(m.renderFileChange(item, verbosityMedium), "\n"))
+	rendered := stripANSI(strings.Join(m.renderFileChange(item, verbosityFull), "\n"))
 	assertContains(t, rendered, "AST · +1 symbol · ~1 signature · +1 import · 1 call", "+func New(ctx Context) {}", "-func Old() {}")
 
 	approvalLines := stripANSI(strings.Join(m.approvalChangeLines(change), "\n"))
@@ -708,11 +708,11 @@ func TestAdaptiveASTDiffHeaderPreservesVerbatimDiff(t *testing.T) {
 	changeCollapsed.ASTSummary = &collapsedSummary
 	item2 := rpc.Item{Type: "fileChange", ID: "fc2", Status: "completed", Changes: []rpc.FileChange{changeCollapsed}}
 	collapsed := stripANSI(strings.Join(m.renderFileChange(item2, verbosityMedium), "\n"))
-	assertContains(t, collapsed, "AST · +1 symbol · ~1 signature", "changed lines collapsed · ctrl+o full diff")
-	if strings.Contains(collapsed, "+func Helper() {}") {
+	assertContains(t, collapsed, "Edited auth.go", "+2 −1")
+	if strings.Contains(collapsed, "AST ·") || strings.Contains(collapsed, "+func Helper() {}") {
 		t.Fatalf("collapsed inline diff leaked unified hunk line:\n%s", collapsed)
 	}
-	expanded := stripANSI(strings.Join(m.renderFileChange(item2, verbosityHigh), "\n"))
+	expanded := stripANSI(strings.Join(m.renderFileChange(item2, verbosityFull), "\n"))
 	assertContains(t, expanded, "AST · +1 symbol · ~1 signature", "+func Helper() {}")
 }
 

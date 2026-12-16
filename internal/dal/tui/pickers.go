@@ -836,6 +836,7 @@ func (m *model) loadHistory(item listItem) tea.Cmd {
 		m.rebuildHistory()
 		return nil
 	}
+	m.input.panelDraft = nil
 	m.input.composer.recall(entry.text, entry.verbatim)
 	m.closeList()
 	return nil

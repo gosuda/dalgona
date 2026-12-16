@@ -396,7 +396,6 @@ func (m *model) endTurnNotice() {
 }
 
 func (m *model) closeTurn(threadID, turnID string) {
-	m.flushGroup()
 	m.endLiveItems(threadID)
 	m.markTurnEnded(turnID)
 	m.live.plan = nil
@@ -452,6 +451,7 @@ func (m *model) applyTurnCompleted(params jsontext.Value) (tea.Cmd, error) {
 }
 
 func (m *model) endLiveItems(threadID string) {
+	m.live.asks = nil
 	m.finishAnswers(threadID)
 	m.live.items = slices.DeleteFunc(m.live.items, func(item liveItem) bool { return !isAdvisorItem(item.Item) })
 	m.rebuildLiveIndex()
@@ -549,10 +549,8 @@ func (m *model) applyItemStarted(params jsontext.Value) (tea.Cmd, error) {
 	if live == nil {
 		return nil, nil
 	}
-	live.Item = mergeItem(sanitizeItem(event.Item), live.Item)
-	if event.Item.Type == "agentMessage" {
-		m.flushGroup()
-	}
+	live.start(event.Item)
+	m.refreshToolReview(live)
 	return m.syncSubagentItem(live.Item, false), nil
 }
 
@@ -575,7 +573,6 @@ func (m *model) applyItemCompleted(completed *itemCompletion) error {
 	}
 	answer := cmp.Or(final.Type, live.Type) == "agentMessage"
 	if answer {
-		m.flushGroup()
 		m.finishAnswer(event.ThreadID, live, final.Text)
 	}
 	children := live.children
@@ -624,7 +621,14 @@ func mergeItem(item, live rpc.Item) rpc.Item {
 	item.Text = cmp.Or(item.Text, live.Text)
 	item.Output = cmp.Or(item.Output, live.Output)
 	item.Command = cmp.Or(item.Command, live.Command)
+	item.Cwd = cmp.Or(item.Cwd, live.Cwd)
+	item.Tool = cmp.Or(item.Tool, live.Tool)
+	item.Server = cmp.Or(item.Server, live.Server)
 	item.Type = cmp.Or(item.Type, live.Type)
+	if (item.Type == rpc.KindDynamic || item.Type == rpc.KindMCP) &&
+		item.Tool == live.Tool && len(item.Arguments) == 0 && !isAskItem(item) {
+		item.Arguments = live.Arguments
+	}
 	return item
 }
 
@@ -646,18 +650,15 @@ func (m *model) applyDelta(method string, params jsontext.Value) error {
 	}
 	item.Type = kind
 	if item.Type == "agentMessage" {
-		m.flushGroup()
 		m.streamAnswer(delta.threadID, item, delta.text)
 		return nil
 	}
-	frag := appendSanitized(nil, delta.text)
-	if item.Type == "commandExecution" {
-		item.output = append(item.output, frag...)
+	if item.Type == rpc.KindCommand {
+		item.streamCommand(delta.text)
+		m.refreshToolReview(item)
 	} else {
-		item.text = append(item.text, frag...)
+		item.text = appendSanitized(item.text, delta.text)
 	}
-	item.tailMark = len(item.streamed())
-	item.noteTail(frag)
 	return nil
 }
 
@@ -759,7 +760,6 @@ func (m *model) applyError(params jsontext.Value) error {
 		return nil
 	}
 	m.endTurnNotice()
-	m.flushGroup()
 	m.endLiveItems(event.ThreadID)
 	m.live.plan = nil
 	m.recordCandyTurnEnd(cmp.Or(event.TurnID, m.thread.turnID), "failed")
@@ -783,7 +783,6 @@ func (m *model) setThread(id string) {
 	if id == m.thread.id {
 		return
 	}
-	m.flushGroup()
 	m.thread.id = id
 	m.thread.parentID = ""
 	m.thread.parentTitle = ""
@@ -796,6 +795,7 @@ func (m *model) setThread(id string) {
 	m.clearActiveTimers()
 	m.live.plan = nil
 	m.live.resolved = nil
+	m.live.asks = nil
 	m.live.caughtUp = ""
 	m.live.topology = nil
 	m.live.agentsTab = agentsTabCards

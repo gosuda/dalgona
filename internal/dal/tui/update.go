@@ -93,12 +93,12 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 }
 
 func (m *model) reduce(msg tea.Msg) tea.Cmd {
-	before := m.input.composer.Value()
+	before := m.input.draft().Value()
 	notice := m.notice
 	command := m.handleMsg(msg)
 	m.syncHistory()
 	command = tea.Batch(command, m.syncResumeSearch(), m.syncSettings())
-	if m.input.composer.Value() != before {
+	if m.input.panelDraft == nil && m.input.composer.Value() != before {
 		m.saveWorkspaceDraft()
 		command = tea.Batch(command, m.matchKeywords())
 	}
@@ -236,7 +236,7 @@ func (m *model) applyResultMessage(msg resultMsg) tea.Cmd {
 	case "send", "steer":
 		if draft := m.input.panelDraft; draft != nil && msg.err != nil {
 			defer m.resumePanelCommand(m.input.composer, draft)
-			m.input.composer, m.input.panelDraft = *draft, nil
+			m.input.composer, m.input.panelDraft = draft.editor, nil
 		}
 	}
 	command := m.applyResult(msg)
@@ -247,6 +247,9 @@ func (m *model) applyResultMessage(msg resultMsg) tea.Cmd {
 }
 
 func (m *model) decisionKey(msg tea.KeyPressMsg) tea.Cmd {
+	if len(m.approvals) == 0 {
+		return m.confirmKey(msg.String())
+	}
 	if m.approvals[0].card != nil {
 		return m.answerQuestionKey(msg)
 	}
@@ -257,16 +260,13 @@ func (m *model) decisionExit(key string) bool {
 	const command = "/exit"
 	prefix := m.input.exitPrefix
 	m.input.exitPrefix = ""
-	if len(m.approvals) > 0 {
-		open := m.approvals[0]
-		if open.steer {
-			return false
-		}
-		if open.card != nil && open.card.typing {
-			return key == "enter" && m.input.field.value() == command
-		}
-	} else if m.confirm == nil {
+	if !m.hasDecision() {
 		return false
+	}
+	if len(m.approvals) > 0 {
+		if quit, handled := m.fieldExit(key); handled {
+			return quit
+		}
 	}
 	if key == "enter" {
 		return prefix == command
@@ -277,32 +277,77 @@ func (m *model) decisionExit(key string) bool {
 	return false
 }
 
+func (m *model) fieldExit(key string) (quit, handled bool) {
+	open := &m.approvals[0]
+	switch {
+	case open.steer:
+		return false, true
+	case open.card != nil && open.card.typing:
+		return key == "enter" && m.input.field.value() == "/exit", true
+	case m.editingAsk():
+		return key == "enter" && *open.card.askField() == "/exit", true
+	default:
+		return false, false
+	}
+}
+
 func (m *model) overlayKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	key := msg.String()
-	if m.decisionExit(key) {
-		m.quit()
-		return nil, true
-	}
-	startCommand := false
-	if key == "/" {
-		startCommand = m.panelStartsCommand()
-		m.closeReview()
-	}
 	switch {
 	case m.review != nil:
+		if key == "/" {
+			m.closeReview()
+			return m.panelCommand(msg), true
+		}
 		m.reviewKey(msg)
 		return nil, true
 	case key == "ctrl+o":
+		m.input.exitPrefix = ""
 		return m.openReviewShortcut(), true
-	case len(m.approvals) > 0:
+	case m.panelCommandFocused():
+		return m.panelCommandKey(msg), true
+	case m.decisionExit(key):
+		m.quit()
+		return nil, true
+	case m.hasDecision():
 		return m.decisionKey(msg), true
-	case m.confirm != nil:
-		return m.confirmKey(key), true
-	case startCommand:
+	case m.panelStartsCommand(key):
 		return m.panelCommand(msg), true
 	default:
 		return m.panelOverlayKey(msg, key)
 	}
+}
+
+func (m *model) panelCommandKey(msg tea.KeyPressMsg) tea.Cmd {
+	key := msg.String()
+	if !m.panelOpen() {
+		if command, handled := m.popupKey(msg); handled {
+			return command
+		}
+		return m.commandLineKey(msg, key)
+	}
+	if !m.hasDecision() && m.panelStartsCommand(key) {
+		return m.panelCommand(msg)
+	}
+	if key != "enter" && key != "alt+enter" {
+		return m.updateComposer(msg)
+	}
+	if len(m.input.composer.chips) == 0 && m.input.composer.Value() == "/exit" {
+		m.input.composer.SetValue("")
+		m.quit()
+	}
+	return nil
+}
+
+func (m *model) commandLineKey(msg tea.KeyPressMsg, key string) tea.Cmd {
+	if m.input.mode != inputShell {
+		return m.promptKey(msg, key)
+	}
+	if key == "enter" || key == "alt+enter" {
+		_, command, _ := m.slashSubmit(m.input.composer, "")
+		return command
+	}
+	return m.updateComposer(msg)
 }
 
 func (m *model) panelFieldExit() bool {
@@ -317,7 +362,10 @@ func (m *model) panelFieldExit() bool {
 	return false
 }
 
-func (m *model) panelStartsCommand() bool {
+func (m *model) panelStartsCommand(key string) bool {
+	if key != "/" {
+		return false
+	}
 	switch {
 	case m.list != nil:
 		return m.list.kind == queueKind || (m.list.pending == "" && m.list.kind != historyKind && m.input.field.value() == "")
@@ -328,32 +376,40 @@ func (m *model) panelStartsCommand() bool {
 	case m.info != nil:
 		return !m.infoTyping()
 	}
-	return m.help != nil || m.review != nil
+	return m.help != nil
 }
 
-func (m *model) resumePanelCommand(command editor, draft *editor) {
+func (m *model) resumePanelCommand(command editor, draft *suspendedDraft) {
 	m.saveWorkspaceDraft()
-	*draft = m.input.composer
+	draft.editor = m.input.composer
 	m.input.composer, m.input.panelDraft = command, draft
 }
 
+func (m *model) panelCommandFocused() bool {
+	origin := m.input.panelDraft
+	return origin != nil && m.review == nil && (m.list == nil || m.list == origin.list || m.hasDecision())
+}
+
 func (m *model) panelCommand(msg tea.KeyPressMsg) tea.Cmd {
-	switch {
-	case m.list != nil:
-		m.closeList()
-	case m.settings != nil:
-		m.closeSettings()
-	case m.login != nil:
-		m.closeLogin()
-	case m.info != nil:
-		m.closeInfo()
-	default:
-		m.help = nil
+	if !m.hasDecision() && m.panelStartsCommand(msg.String()) {
+		switch {
+		case m.list != nil:
+			m.closeList()
+		case m.settings != nil:
+			m.closeSettings()
+		case m.login != nil:
+			m.closeLogin()
+		case m.info != nil:
+			m.closeInfo()
+		default:
+			m.help = nil
+		}
 	}
 	if m.input.panelDraft == nil {
-		draft := m.input.composer
-		m.input.panelDraft = &draft
+		m.input.panelDraft = &suspendedDraft{editor: m.input.composer}
+		m.matchSeq++
 	}
+	m.input.panelDraft.list = m.list
 	m.input.composer.SetValue("")
 	return m.updateComposer(msg)
 }
@@ -471,14 +527,14 @@ func (m *model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.mouseEnabled = !m.mouseEnabled
 		return nil
 	}
-	abandon := m.input.panelDraft != nil && msg.String() == "esc" && !m.panelOpen() && m.review == nil
+	abandon := msg.String() == "esc" && m.panelCommandFocused()
 	var command tea.Cmd
 	if !abandon {
 		command = m.keyCommand(msg)
 	}
 	if draft := m.input.panelDraft; draft != nil && (abandon || m.input.composer.empty()) {
 		draft.width = m.input.composer.width
-		m.input.composer = *draft
+		m.input.composer = draft.editor
 		m.input.panelDraft = nil
 		m.input.popup = nil
 	}
@@ -518,6 +574,10 @@ func (m *model) exitKey() tea.Cmd {
 	if m.hint.pending == "exit" {
 		m.quit()
 		return nil
+	}
+	if m.input.panelDraft != nil {
+		m.input.composer.SetValue("")
+		return m.setHint("Ctrl+C again to exit", "exit")
 	}
 	draft := m.input.composer.Expanded()
 	if textinput.Blank(draft) {
@@ -702,6 +762,17 @@ func (m *model) handlePasteMsg(paste tea.PasteMsg) (tea.Cmd, bool) {
 		m.rearmOpenDecision()
 		m.noticef("paste is %s; limit: 1 MiB; save it to a file and mention it with @path", overLimitSize(len(paste.Content), pasteLimit))
 		return nil, true
+	}
+	if m.review != nil {
+		m.rearmOpenDecision()
+		return nil, true
+	}
+	if m.panelCommandFocused() && m.panelOpen() {
+		m.rearmOpenDecision()
+		return nil, m.refuseComposerText(paste.Content)
+	}
+	if card := m.activeAsk(); card != nil {
+		return nil, m.pasteAsk(card, paste.Content)
 	}
 	if m.pasteField(paste.Content) {
 		m.rearmOpenDecision()

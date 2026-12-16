@@ -167,7 +167,11 @@ func TestModelRendersSchemaExactResponses(t *testing.T) {
 		settledText(&m, read.Thread.Turns[0].Items[0]),
 		settledText(&m, read.Thread.Turns[0].Items[1]),
 	}, "\n"))
-	assertContains(t, text, "earlier prompt", "go vet ./...", "vet clean")
+	assertContains(t, text, "earlier prompt", "go vet ./...", "exit 0")
+	if strings.Contains(text, "vet clean") {
+		t.Fatalf("collapsed command exposed output: %q", text)
+	}
+	assertContains(t, entryText(t, m, itemKey("t1", "turn-0", "c0")), "go vet ./...", "/work", "vet clean")
 	var list rpc.ThreadListResponse
 	if err := json.Unmarshal(schemaValue(t, "ThreadListResponse", `{"data":[`+schemaThread+`],"nextCursor":null}`), &list); err != nil {
 		t.Fatalf("decode thread/list: %v", err)

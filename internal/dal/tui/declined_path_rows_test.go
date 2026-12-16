@@ -27,12 +27,13 @@ func TestDeclinedEditDoesNotJoinPathSubjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		item := rpc.Item{Type: rpc.KindFileChange, Status: rpc.StatusDeclined, Arguments: args, Output: "not requested"}
-		for _, level := range []string{verbosityMedium, verbosityFull} {
-			checkDeclinedRows(t, m.renderItem(item, level), want)
+		checkDeclinedRows(t, m.renderItem(item, verbosityFull), want)
+		if rows := m.renderItem(item, verbosityMedium); len(rows) != 2 || !strings.Contains(stripANSI(rows[0]), "not requested") {
+			t.Errorf("expected one closed row with refusal, got %q", rows)
 		}
 	}
 	item := rpc.Item{Type: rpc.KindFileChange, Status: rpc.StatusDeclined, Arguments: jsontext.Value(`{"input":"*** Update File: a.go\n*** Delete File: b.go"}`), Output: "not requested"}
-	checkDeclinedRows(t, m.renderItem(item, verbosityMedium), []string{"Declined a.go: not requested", "Declined b.go: not requested"})
+	checkDeclinedRows(t, m.renderItem(item, verbosityFull), []string{"Declined a.go: not requested", "Declined b.go: not requested"})
 }
 
 func checkDeclinedRows(t *testing.T, rows, want []string) {

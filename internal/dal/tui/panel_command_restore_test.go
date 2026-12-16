@@ -3,6 +3,7 @@ package tui
 import (
 	"reflect"
 	"testing"
+	"testing/synctest"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -94,5 +95,41 @@ func checkPanelResult(t *testing.T, m model, before editorState, action string) 
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	if !reflect.DeepEqual(m.input.composer.state(), before) {
 		t.Fatalf("draft changed: text=%q, images=%d", m.input.composer.Expanded(), len(m.input.composer.images()))
+	}
+}
+
+func TestReviewCommandCannotSubmitThroughHiddenPrompt(t *testing.T) {
+	t.Parallel()
+	for _, key := range []tea.KeyPressMsg{press(tea.KeyEnter, 0, ""), press(tea.KeyEnter, tea.ModAlt, "")} {
+		t.Run(key.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				caller := new(fakeCaller)
+				m, _ := drive(t, runningModel(caller), tea.WindowSizeMsg{Width: 80, Height: 24})
+				m = typeKeys(t, m, "read")
+				answer := make(chan requestAnswer, 1)
+				m, _ = drive(t, m, questionRequest(answer, askVerdicts))
+				m = askKeys(t, armModel(m), "review")
+				if !m.View().AltScreen {
+					t.Fatal("Review did not open over the pending question")
+				}
+
+				m = typeKeys(t, m, "/ex")
+				m, _ = drive(t, m, press(tea.KeyHome, 0, ""))
+				m, _ = drive(t, m, press(tea.KeyDelete, 0, ""))
+				askScreen(t, m, "› ex")
+				m, cmd := drive(t, m, key)
+				commandMsgs(cmd)
+				if len(caller.calls) != 0 || len(m.input.history.entries) != 0 || len(m.queue) != 0 {
+					t.Fatalf("edited Review command escaped: RPCs=%v, history=%v, queue=%q", caller.calls, m.input.history.entries, queuedTexts(m.queue))
+				}
+
+				m = askKeys(t, m, "esc")
+				askScreen(t, m, "Remove the old format?", "Tab answer", "› read")
+				m, cmd = drive(t, m, press(tea.KeyEnter, 0, ""))
+				runCommand(t, m, cmd, "restored prompt could not steer the pending turn")
+				assertSteerSent(t, caller, "read", "turn-1")
+				assertQuestionUnsent(t, answer)
+			})
+		})
 	}
 }

@@ -12,6 +12,7 @@ import (
 
 type pendingRow struct {
 	text, root string
+	summary    *row
 	tail       *wrappedLine
 }
 
@@ -136,6 +137,9 @@ func (m *model) wrapPending(width, room int) []string {
 	var line wrappedLine
 	offset, consumed := 0, 1
 	if row.tail == nil {
+		if row.summary != nil && m.screen.cells(row.text) > width {
+			row.text = m.renderRow(*row.summary)[0]
+		}
 		line.text = m.screen.expand(row.text)
 		line.spans = findLinks(line.text, row.root)
 		line.budget = 4096

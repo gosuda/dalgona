@@ -177,7 +177,7 @@ func submitRow(screen string) string {
 
 func TestQuestionActionsStayVisibleAcrossWidths(t *testing.T) {
 	t.Parallel()
-	navigation := []string{"↑/↓ move", "1-7 pick", "Space toggle", "Enter choose", "Tab next"}
+	navigation := []string{"↑/↓ move", "1-3 pick", "Space toggle", "Enter choose", "Tab next"}
 	cases := []struct {
 		name                string
 		data, title, option string

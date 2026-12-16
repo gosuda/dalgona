@@ -249,7 +249,7 @@ func (m *model) submitPrompt() tea.Cmd {
 		return nil
 	}
 	items := promptInput(text, images)
-	if m.thread.state == stateRunning || m.thread.state == stateAwaitingApproval {
+	if m.turnActiveState() {
 		return m.sendSteer(text, items)
 	}
 	return m.sendPrompt(text, items)
@@ -303,12 +303,23 @@ func (m *model) sendPrompt(text string, items []rpc.InputItem) tea.Cmd {
 
 func (m *model) sendSteer(text string, items []rpc.InputItem) tea.Cmd {
 	params := rpc.TurnSteerParams{ThreadID: m.thread.id, ExpectedTurnID: m.thread.turnID, Input: items}
+	response := new(rpc.TurnSteerResponse)
+	reply := resultMsg{op: "steer", text: text, value: response}
+	if card := m.currentTurnAsk(); card != nil {
+		reply.value = requestKey{card.threadID, card.requestID}
+		reply.seq = card.ask.inputSeq
+		params.ExpectedTurnID = cmp.Or(params.ExpectedTurnID, card.params.TurnID)
+	}
+	if m.thread.state == stateAwaitingInput && params.ExpectedTurnID == "" {
+		m.noticef("Waiting for the active turn ID. Your draft is still in the composer.")
+		return nil
+	}
 	if !m.promptFits("turn/steer", params, items) {
 		return nil
 	}
 	m.acceptComposer()
-	m.input.history.add(text, m.thread.turnID)
-	return m.call("steer", "turn/steer", params, new(rpc.TurnSteerResponse), text)
+	m.input.history.add(text, params.ExpectedTurnID)
+	return m.callRPCResult("turn/steer", params, response, reply)
 }
 
 func (m *model) acceptComposer() {
@@ -830,6 +841,9 @@ func (m *model) restorePrompt(msg resultMsg) {
 	switch msg.op {
 	case "send", "steer":
 		m.restoreComposer(msg.text)
+		if card := m.currentTurnAsk(); card != nil && card.canRestoreSteer(msg, m.now()) {
+			m.approvals[0].steer = true
+		}
 	case "followup":
 		m.queue = append([]followup{{text: msg.text, verbatim: msg.verbatim}}, m.queue...)
 		m.syncQueue()

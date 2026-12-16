@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -73,12 +74,13 @@ func TestErrorNoticesNameRecovery(t *testing.T) {
 		{
 			name: "answer that fails the text check",
 			run: func(t *testing.T) model {
-				m, _ := openQuestion(t, pickQuestion(`a\u0000b`))
+				m, answer := openQuestion(t, pickQuestion(strings.Repeat("a", 2001)))
 				m, _ = drive(t, m, press('1', 0, "1"))
 				m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+				assertQuestionUnsent(t, answer)
 				return m
 			},
-			want: "Answer not sent: invalid text: answer: disallowed_control; edit the answer and submit again",
+			want: "Answer not sent: invalid text: answer: text_too_large; edit the answer and submit again",
 		},
 		{
 			name: "answer while the previous answer is still being sent",

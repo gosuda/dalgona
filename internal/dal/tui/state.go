@@ -163,8 +163,7 @@ type liveState struct {
 	deltas     *deltaDecoder
 	plan       []rpc.TurnPlanStep
 	retryUntil time.Time
-	group      []rpc.Item
-	groupN     int
+	asks       map[string]askRecord
 	planN      int
 	planTurn   string
 	patches    map[patchKey][]rpc.FileChange
@@ -175,9 +174,14 @@ type liveState struct {
 	caughtUp   string
 }
 
+type suspendedDraft struct {
+	editor
+	list *listPanel
+}
+
 type inputState struct {
 	composer      editor
-	panelDraft    *editor
+	panelDraft    *suspendedDraft
 	exitPrefix    string
 	history       history
 	keywords      []keyword
@@ -193,6 +197,13 @@ type inputState struct {
 	draftRestored string
 	draftFailure  string
 	pasting       bool
+}
+
+func (s *inputState) draft() *editor {
+	if s.panelDraft != nil {
+		return &s.panelDraft.editor
+	}
+	return &s.composer
 }
 
 type screenState struct {
@@ -267,10 +278,11 @@ type itemCompletion struct {
 }
 
 type serverRequestMsg struct {
-	method    string
-	requestID string
-	params    jsontext.Value
-	answer    chan requestAnswer
+	method     string
+	requestID  string
+	receivedAt time.Time
+	params     jsontext.Value
+	answer     chan requestAnswer
 }
 
 type requestAnswer struct {

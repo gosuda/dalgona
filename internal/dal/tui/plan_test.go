@@ -122,6 +122,24 @@ func TestSubagentErrorRowShowsError(t *testing.T) {
 	assertContains(t, entryText(t, m, fixtureItemKey("task-2")), "error: no model")
 }
 
+func TestSubagentDiagnosticDependsOnResultFieldAndStatus(t *testing.T) {
+	t.Parallel()
+	for _, level := range []string{verbosityLow, verbosityMedium, verbosityHigh} {
+		m := verbosityModel(t, level)
+		m = notifyItem(t, m, "item/completed", subagentItem("log", "completed", `{"data":"error: example from a log\nlog tail"}`))
+		m = notifyItem(t, m, "item/completed", subagentItem("error", "completed", `{"error":"bad input\nerror tail"}`))
+		m = notifyItem(t, m, "item/completed", subagentItem("failed", "failed", `{"data":"failed diagnostic\nfailure tail"}`))
+		printed := stripANSI(strings.Join(pendingText(m.out.pending), "\n"))
+		assertContains(t, printed, "error: bad input", "Failed", "failed diagnostic")
+		if strings.Contains(printed, "example from a log") || strings.Contains(printed, "tail") {
+			t.Fatalf("%s: task data expanded as a diagnostic: %q", level, printed)
+		}
+		assertContains(t, entryText(t, m, fixtureItemKey("log")), "error: example from a log", "log tail")
+		assertContains(t, entryText(t, m, fixtureItemKey("error")), "error: bad input", "error tail")
+		assertContains(t, entryText(t, m, fixtureItemKey("failed")), "failed diagnostic", "failure tail")
+	}
+}
+
 func TestChildAttachesToRunningTaskCall(t *testing.T) {
 	t.Parallel()
 	m := notifyTurn(t, rowModel(t, 80), "turn/started", "inProgress")

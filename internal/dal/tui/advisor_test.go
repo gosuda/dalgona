@@ -52,7 +52,12 @@ func TestModelRendersResumedAdvisorItemAsCard(t *testing.T) {
 	}
 	assertContains(t, stripANSI(settledText(&m, item)), "advisor watch · blocker: "+note)
 	item.Arguments = []byte(`[]`)
-	assertContains(t, stripANSI(settledText(&m, item)), "Advisor", "Done", note)
+	closed := stripANSI(settledText(&m, item))
+	assertContains(t, closed, "Advisor", "Done")
+	if strings.Contains(closed, note) {
+		t.Fatalf("invalid advisor metadata exposed output without review: %q", closed)
+	}
+	assertContains(t, settledEntry(t, item, verbosityMedium), note)
 }
 
 func TestModelAdvisorCommands(t *testing.T) {

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -177,6 +179,67 @@ func TestQuestionCardFitsWidthAndHeight(t *testing.T) {
 			t.Fatalf("line wider than 40 cells: %q", line)
 		}
 	}
+}
+
+func TestStructuredAskValidationKeepsFocusedChoice(t *testing.T) {
+	t.Parallel()
+	for _, height := range []int{5, 6, 7, 8} {
+		t.Run(fmt.Sprintf("40x%d", height), func(t *testing.T) {
+			now := time.Unix(2_000_000_000, 0)
+			m := timedAskModel(t, &now)
+			m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: height})
+			answer := make(chan requestAnswer, 1)
+			m, _ = drive(t, m, questionRequest(answer, askVerdicts))
+			now = now.Add(time.Second)
+			m = askKeys(t, m, "enter")
+			view := askScreen(t, m, "● 1 ( ) Remove", "Answer or Skip", "Enter Next", "4:58 left")
+			if height > 5 {
+				assertContains(t, view, "Recommendations apply at timeout")
+			}
+			m = askKeys(t, m, "down")
+			askScreen(t, m, "● 2 ( ) Keep", "Answer or Skip", "Enter Next", "4:58 left")
+			assertQuestionUnsent(t, answer)
+			m = askKeys(t, m, "space")
+			view = askScreen(t, m, "● 2 (x) Keep", "Enter Next", "4:58 left")
+			if strings.Contains(view, "Answer or Skip") {
+				t.Fatalf("valid choice retained the error:\n%s", view)
+			}
+			m = askKeys(t, m, "enter", "enter")
+			askScreen(t, m, "Enter Submit")
+			assertQuestionUnsent(t, answer)
+			askKeys(t, m, "enter")
+			requireAskReply(t, answer, `{"answers":{"q1":{"picks":["o2"]},"q2":{"picks":["o2"]}}}`)
+		})
+	}
+}
+
+func TestStructuredAskCorrectionKeepsSelectionAcrossResize(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(2_000_000_000, 0)
+	m := timedAskModel(t, &now)
+	answer := make(chan requestAnswer, 1)
+	m, _ = drive(t, m, questionRequest(answer, askBatchInput(t)))
+	now = now.Add(time.Second)
+	m = askKeys(t, m, "enter", "enter", "down", "space", "enter", "enter")
+	requireAskReply(t, answer, `{"answers":{"q1":{"picks":["o2"]},"q2":{"text":"7"},"q3":{"picks":["o2"]}}}`)
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: 5})
+	m, _ = drive(t, m, correctionWarning("t1", "req-1", "answers.q3.picks"))
+	askScreen(t, m, "● 2 [x] Archive", "disallowed_control", "arming…", "4:11 left")
+	now = now.Add(time.Second)
+	for _, height := range []int{5, 6, 7, 8, 9, 10, 12, 8} {
+		m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: height})
+		view := askScreen(t, m, "● 2 [x] Archive", "disallowed_control", "Enter Review", "4:10 left")
+		if height >= 9 {
+			assertContains(t, view, "1-3 pick")
+		}
+	}
+	m = askKeys(t, m, "up")
+	askScreen(t, m, "● 1 [ ] Local", "disallowed_control", "Enter Review")
+	m = askKeys(t, m, "space")
+	askScreen(t, m, "● 1 [x] Local")
+	assertQuestionUnsent(t, answer)
+	askKeys(t, m, "enter", "enter")
+	requireAskReply(t, answer, `{"answers":{"q1":{"picks":["o2"]},"q2":{"text":"7"},"q3":{"picks":["o1","o2"]}}}`)
 }
 
 func TestQuestionCardShrinkOrder(t *testing.T) {
@@ -455,6 +518,47 @@ func TestQuestionReviewShowsFullPreview(t *testing.T) {
 	}
 }
 
+func TestReviewCommandCannotReplaceBasicAnswerWithQueue(t *testing.T) {
+	t.Parallel()
+	for _, shortcut := range []tea.KeyPressMsg{press('q', tea.ModAlt, ""), press('r', tea.ModCtrl, "")} {
+		t.Run(shortcut.String(), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				caller := new(fakeCaller)
+				m, _ := drive(t, runningModel(caller), tea.WindowSizeMsg{Width: 80, Height: 24})
+				m.queue = queued("later")
+				answer := make(chan requestAnswer, 1)
+				m, _ = drive(t, m, questionRequest(answer, freeTextQuestion("basic")))
+				m = typeKeys(t, armModel(m), "red")
+				m = askKeys(t, m, "left", "review")
+				m = typeKeys(t, m, "/ex")
+				assertComposerValue(t, m.input.composer, "/ex")
+
+				send := func(key tea.KeyPressMsg) {
+					next, cmd := drive(t, m, key)
+					m = runResults(t, next, cmd)
+				}
+				send(shortcut)
+				send(press(tea.KeyEscape, 0, ""))
+				m = armModel(m)
+				send(press('a', 0, "a"))
+				send(press(tea.KeyEnter, 0, ""))
+				assertQuestionUnsent(t, answer)
+				send(press(tea.KeyEnter, 0, ""))
+				if got := sentAnswer(t, answer); got != `{"answers":{"q1":{"answers":["read"]}}}` {
+					t.Errorf("edited answer = %s, want read", got)
+				}
+				if len(caller.calls) != 0 || !slices.Equal(m.queue, queued("later")) {
+					t.Errorf("answer sent RPCs %v or changed the queue to %v", caller.calls, m.queue)
+				}
+				m, _ = drive(t, m, requestResolved("t1", "req-1", "answered"))
+				send(press(tea.KeyUp, tea.ModAlt, ""))
+				assertComposerValue(t, m.input.composer, "later")
+			})
+		})
+	}
+}
+
 func TestQuestionCardStripsEscapes(t *testing.T) {
 	t.Parallel()
 	data := `{"threadId":"t1","turnId":"turn-1","itemId":"call-q","isBlocking":true,"questions":[` +
@@ -609,7 +713,7 @@ func TestQuestionReviewNavigationAndEditing(t *testing.T) {
 
 func TestQuestionReviewScrollStaysBounded(t *testing.T) {
 	t.Parallel()
-	params, err := decodeQuestion(jsontext.Value(questionParamsJSON))
+	params, err := rpc.DecodeInputOffer(jsontext.Value(questionParamsJSON))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -803,11 +907,17 @@ func TestQuestionCardPaintsPanelRows(t *testing.T) {
 			t.Fatalf("row %q, want %s", row, want.what)
 		}
 	}
-	if selected := find("SQLite"); !strings.Contains(selected, accentBold+"Recommended"+end) {
-		t.Fatalf("selected row %q has no bold accent Recommended label", selected)
+	if strings.Contains(ansi.Strip(strings.Join(lines, "\n")), "Recommended") {
+		t.Fatal("an offer without defaults implied a recommendation")
 	}
 	if plain := ansi.Strip(strings.Join(lines, "\n")); strings.Contains(plain, "›") {
 		t.Fatalf("question card still marks the cursor with ›:\n%s", plain)
+	}
+	m, _ = openQuestion(t, askBatchInput(t))
+	m.screen.theme = newTheme(themeNight, true)
+	lines = m.questionLines(80, 12)
+	if selected := find("Disk"); !strings.Contains(selected, accentBold+"Recommended"+end) {
+		t.Fatalf("explicitly recommended option lacks the bold accent: %q", selected)
 	}
 }
 

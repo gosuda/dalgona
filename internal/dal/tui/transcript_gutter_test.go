@@ -196,13 +196,6 @@ func TestSingleLineRowsKeepGutter(t *testing.T) {
 		{"review", m.renderReviewRow("flagged", "lost code", []string{"a.go"}, reviewAttribution{by: "judge:m1"})},
 		{"files", m.renderItem(rpc.Item{Type: "fileChange", Status: "completed", Changes: []rpc.FileChange{{Path: "a", Kind: "add"}, {Path: "b", Kind: "add"}}}, verbosityMedium)},
 	}
-	grouped := holdPrints(rowModel(t, 80))
-	grouped.live.group = []rpc.Item{{Type: "commandExecution"}}
-	grouped.flushGroup()
-	cases = append(cases, struct {
-		name string
-		rows []string
-	}{"group", pendingText(grouped.out.pending)})
 	for _, tc := range cases {
 		plain := make([]string, len(tc.rows))
 		for i, row := range tc.rows {

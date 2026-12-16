@@ -105,11 +105,12 @@ func (m *model) applyShell(msg shellResultMsg) {
 		m.thread.candyFails = 0
 	}
 	item := rpc.Item{Type: "commandExecution", Command: command, Status: status, Output: output, ExitCode: &exit, DurationMs: &ms}
-	r := m.commandRow(item, m.screen.level())
-	r.mark, r.label = "", rowMark
 	full := m.commandRow(item, verbosityFull)
 	full.mark, full.label, full.detail = "", rowMark, detail
-	m.commitFull(key, m.renderRow(r), m.renderRow(full))
+	summary := full
+	summary.body, summary.detail = nil, nil
+	summary.output(full.body, verbosityMedium)
+	m.commitSummary(key, summary, m.renderRow(full))
 	if msg.excluded || !m.draftHoldsOnlyShellOutput() {
 		return
 	}

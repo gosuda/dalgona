@@ -118,6 +118,7 @@ type heldCommit struct {
 	lines   []string
 	waiting bool
 	root    string
+	summary *row
 }
 
 func (m *model) diagramRenderer() *diagram.Renderer {
@@ -290,7 +291,7 @@ func (m *model) applyRendered(msg renderedMsg) {
 	}
 	ready := 0
 	for ready < len(m.out.held) && !m.out.held[ready].waiting {
-		m.appendPending(m.out.held[ready].lines, m.out.held[ready].root)
+		m.appendPending(m.out.held[ready])
 		ready++
 	}
 	m.out.held = slices.Delete(m.out.held, 0, ready)

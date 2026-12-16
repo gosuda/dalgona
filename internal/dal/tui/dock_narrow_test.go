@@ -106,9 +106,9 @@ func TestLiveRowActivityFitsFreeText(t *testing.T) {
 	t.Parallel()
 	for _, row := range []narrowRow{
 		{20, waitingHead + ".."},
-		{40, waitingHead + " Waiting for your a..."},
-		{60, waitingHead + " Waiting for your approval"},
-		{100, waitingHead + strings.Repeat(" ", 32) + "Waiting for your approval"},
+		{40, waitingHead + " Waiting for approval"},
+		{60, waitingHead + " Waiting for approval"},
+		{100, waitingHead + strings.Repeat(" ", 32) + "Waiting for approval"},
 	} {
 		t.Run(fmt.Sprintf("%dcols", row.width), func(t *testing.T) {
 			t.Parallel()
@@ -245,9 +245,9 @@ func TestLiveRowEveryMessageCoversThePlanAtForty(t *testing.T) {
 			m.live.retryUntil = m.now().Add(124 * time.Second)
 		}, runningHead + " rate limited · ret..."},
 		{"notice", func(m *model) { m.noticef("%s", narrowNotice) }, runningHead + " stream reset by pe..."},
-		{"approval wait", func(m *model) {
+		{"approval on another window", func(m *model) {
 			m.thread.state = stateAwaitingApproval
-		}, waitingHead + " Waiting for your a..."},
+		}, waitingHead + " Waiting for approval"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -51,8 +51,23 @@ func (m *model) turnLive() bool {
 	return m.turnActiveState()
 }
 
+func (m *model) needsTick() bool {
+	if m.leaving {
+		return false
+	}
+	if m.turnActiveState() {
+		return true
+	}
+	for _, open := range m.approvals {
+		if open.card != nil && open.card.ask != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *model) scheduleTick() tea.Cmd {
-	if m.screen.ticking || !m.turnLive() {
+	if m.screen.ticking || !m.needsTick() {
 		return nil
 	}
 	m.screen.ticking = true
@@ -65,7 +80,7 @@ func (m *model) updateTick(msg spinner.TickMsg) tea.Cmd {
 	}
 	spin, command := m.screen.spin.Update(msg)
 	m.screen.spin = spin
-	if command == nil || !m.turnLive() {
+	if command == nil || !m.needsTick() {
 		m.screen.ticking = false
 		return nil
 	}
@@ -77,7 +92,7 @@ func (m *model) clearActiveTimers() {
 	m.thread.turnStartedAt = time.Time{}
 	m.thread.turnSent = false
 	m.thread.interruptPending = false
-	if !m.turnLive() {
+	if !m.needsTick() {
 		m.screen.ticking = false
 	}
 }

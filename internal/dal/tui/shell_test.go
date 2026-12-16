@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -185,6 +186,54 @@ func TestShellEscWithTypedTextAfterChipStaysInMode(t *testing.T) {
 	if got := m.input.composer.firstLine(); got != "[Shell #1 exit 0, 1 line]x" {
 		t.Fatalf("prompt after esc = %q, want the chip and the typed text kept", got)
 	}
+}
+
+func TestReviewShellCommandCannotBecomePrompt(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{stateIdle, stateRunning} {
+		for _, prefix := range []string{"!", "!!"} {
+			for _, key := range []tea.KeyPressMsg{press(tea.KeyEnter, 0, ""), press(tea.KeyEnter, tea.ModAlt, "")} {
+				t.Run(state+"/"+prefix+"/"+key.String(), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						checkEditedReviewShellCommand(t, state, prefix, key)
+					})
+				})
+			}
+		}
+	}
+}
+
+func checkEditedReviewShellCommand(t *testing.T, state, prefix string, key tea.KeyPressMsg) {
+	t.Helper()
+	caller := new(shellCaller)
+	m, _ := drive(t, newTestModel(caller, Options{}), tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = loadThread(t, m, answerTurn("previous", "previous answer"))
+	if state == stateRunning {
+		m = startTurn(t, m)
+	}
+	const line = "echo  pending "
+	m = shellType(t, m, prefix+line)
+	m = askKeys(t, m, "review")
+	askScreen(t, m, "Review ·", "previous answer")
+	m = typeKeys(t, m, "/ex")
+	m, _ = drive(t, m, press(tea.KeyHome, 0, ""))
+	m, _ = drive(t, m, press(tea.KeyDelete, 0, ""))
+	askScreen(t, m, "› ex")
+
+	m, cmd := drive(t, m, key)
+	commandMsgs(cmd)
+	if len(caller.calls) != 0 || len(m.input.history.entries) != 0 || len(m.queue) != 0 {
+		t.Fatalf("edited Review command escaped: RPCs=%v, history=%v, queue=%q", caller.calls, m.input.history.entries, queuedTexts(m.queue))
+	}
+	m = askKeys(t, m, "esc")
+	assertComposerValue(t, m.input.composer, line)
+	if got := strings.TrimSpace(m.promptGlyph()); got != prefix {
+		t.Fatalf("after Esc, got %q prompt, want %q", got, prefix)
+	}
+
+	m = typeKeys(t, askKeys(t, m, "review"), "/help")
+	m = askKeys(t, m, "enter")
+	askScreen(t, m, "Keys")
 }
 
 func TestShellFailedCommandShowsFailedRowAndChipOutput(t *testing.T) {

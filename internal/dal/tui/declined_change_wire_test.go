@@ -2,6 +2,7 @@ package tui
 
 import (
 	json "encoding/json/v2"
+	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -14,8 +15,17 @@ func TestDeclinedEditWireShowsEveryTargetAndReason(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &item); err != nil {
 		t.Fatal(err)
 	}
+	var live liveItem
+	live.Type, live.ID = rpc.KindFileChange, "p"
+	item = live.settle(item)
 	m := newTestModel(nil, Options{})
 	m.screen.width = 80
-	live := liveItem{Type: rpc.KindFileChange, ID: "p"}
-	assertContains(t, stripANSI(settledText(&m, live.settle(item))), "Declined notes.md: declined by decider judge: outside scope", "Declined next.md: declined by decider judge: outside scope")
+	const reason = "declined by decider judge: outside scope"
+	folded := strings.TrimSpace(stripANSI(settledText(&m, item)))
+	assertContains(t, folded, "Declined", "2 files", "notes.md", reason)
+	if strings.Contains(folded, "\n") || strings.Contains(folded, "next.md") {
+		t.Errorf("expected one folded row with only the first target, got %q", folded)
+	}
+	full := wrappedText(settledEntry(t, item, verbosityMedium))
+	assertContains(t, full, "Declined notes.md: "+reason, "Declined next.md: "+reason)
 }

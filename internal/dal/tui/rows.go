@@ -24,13 +24,10 @@ const (
 const maxReviewEntries = 1000
 
 const (
-	verbosityLow     = "low"
-	verbosityMedium  = "medium"
-	verbosityHigh    = "high"
-	verbosityFull    = "full"
-	diffPreviewLines = 24
-	outputTailLines  = 10
-	toolHeadLines    = 3
+	verbosityLow    = "low"
+	verbosityMedium = "medium"
+	verbosityHigh   = "high"
+	verbosityFull   = "full"
 )
 
 type printedMsg struct{}
@@ -60,10 +57,7 @@ type liveItem struct {
 	pendingCtl byte
 	text       []byte
 	output     []byte
-	tailBuf    []byte
-	tailHead   string
-	tailMark   int
-	tailSeeded bool
+	outputCut  bool
 	split      blockSplitter
 	blocks     int
 	streamTail string
@@ -71,80 +65,52 @@ type liveItem struct {
 	gapped     bool
 }
 
+func (l *liveItem) start(item rpc.Item) {
+	if item.Type == rpc.KindCommand && item.Output != "" {
+		l.output, l.pending, l.pendingCtl, l.outputCut = nil, nil, controlNone, false
+		l.streamCommand([]byte(item.Output))
+		item.Output = ""
+	}
+	l.Item = mergeItem(sanitizeItem(item), l.Item)
+}
+
+func (l *liveItem) streamCommand(raw []byte) {
+	out := l.appendStream(l.output, raw)
+	l.outputCut = l.outputCut || len(out) > streamTailBytes
+	l.output = capTailLine(out)
+	if len(out) > 2*streamTailBytes {
+		l.output = bytes.Clone(l.output)
+	}
+}
+
 func (l *liveItem) settle(final rpc.Item) rpc.Item {
-	l.Text += string(l.text)
-	l.Output += string(l.output)
-	return mergeItem(final, l.Item)
+	if final.Output != "" {
+		return mergeItem(final, l.Item)
+	}
+	if l.pendingCtl == controlNone && l.Type == rpc.KindCommand && len(l.pending) != 0 {
+		l.output = appendSanitized(l.output, l.pending)
+		l.outputCut = l.outputCut || len(l.output) > streamTailBytes
+		l.output = capTailLine(l.output)
+	}
+	return mergeItem(final, l.snapshot())
 }
 
 func (l *liveItem) tail() string {
-	switch l.Type {
-	case "commandExecution":
-		return strings.TrimSpace(l.streamTailLine(l.Output))
-	case "agentMessage":
+	if l.Type == rpc.KindAgent {
 		return strings.TrimSpace(l.streamTail)
 	}
-	return strings.TrimSpace(l.streamTailLine(l.Text))
-}
-
-func (l *liveItem) streamTailLine(prefix string) string {
-	if !l.tailSeeded {
-		l.tailHead = ""
-		if !strings.HasSuffix(prefix, "\n") {
-			l.tailHead = capTailString(lastLine(prefix))
-		}
-		l.tailSeeded = true
+	prefix, stream := l.Text, l.text
+	if l.Type == rpc.KindCommand {
+		prefix, stream = l.Output, l.output
 	}
-	l.syncTail()
-	trimmed := bytes.TrimRight(l.tailBuf, "\n")
-	if i := bytes.LastIndexByte(trimmed, '\n'); i >= 0 {
-		return string(capTailLine(trimmed[i+1:]))
+	last := bytes.TrimRight(capTailLine(stream), "\n")
+	if _, suffix, found := bytes.CutLast(last, []byte("\n")); found {
+		return string(bytes.TrimSpace(suffix))
 	}
-	if len(trimmed) == 0 {
-		if len(l.streamed()) > len(l.tailBuf) {
-			return ""
-		}
-		return l.tailHead
+	if len(stream) > streamTailBytes || strings.HasSuffix(prefix, "\n") {
+		return string(bytes.TrimSpace(last))
 	}
-	if len(l.streamed()) > len(l.tailBuf) {
-		return string(capTailLine(trimmed))
-	}
-	return capTailString(l.tailHead + string(trimmed))
-}
-
-func (l *liveItem) streamed() []byte {
-	if l.Type == "commandExecution" {
-		return l.output
-	}
-	return l.text
-}
-
-func (l *liveItem) syncTail() {
-	stream := l.streamed()
-	if len(stream) <= l.tailMark {
-		return
-	}
-	start := l.tailMark
-	if len(stream)-start > streamTailBytes {
-		start = len(stream) - streamTailBytes
-		for start < len(stream) && !utf8.RuneStart(stream[start]) {
-			start++
-		}
-	}
-	l.noteTail(stream[start:])
-	l.tailMark = len(stream)
-}
-
-func (l *liveItem) noteTail(frag []byte) {
-	if len(frag) >= streamTailBytes {
-		l.tailBuf = append(l.tailBuf[:0], alignHeadToRune(frag[len(frag)-streamTailBytes:])...)
-		return
-	}
-	l.tailBuf = append(l.tailBuf, frag...)
-	if len(l.tailBuf) > 2*streamTailBytes {
-		keep := alignHeadToRune(l.tailBuf[len(l.tailBuf)-streamTailBytes:])
-		l.tailBuf = append(l.tailBuf[:0], keep...)
-	}
+	return strings.TrimSpace(capTailString(lastLine(prefix) + string(last)))
 }
 
 func capTailLine(line []byte) []byte {
@@ -161,24 +127,36 @@ func alignHeadToRune(b []byte) []byte {
 	return b
 }
 
-func (l liveItem) snapshot() rpc.Item {
+func (l *liveItem) snapshot() rpc.Item {
 	item := l.Item
 	item.Text += string(l.text)
 	item.Output += string(l.output)
+	if item.Type == rpc.KindCommand && (l.outputCut || l.gapped) {
+		item.Text = "Earlier output unavailable"
+	}
 	return item
 }
 
 func (l *liveItem) activity() string {
+	if isAskItem(l.Item) {
+		return "Ask"
+	}
 	tail := l.tail()
-	if l.Type != "commandExecution" {
+	if l.Type != rpc.KindCommand {
 		return cmp.Or(tail, activityLabel(l.Item))
 	}
 	return strings.Join(slices.DeleteFunc([]string{activityLabel(l.Item), tail}, func(s string) bool { return s == "" }), " · ")
 }
 
 func lastLine(text string) string {
-	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
+	if _, line, ok := strings.CutLast(strings.TrimRight(text, "\n"), "\n"); ok {
+		return strings.TrimSpace(line)
+	}
+	return strings.TrimSpace(text)
+}
+
+func isAskItem(item rpc.Item) bool {
+	return item.Type == rpc.KindDynamic && item.Tool == "ask"
 }
 
 func isAdvisorItem(item rpc.Item) bool {
@@ -197,18 +175,23 @@ func (m *model) commitFull(key string, lines, full []string) {
 }
 
 func (m *model) queueRows(lines []string) {
-	root := m.linkRoot()
-	if len(m.out.held) > 0 {
-		m.out.held = append(m.out.held, heldCommit{lines: lines, root: root})
-		return
-	}
-	m.appendPending(lines, root)
+	m.queueCommit(heldCommit{lines: lines})
 }
 
-func (m *model) appendPending(lines []string, root string) {
-	for _, text := range lines {
+func (m *model) queueCommit(commit heldCommit) {
+	commit.root = m.linkRoot()
+	if len(m.out.held) > 0 {
+		m.out.held = append(m.out.held, commit)
+		return
+	}
+	m.appendPending(commit)
+}
+
+func (m *model) appendPending(commit heldCommit) {
+	for _, text := range commit.lines {
 		for line := range strings.SplitSeq(text, "\n") {
-			m.out.pending = append(m.out.pending, pendingRow{text: line, root: root})
+			m.out.pending = append(m.out.pending, pendingRow{text: line, root: commit.root, summary: commit.summary})
+			commit.summary = nil
 		}
 	}
 }
@@ -220,6 +203,9 @@ func (m *model) keepEntry(key string, full []string) bool {
 	m.out.printed[key] = struct{}{}
 	m.out.entries = append(m.out.entries, newEntry(key, full))
 	m.trimEntries()
+	if m.review != nil {
+		m.settleReviewEntry(key)
+	}
 	return true
 }
 
@@ -248,17 +234,13 @@ func (m *model) settleItem(key string, item rpc.Item, children []string) {
 		return
 	}
 	item = sanitizeItem(item)
-	level := m.screen.level()
-	if level == verbosityLow && groupedItem(item) {
-		if m.keepEntry(key, withAttachments(item, m.renderSettled(item, children, verbosityFull))) {
-			m.live.group = append(m.live.group, item)
-		}
+	if isToolItem(item) {
+		m.commitTool(key, item, children)
 		return
 	}
-	m.flushGroup()
-	printed := m.renderSettled(item, children, level)
+	printed := m.renderSettled(item, children, m.screen.level())
 	full := printed
-	if levelSensitive(item) {
+	if item.Type != rpc.KindAgent && item.Type != rpc.KindUser {
 		full = m.renderSettled(item, children, verbosityFull)
 	}
 	m.commitFull(key, printed, withAttachments(item, full))
@@ -281,6 +263,7 @@ func attachmentLines(item rpc.Item) []string {
 		out = append(out, rowGutter+imageText(image))
 	}
 	if spill := item.Spill; spill != nil {
+		out = append(out, rowGutter+"Full output unavailable in this review")
 		out = append(out, rowGutter+"full output spilled to "+sanitizeText(spill.Path)+" · "+byteText(spill.Bytes)+" · sha256 "+sanitizeText(spill.SHA256))
 	}
 	return out
@@ -303,54 +286,65 @@ func byteText(n int64) string {
 }
 
 func itemKey(threadID, turnID, itemID string) string {
-	return "item:" + threadID + ":" + turnID + ":" + itemID
+	return "item:" + itemScope(threadID) + ":" + itemScope(turnID) + ":" + itemID
+}
+
+func itemScope(id string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(id, "%", "%25"), ":", "%3A")
 }
 
 func silentTodo(item rpc.Item) bool {
 	return item.Type == "dynamicToolCall" && item.Tool == "todo" && item.Status == "completed"
 }
 
-func groupedItem(item rpc.Item) bool {
-	return item.Status == "completed" && isToolItem(item)
+type askRecord struct {
+	count      int
+	resolution string
 }
 
-func levelSensitive(item rpc.Item) bool {
-	return item.Type != "agentMessage" && item.Type != "userMessage"
-}
-
-func (m *model) flushGroup() {
-	if len(m.live.group) == 0 {
+func (m *model) noteAskResolution(card *questionCard, resolution string) {
+	p := card.params
+	key := itemKey(card.threadID, p.TurnID, p.ItemID)
+	if _, printed := m.out.printed[key]; printed || card.threadID != m.thread.id || m.otherTurn(p.TurnID) {
 		return
 	}
-	summary := groupSummary(m.live.group)
-	m.live.group = nil
-	m.live.groupN++
-	m.commit(fmt.Sprintf("group:%s:%d", m.thread.turnID, m.live.groupN), append(m.gutterRows(summary, m.dimText), ""))
+	if m.live.asks == nil {
+		m.live.asks = make(map[string]askRecord)
+	}
+	m.live.asks[key] = askRecord{len(p.Questions), resolution}
 }
 
-func groupSummary(items []rpc.Item) string {
-	var commands, files, calls int
-	for _, item := range items {
-		switch item.Type {
-		case "commandExecution":
-			commands++
-		case "fileChange":
-			files += max(1, len(item.Changes))
-		default:
-			calls++
+func (m *model) askFact(key string) askRecord {
+	if fact, ok := m.live.asks[key]; ok {
+		return fact
+	}
+	for _, open := range m.approvals {
+		card := open.card
+		if card != nil && key == itemKey(card.threadID, card.params.TurnID, card.params.ItemID) {
+			return askRecord{count: len(card.params.Questions)}
 		}
 	}
-	var parts []string
-	if commands > 0 {
-		parts = append(parts, "Ran "+pluralText(commands, "command"))
+	return askRecord{}
+}
+
+func (m *model) askRow(key string, item rpc.Item) row {
+	fact := m.askFact(key)
+	r := row{label: "Ask", state: cmp.Or(statusWords[item.Status], "Unknown")}
+	if fact.count > 0 {
+		r.subject = pluralText(fact.count, "question")
+		if fact.resolution == "" && item.Status == rpc.StatusInProgress {
+			r.state = "Waiting"
+		}
 	}
-	if files > 0 {
-		parts = append(parts, "edited "+pluralText(files, "file"))
+	switch fact.resolution {
+	case "answered":
+		r.subject += " · answered"
+	case "cancelled":
+		r.subject += " · dismissed"
+	case "interrupted", "timedOut", "declined":
+		r.state = statusWord(fact.resolution)
 	}
-	if calls > 0 {
-		parts = append(parts, "called "+pluralText(calls, "tool"))
-	}
-	return strings.Join(parts, " · ")
+	return r
 }
 
 func pluralText(n int, word string) string {
@@ -729,27 +723,22 @@ type row struct {
 	body      []string
 	dimBody   bool
 	detail    []string
+
+	diagnostic string
 }
 
 func (m *model) renderRow(r row) []string {
 	s := &m.screen
 	width := terminalWidth(s.width)
-	label := m.rowLabel(r.label)
-	state := m.rowState(r.state)
-	meta := m.rowMeta(r)
-	if meta != "" {
-		meta = s.pad(meta, rowMetaCells)
-	}
-	duration := ""
-	if r.duration != "" {
-		duration = s.padLeft(s.theme.paint(roleDim, r.duration), rowDurationCells)
-	}
-	subjectWidth := max(0, width-rowLeadCells-s.cells(state)-s.cells(label)-s.cells(meta)-s.cells(duration))
-	subject := s.fit(r.subject, subjectWidth)
-	if meta != "" || duration != "" {
+	lead := s.pad(m.rowMark(r.mark), rowLeadCells) + m.rowState(r.state) + m.rowLabel(r.label)
+	room := max(0, width-s.cells(lead))
+	suffix := m.rowSuffix(r, room)
+	subjectWidth := max(0, room-s.cells(suffix))
+	subject := s.rowSubject(r, subjectWidth)
+	if suffix != "" {
 		subject = s.pad(subject, subjectWidth)
 	}
-	head := s.pad(m.rowMark(r.mark), rowLeadCells) + state + label + subject + meta + duration
+	head := lead + subject + suffix
 	out := []string{strings.TrimRight(s.fit(head, width), " ")}
 	if subjectCut(s, r, subjectWidth) {
 		out = append(out, m.bodyRows(r.detail, false)...)

@@ -262,23 +262,28 @@ func isListMarker(text string) bool {
 	return digits > 0 && digits+1 < len(trimmed) && (trimmed[digits] == '.' || trimmed[digits] == ')') && trimmed[digits+1] == ' '
 }
 
-func (m *model) streamAnswer(threadID string, item *liveItem, raw []byte) {
-	if item.pendingCtl != controlNone {
-		raw = item.discardControl(raw)
+func (l *liveItem) appendStream(dst, raw []byte) []byte {
+	if l.pendingCtl != controlNone {
+		raw = l.discardControl(raw)
 		if len(raw) == 0 {
-			return
+			return dst
 		}
 	}
+	if len(l.pending) != 0 {
+		raw = append(l.pending, raw...)
+		l.pending = raw
+	}
+	safe := streamSafeLen(raw)
+	dst = appendSanitized(dst, raw[:safe])
+	l.setPending(raw[safe:])
+	return dst
+}
+
+func (m *model) streamAnswer(threadID string, item *liveItem, raw []byte) {
 	before := len(item.text)
-	if len(item.pending) == 0 {
-		safe := streamSafeLen(raw)
-		item.text = appendSanitized(item.text, raw[:safe])
-		item.setPending(raw[safe:])
-	} else {
-		item.pending = append(item.pending, raw...)
-		safe := streamSafeLen(item.pending)
-		item.text = appendSanitized(item.text, item.pending[:safe])
-		item.setPending(item.pending[safe:])
+	item.text = item.appendStream(item.text, raw)
+	if len(item.text) == before {
+		return
 	}
 	item.gapped = item.gapped || (m.live.caughtUp != "" && item.turnID == m.live.caughtUp)
 	final, tail := item.split.Feed(string(item.text[before:]))
@@ -533,7 +538,6 @@ func (m *model) settleAnswer(item rpc.Item) {
 	if _, seen := m.out.printed[itemKey(m.thread.id, m.thread.turnID, item.ID)]; seen {
 		return
 	}
-	m.flushGroup()
 	settled := liveItem{
 		turnID: m.thread.turnID,
 		ID:     item.ID,

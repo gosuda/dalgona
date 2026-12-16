@@ -21,8 +21,8 @@ func correctionWarning(threadID, requestID, field string) notificationMsg {
 		`: disallowed_control","requestId":"`+requestID+`","reason":"disallowed_control","field":"`+field+`"}`))
 }
 
-func requestResolved(threadID, resolution string) notificationMsg {
-	return newNotification("serverRequest/resolved", []byte(`{"threadId":"`+threadID+`","requestId":"req-1","resolution":"`+resolution+`"}`))
+func requestResolved(threadID, requestID, resolution string) notificationMsg {
+	return newNotification("serverRequest/resolved", []byte(`{"threadId":"`+threadID+`","requestId":"`+requestID+`","resolution":"`+resolution+`"}`))
 }
 
 func openQuestionWith(t *testing.T, client caller, data string) (model, chan requestAnswer) {
@@ -101,7 +101,7 @@ func TestQuestionSubmitKeepsCardReadOnlyUntilResolved(t *testing.T) {
 	assertSentCard(t, m, "after keys on the sent card")
 	assertQuestionUnsent(t, answer)
 	assertField(t, m, "", "keys on the sent card")
-	m, _ = drive(t, m, requestResolved("t1", "answered"))
+	m, _ = drive(t, m, requestResolved("t1", "req-1", "answered"))
 	if len(m.approvals) != 0 {
 		t.Fatalf("resolution left the card open: %#v", m.approvals)
 	}
@@ -208,7 +208,7 @@ func TestQuestionWarningWithoutOpenSentRequestChangesNothing(t *testing.T) {
 		t.Parallel()
 		m, answer := submitFreeText(t, new(fakeCaller))
 		_ = answerJSON(t, answer)
-		m, _ = drive(t, m, requestResolved("t1", "answered"))
+		m, _ = drive(t, m, requestResolved("t1", "req-1", "answered"))
 		m, _ = drive(t, m, correctionWarning("t1", "req-1", "answers.q1.answers[0]"))
 		if len(m.approvals) != 0 {
 			t.Fatalf("stale warning reopened the resolved card: %#v", m.approvals)
@@ -247,8 +247,8 @@ func TestQuestionTimeoutKeepsItsOwnRow(t *testing.T) {
 	t.Parallel()
 	m, answer := submitFreeText(t, new(fakeCaller))
 	_ = answerJSON(t, answer)
-	m, _ = drive(t, m, requestResolved("t1", "timedOut"))
-	m, _ = drive(t, m, requestResolved("t1", "timedOut"))
+	m, _ = drive(t, m, requestResolved("t1", "req-1", "timedOut"))
+	m, _ = drive(t, m, requestResolved("t1", "req-1", "timedOut"))
 	rows := assertEntries(t, m, "Why", "Why: Local submission #1: because", "Why: Timed out")
 	if rows[0].key == rows[1].key {
 		t.Fatalf("timeout row reuses the submission key %q", rows[0].key)
@@ -261,11 +261,11 @@ func TestQuestionTimeoutKeepsItsOwnRow(t *testing.T) {
 func TestRequestResolvedClosesOnlyTheMatchingThread(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, requestResolved("t2", "answered"))
+	m, _ = drive(t, m, requestResolved("t2", "req-1", "answered"))
 	if len(m.approvals) != 1 {
 		t.Fatal("a resolution for another thread closed the card")
 	}
-	m, _ = drive(t, m, requestResolved("t1", "answered"))
+	m, _ = drive(t, m, requestResolved("t1", "req-1", "answered"))
 	if len(m.approvals) != 0 {
 		t.Fatal("the matching resolution left the card open")
 	}

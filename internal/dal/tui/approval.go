@@ -52,7 +52,7 @@ func (m *model) resetArm(item *approval) {
 }
 
 func (m *model) needsApprovalArm(open approval) bool {
-	if open.card != nil || open.armedAt.IsZero() || open.armedAt.Equal(open.armScheduled) {
+	if open.card != nil && open.card.ask == nil || open.armedAt.IsZero() || open.armedAt.Equal(open.armScheduled) {
 		return false
 	}
 	return !open.steer || !m.canSteerApproval()
@@ -130,8 +130,12 @@ func (m *model) scheduleApprovalArm() tea.Cmd {
 	return m.conn.link.scope(tea.Tick(wait, func(time.Time) tea.Msg { return approvalArmedMsg{} }))
 }
 
+func (m *model) hasDecision() bool {
+	return len(m.approvals) > 0 || m.confirm != nil
+}
+
 func (m *model) rearmOpenDecision() {
-	if len(m.approvals) > 0 && (m.approvals[0].card == nil || !m.approvals[0].card.typing) {
+	if len(m.approvals) > 0 && !m.typingAnswer() && !m.editingAsk() {
 		m.resetArm(&m.approvals[0])
 	}
 	if m.confirm != nil {
@@ -141,21 +145,28 @@ func (m *model) rearmOpenDecision() {
 
 func (m *model) armDecision(item *approval) {
 	m.resetArm(item)
-	if item.card == nil && m.canSteerApproval() && m.composerHasDraft() {
-		item.steer = true
+	if item.card != nil {
+		item.steer = item.card.ask != nil && m.canSteerInDock() && m.composerHasDraft()
+		return
 	}
+	item.steer = m.canSteerApproval() && m.composerHasDraft()
 }
 
 func (m *model) composerHasDraft() bool {
-	return !textinput.Blank(m.input.composer.Value()) || len(m.input.composer.images()) > 0 || len(m.input.composer.chips) > 0
+	draft := m.input.draft()
+	return len(draft.chips) != 0 || !textinput.Blank(draft.Value())
+}
+
+func (m *model) canSteerInDock() bool {
+	return m.confirm == nil && m.list == nil && m.help == nil && m.settings == nil && m.login == nil && m.info == nil
 }
 
 func (m *model) canSteerApproval() bool {
-	return m.review == nil && m.confirm == nil && m.list == nil && m.help == nil && m.settings == nil && m.login == nil && m.info == nil
+	return m.review == nil && m.canSteerInDock()
 }
 
 func (m *model) approvalSteerable() bool {
-	return len(m.approvals) > 0 && m.approvals[0].card == nil && m.canSteerApproval()
+	return m.input.panelDraft == nil && len(m.approvals) > 0 && m.approvals[0].card == nil && m.canSteerApproval()
 }
 
 func (m *model) applyRequest(msg serverRequestMsg) tea.Cmd {
@@ -225,6 +236,7 @@ func (m *model) applyPatchUpdated(params jsontext.Value) error {
 	if event.ThreadID == m.thread.id {
 		if index, ok := m.live.byID[event.ItemID]; ok {
 			m.live.items[index].Changes = changes
+			m.refreshToolReview(&m.live.items[index])
 		}
 	}
 	return nil
@@ -264,6 +276,11 @@ func (m *model) applyRequestResolved(params jsontext.Value) error {
 	card := m.approvals[index].card
 	m.dropApproval(index)
 	if card != nil {
+		m.noteAskResolution(card, event.Resolution)
+		if card.ask != nil {
+			m.noticef("%s", askResolution(event.Resolution))
+			return nil
+		}
 		m.noticef("%s", questionResolvedNotice(event.Resolution, card.attempts > 0))
 		if event.Resolution == "timedOut" {
 			m.commit(card.entryKey("question-status")+":timedOut", append(m.gutterRows(strings.Join(card.statusLines("Timed out"), "\n"), nil), ""))
@@ -411,6 +428,9 @@ func approvalKind(method string) string {
 }
 
 func (m *model) approvalLines(current approval, full bool) []string {
+	if current.card != nil && current.card.ask != nil {
+		return []string{"Ask · " + pluralText(len(current.card.params.Questions), "question") + " · Waiting"}
+	}
 	var lines []string
 	if current.threadID != m.thread.id {
 		lines = append(lines, "From thread "+textinput.Escaped(current.threadID))

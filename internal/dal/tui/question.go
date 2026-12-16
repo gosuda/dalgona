@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -29,6 +30,8 @@ type questionCard struct {
 	threadID  string
 	requestID string
 	params    rpc.ToolRequestUserInputParams
+	ask       *askPages
+	deadline  time.Time
 	text      []questionText
 	answer    chan requestAnswer
 	index     int
@@ -43,6 +46,7 @@ type questionCard struct {
 
 type questionText struct {
 	header, question               string
+	context, placeholder           string
 	labels, descriptions, previews []string
 }
 
@@ -66,6 +70,7 @@ func projectQuestion(q rpc.ToolRequestUserInputQuestion) questionText {
 		header = defaultQuestionHeader(q.Kind)
 	}
 	shown := questionText{header: header, question: textinput.DisplayLine(q.Question)}
+	shown.context, shown.placeholder = textinput.DisplayBlock(q.Context), textinput.DisplayLine(q.Placeholder)
 	labels := make([]string, len(q.Options))
 	for j, o := range q.Options {
 		labels[j] = o.Label
@@ -521,6 +526,9 @@ type hintSet struct {
 func (h hintSet) shown(widths [questionSegments]int, join, room, maxLines int) int {
 	shown := 1 << questionHintCount
 	for _, i := range h.priority {
+		if widths[i] == 0 {
+			continue
+		}
 		if _, lines := hintBreaks(widths, shown|1<<i, join, room); lines <= maxLines {
 			shown |= 1 << i
 		}
@@ -557,7 +565,7 @@ func (c *questionCard) hintLines(s *screenState, hue, width, maxLines int) []str
 	priority := c.hintPriority()
 	set := hintSet{priority: priority[:], texts: [questionSegments]string{
 		hintMove:          "↑/↓ move",
-		hintPick:          "1-7 pick",
+		hintPick:          c.digitHint(),
 		hintToggle:        "Space toggle",
 		hintChoose:        "Enter choose",
 		hintNext:          "Tab next",
@@ -623,9 +631,6 @@ func (c *questionCard) optionLine(s *screenState, width, j int) string {
 	q := c.index
 	question := c.params.Questions[q]
 	text := fmt.Sprintf("%d. %s", j+1, c.text[q].labels[j])
-	if j == 0 {
-		text += "  " + s.dockTheme().paintBold(roleAccentText, "Recommended")
-	}
 	prefix := cardRail(s)
 	if c.cursor[q] == j {
 		prefix = cursorRail(s)
@@ -640,7 +645,7 @@ func optionMark(multi, picked bool) string {
 	case multi:
 		return "[ ]"
 	case picked:
-		return "(•)"
+		return "(x)"
 	}
 	return "( )"
 }
@@ -725,21 +730,8 @@ func scrollOptions(options []string, cursor, avail int, s *screenState, width in
 	return body
 }
 
-func decodeQuestion(params jsontext.Value) (rpc.ToolRequestUserInputParams, error) {
-	request, err := decodeParams[rpc.ToolRequestUserInputParams](params)
-	if err != nil {
-		return request, fmt.Errorf("decode question: %w", err)
-	}
-	for i, question := range request.Questions {
-		if question.ID == "" {
-			return request, fmt.Errorf("decode question: question %d has no id", i+1)
-		}
-	}
-	return request, nil
-}
-
 func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
-	params, err := decodeQuestion(msg.params)
+	params, err := rpc.DecodeInputOffer(msg.params)
 	if err != nil {
 		msg.answer <- requestAnswer{err: err}
 		m.errorf("Question request failed: %s. Reconnect and retry the turn.", failureCause(err))
@@ -753,12 +745,17 @@ func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
 		return nil
 	}
 	if open := m.openQuestion(params.ThreadID, msg.requestID); open != nil {
-		open.answer, open.sent = msg.answer, false
+		open.answer = msg.answer
+		if open.ask == nil {
+			open.sent = false
+		}
 		return nil
 	}
 	card := newQuestionCard(params, msg.requestID, msg.answer)
 	item := approval{method: msg.method, requestID: msg.requestID, threadID: card.threadID, itemID: params.ItemID, card: card}
-	if len(m.approvals) == 0 {
+	if params.Structured() {
+		card.startAsk(cmp.Or(msg.receivedAt, m.now()))
+	} else if len(m.approvals) == 0 {
 		m.resetQuestionField(card)
 	}
 	m.enqueueApproval(item)
@@ -797,6 +794,15 @@ func (m *model) applyAnswerWarning(params jsontext.Value) error {
 	if card == nil || !card.sent {
 		return nil
 	}
+	if card.ask != nil {
+		m.correctStructuredAsk(card, event)
+		return nil
+	}
+	m.correctBasicAnswer(card, event)
+	return nil
+}
+
+func (m *model) correctBasicAnswer(card *questionCard, event rpc.WarningNotification) {
 	card.reopen(event.Field)
 	if m.approvals[0].card == card && card.typing {
 		m.input.field = typedField(card.typed[card.index])
@@ -805,7 +811,6 @@ func (m *model) applyAnswerWarning(params jsontext.Value) error {
 		m.approvals[0].armedAt = m.now()
 	}
 	m.errorf("Answer not accepted: %s; edit it and submit again", event.Message)
-	return nil
 }
 
 func questionResolvedNotice(resolution string, sent bool) string {
@@ -826,6 +831,11 @@ func questionResolvedNotice(resolution string, sent bool) string {
 }
 
 func (m *model) questionLines(width, rows int) []string {
+	if m.activeAsk() != nil {
+		now := m.now()
+		view := m.askLayout(width, rows, now)
+		return view.lines(now)
+	}
 	return m.approvals[0].card.view(&m.screen, threadHue(m.thread.id), rows, width)
 }
 
@@ -847,6 +857,12 @@ func (m *model) answerQuestionKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	armed := m.decisionArmed(m.approvals[0].armedAt)
+	if card.ask != nil {
+		if card.ask.edit == "" && (m.input.exitPrefix != "" || card.askWaiting(m.now())) {
+			return nil
+		}
+		return m.structuredQuestionKey(card, msg, armed)
+	}
 	if card.typing {
 		return m.typeArmedQuestionKey(card, msg, armed)
 	}

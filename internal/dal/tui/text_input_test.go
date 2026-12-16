@@ -96,10 +96,10 @@ func TestQuestionLabelsStayDistinctAndSendTheirSource(t *testing.T) {
 	for key, want := range map[rune]string{'2': "Yes\u200b", '3': "\x1b[1mBold"} {
 		m, answer := openQuestion(t, data)
 		view := strings.Join(m.questionLines(60, 13), "\n")
-		for _, shown := range []string{"1. Yes  Recommended", "2. Yes<U+200B>", "3. Bold"} {
+		for _, shown := range []string{"1. Yes", "2. Yes<U+200B>", "3. Bold"} {
 			assertContains(t, stripANSI(view), shown)
 		}
-		if strings.Contains(view, "\x1b[1mBold") || strings.Contains(view, "\u200b") {
+		if strings.Contains(view, "Recommended") || strings.Contains(view, "\x1b[1mBold") || strings.Contains(view, "\u200b") {
 			t.Fatalf("view kept a hidden difference raw: %q", view)
 		}
 		m, _ = drive(t, m, press(key, 0, string(key)))
@@ -212,13 +212,20 @@ func TestQuestionRefusesAnOfferedLabelThatFailsTheTextCheck(t *testing.T) {
 	data := `{"threadId":"t1","turnId":"turn-1","itemId":"call-q","isBlocking":true,"questions":[` +
 		`{"id":"q1","header":"Pick","question":"Which?","isOther":false,"isSecret":false,"multiSelect":false,` +
 		`"options":[{"label":"a\u0000b","description":""},{"label":"No","description":""}]}]}`
-	m, answer := openQuestion(t, data)
-	m, _ = drive(t, m, press('1', 0, "1"))
-	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	card := m.approvals[0].card
-	if len(answer) != 0 || card.sent || card.attempts != 0 || m.notice != "Answer not sent: invalid text: answer: disallowed_control; edit the answer and submit again" {
-		t.Fatalf("NUL label: %d sent, card sent %v after %d attempts, notice %q", len(answer), card.sent, card.attempts, m.notice)
+	answer := make(chan requestAnswer, 1)
+	m, _ := drive(t, newTestModel(nil, Options{}), questionRequest(answer, data))
+	if len(m.approvals) != 0 || !m.noticeError || !strings.Contains(m.notice, "NUL") {
+		t.Fatalf("invalid offer produced %d cards, notice %q", len(m.approvals), m.notice)
 	}
+	select {
+	case response := <-answer:
+		if response.value != nil || response.err == nil || !strings.Contains(response.err.Error(), "NUL") {
+			t.Fatalf("NUL offer returned an answer instead of a refusal: %#v", response)
+		}
+	default:
+		t.Fatal("NUL offer left the request pending")
+	}
+	assertQuestionUnsent(t, answer)
 }
 
 const inputCorpusPath = "../../../docs/dal/spec/input-text-cases.json"

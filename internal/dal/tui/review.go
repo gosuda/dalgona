@@ -63,6 +63,7 @@ type reviewState struct {
 	wrapWidth   int
 	wrapMethod  ansi.Method
 	live        *entry
+	calls       []entry
 }
 
 func (r *reviewState) markItermDirty() {
@@ -91,7 +92,22 @@ func (m *model) openReview() {
 		return
 	}
 	m.review = &reviewState{live: live}
+	m.openCallEntries(live)
 	m.setReviewEntry(len(m.reviewEntries()) - 1)
+}
+
+func (m *model) openCallEntries(live *entry) {
+	if live == nil || !strings.HasPrefix(live.key, "item:") {
+		return
+	}
+	m.review.live = nil
+	for i := range m.live.items {
+		item := &m.live.items[i]
+		if isToolItem(item.Item) && itemKey(m.thread.id, item.turnID, item.ID) != live.key {
+			m.review.calls = append(m.review.calls, m.liveToolEntry(item))
+		}
+	}
+	m.review.calls = append(m.review.calls, *live)
 }
 
 func (m *model) closeReview() {
@@ -121,6 +137,10 @@ func (m *model) liveEntry() *entry {
 			continue
 		}
 		live := &m.live.items[i]
+		if isToolItem(live.Item) {
+			snapshot := m.liveToolEntry(live)
+			return &snapshot
+		}
 		item := sanitizeItem(live.snapshot())
 		snapshot := newEntry("live:"+item.ID, withAttachments(item, m.renderSettled(item, live.children, verbosityFull)))
 		return &snapshot
@@ -128,11 +148,52 @@ func (m *model) liveEntry() *entry {
 	return nil
 }
 
+func (m *model) liveToolEntry(live *liveItem) entry {
+	key := itemKey(m.thread.id, live.turnID, live.ID)
+	item := live.snapshot()
+	if isAskItem(item) {
+		return newEntry(key, m.renderRow(m.askRow(key, item)))
+	}
+	return newEntry(key, withAttachments(item, m.renderSettled(item, live.children, verbosityFull)))
+}
+
+func (m *model) refreshToolReview(live *liveItem) {
+	r := m.review
+	if r == nil || len(r.calls) == 0 {
+		return
+	}
+	key := itemKey(m.thread.id, live.turnID, live.ID)
+	for i := range r.calls {
+		if r.calls[i].key != key {
+			continue
+		}
+		r.calls[i] = m.liveToolEntry(live)
+		if r.entryKey == key {
+			m.fitReview()
+		}
+		return
+	}
+}
+
+func (m *model) settleReviewEntry(key string) {
+	r := m.review
+	r.calls = slices.DeleteFunc(r.calls, func(e entry) bool { return e.key == key })
+	if r.index >= len(m.out.entries)-1 || len(m.out.entries) == maxReviewEntries {
+		m.fitReview()
+	}
+}
+
 func (m *model) reviewEntries() []entry {
-	if m.review == nil || m.review.live == nil {
+	if m.review == nil {
 		return m.out.entries
 	}
-	return append(slices.Clone(m.out.entries), *m.review.live)
+	if m.review.live != nil {
+		return append(slices.Clone(m.out.entries), *m.review.live)
+	}
+	if len(m.review.calls) != 0 {
+		return slices.Concat(m.out.entries, m.review.calls)
+	}
+	return m.out.entries
 }
 
 func (m *model) setReviewEntry(index int) {
@@ -159,6 +220,9 @@ func (m *model) fitReview() {
 	if r.entryKey != "" {
 		if idx := slices.IndexFunc(entries, func(e entry) bool { return e.key == r.entryKey }); idx >= 0 {
 			r.index = idx
+		} else if entries[0].key == droppedEntryKey {
+			r.index = 0
+			r.top = reviewPos{}
 		}
 	}
 	r.index = min(max(r.index, 0), len(entries)-1)

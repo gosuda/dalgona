@@ -138,7 +138,7 @@ func childBackHeaderRow(s *screenState, parent string, width int) string {
 }
 
 func (m *model) panelOpen() bool {
-	return m.machines != nil || len(m.approvals) > 0 || m.confirm != nil || m.list != nil || m.settings != nil || m.login != nil || m.help != nil || m.info != nil
+	return m.machines != nil || m.hasDecision() || m.list != nil || m.settings != nil || m.login != nil || m.help != nil || m.info != nil
 }
 
 func (m *model) inputRows(width, limit, popupLimit int) ([]string, int, int) {
@@ -161,6 +161,9 @@ func (m *model) pickerOpen() bool {
 }
 
 func (m *model) textMode() inputMode {
+	if m.panelCommandFocused() {
+		return inputPrompt
+	}
 	if m.typingAnswer() {
 		return inputAnswer
 	}
@@ -207,6 +210,12 @@ func (m *model) promptGlyph() string {
 }
 
 func (m *model) panelInputLine(width int) (string, int) {
+	if card := m.activeAsk(); card != nil && !m.panelCommandFocused() {
+		if card.ask.edit != "" && !m.approvals[0].steer {
+			return m.askFieldLine(card, width)
+		}
+		return m.draftLine(width)
+	}
 	switch mode := m.textMode(); mode {
 	case inputPrompt, inputShell:
 		return m.draftLine(width)
@@ -356,6 +365,9 @@ func stateWord(state string, lastTurn time.Duration) string {
 
 func (m *model) liveRow() string {
 	width := terminalWidth(m.screen.width)
+	if status := m.askLiveStatus(); status != "" {
+		return m.screen.fit(m.screen.dockTheme().paint(roleDim, status), width)
+	}
 	hinted := m.hint.text != ""
 	fields := m.rowFields(width, hinted)
 	gap := m.liveGap(fields, width, hinted)
@@ -642,15 +654,32 @@ func (m *model) noticeLine() string {
 	return strings.ReplaceAll(m.notice, "\n", " · ")
 }
 
-func (m *model) activity() string {
-	if len(m.approvals) > 0 && m.approvals[0].card != nil {
-		if m.approvals[0].card.sent {
-			return "Waiting for the server"
-		}
+func (m *model) decisionActivity() string {
+	card := m.approvals[0].card
+	switch {
+	case card == nil:
+		return "Waiting for your approval"
+	case card.askWaiting(m.now()):
+		return askWaitStatus
+	case card.sent:
+		return "Waiting for the server"
+	default:
 		return "Waiting for your answer"
 	}
-	if len(m.approvals) > 0 || m.thread.state == stateAwaitingApproval {
-		return "Waiting for your approval"
+}
+
+func (m *model) activity() string {
+	if queued := m.queuedAsks(); queued != "" {
+		return queued
+	}
+	if len(m.approvals) > 0 {
+		return m.decisionActivity()
+	}
+	switch m.thread.state {
+	case stateAwaitingApproval:
+		return "Waiting for approval"
+	case stateAwaitingInput:
+		return "Waiting for an answer"
 	}
 	if left, ok := m.retryRemaining(); ok {
 		return retryLine(left)

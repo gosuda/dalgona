@@ -406,21 +406,23 @@ func TestDiagramResultAfterThreadSwitchPrintsOnce(t *testing.T) {
 		run.waitFor(t, "the key echoed after the thread switch", func(_, s string) bool {
 			return strings.Contains(s, "› k")
 		})
-		if all := run.history() + run.screen(); strings.Contains(all, "other-output") {
+		if all := run.history() + run.screen(); strings.Contains(all, "echo other") || strings.Contains(all, "other-output") {
 			t.Fatalf("the other thread printed before the diagram of the first thread:\n%s", all)
 		}
 		run.release()
 		run.waitFor(t, "the card and the other thread printed", func(h, s string) bool {
-			return strings.Contains(h+s, "ART-TWO") && strings.Contains(h+s, "other-output")
+			return strings.Contains(h+s, "ART-TWO") && strings.Contains(h+s, "echo other")
 		})
 		run.send(renderedMsg{key: "block:t1:a1:0", lines: []string{"STALE-DUPLICATE"}})
 		run.quiet()
 		time.Sleep(time.Second)
 		run.quiet()
-		printedOrder(t, run.history(), run.screen(), diagramCard, "ART-TWO", "other-output")
-		if all := run.history() + run.screen(); strings.Contains(all, "STALE-DUPLICATE") {
-			t.Fatalf("a second result for one diagram printed:\n%s", all)
+		printedOrder(t, run.history(), run.screen(), diagramCard, "ART-TWO", "echo other")
+		if all := run.history() + run.screen(); strings.Contains(all, "STALE-DUPLICATE") || strings.Contains(all, "other-output") {
+			t.Fatalf("duplicate diagram or expanded command output in scrollback:\n%s", all)
 		}
+		run.send(press('o', tea.ModCtrl, ""))
+		run.waitFor(t, "resumed command output in review", func(_, screen string) bool { return strings.Contains(screen, "other-output") })
 	})
 }
 

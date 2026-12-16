@@ -226,6 +226,30 @@ func TestMouseQuestionOptions(t *testing.T) {
 	}
 }
 
+func TestReviewCommandKeepsMouseActionsWithTheirVisibleOwner(t *testing.T) {
+	t.Parallel()
+	m, answer := openQuestion(t, questionParamsJSON)
+	m, _ = drive(t, m, press(tea.KeyF6, 0, ""))
+	m = askKeys(t, m, "down")
+	sqlite := clickText(t, m, "SQLite")
+
+	m = typeKeys(t, askKeys(t, m, "review"), "/exit")
+	m, _ = drive(t, m, sqlite)
+	if m.quitting {
+		t.Fatal("clicking SQLite ran /exit without Enter")
+	}
+	assertComposerValue(t, m.input.composer, "/exit")
+	assertQuestionUnsent(t, answer)
+
+	m = askKeys(t, m, "esc")
+	m = askKeys(t, armModel(m), "enter")
+	m, _ = drive(t, m, clickText(t, m, "Export"))
+	askKeys(t, m, "s")
+	if got := sentAnswer(t, answer); got != `{"answers":{"q1":{"answers":["Postgres"]},"q2":{"answers":["Export"]}}}` {
+		t.Fatalf("resumed selection and click sent %s, want Postgres and Export", got)
+	}
+}
+
 func TestMouseBandAndSettings(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(&fakeCaller{}, Options{Model: "sample", Approval: "ask"})

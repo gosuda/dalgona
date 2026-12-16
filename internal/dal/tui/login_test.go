@@ -275,6 +275,50 @@ func TestLoginPanelManualCodeSubmitsPastedRedirectAndCode(t *testing.T) {
 	}
 }
 
+func TestReviewCommandKeepsActiveLoginField(t *testing.T) {
+	t.Parallel()
+	const link = "https://auth.example.test/start"
+	caller := new(fakeCaller)
+	m := openLoginPanel(t, caller, "chatgpt")
+	enter := press(tea.KeyEnter, 0, "")
+	m = pressKeys(t, m, press(tea.KeyDown, 0, ""), enter)
+	status := authChallengeStatus("tx-review", rpc.AuthFlowManualCode, link, "", "")
+	m, _ = drive(t, m, resultMsg{op: "login", value: status})
+
+	send := func(key tea.KeyPressMsg) {
+		t.Helper()
+		next, command := drive(t, m, key)
+		m = runPickCommand(t, next, command)
+	}
+	send(press('4', 0, "4"))
+	send(press('2', 0, "2"))
+	send(press('o', tea.ModCtrl, ""))
+	assertContains(t, stripANSI(m.View().Content), "Review ·", link)
+	for _, r := range "/ex" {
+		send(press(r, 0, string(r)))
+	}
+	assertContains(t, stripANSI(m.View().Content), "› /ex")
+	send(press(tea.KeyEscape, 0, ""))
+	if view := stripANSI(m.View().Content); !strings.Contains(view, "Code or URL: **") {
+		t.Fatalf("Esc did not restore the partly typed manual code:\n%s", view)
+	}
+	send(press('7', 0, "7"))
+	if len(caller.calls) != 0 {
+		t.Fatalf("requests before Enter = %#v, want none", caller.calls)
+	}
+
+	send(enter)
+	if len(caller.calls) != 1 {
+		t.Fatalf("requests after Enter = %#v, want one manual code submission", caller.calls)
+	}
+	call := caller.calls[0]
+	params, ok := call.params.(rpc.AuthSubmitParams)
+	want := rpc.AuthResponse{Kind: rpc.AuthResponseAuthorizationCode, Value: "427"}
+	if call.method != rpc.MethodAuthSubmit || !ok || params.TransactionID != "tx-review" || params.Response != want {
+		t.Fatalf("request = %#v, want dalgona/auth/submit for tx-review with %#v", call, want)
+	}
+}
+
 func TestLoginPanelManualCodeLocksWhileExchanging(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)

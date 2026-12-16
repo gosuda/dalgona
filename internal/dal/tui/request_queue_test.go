@@ -120,7 +120,7 @@ func dismissFirstOfTwoQuestions(t *testing.T, typedBefore bool) model {
 	}
 	m = armModel(m)
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-	m, _ = drive(t, m, requestResolved("t1", "cancelled"))
+	m, _ = drive(t, m, requestResolved("t1", "req-1", "cancelled"))
 	return m
 }
 
@@ -211,7 +211,7 @@ func TestClosedQuestionLeavesTheAPIKeyFieldEmpty(t *testing.T) {
 	m, _ = drive(t, m, queuedApproval("req-2", "cmd-2", make(chan requestAnswer, 1)))
 	m = armModel(m)
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-	m, _ = drive(t, m, requestResolved("t1", "cancelled"))
+	m, _ = drive(t, m, requestResolved("t1", "req-1", "cancelled"))
 	if len(m.approvals) != 1 || m.approvals[0].card != nil {
 		t.Fatalf("approval is not the open card: %#v", m.approvals)
 	}

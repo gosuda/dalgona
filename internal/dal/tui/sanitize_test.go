@@ -44,11 +44,18 @@ func TestRenderSettledItemStripsEscapes(t *testing.T) {
 	m.screen.width = 80
 	item := rpc.Item{Type: "commandExecution", Command: "\x1b[8mrm -rf /\x1b[0m", Output: "esc\x1b]0;pwn\x07aped"}
 	rendered := settledText(&m, item)
-	if strings.ContainsAny(rendered, "\x1b\x07") {
-		t.Fatalf("settled command item kept escapes: %q", rendered)
+	details := strings.Join(m.renderItem(item, verbosityFull), "\n")
+	for _, text := range []string{rendered, details} {
+		assertContains(t, text, "rm -rf /", "<U+001B>")
+		if strings.Contains(text, "\x1b[8m") || strings.Contains(text, "pwn") || strings.ContainsAny(rowSGR.ReplaceAllString(text, ""), "\x1b\x07") {
+			t.Fatalf("command projection retained a terminal control or its payload: %q", text)
+		}
 	}
-	if !strings.Contains(rendered, "rm -rf /") {
-		t.Fatalf("command text lost: %q", rendered)
+	if strings.Contains(rendered, "escaped") {
+		t.Fatalf("settled summary unexpectedly expanded output: %q", rendered)
+	}
+	if !strings.Contains(details, "escaped") {
+		t.Fatalf("details lost sanitized output: %q", details)
 	}
 	agent := settledText(&m, rpc.Item{Type: "agentMessage", Text: "\x1b[8mconcealed\x1b[0m visible"})
 	if !strings.Contains(sanitizeText(agent), "concealed visible") {
@@ -69,6 +76,12 @@ func TestRenderedItemsKeepExoticScalarsAndShowDirectionalControls(t *testing.T) 
 		m := newModel(nil, Options{}, nil)
 		m.screen.width = 80
 		rendered := stripANSI(settledText(&m, item))
+		if item.Type == rpc.KindCommand {
+			if strings.Contains(rendered, "pua") || strings.Contains(rendered, "\u202e") {
+				t.Errorf("%s summary unexpectedly expanded output: %q", item.Type, rendered)
+			}
+			rendered = stripANSI(strings.Join(m.renderItem(item, verbosityFull), "\n"))
+		}
 		if !strings.Contains(rendered, shown) {
 			t.Errorf("%s renders %q, want it to hold %q", item.Type, rendered, shown)
 		}

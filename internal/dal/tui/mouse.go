@@ -40,6 +40,9 @@ type dockHits struct {
 }
 
 func (m model) mouseLayout() dockHits {
+	if card := m.activeAsk(); m.machines == nil && card != nil && card.askWaiting(m.now()) {
+		return dockHits{}
+	}
 	h := dockHits{height: m.screen.height, width: terminalWidth(m.screen.width), panelWidth: panelRowWidth(&m.screen)}
 	m.screen.hits = &h
 	lines, _, _ := m.dock()
@@ -166,10 +169,14 @@ func (m *model) mouseEvent(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	}
-	if m.dockBusy() || m.anchorState().moving {
+	if m.dockBlocksPointer() {
 		return nil
 	}
 	return m.applyMouse(msg.(tea.MouseMsg).Mouse(), previous)
+}
+
+func (m *model) dockBlocksPointer() bool {
+	return m.dockBusy() || m.anchorState().moving || m.panelCommandFocused() && m.panelOpen()
 }
 
 func (m *model) applyMouse(event tea.Mouse, previous mouseChoice) tea.Cmd {
@@ -287,6 +294,17 @@ func (m *model) mouseOption(index int) tea.Cmd {
 	card := m.approvals[0].card
 	if card.typing || card.sent {
 		return nil
+	}
+	if card.ask != nil {
+		if card.ask.edit != "" || card.ask.panel != "" || m.approvals[0].steer {
+			return nil
+		}
+		previous := card.cursor[card.index]
+		card.moveCursor(index - previous)
+		if card.cursor[card.index] != previous {
+			card.ask.inputSeq++
+		}
+		return m.updateKey(tea.KeyPressMsg{Code: tea.KeySpace})
 	}
 	card.moveCursor(index - card.cursor[card.index])
 	key := tea.KeyPressMsg{Code: tea.KeyEnter}

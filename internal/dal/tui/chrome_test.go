@@ -271,29 +271,37 @@ func TestRoundedPanelChromeAndScrollCounterAcrossViewports(t *testing.T) {
 
 func TestReviewFooterShowsScrollCounterAcrossViewports(t *testing.T) {
 	t.Parallel()
-	for _, size := range [][2]int{{120, 36}, {80, 24}, {60, 24}} {
-		m := reviewModel(t, size[0], 50)
-		m, _ = drive(t, m, tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
-		lines := strings.Split(stripANSI(m.View().Content), "\n")
+	const lineTotal = 50
+	total := strconv.Itoa(lineTotal)
+	open := func(width, height int) model {
+		m := newTestModel(new(fakeCaller), Options{})
+		m = rawUpdate(t, m, tea.WindowSizeMsg{Width: width, Height: height})
+		m.commit("review-lines", strings.Split(numberedOutput(lineTotal), "\n"))
+		return rawUpdate(t, settleFrames(m), press('o', tea.ModCtrl, ""))
+	}
+	checkPosition := func(lines []string, position int) {
+		t.Helper()
 		footer := lines[len(lines)-1]
-		if !strings.HasSuffix(footer, " 1/52") || !strings.Contains(footer, "Esc close") {
-			t.Fatalf("%dx%d: review footer = %q, want Esc close and 1/52", size[0], size[1], footer)
+		want := strconv.Itoa(position) + "/" + total
+		if !strings.HasSuffix(footer, " "+want) || !strings.Contains(footer, "Esc close") || !strings.Contains(lines[1], "out-0"+strconv.Itoa(position)) {
+			t.Fatalf("review footer = %q, want Esc close at scroll position %s with out-0%d visible, first body line = %q", footer, want, position, lines[1])
 		}
+	}
+	for _, size := range [][2]int{{120, 36}, {80, 24}, {60, 24}} {
+		m := open(size[0], size[1])
+		lines := strings.Split(stripANSI(m.View().Content), "\n")
+		checkPosition(lines, 1)
 		m = rawUpdate(t, m, press(tea.KeyDown, 0, ""))
 		linesAfter := strings.Split(stripANSI(m.View().Content), "\n")
 		if len(linesAfter) != len(lines) {
 			t.Fatalf("%dx%d: review height changed from %d to %d on scroll", size[0], size[1], len(lines), len(linesAfter))
 		}
-		if got := linesAfter[len(linesAfter)-1]; !strings.HasSuffix(got, " 2/52") {
-			t.Fatalf("%dx%d: review footer after Down = %q, want 2/52", size[0], size[1], got)
-		}
+		checkPosition(linesAfter, 2)
 	}
-	narrow := reviewModel(t, 40, 50)
-	narrow = rawUpdate(t, narrow, press('o', tea.ModCtrl, ""))
+	narrow := open(40, 24)
 	lines := strings.Split(stripANSI(narrow.View().Content), "\n")
 	footer := lines[len(lines)-1]
-	if !strings.Contains(footer, "Esc close") || strings.Contains(footer, "1/52") {
+	if !strings.Contains(footer, "Esc close") || strings.Contains(footer, "1/") {
 		t.Fatalf("40-col review footer = %q, want Esc close without crowding counter", footer)
 	}
 }

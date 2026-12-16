@@ -103,16 +103,11 @@ func snapshotItems(turns []rpc.Turn) []turnItem {
 }
 
 func (m *model) settleResumedItems(items []turnItem) {
-	var turn string
 	for _, entry := range items {
 		if entry.item.Type == "userMessage" {
 			m.input.history.add(entry.item.Text, entry.turn)
 		}
-		if entry.turn != turn {
-			m.flushGroup()
-			turn = entry.turn
-			m.thread.turnID = turn
-		}
+		m.thread.turnID = entry.turn
 		if entry.item.Status == rpc.StatusInProgress {
 			m.resumeLiveItem(entry.turn, entry.item)
 			continue
@@ -123,7 +118,6 @@ func (m *model) settleResumedItems(items []turnItem) {
 		}
 		m.settleItem(itemKey(m.thread.id, entry.turn, entry.item.ID), entry.item, nil)
 	}
-	m.flushGroup()
 	m.thread.turnID = ""
 	m.thread.turnEffort = nil
 }
@@ -133,7 +127,8 @@ func (m *model) resumeLiveItem(turnID string, item rpc.Item) {
 	if live == nil {
 		return
 	}
-	live.Item = mergeItem(sanitizeItem(item), live.Item)
+	live.start(item)
+	live.gapped = item.Type == rpc.KindCommand && item.Output == ""
 }
 
 func (m *model) restoreActiveTurn(response *resumedThread) {

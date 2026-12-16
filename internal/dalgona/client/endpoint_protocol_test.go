@@ -76,8 +76,8 @@ func codexOnlyHandshake(t *testing.T, initialized *atomic.Int32) rpc.Handler {
 		switch method {
 		case "initialize":
 			var params rpc.InitializeParams
-			if err := json.Unmarshal(raw, &params); err != nil || params.Capabilities != nil {
-				t.Errorf("TUI requested unexpected capabilities: %v", err)
+			if err := json.Unmarshal(raw, &params); err != nil || params.Capabilities == nil || !params.Capabilities.StructuredAsk || params.Capabilities.DalgonaNative != nil {
+				t.Errorf("TUI must request structured questions without native delivery: %+v (%v)", params.Capabilities, err)
 			}
 			return jsontext.Value(`{"userAgent":"dal/test","codexHome":"/home/dal","platformFamily":"unix","platformOs":"linux"}`), nil
 		case "initialized":

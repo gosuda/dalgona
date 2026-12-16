@@ -583,7 +583,10 @@ func (l *link) open(ctx context.Context, dial func(context.Context) (io.ReadWrit
 
 func (l *link) initialize(ctx context.Context, build string, protocol EndpointProtocol) error {
 	if protocol == ProtocolTUI {
-		params := rpc.InitializeParams{ClientInfo: rpc.ClientInfo{Name: "dalgona", Title: "dalgona TUI", Version: config.Version()}}
+		params := rpc.InitializeParams{
+			ClientInfo:   rpc.ClientInfo{Name: "dalgona", Title: "dalgona TUI", Version: config.Version()},
+			Capabilities: &rpc.InitializeCapabilities{StructuredAsk: true},
+		}
 		if err := l.conn.Initialize(ctx, params, &l.initialized); err != nil {
 			return err
 		}

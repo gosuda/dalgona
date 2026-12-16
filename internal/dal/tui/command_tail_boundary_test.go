@@ -9,22 +9,42 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func TestCommandPreviewNeverTradesOneLineForAMarker(t *testing.T) {
+func TestCommandReviewRetainsEveryLineAcrossFormerPreviewBoundary(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ count, hidden int }{{9, 0}, {10, 0}, {11, 0}, {12, 2}, {13, 3}} {
-		m := rawUpdate(t, verbosityModel(t, "medium"), commandOutput("seq", numberedOutput(tc.count)))
+	for _, count := range []int{9, 10, 11, 12, 13} {
+		m := rawUpdate(t, verbosityModel(t, "medium"), commandOutput("seq", numberedOutput(count)))
 		preview := strings.Join(pendingRows(m), "\n")
-		if strings.Contains(preview, "earlier line") != (tc.hidden > 0) {
-			t.Fatalf("%d lines: wrong omission marker in %q", tc.count, preview)
-		}
-		if tc.hidden > 0 && !strings.Contains(preview, fmt.Sprintf("%d earlier lines", tc.hidden)) {
-			t.Fatalf("%d lines: wrong hidden count in %q", tc.count, preview)
-		}
-		for i := 1; i <= tc.count; i++ {
+		review := entryText(t, m, fixtureItemKey("c-seq"))
+		for i := 1; i <= count; i++ {
 			line := fmt.Sprintf("out-%02d", i)
-			if strings.Contains(preview, line) != (i > tc.hidden) {
-				t.Fatalf("%d lines: wrong visibility for %s in %q", tc.count, line, preview)
+			if strings.Contains(preview, line) || strings.Count(review, line) != 1 {
+				t.Fatalf("%d lines: misplaced %s in summary %q or review %q", count, line, preview, review)
 			}
+		}
+	}
+}
+
+func TestEvictedCommandFailureUsesOnlyVisibleTail(t *testing.T) {
+	t.Parallel()
+	for _, retained := range []string{"bad target\nlater line", " \n[file#ABCD]"} {
+		m := holdPrints(rowModel(t, 80))
+		m = notifyItem(t, m, "item/started", `{"type":"commandExecution","id":"c","command":"check","status":"inProgress"}`)
+		delta := "discarded\n" + retained + strings.Repeat("\n", (64<<10)-len(retained))
+		m = rawUpdate(t, m, toolOutputDelta(t, delta))
+		m = notifyItem(t, m, "item/completed", `{"type":"commandExecution","id":"c","status":"failed","exitCode":2}`)
+		chunk, _ := m.nextChunk(24)
+		cells := toolCells(t, chunk, 80, 24)
+		review := entryText(t, m, fixtureItemKey("c"))
+		assertContains(t, cells, "Failed", "check", "exit 2")
+		assertContains(t, review, "Earlier output unavailable")
+		if strings.Contains(review, "discarded") || strings.Contains(cells, "unavailable") || strings.Contains(cells, "later line") {
+			t.Fatalf("evicted prefix or review-only content leaked: %q / %q", cells, review)
+		}
+		if strings.HasPrefix(retained, "bad target") {
+			assertContains(t, cells, "check · bad target")
+			assertContains(t, review, "bad target", "later line")
+		} else if strings.Contains(cells, " · ") {
+			t.Fatalf("blank or hidden output became a diagnostic: %q", cells)
 		}
 	}
 }
