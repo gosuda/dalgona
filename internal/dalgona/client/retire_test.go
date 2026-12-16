@@ -71,6 +71,33 @@ func replaceAfterIdentity(t *testing.T, old net.Listener, sock string, answer, r
 	}
 }
 
+func TestProbeAndRetireTreatMissingAndStaleSocketsAsAbsent(t *testing.T) {
+	home := shortHome(t)
+	checkAbsent := func(t *testing.T) {
+		info, probe, err := ProbeDaemon(t.Context(), home)
+		if err != nil || probe != ProbeAbsent || info != (Info{}) {
+			t.Errorf("ProbeDaemon = %+v, %v, %v; want no identity and an absent daemon", info, probe, err)
+		}
+		if retired, err := Retire(t.Context(), home, Info{}); err != nil || retired {
+			t.Errorf("Retire = %v, %v; want false, nil", retired, err)
+		}
+	}
+	t.Run("missing", checkAbsent)
+	sock := SocketPath(home)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Net: "unix", Name: sock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(sock); err != nil {
+		t.Fatalf("stale socket missing: %v", err)
+	}
+	t.Run("stale", checkAbsent)
+}
+
 func TestRetireNeverReachesAReplacementDaemon(t *testing.T) {
 	home := shortHome(t)
 	if err := TightenHome(home); err != nil {

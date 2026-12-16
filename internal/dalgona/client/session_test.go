@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -185,6 +186,48 @@ func TestRemoteSessionRefusesDaemonAndDeviceRemotesBeforeDialing(t *testing.T) {
 	}
 	if got := dials.Load(); got != 0 {
 		t.Fatalf("refused remote sessions reached the server %d times, want 0", got)
+	}
+}
+
+func TestProbeRetireAndCheckBuildPreserveDialErrors(t *testing.T) {
+	home := filepath.Join(shortHome(t), "file")
+	if err := os.WriteFile(home, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, probeErr := ProbeDaemon(t.Context(), home)
+	retired, retireErr := Retire(t.Context(), home, Info{})
+	if retired {
+		t.Error("Retire reported a stopped daemon through a non-directory")
+	}
+	_, buildErr := CheckBuild(t.Context(), home, "aaaaaaaaaaaaaaaa")
+	for name, err := range map[string]error{"ProbeDaemon": probeErr, "Retire": retireErr, "CheckBuild": buildErr} {
+		if _, ok := errors.AsType[*net.OpError](err); !ok || !errors.Is(err, syscall.ENOTDIR) {
+			t.Errorf("%s error = %v; want a dial error wrapping ENOTDIR", name, err)
+			continue
+		}
+		if strings.Contains(err.Error(), home) {
+			t.Errorf("%s exposed the home path in its diagnostic", name)
+		}
+	}
+}
+
+func TestRestartRejectsARegularFileAtTheSocketPath(t *testing.T) {
+	home := shortHome(t)
+	if err := os.WriteFile(SocketPath(home), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, probeErr := ProbeDaemon(t.Context(), home)
+	if _, ok := errors.AsType[*net.OpError](probeErr); !ok {
+		t.Errorf("ProbeDaemon error = %v; want a dial failure for a regular file", probeErr)
+	}
+	session := Local(home, Backend{Path: filepath.Join(home, "no-backend")})
+	defer func() { _ = session.Close() }()
+	retired, err := session.Restart(t.Context(), Info{})
+	if _, ok := errors.AsType[*net.OpError](err); !ok || retired {
+		t.Errorf("Restart = %v, %v; want false and the original dial failure", retired, err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "daemon.log")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("restart reached daemon startup after a dial failure: %v", err)
 	}
 }
 
