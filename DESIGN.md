@@ -313,7 +313,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Title line|Question or heading, in sentence case. Scrollable panels right-align a `i/n` position counter on the same row when space permits.|Title bold; counter regular|Title `text`; counter `dim`|
 |Detail line|n/a|Regular|`dim`|
 |Detail column|The details of a list sit in one column, 2 cells after the widest label.|Regular|`dim`|
-|Key row|Key hints. Each hint is the key, then the action. ` · ` joins the hints. Keys use the names of the Keys list, such as `Enter`, `Esc`, `Ctrl+O` and `↑/↓`. During the 500 ms approval arming window, `y accept · arming…` stays `dim` with no fill before flipping to point-filled `y accept`.|Regular|`dim`|
+|Key row|Key hints. Each hint is the key, then the action. ` · ` joins the hints. Keys use the names of the Keys list, such as `Enter`, `Esc`, `Ctrl+O` and `↑/↓`. During the 500 ms approval guard, show `Please wait` without decision keys or fill. Give `y accept` the point fill only when acceptance is available.|Regular|`dim`|
 
 ## Motion and words
 

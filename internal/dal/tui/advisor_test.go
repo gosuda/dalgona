@@ -104,7 +104,9 @@ func TestModelQueuesApprovalsAndIgnoresOtherThreads(t *testing.T) {
 		params: []byte(`{"threadId":"child-1","turnId":"turn-2","itemId":"f1","startedAtMs":2}`),
 	})
 	view := m.View().Content
-	assertContains(t, view, "Approval · Run command (1 of 2)", "reason: verify the fix", "n decline")
+	assertDisarmedDecision(t, view)
+	assertContains(t, view, "Approval · Run command", "+1", "reason: verify the fix")
+	assertContains(t, stripANSI(armModel(m).View().Content), "n decline")
 	for line := range strings.SplitSeq(view, "\n") {
 		if lipgloss.Width(line) > 40 {
 			t.Errorf("approval line wider than 40: %q", line)

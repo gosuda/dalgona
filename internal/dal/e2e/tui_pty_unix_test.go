@@ -316,7 +316,9 @@ func runPTYApprovalArmingSteerScenario(t *testing.T, bin ptyBinaries) {
 
 	s.waitUntil(t, "unarmed approval card shown", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
-			strings.Contains(screen, "y accept · arming…")
+			strings.Contains(screen, "Please wait") &&
+			!strings.Contains(screen, "y accept") &&
+			!strings.Contains(screen, "a accept for thread")
 	})
 	s.sendInput(t, "y")
 	time.Sleep(ptyArmHoldCheck)
@@ -325,7 +327,7 @@ func runPTYApprovalArmingSteerScenario(t *testing.T, bin ptyBinaries) {
 	s.waitUntil(t, "approval card armed past 500ms", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
 			strings.Contains(screen, "y accept") &&
-			!strings.Contains(screen, "arming…")
+			!strings.Contains(screen, "Please wait")
 	})
 
 	steerWhileApprovingAndAccept(t, s)
@@ -353,7 +355,9 @@ func steerWhileApprovingAndAccept(t *testing.T, s *ptySession) {
 	s.sendInput(t, "\r")
 	s.waitUntil(t, "steer submitted and approval re-armed", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
-			strings.Contains(screen, "y accept · arming…")
+			strings.Contains(screen, "Please wait") &&
+			!strings.Contains(screen, "y accept") &&
+			!strings.Contains(screen, "a accept for thread")
 	})
 	s.sendInput(t, "y")
 	time.Sleep(ptyArmHoldCheck)
@@ -362,7 +366,7 @@ func steerWhileApprovingAndAccept(t *testing.T, s *ptySession) {
 	s.waitUntil(t, "re-armed approval ready past 500ms", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
 			strings.Contains(screen, "y accept") &&
-			!strings.Contains(screen, "arming…")
+			!strings.Contains(screen, "Please wait")
 	})
 	s.sendInput(t, "y")
 	s.waitUntil(t, "approved command and steered answer finished", ptyWaitTimeout, func(history, screen, _ string) bool {

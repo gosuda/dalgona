@@ -187,16 +187,33 @@ func panelHeadRow(m model) string {
 
 func TestPanelHeadFillsTheRowWhenTheTitleIsCut(t *testing.T) {
 	t.Parallel()
-	opener := narrowOpenerNamed("approval long command")
-	for _, width := range []int{8, 12, 20, 30} {
-		t.Run(fmt.Sprintf("%dcols", width), func(t *testing.T) {
-			t.Parallel()
-			m := opener.open(t, narrowPanelModel(t, width, 12))
-			head := panelHeadRow(m)
-			if got := cellCount(m, head); head == "" || got != terminalWidth(width) {
-				t.Fatalf("panel head %q holds %d cells at %d columns, want %d", head, got, width, terminalWidth(width))
-			}
-		})
+	for _, tc := range []struct{ name, title string }{
+		{"approval long command", "╭─ Approval · Run command"},
+		{"approval file", "╭─ Approval · Apply file changes"},
+	} {
+		opener := narrowOpenerNamed(tc.name)
+		for _, width := range []int{8, 12, 20, 30, 40} {
+			t.Run(fmt.Sprintf("%s/%dcols", tc.name, width), func(t *testing.T) {
+				t.Parallel()
+				m := opener.open(t, narrowPanelModel(t, width, 12))
+				checkPanelHeadFit(t, m, tc.title, width)
+			})
+		}
+	}
+}
+
+func checkPanelHeadFit(t *testing.T, m model, title string, width int) {
+	t.Helper()
+	head := panelHeadRow(m)
+	room := terminalWidth(width)
+	if cellCount(m, title) <= room {
+		if head != title {
+			t.Fatalf("panel head at %d columns = %q, want full title %q", width, head, title)
+		}
+		return
+	}
+	if got := cellCount(m, head); got != room || !strings.HasSuffix(head, "...") {
+		t.Fatalf("cut panel head %q holds %d cells at %d columns, want %d with ellipsis", head, got, width, room)
 	}
 }
 

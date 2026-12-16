@@ -143,7 +143,7 @@ func TestDecisionPointFollowsDockTheme(t *testing.T) {
 					m, _ = drive(t, m, card.request)
 					if card.name == "approval accept" {
 						unarmed := m.View().Content
-						assertContains(t, ansi.Strip(unarmed), "y accept · arming…")
+						assertDisarmedDecision(t, unarmed)
 						assertNoPointFill(t, unarmed, tc.fill)
 						m = armModel(m)
 					}

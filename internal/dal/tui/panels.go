@@ -111,7 +111,7 @@ func panelFooterLine(s *screenState, prefix, text string, width int) string {
 
 func panelCounter(p panelView, start, bodyRows int) string {
 	total := len(p.body)
-	if total == 0 {
+	if total == 0 || p.layout == panelApproval {
 		return ""
 	}
 	if (p.layout == panelList || p.kind == "machines") && p.cursor >= 0 && p.cursor < total {
@@ -374,6 +374,9 @@ func (s *screenState) appendPanelFooter(lines, preview, actions []string, width 
 }
 
 func (s *screenState) panelWindow(p panelView, rows int) (int, []string, []string) {
+	if p.layout == panelApproval {
+		return s.approvalWindow(p, rows)
+	}
 	icons := s.iconSet()
 	if s.compactPanel(p.layout) {
 		return icons.compactWindow(p, rows)

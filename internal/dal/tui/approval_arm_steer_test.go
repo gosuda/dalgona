@@ -85,6 +85,8 @@ func TestConfirmArmingBoundary(t *testing.T) {
 	m.thread.id = "t1"
 	m.conn.clock = func() time.Time { return now }
 	m.executeSlash("new", "")
+	m, _ = drive(t, m, flushMsg{})
+	assertDisarmedDecision(t, m.View().Content)
 	now = now.Add(decisionArmWindow - time.Millisecond)
 	m, cmd := drive(t, m, press(tea.KeyEnter, 0, ""))
 	if cmd != nil || m.confirm == nil {
@@ -338,12 +340,12 @@ func TestApprovalArmingCueTransitionsAt500ms(t *testing.T) {
 		openHeight := len(m.dockLines())
 		now = now.Add(decisionArmWindow - time.Millisecond)
 		unarmed := m.View().Content
-		assertContains(t, unarmed, m.screen.dockTheme().paint(roleDim, "y accept · arming… · a accept for thread"))
+		assertDisarmedDecision(t, unarmed)
 		assertNoBackgroundSGR(t, "unarmed approval", unarmed)
 
 		now = now.Add(time.Millisecond)
 		armed := m.View().Content
-		if strings.Contains(stripANSI(armed), "arming…") {
+		if strings.Contains(stripANSI(armed), "Please wait") {
 			t.Fatalf("%dx%d: arming cue remained after 500ms:\n%s", size[0], size[1], stripANSI(armed))
 		}
 		if len(m.dockLines()) != openHeight {
@@ -354,14 +356,14 @@ func TestApprovalArmingCueTransitionsAt500ms(t *testing.T) {
 		m, _ = drive(t, m, press('y', 0, "y"))
 		<-first
 		promoted := m.View().Content
-		assertContains(t, stripANSI(promoted), "y accept · arming…")
+		assertDisarmedDecision(t, promoted)
 		assertNoBackgroundSGR(t, "promoted approval", promoted)
 		now = now.Add(decisionArmWindow)
 		assertPoint(t, m.View().Content, "y accept", nil, nil)
 
 		m, _ = drive(t, m, press(tea.KeyTab, 0, ""))
 		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-		assertContains(t, stripANSI(m.View().Content), "y accept · arming…")
+		assertDisarmedDecision(t, m.View().Content)
 		assertNoBackgroundSGR(t, "rearmed approval after steer esc", m.View().Content)
 	}
 }
@@ -398,10 +400,10 @@ func TestApprovalArmingSchedulesRepaintCommand(t *testing.T) {
 			if guarded != nil {
 				t.Fatal("guarded key scheduled another timer")
 			}
-			assertContains(t, stripANSI(m.View().Content), "y accept · arming…")
+			assertDisarmedDecision(t, m.View().Content)
 			assertArmTickCmd(t, cmd, "other-thread approval")
 			m, _ = updateWithCommand(t, m, approvalArmedMsg{})
-			if strings.Contains(stripANSI(m.View().Content), "arming…") {
+			if strings.Contains(stripANSI(m.View().Content), "Please wait") {
 				t.Fatalf("arming cue stayed after approvalArmedMsg:\n%s", stripANSI(m.View().Content))
 			}
 		})
@@ -419,7 +421,7 @@ func TestApprovalArmingSchedulesRepaintCommand(t *testing.T) {
 			m, rearmCmd := updateWithCommand(t, m, press(tea.KeyEscape, 0, ""))
 			assertArmTickCmd(t, rearmCmd, "steer esc rearm")
 			m, _ = updateWithCommand(t, m, approvalArmedMsg{})
-			if strings.Contains(stripANSI(m.View().Content), "arming…") {
+			if strings.Contains(stripANSI(m.View().Content), "Please wait") {
 				t.Fatalf("arming cue stayed after steer esc approvalArmedMsg:\n%s", stripANSI(m.View().Content))
 			}
 		})

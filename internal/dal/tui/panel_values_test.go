@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -82,12 +83,20 @@ func TestApprovalCardPreservesPathTailAndReviewKey(t *testing.T) {
 	t.Parallel()
 	for _, width := range []int{60, 100, 150} {
 		m := shortApprovalModel(t, width, 30, commandApprovalRequest)
+		start := m.approvals[0].armedAt
+		m.conn.clock = func() time.Time { return start }
 		cwd := "/" + strings.Repeat("workspace/", 10) + "project-tail"
 		m.approvals[0].cwd = cwd
 		m.approvals[0].reason = strings.Repeat("detail ", 18) + "reason-tail"
 		p := m.approvalPanel()
 		view := stripANSI(strings.Join(framePanel(&m.screen, p, 9), "\n"))
-		assertContains(t, view, "cwd ...", "project-tail", "Ctrl+O full view", "a accept for thread", "n decline · Esc cancel · Tab steer")
+		assertContains(t, view, "cwd ...", "project-tail", "Ctrl+O full view", "Please wait")
+		if strings.Contains(view, "accept") || strings.Contains(view, "n decline") {
+			t.Fatalf("%d columns: approval advertised a disarmed choice: %q", width, view)
+		}
+		m = armModel(m)
+		armed := stripANSI(strings.Join(framePanel(&m.screen, m.approvalPanel(), 9), "\n"))
+		assertContains(t, armed, "y accept · a accept for thread", "n decline · Esc cancel · Tab steer", "Ctrl+O full view")
 		if strings.Contains(stripANSI(p.title), "Waiting") {
 			t.Error("approval title repeats Waiting")
 		}

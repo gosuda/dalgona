@@ -819,22 +819,35 @@ A confirmed rewind MUST call `thread/read` with `includeTurns` before it calls `
 
 ## Approvals
 
-`item/commandExecution/requestApproval` and `item/fileChange/requestApproval` open the approval card. Requests queue in arrival order, and the card shows the oldest one. A request that joins a non-empty queue MUST NOT change the text on the input line. The title MUST read `Approval · Run command` or `Approval · Apply file changes`. When requests queue, the title MUST append ` (1 of <n>)` without repeating `Waiting`.
+`item/commandExecution/requestApproval` and `item/fileChange/requestApproval` open the approval card. Requests queue in arrival order, and the card shows the oldest one. A request that joins a non-empty queue MUST NOT change the text on the input line. The title MUST read `Approval · Run command` or `Approval · Apply file changes`. The foreground title MUST show `+N` for the queued requests. When space permits, append the earliest queued question's remaining `m:ss`. An approval MUST NOT acquire a deadline from a queued question. Preserve the count before the queued clock.
 
 The body holds at most six rows and scrolls with `up` and `down`. `up` and `down` MUST move the body by one row and stop when its first or last row shows. The body shows:
 
 - `From thread <id>` when the request comes from another thread.
 - `$ <command>` when the request has a command, and `cwd <cwd>` when it names a working directory. A clipped working directory MUST retain its tail and show `...` at the start of the path.
-- `reason: <reason>` when the request has a reason.
+- `reason: <reason>` when supplied, or `Reason not supplied` otherwise.
+- The target, thread, sandbox or escalation, and the scope and duration of a thread grant.
+- `Timeout never grants approval.` Show the timeout consequence of a queued question separately.
 - For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. Its diff lines use the columns of Transcript rows. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
 
 The card MUST wrap commands across available body rows with a two-cell continuation indent.
-When rows overflow, the card MUST mark hidden lines and show Ctrl+O for full view when space permits.
+When rows overflow, show the exact number of hidden wrapped lines. Show Ctrl+O for full view when space permits.
 
 Approval action rows MUST follow the same wrapping rule as other hints.
-The first row MUST read `y accept · a accept for thread`. During the 500 ms arming window it MUST read `y accept · arming… · a accept for thread` in dim text without fill. The second row MUST read `n decline · Esc cancel · Tab steer · Ctrl+O full view`. Steering MUST show `Enter steer · Tab card` and `Esc back to card · Ctrl+O full view`. Once armed, `y accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, armed `y accept` MUST be bold reverse video with no colour.
+During the 500 ms guard the card MUST show `Please wait`, with navigation only, no decision keys and no fill.
+When armed, the first row MUST read `y accept · a accept for thread` if both actions fit.
+The second row MUST read `n decline · Esc cancel · Tab steer · Ctrl+O full view` when steering is available.
+Steering MUST show `Enter steer · Tab card` and `Esc back to card · Ctrl+O full view`.
+An available `y accept` MUST carry the only point fill, in the thread hue.
+With colour off or insufficient contrast, use bold reverse video instead.
 
 A card with too few rows MUST drop body rows first, then the `y accept` row. The `n decline` row MUST be the last action row to drop. A window of four rows shows the title and the `n decline` row. A window of five or more rows MUST show both action rows.
+When no evidence fits, the card MUST withhold acceptance until the user reaches the end of full Review for this request.
+Show `Review to end` in place of the unavailable action when that row fits.
+A hidden action MUST NOT accept a request, even after Review.
+Changes to evidence MUST invalidate completed Review and any pending pointer confirmation.
+Refusal MUST remain available without Review when its action fits.
+Mouse decisions MUST require two matching clicks within the confirmation window.
 
 When approval hints overflow, the card MUST drop Tab steer before Esc cancel, then shorten Ctrl+O full view to Ctrl+O. If decline and review cannot fit together, the card MUST keep Ctrl+O. Decision keys MUST NOT answer when the card or Ctrl+O cannot fit.
 

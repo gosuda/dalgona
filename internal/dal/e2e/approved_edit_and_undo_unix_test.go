@@ -34,7 +34,7 @@ func TestApprovedEditAndUndo(t *testing.T) {
 	waitForStartupDock(t, s, filepath.Base(ws), 36)
 	s.sendInput(t, "edit notes\r")
 	s.waitUntil(t, "armed patch approval", ptyWaitTimeout, func(_, screen, _ string) bool {
-		return containsAll(screen, "notes.md", "y accept") && !strings.Contains(screen, "arming…")
+		return containsAll(screen, "notes.md", "y accept") && !strings.Contains(screen, "Please wait")
 	})
 	assertNotesBytes(t, path, original)
 	s.sendInput(t, "y")

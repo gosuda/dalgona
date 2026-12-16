@@ -12,6 +12,7 @@ type mouseChoice struct {
 	popup   *completion
 	login   *loginPanel
 	answer  chan requestAnswer
+	proof   *approvalProof
 	confirm *confirmation
 	armed   time.Time
 	key     rune
@@ -107,7 +108,8 @@ func (h *dockHits) actions(s *screenState, lines, actions []string) {
 			continue
 		}
 		x := s.cells(prefix)
-		if strings.TrimLeft(line, " ") == "n decline "+approvalReviewKey {
+		switch strings.TrimLeft(line, " ") {
+		case "n decline " + approvalReviewKey, "Please wait " + approvalReviewKey:
 			line = strings.TrimSuffix(line, " "+approvalReviewKey)
 			left := x + s.cells(line) + 1
 			h.spans = append(h.spans, hitSpan{y, left, left + len(approvalReviewKey), mouseIntent{kind: "decision", key: 'o'}})
@@ -332,6 +334,12 @@ func (m *model) mouseDecision(key rune, previous mouseChoice) tea.Cmd {
 	if len(m.approvals) > 0 {
 		open := m.approvals[0]
 		choice.answer, choice.armed = open.answer, open.armedAt
+		if key == 'y' || key == 'a' {
+			choice.proof = previous.proof
+			if !m.matchesApproval(choice.proof, open) {
+				choice.proof = m.approvalProof(open)
+			}
+		}
 	} else {
 		choice.confirm, choice.armed = m.confirm, m.confirm.armedAt
 	}
