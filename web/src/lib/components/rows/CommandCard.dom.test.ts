@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import ToolCard from "#lib/components/rows/ToolCard.svelte";
 
@@ -47,4 +48,23 @@ test("only explicit copy writes the exact received command, not its control proj
 	expect(copy).not.toHaveBeenCalled();
 	await fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
 	expect(copy.mock.calls).toEqual([[item.command]]);
+});
+
+test("a closed command does not announce a late clipboard reply", async () => {
+	const pending = Promise.withResolvers<void>();
+	const copy = vi
+		.spyOn(navigator.clipboard, "writeText")
+		.mockReturnValue(pending.promise);
+	const onAnnounce = vi.fn();
+	render(ToolCard, { props: { ...props, onAnnounce } });
+	const toggle = screen.getByRole("button", { expanded: false });
+	await fireEvent.click(toggle);
+	await fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
+	expect(copy.mock.calls).toEqual([[item.command]]);
+	await fireEvent.click(toggle);
+	expect(screen.queryByRole("button", { name: "Copy command" })).toBeNull();
+	pending.resolve();
+	await pending.promise;
+	await tick();
+	expect(onAnnounce).not.toHaveBeenCalled();
 });

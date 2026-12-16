@@ -1,4 +1,5 @@
 <script lang="ts">
+import { getAbortSignal } from "svelte";
 import { approvalText } from "#lib/text/display.ts";
 
 interface Props {
@@ -9,25 +10,34 @@ interface Props {
 }
 
 let { command, inline = false, modal = false, onAnnounce }: Props = $props();
-const shown = $derived(approvalText(command));
-let notice = $state("");
+const raw = $derived(command);
+const shown = $derived(approvalText(raw));
+const source = $derived({ command: raw, signal: getAbortSignal() });
+let receipt = $state.raw<{ signal: AbortSignal; message: string }>();
+const notice = $derived(
+	receipt?.signal === source.signal ? receipt.message : "",
+);
 
 function copySelection(event: ClipboardEvent): void {
 	if (!event.clipboardData) return;
 	const selected = window.getSelection()?.toString();
 	if (selected !== shown && selected !== `$ ${shown}`) return;
-	event.clipboardData.setData("text/plain", command);
+	event.clipboardData.setData("text/plain", raw);
 	event.preventDefault();
 }
 
 async function copyCommand(): Promise<void> {
+	const target = source;
+	let message: string;
 	try {
-		await navigator.clipboard.writeText(command);
-		notice = "Command copied";
+		await navigator.clipboard.writeText(target.command);
+		message = "Command copied";
 	} catch {
-		notice = "Unable to copy. Select the command to copy it manually.";
+		message = "Unable to copy. Select the command to copy it manually.";
 	}
-	if (!modal) onAnnounce?.(notice);
+	if (target.signal.aborted || source !== target) return;
+	receipt = { signal: target.signal, message };
+	if (!modal) onAnnounce?.(message);
 }
 </script>
 

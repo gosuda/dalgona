@@ -5,6 +5,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import ReviewView from "#lib/components/ReviewView.svelte";
 import Transcript from "#lib/components/Transcript.svelte";
@@ -140,7 +141,7 @@ describe("review view", () => {
 		const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
 		const onAnnounce = vi.fn();
 		try {
-			const { getByRole } = render(ReviewView, {
+			const { getByRole, rerender } = render(ReviewView, {
 				props: {
 					target: { ...ls, command },
 					readOutput: vi.fn(),
@@ -151,17 +152,64 @@ describe("review view", () => {
 			const review = within(getByRole("dialog", { name: "Full text" }));
 			const status = review.getByRole("status");
 			expect(status.textContent).toBe("");
-			await fireEvent.click(
-				review.getByRole("button", { name: "Copy command" }),
-			);
+			const button = review.getByRole("button", { name: "Copy command" });
+			button.focus();
+			await fireEvent.click(button);
 			expect(copy.mock.calls).toEqual([[command]]);
 			expect(review.getByRole("status")).toBe(status);
 			expect(status.textContent).toBe("Command copied");
+			await rerender({ target: { ...ls, command, output: "more output" } });
+			expect(review.getByText("more output")).toBeTruthy();
+			expect(review.getByRole("status")).toBe(status);
+			expect(status.textContent).toBe("Command copied");
+			await rerender({
+				target: { ...ls, command: "printf 'safe<U+202E>abc'" },
+			});
+			expect(document.activeElement).toBe(button);
+			expect(review.getByRole("status").textContent).toBe("");
 			expect(onAnnounce).not.toHaveBeenCalled();
 		} finally {
 			copy.mockRestore();
 		}
 	});
+
+	test.each(["success", "failure"])(
+		"Full text ignores a late copy %s after the command changes",
+		async (result) => {
+			const pending = Promise.withResolvers<void>();
+			const copy = vi
+				.spyOn(navigator.clipboard, "writeText")
+				.mockReturnValue(pending.promise);
+			const onAnnounce = vi.fn();
+			try {
+				const { getByRole, rerender } = render(ReviewView, {
+					props: {
+						target: ls,
+						readOutput: vi.fn(),
+						onClose: vi.fn(),
+						onAnnounce,
+					},
+				});
+				const review = within(getByRole("dialog", { name: "Full text" }));
+				await fireEvent.click(
+					review.getByRole("button", { name: "Copy command" }),
+				);
+				expect(copy.mock.calls).toEqual([["ls"]]);
+				await rerender({ target: { ...ls, command: "pwd" } });
+				expect(review.getByText("$ pwd")).toBeTruthy();
+				if (result === "success") pending.resolve();
+				else pending.reject(new Error("Clipboard unavailable"));
+				await Promise.allSettled([pending.promise]);
+				await tick();
+				expect(review.getByRole("status").textContent).toBe("");
+				await rerender({ target: ls });
+				expect(review.getByRole("status").textContent).toBe("");
+				expect(onAnnounce).not.toHaveBeenCalled();
+			} finally {
+				copy.mockRestore();
+			}
+		},
+	);
 
 	test("opens the full code and output of an eval row", async () => {
 		render(Transcript, { props: props([evalCall, ls]) });

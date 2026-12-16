@@ -308,6 +308,8 @@ Each expanded file change MUST show its edit review as one line under its diff c
 - A failed or declined call MAY show a short reason or the first nonblank diagnostic from complete, available output.
 - Disclosure MUST affect only the chosen call and keep focus on its control. Later updates MUST preserve that choice.
 - `Copy command` MUST copy the received command rather than its display projection.
+- Full text MUST preserve copy feedback across output updates, clear it when the received command changes, and ignore earlier commands’ late results.
+- Collapsing a command MUST discard unfinished copy announcements.
 - An `ask` record MUST expose only its name, observed question count, and state or confirmed resolution for that turn and call.
 - It MUST NOT expose questions, options, answers, notes, attachments, or other private content through disclosure, search, copy, or full text.
 - `Ctrl+O` in the transcript or composer MUST open full text for the latest finished non-private row.
