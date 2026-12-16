@@ -304,6 +304,47 @@ desktop-build:
     go build -tags "$tags" -trimpath -o bin/ ./cmd/dalgona-gui
     echo "desktop-build: bin/dalgona-gui built with tags $tags"
 
+[private, positional-arguments]
+desktop-gallery-test name duration tags:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    go test -v -count=1 -skip= -timeout="$2" -tags "$3,guigallery" -run "^${1}$" ./internal/dalgona/gui/guitest/gallery | awk -v name="$1" '
+        /^=== RUN / { if ($3 != name) next; ran = 1 }
+        /^--- PASS: / && $3 == name { passed = ran }
+        !/^[[:space:]]+--- PASS: / { print }
+        END { if (!passed) { print name " did not run and pass" > "/dev/stderr"; exit 1 } }
+    '
+
+[positional-arguments]
+desktop-capture destination:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    [[ $(go env GOOS)/$(go env GOARCH) == linux/amd64 ]] || { echo "desktop-capture: reference frames require Linux amd64 with Mesa software rendering" >&2; exit 1; }
+    tags=$("{{just_executable()}}" --justfile "{{justfile()}}" desktop-tags)
+    (cd internal/dalgona/gui/platform/fontfaces && sha256sum --check --quiet SHA256SUMS)
+    mkdir -- "$1"
+    out=$(realpath -- "$1")
+    export DALGONA_GUI_RENDER_DIR="$out" EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=2 LC_ALL=C.UTF-8 TZ=UTC
+    libs=/usr/lib/x86_64-linux-gnu
+    {
+        printf 'RGBA SHA-256 v1; Mesa llvmpipe; locale en; density 1; tags %s\n' "$tags"
+        go env GOOS GOARCH GOVERSION
+        go list -mod=readonly -m gioui.org github.com/go-text/typesetting
+        sha256sum internal/dalgona/gui/platform/fontfaces/SHA256SUMS "$libs"/libEGL_mesa.so.0 "$libs"/dri/swrast_dri.so "$libs"/libgallium-*.so
+    } > "$out/renderer.txt"
+    "{{just_executable()}}" --justfile "{{justfile()}}" desktop-gallery-test TestDesktopGallery 60m "$tags"
+    echo "desktop-capture: unapproved candidate frames in $out"
+
+[positional-arguments]
+desktop-compare reference candidate:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tags=$("{{just_executable()}}" --justfile "{{justfile()}}" desktop-tags)
+    reference=$(realpath -e -- "$1")
+    candidate=$(realpath -e -- "$2")
+    DALGONA_GUI_REFERENCE_DIR="$reference" DALGONA_GUI_RENDER_DIR="$candidate" "{{just_executable()}}" --justfile "{{justfile()}}" desktop-gallery-test TestDesktopGalleryMatch 20m "$tags"
+
 desktop-check: desktop-check-static desktop-check-gui
 
 desktop-check-static:

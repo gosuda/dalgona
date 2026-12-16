@@ -19,6 +19,11 @@ T02. Tests MUST observe behavior through the relevant boundary.
 Their expected results MUST come from an independent oracle or an explicit contract.
 Source-text assertions, screenshots alone, and a successful build MUST NOT prove interaction behavior.
 Approved frame hashes MUST detect drift independently of required visibility, geometry, keyboard and native accessibility checks.
+Run `just desktop-capture <new-directory>` on Linux amd64 with Mesa software rendering.
+The gallery MUST render each registered scene in both themes at 1280×800, 900×600 and 320×320 with both text scales.
+Run `just desktop-compare <approved-directory> <candidate-directory>` against an independently reviewed capture.
+Comparison MUST reject missing or extra frames, renderer differences and changed pixels.
+A capture MUST NOT approve its own hashes.
 The implementation MUST follow [CONTRIBUTE.md](../../../CONTRIBUTE.md) for mutation probes and [REVIEW.md](../../../REVIEW.md) for review evidence.
 
 ## Coverage map
