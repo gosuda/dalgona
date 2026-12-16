@@ -757,6 +757,22 @@ func assertCandyStatus(t *testing.T, m model, label string, wantState candyState
 	}
 }
 
+func TestUnknownOutcomeDoesNotCertifyAPassingCommand(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"", "idle", "inProgress", "future"} {
+		m := bandModel("/work/ws")
+		m.queue = nil
+		m.screen.width = 120
+		m = notifyTurn(t, m, "turn/started", "inProgress")
+		m, _ = drive(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","item":{"type":"commandExecution","id":"check","command":"go test","status":"completed","exitCode":0}}`)))
+		m = notifyTurn(t, m, "turn/completed", status)
+		row := liveRowText(m)
+		if !strings.Contains(row, "Unknown") || strings.Contains(row, "Verified") {
+			t.Errorf("unconfirmed turn %q after a passing command: %q", status, row)
+		}
+	}
+}
+
 func TestCandyFailStreakSurvivesPassingCommandInSameTurn(t *testing.T) {
 	t.Parallel()
 	for _, passFirst := range []bool{true, false} {

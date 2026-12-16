@@ -752,11 +752,22 @@ func (d *Daemon) ReloadReporter() {
 func (d *Daemon) ReportFailure(ctx context.Context, record failure.Record) error {
 	d.reportMu.Lock()
 	defer d.reportMu.Unlock()
-	if d.reporter == nil && d.reportHome != "" && report.ConsentStored(d.reportHome) {
-		d.openReporter(context.Background(), d.reportHome, d.reportLogger)
+	if d.reporter != nil {
+		return d.reporter.Enqueue(ctx, record)
 	}
-	if d.reporter == nil {
+	if d.reportHome == "" || !report.ConsentStored(d.reportHome) {
 		return nil
 	}
-	return d.reporter.Enqueue(ctx, record)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.openReporter(ctx, d.reportHome, d.reportLogger)
+	if d.reporter == nil {
+		return ctx.Err()
+	}
+	err := d.reporter.Enqueue(ctx, record)
+	if err != nil && errors.Is(err, ctx.Err()) {
+		return errors.Join(err, d.retireReporter())
+	}
+	return err
 }

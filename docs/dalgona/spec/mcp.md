@@ -74,6 +74,9 @@ A server with `oauth` and without a bound token MUST start no network call. It M
 
 `dalgona mcp login <name>` MUST sign in to the `[mcp_servers.<name>]` server named `<name>`. It MUST fail when no server has that name or when the server has no `oauth` value. It MUST send one unauthenticated request to the server URL and MUST read the `WWW-Authenticate` header of a 401 response. It MUST resolve protected resource metadata, then authorization server metadata. `oauth_client_id` MUST be the client identifier when set. Otherwise the command MUST use dynamic registration. The command MUST open the authorization URL for the user and MUST accept a pasted redirect URL or code. The loopback callback MUST use `oauth_callback_port`. A successful login MUST write the registration entry and MUST store the token under `mcp-<name>` with the canonical resource as `account`. It MUST then print `logged in to MCP server <name>`.
 
+If the command cannot print the paste prompt, it MUST return an error without reading input.
+If confirmation output fails after login, the error MUST say that login succeeded.
+
 ## Tool discovery
 
 Tool discovery and tool calls MUST follow the MCP server tools specification at `https://modelcontextprotocol.io/specification/2025-11-25/server/tools`.

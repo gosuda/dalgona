@@ -3,6 +3,8 @@ package tui
 import (
 	"math"
 	"strings"
+
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 type chromeGlyphs struct {
@@ -25,7 +27,7 @@ type iconSet struct {
 }
 
 var unicodeIcons = &iconSet{
-	solid: "▪", hollow: "▫", prompt: "›",
+	solid: uilanguage.Working.Label().Mark, hollow: "▫", prompt: "›",
 	rule: dockHairlineChar, topRail: panelTopRail, sideRail: panelSideRail, blankRail: panelBlankRail, bottomRail: panelBottomRail,
 	focusRail: panelFocusRail, focusMark: panelFocusMark,
 	separator: panelHintSeparator, overflow: "↓", ellipsis: "…",
@@ -63,16 +65,17 @@ var asciiIcons = &iconSet{
 	queue:    "+",
 }
 
-var statusMarks = map[string]string{
-	"Ready": ":", "Waiting": "?", "Done": "+", "Failed": "x",
-	"Declined": "-", "Stopped": "/", "Timed out": "~", "Offline": "!",
-}
-
 func (icons *iconSet) statusMark(word string) string {
-	if word == "Working" {
-		return icons.solid
+	for state, label := range uilanguage.States {
+		if label.Word != word {
+			continue
+		}
+		if state == uilanguage.Working {
+			return icons.solid
+		}
+		return label.Mark
 	}
-	return statusMarks[word]
+	return ""
 }
 
 func (icons *iconSet) context(fraction float64) string {

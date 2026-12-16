@@ -21,6 +21,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/editor"
@@ -30,15 +31,15 @@ import (
 )
 
 const (
-	sidebarDefaultWidth theme.Dp = 272
-	sidebarResizeEdge   theme.Dp = 4
-
-	sidebarToggleLabel   = "Show sidebar"
-	sidebarCollapseLabel = "Hide sidebar"
-	waitingFilterLabel   = "Waiting"
-	filterFieldLabel     = "Filter threads"
-	filterPlaceholder    = "Filter threads…"
-	filterByteLimit      = 256
+	sidebarToggleLabel    = "Show sidebar"
+	sidebarCollapseLabel  = "Hide sidebar"
+	waitingFilterLabel    = "Waiting"
+	noWaitingText         = "No threads are waiting for input."
+	incompleteWaitingText = "Only loaded threads were checked for waiting requests."
+	waitingMovedText      = "The waiting list changed. Choose the next thread again."
+	filterFieldLabel      = "Filter threads"
+	filterPlaceholder     = "Filter threads…"
+	filterByteLimit       = 256
 )
 
 type sidebarState struct {
@@ -83,7 +84,7 @@ func newSidebarState(width int, collapsed bool, onChange func(int, bool)) sideba
 
 func clampSidebarWidth(w int) int {
 	if w <= 0 {
-		return int(sidebarDefaultWidth)
+		return int(theme.RailDefault)
 	}
 	return min(max(w, int(theme.RailMin)), int(theme.RailMax))
 }
@@ -234,7 +235,7 @@ func (s *Shell) setSidebarWidth(gtx layout.Context, width int) {
 }
 
 func (s *Shell) paintResizeEdge(gtx layout.Context, p theme.Palette, x, height int) {
-	edgeW := chrome.Dp(gtx, sidebarResizeEdge)
+	edgeW := chrome.Dp(gtx, theme.ResizeEdgeWidth)
 	left := max(0, x-edgeW/2)
 	rect := image.Rect(left, 0, left+edgeW, height)
 	s.divider(gtx, p, rect, &s.sidebar.resize, "Sidebar width")
@@ -336,7 +337,7 @@ func (s *Shell) sidebarToggleButton(gtx layout.Context, p theme.Palette) layout.
 
 func (s *Shell) sidebarTriageRow(gtx layout.Context, f frame) layout.Dimensions {
 	p := f.palette
-	waitingCount := countWaitingRows(f.lanes)
+	waitingCount := f.view.KnownRequests()
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return s.filterField(gtx, p)
@@ -417,65 +418,45 @@ func waitingPillNote(active bool, count int) string {
 	return fmt.Sprintf("Filter waiting threads (%s, %d waiting)", stateWord, count)
 }
 
-func countWaitingRows(lanes []lane) int {
-	n := 0
-	for _, l := range lanes {
-		for _, r := range l.rows {
-			if r.attention {
-				n++
-			}
-		}
-	}
-	return n
+type waitingTarget struct {
+	thread     state.ThreadKey
+	generation client.Generation
+	request    state.RequestKey
+	arrival    uint64
 }
 
-func waitingThreads(f frame) []state.ThreadKey {
-	var waiting []state.ThreadKey
-	seen := map[state.ThreadKey]bool{}
-	add := func(k state.ThreadKey) {
-		if !seen[k] {
-			seen[k] = true
-			waiting = append(waiting, k)
+func nextWaiting(v *state.View, current state.ThreadKey) (waitingTarget, string) {
+	waiting := v.WaitingFamilies()
+	open := v.Family(current)
+	start := 1 + slices.IndexFunc(waiting, func(w state.WaitingFamily) bool { return w.Root == open })
+	for i := range waiting {
+		next := waiting[(start+i)%len(waiting)]
+		if next.Head == nil {
+			ep, _ := v.Endpoint(next.Target.Endpoint)
+			return waitingTarget{thread: next.Target, generation: ep.Link.Generation}, ""
+		}
+		if !next.Head.Answered {
+			return waitingTarget{
+				thread: next.Target, generation: next.Head.Link.Generation,
+				request: next.Head.Key, arrival: next.Head.Arrival,
+			}, ""
 		}
 	}
-	for _, l := range f.lanes {
-		for _, r := range l.rows {
-			if r.attention {
-				add(r.key)
-			}
-		}
+	if len(waiting) > 0 {
+		return waitingTarget{}, "Sent responses are awaiting confirmation."
 	}
-	for _, k := range f.view.Threads() {
-		if tv, ok := f.view.Thread(k); ok {
-			if _, pending := pendingReason(tv); pending {
-				add(k)
-			}
-		}
+	if v.Incomplete() {
+		return waitingTarget{}, incompleteWaitingText
 	}
-	return waiting
+	return waitingTarget{}, noWaitingText
 }
 
-func (s *Shell) nextWaitingThread(f frame) (state.ThreadKey, bool) {
-	waiting := waitingThreads(f)
-	if len(waiting) == 0 {
-		return state.ThreadKey{}, false
-	}
-	idx := slices.Index(waiting, s.open)
-	if idx < 0 {
-		return waiting[0], true
-	}
-	return waiting[(idx+1)%len(waiting)], true
-}
-
-func (s *Shell) jumpNextWaiting(f frame) {
-	next, ok := s.nextWaitingThread(f)
-	if !ok {
-		s.notices.transient("No threads are waiting for input.", s.now)
+func (s *Shell) jumpNextWaiting(next waitingTarget, reason string) {
+	if reason != "" {
+		s.notices.transient(reason, s.now)
 		return
 	}
-	if next != s.open {
-		s.navigate(next, false)
-	}
+	s.navigate(next.thread, false)
 }
 
 func (s *Shell) layoutNarrowDrawer(gtx layout.Context, f frame) {
@@ -623,7 +604,7 @@ func (s *Shell) pollWindowShortcuts(gtx layout.Context, f frame) bool {
 }
 
 func (s *Shell) dispatchWindowShortcut(gtx layout.Context, f frame, name key.Name) bool {
-	switch name { //nolint:exhaustive // only registered global shortcut keys reach this switch.
+	switch string(name) {
 	case "N":
 		s.openPanel(s.startRoute(s.open.Endpoint), nil)
 	case ",":
@@ -633,7 +614,7 @@ func (s *Shell) dispatchWindowShortcut(gtx layout.Context, f frame, name key.Nam
 	case "D":
 		s.ToggleDrawer()
 	case "A":
-		s.jumpNextWaiting(f)
+		s.jumpNextWaiting(nextWaiting(f.view, s.open))
 	case "F":
 		s.triggerTranscriptFind()
 		if s.parts.Transcript != nil {

@@ -49,9 +49,14 @@ func TrackingFor(size theme.Sp) float32 {
 }
 
 func PaintText(gtx layout.Context, shaper *text.Shaper, st TextStyle, txt string) layout.Dimensions {
+	px := gtx.Sp(unit.Sp(st.Size))
+	if st.MaxLines != 1 && px > 0 {
+		minimum := math.Ceil(float64(px) * float64(theme.LeadingWrapped))
+		st.Leading = max(st.Leading, float32(minimum)/float32(px))
+	}
 	face := giofont.Font{Typeface: st.Face, Weight: platform.FontWeight(st.Weight)}
 	if st.Tracking != 0 && txt != "" {
-		pxPerEm := fixed.I(gtx.Sp(unit.Sp(st.Size)))
+		pxPerEm := fixed.I(px)
 		if step := fixed.Int26_6(math.Round(float64(pxPerEm) * float64(st.Tracking))); step != 0 {
 			return paintTracked(gtx, shaper, trackedParams{style: st, face: face, pxPerEm: pxPerEm, step: step, text: txt})
 		}

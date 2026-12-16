@@ -148,7 +148,7 @@ func TestInspectionDrawerResizeClampsAndPreservesWorkspaceMinWidth(t *testing.T)
 	h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(leftX-400, 200)})
 	h.frame(v)
 
-	maxRoom := h.size.X - int(sidebarDefaultWidth) - int(theme.WorkspaceMinWidth)
+	maxRoom := h.size.X - int(theme.RailDefault) - int(theme.WorkspaceMinWidth)
 	if h.shell.DrawerWidth() != maxRoom || persisted != maxRoom {
 		t.Fatalf("left drag clamped width = (%d, persisted %d), want %d", h.shell.DrawerWidth(), persisted, maxRoom)
 	}

@@ -17,7 +17,6 @@ import (
 const (
 	TooltipDelay         = 700 * time.Millisecond
 	TooltipsKey          = "dalgona.tooltips"
-	tooltipMaxWidth      = theme.Dp(320)
 	tooltipAnchorSpacing = theme.Space1
 )
 
@@ -82,7 +81,7 @@ func (t *Tooltip) Paint(gtx layout.Context, spec TooltipSpec, anchor image.Point
 		return
 	}
 	padX, padY := Dp(gtx, theme.Space2), Dp(gtx, theme.Space1)
-	maxW := Dp(gtx, tooltipMaxWidth)
+	maxW := Dp(gtx, theme.TooltipMaxWidth)
 	inner := gtx
 	inner.Constraints = layout.Constraints{Max: image.Pt(max(0, maxW-2*padX), gtx.Constraints.Max.Y)}
 	st := TextStyle{

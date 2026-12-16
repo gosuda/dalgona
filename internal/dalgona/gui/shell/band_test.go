@@ -154,7 +154,7 @@ func TestWideBandAtTheDefaultWindowKeepsFolderAndQueue(t *testing.T) {
 	snap, _ := bandSnapshot(nil, []string{"low", "medium"}, usage)
 	size := image.Pt(1280, 800)
 	h, _ := openBand(t, snap, size)
-	workspace := image.Rect(int(sidebarDefaultWidth), 0, size.X, size.Y)
+	workspace := image.Rect(int(theme.RailDefault), 0, size.X, size.Y)
 	for _, want := range []string{"gpt-test", "Effort medium", "Approval ask", "Sandbox off", "dalgona", "2 follow-ups queued", "Context 50% used", markDescription} {
 		n, ok := h.button(want)
 		if !ok {
@@ -169,16 +169,25 @@ func TestWideBandAtTheDefaultWindowKeepsFolderAndQueue(t *testing.T) {
 
 func TestBandLayoutFollowsTheWorkspaceColumnWidth(t *testing.T) {
 	snap, _ := bandSnapshot(nil, []string{"low", "medium"}, nil)
-	defaultW := int(sidebarDefaultWidth)
-	for width, oneRow := range map[int]bool{defaultW + 640: true, defaultW + 641: false} {
-		h, _ := openBand(t, snap, image.Pt(width, 800))
+	for _, tc := range []struct{ rail, column int }{{int(theme.RailDefault), 640}, {int(theme.RailDefault), 641}, {240, 640}, {240, 641}} {
+		width := tc.rail + tc.column
+		h, v := openBand(t, snap, image.Pt(width, 800))
+		h.shell.sidebar.width = tc.rail
+		h.settle(v)
+		if actual := width - h.region(navigationLabel).Dx(); actual != tc.column {
+			t.Errorf("at rail %d dp and column %d dp (width %d dp) the workspace column is %d dp", tc.rail, tc.column, width, actual)
+		}
 		model, ok := h.button("gpt-test")
 		if !ok {
 			t.Fatalf("no model button at %d dp: %v", width, h.labels())
 		}
-		state := h.region("Ready")
-		if below := model.Desc.Bounds.Min.Y >= state.Max.Y; below != oneRow {
-			t.Errorf("at %d dp the model sits at %v and the state line at %v; one row below the title = %v, want %v", width, model.Desc.Bounds, state, below, oneRow)
+		state := findHeaderTitleBounds(t, h, "Unknown")
+		bounds := model.Desc.Bounds
+		below := bounds.Min.Y >= state.Max.Y
+		beside := bounds.Min.X >= state.Max.X && bounds.Min.Y < state.Max.Y && bounds.Max.Y > state.Min.Y
+		transcript := h.region(transcriptLabel)
+		if below != (tc.column == 640) || beside != (tc.column == 641) || bounds.Max.Y > transcript.Min.Y {
+			t.Errorf("at rail %d dp and column %d dp (width %d dp) the model sits at %v, the state line at %v, and the transcript starts at %v; below = %v, beside = %v", tc.rail, tc.column, width, bounds, state, transcript, below, beside)
 		}
 	}
 }
@@ -265,7 +274,7 @@ func TestSandboxInspectorModes(t *testing.T) {
 		thread        *state.ThreadView
 		configured    string
 		draft         string
-		backend       *rpc.SandboxCapabilities
+		backend       state.SandboxFacts
 		wantEffective string
 		wantRequested string
 		wantOuter     string
@@ -273,7 +282,7 @@ func TestSandboxInspectorModes(t *testing.T) {
 		{
 			name: "configured_fallback", configured: "workspace-write",
 			thread:        &state.ThreadView{EffectiveSandbox: "off"},
-			backend:       &rpc.SandboxCapabilities{Available: true},
+			backend:       state.SandboxFacts{Reported: true, Available: true},
 			wantEffective: "off", wantRequested: "workspace-write", wantOuter: "no",
 		},
 		{
@@ -287,18 +296,18 @@ func TestSandboxInspectorModes(t *testing.T) {
 			wantEffective: "unknown", wantRequested: "workspace-write", wantOuter: "no",
 		},
 		{
-			name: "unavailable_backend", backend: &rpc.SandboxCapabilities{Available: false},
+			name: "unavailable_backend", backend: state.SandboxFacts{Reported: true, Available: false},
 			wantEffective: "off", wantOuter: "no",
 		},
 		{
 			name:          "matching_modes",
 			thread:        &state.ThreadView{Sandbox: "read-only", EffectiveSandbox: "read-only"},
-			backend:       &rpc.SandboxCapabilities{Available: true, OuterSandbox: true, OuterSandboxReason: "container"},
+			backend:       state.SandboxFacts{Reported: true, Available: true, OuterSandbox: true, OuterSandboxReason: "container"},
 			wantEffective: "read-only", wantRequested: "read-only", wantOuter: "yes (container)",
 		},
 		{
 			name: "draft_over_config", draft: "read-only", configured: "workspace-write",
-			backend:       &rpc.SandboxCapabilities{Available: true},
+			backend:       state.SandboxFacts{Reported: true, Available: true},
 			wantEffective: "unknown", wantRequested: "read-only", wantOuter: "no",
 		},
 		{
@@ -308,13 +317,13 @@ func TestSandboxInspectorModes(t *testing.T) {
 		{
 			name: "unselected_thread_ignores_draft", draft: "read-only",
 			thread:        &state.ThreadView{EffectiveSandbox: "workspace-write", OuterSandbox: true},
-			backend:       &rpc.SandboxCapabilities{Available: true},
+			backend:       state.SandboxFacts{Reported: true, Available: true},
 			wantEffective: "workspace-write", wantOuter: "yes",
 		},
 		{
 			name:          "both_report_outer",
 			thread:        &state.ThreadView{EffectiveSandbox: "off", OuterSandbox: true},
-			backend:       &rpc.SandboxCapabilities{Available: true, OuterSandbox: true, OuterSandboxReason: "container"},
+			backend:       state.SandboxFacts{Reported: true, Available: true, OuterSandbox: true, OuterSandboxReason: "container"},
 			wantEffective: "off", wantOuter: "yes (container)",
 		},
 	}

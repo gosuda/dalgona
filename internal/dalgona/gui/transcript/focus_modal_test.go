@@ -190,7 +190,7 @@ func f2View(reqMethod, reqParams string) (*state.View, state.ThreadKey) {
 		Link:            link,
 		HistoryID:       "h1",
 		HistoryComplete: true,
-		Thread:          rpc.Thread{ID: "t1", Name: "Work"},
+		Thread:          state.ThreadSummary{ID: "t1", Name: "Work"},
 		Turns: []state.TurnView{{
 			ID:            "u1",
 			Status:        rpc.StatusCompleted,
@@ -212,10 +212,10 @@ func f2View(reqMethod, reqParams string) (*state.View, state.ThreadKey) {
 	}
 	snap := state.Snapshot{
 		Endpoints: []state.EndpointView{{
-			ID: f2Endpoint, Label: "local", Kind: client.EndpointLocal, Phase: client.PhaseConnected, Live: true,
+			ID: f2Endpoint, Label: "local", Kind: client.EndpointLocal, Phase: client.PhaseConnected, Live: true, Link: link,
 		}},
 		Lanes: map[client.EndpointID]state.LaneView{
-			f2Endpoint: {Loaded: true, Rows: []rpc.Thread{tv.Thread}},
+			f2Endpoint: {Loaded: true, Rows: []state.ThreadSummary{tv.Thread}},
 		},
 		Threads: []*state.ThreadView{tv},
 	}

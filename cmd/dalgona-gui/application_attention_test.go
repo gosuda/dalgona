@@ -86,7 +86,7 @@ func turnSnapshot(status string, endpoints []state.EndpointView, keys ...state.T
 		threads = append(threads, &state.ThreadView{
 			Key:    key,
 			Live:   true,
-			Thread: rpc.Thread{ID: key.Thread, Name: "Release"},
+			Thread: state.ThreadSummary{ID: key.Thread, Name: "Release"},
 			Turns:  []state.TurnView{{ID: "t1", Status: status}},
 		})
 	}

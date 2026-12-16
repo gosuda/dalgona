@@ -789,7 +789,7 @@ func TestPlanChildrenAndAdvisorRows(t *testing.T) {
 		h.d.event("t1", "turn/plan/updated", map[string]any{"threadId": "t1", "turnId": "u1", "plan": []map[string]string{{"step": "Read code", "status": "completed"}, {"step": "Write tests", "status": "inProgress"}, {"step": "Ship", "status": "pending"}}})
 		h.d.event("t1", "dalgona/thread/childSpawned", map[string]any{"threadId": "t1", "childId": "kid-7", "cwd": "/w"})
 		h.settle()
-		h.expect("advisor sage · blocker:", "Stop: the migration drops data.", "Roll back first.", "Done · Read code", "Working · Write tests", "Pending · Ship", "Subagents", "kid-7 · Ready", "Open")
+		h.expect("advisor sage · blocker:", "Stop: the migration drops data.", "Roll back first.", "Done · Read code", "Working · Write tests", "Pending · Ship", "Subagents", "kid-7 · Unknown", "Open")
 		checkCurrentPlanStep(t, h.nodes)
 		h.click("Open")
 		if len(h.navigated) != 1 || h.navigated[0] != (state.ThreadKey{Endpoint: "local", Thread: "kid-7"}) {

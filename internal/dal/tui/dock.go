@@ -13,6 +13,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 const composerMaxRows = 6
@@ -337,21 +338,23 @@ type liveField struct {
 
 func stateWord(state, lastTurnStatus string) string {
 	switch state {
+	case stateUnknown:
+		return "Unknown"
 	case stateRunning:
-		return "Working"
+		return uilanguage.Working.Label().Word
 	case stateAwaitingApproval, stateAwaitingInput:
-		return "Waiting"
+		return uilanguage.Waiting.Label().Word
 	case stateInterrupted:
-		return "Stopped"
+		return uilanguage.Stopped.Label().Word
 	case stateFailed:
-		return "Failed"
+		return uilanguage.Failed.Label().Word
 	case stateDisconnected:
-		return "Offline"
+		return uilanguage.Offline.Label().Word
 	case stateIdle:
-		if lastTurnStatus == rpc.StatusCompleted {
-			return "Done"
+		if lastTurnStatus == stateIdle {
+			return uilanguage.Done.Label().Word
 		}
-		return "Ready"
+		return uilanguage.Ready.Label().Word
 	}
 	return ""
 }
@@ -401,7 +404,7 @@ func (m *model) liveCovers() bool {
 	if m.notice != "" || m.settings != nil && m.settings.saveErr != "" {
 		return true
 	}
-	if len(m.approvals) > 0 || m.thread.state == stateAwaitingApproval {
+	if len(m.approvals) > 0 || m.thread.state == stateAwaitingApproval || m.thread.state == stateAwaitingInput {
 		return true
 	}
 	_, waiting := m.retryRemaining()
@@ -516,9 +519,6 @@ func (s *screenState) padLeft(text string, n int) string {
 }
 
 func (m *model) displayStateWord() string {
-	if m.thread.state == stateUnknown {
-		return "Unknown"
-	}
 	if m.thread.state == stateIdle && m.thread.id == "" {
 		if word := m.startupWord(); word != "" {
 			return word
@@ -670,16 +670,21 @@ func (m *model) noticeLine() string {
 
 func (m *model) decisionActivity() string {
 	card := m.approvals[0].card
+	var reason, standalone string
 	switch {
 	case card == nil:
-		return "Waiting for your approval"
+		reason, standalone = uilanguage.NeedsApproval, "Waiting for your approval"
 	case card.askWaiting(m.now()):
-		return askWaitStatus
+		reason, standalone = "for the host", askWaitStatus
 	case card.sent:
-		return "Waiting for the server"
+		reason, standalone = "for the server", "Waiting for the server"
 	default:
-		return "Waiting for your answer"
+		reason, standalone = uilanguage.NeedsAnswer, "Waiting for your answer"
 	}
+	if m.thread.state == stateAwaitingApproval || m.thread.state == stateAwaitingInput {
+		return reason
+	}
+	return standalone
 }
 
 func (m *model) activity() string {
@@ -691,9 +696,9 @@ func (m *model) activity() string {
 	}
 	switch m.thread.state {
 	case stateAwaitingApproval:
-		return "Waiting for approval"
+		return uilanguage.NeedsApproval
 	case stateAwaitingInput:
-		return "Waiting for an answer"
+		return uilanguage.NeedsAnswer
 	}
 	if left, ok := m.retryRemaining(); ok {
 		return m.iconSet().hint(retryLine(left))

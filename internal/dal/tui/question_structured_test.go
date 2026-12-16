@@ -135,6 +135,9 @@ func TestStructuredAskFocusDefaultAndPrimaryCells(t *testing.T) {
 		m = askKeys(t, m, "enter")
 		requireAskReply(t, answer, `{"answers":{"q1":{"picks":["o2"]},"q2":{"text":"7"},"q3":{}}}`)
 		askScreen(t, m, "Answer sent", "4:12", "Recommendations apply at timeout")
+		if row := liveRowText(m); row != "? Waiting for the server" {
+			t.Fatalf("sent question at %d columns still invites a reply or lacks server status: %q", width, row)
+		}
 	}
 }
 
@@ -905,7 +908,7 @@ func timedAskModel(t *testing.T, now *time.Time) model {
 func assertAskWaiting(t *testing.T, m model) {
 	t.Helper()
 	screen := askScreen(t, m, "0:00", "Waiting for the host")
-	for _, stale := range []string{"Submit", "Dismiss", "Answer sent", "Question timed out", "Waiting for your answer", "Click again to confirm", "Recommendations apply at timeout"} {
+	for _, stale := range []string{"Submit", "Dismiss", "Answer sent", "Question timed out", "Waiting for your answer", "needs an answer", "Click again to confirm", "Recommendations apply at timeout"} {
 		if strings.Contains(screen, stale) {
 			t.Fatalf("waiting card still shows %q:\n%s", stale, screen)
 		}
@@ -944,7 +947,9 @@ func TestStructuredAskDeadlineRejectsSubmitAndDismissal(t *testing.T) {
 			assertQuestionUnsent(t, answer)
 			assertQuestionUnsent(t, replay)
 			assertAskWaiting(t, m)
-			assertContains(t, liveRowText(m), "Waiting for the host")
+			if row := liveRowText(m); row != "? Waiting for the host" {
+				t.Fatalf("expired question needs one host wait, got %q", row)
+			}
 
 			now = now.Add(time.Second)
 			m = askKeys(t, m, tc.key, "d", "enter", "esc")

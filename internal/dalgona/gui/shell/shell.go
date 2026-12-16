@@ -3,7 +3,6 @@
 package shell
 
 import (
-	"cmp"
 	"image"
 	"image/color"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"gioui.org/text"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
@@ -208,7 +208,13 @@ func (s *Shell) prepare(fr Frame) frame {
 	s.view = fr.View
 	s.still = fr.Still
 	s.settleSwitch()
-	f := frame{theme: fr.Theme, palette: fr.Theme.Palette(), view: fr.View, still: fr.Still, inactive: fr.Inactive, opaque: fr.Opaque, lanes: projectLanes(fr.View)}
+	if s.nav.source != fr.View {
+		clear(s.nav.entries[:cap(s.nav.entries)])
+		s.nav.source = fr.View
+		s.nav.prepared = projectLanes(fr.View)
+		s.nav.prune()
+	}
+	f := frame{theme: fr.Theme, palette: fr.Theme.Palette(), view: fr.View, still: fr.Still, inactive: fr.Inactive, opaque: fr.Opaque, lanes: s.nav.prepared}
 	s.clearMissing(f)
 	if s.open.Thread != "" {
 		f.open, _ = fr.View.Thread(s.open)
@@ -321,7 +327,6 @@ func (s *Shell) update(gtx layout.Context, f frame) bool {
 	s.readExit(gtx)
 	s.commands.Focus = nil
 	s.trackContext(gtx)
-	s.prune(f.lanes)
 	s.updateSidebar(gtx)
 	s.updateSidebarResize(gtx)
 	s.updateDrawer(gtx)
@@ -545,7 +550,7 @@ func (s *Shell) transcript(gtx layout.Context, f frame) layout.Dimensions {
 	call, _ := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return s.skipLink(gtx, f) })
 	defer call.Add(gtx.Ops)
 	if stalled(f.open) && f.open.HistoryID == "" {
-		dims := s.workspaceText(gtx, f, workspaceNote{kicker: "THREAD NOT OPEN", title: s.openTitle(f) + " did not open"})
+		dims := s.workspaceText(gtx, f, workspaceNote{kicker: "THREAD NOT OPEN", title: textinput.Escaped(s.openTitle(f)) + " did not open"})
 		dims.Size = gtx.Constraints.Constrain(dims.Size)
 		return dims
 	}
@@ -586,8 +591,6 @@ type workspaceNote struct {
 	actions                    layout.Widget
 }
 
-const emptyMarkSize theme.Dp = 48
-
 func (s *Shell) workspaceText(gtx layout.Context, f frame, n workspaceNote) layout.Dimensions {
 	p := f.palette
 	kicker := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeCaption, Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.AccentText}
@@ -603,7 +606,7 @@ func (s *Shell) workspaceText(gtx layout.Context, f frame, n workspaceNote) layo
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return row(gtx, theme.Space3,
 						func(gtx layout.Context) layout.Dimensions {
-							return drawMark(gtx, s.shaper, f.theme, Mark{Size: emptyMarkSize, State: CandyIntact, Status: candyWordReady}, &s.emptyMark)
+							return drawMark(gtx, s.shaper, f.theme, Mark{Size: theme.EmptyMarkSize, State: CandyIntact, Status: candyWordReady}, &s.emptyMark)
 						},
 						func(gtx layout.Context) layout.Dimensions {
 							return chrome.PaintText(gtx, s.shaper, note, candyWordReady)
@@ -667,7 +670,8 @@ func (s *Shell) startVariant() variant {
 
 func (s *Shell) connectButtons(f frame) []layout.Widget {
 	var items []layout.Widget
-	for _, ep := range f.view.Endpoints() {
+	for _, l := range f.lanes {
+		ep := l.endpoint
 		if !reconnectable(ep.Phase) && ep.Phase != client.PhaseIdle {
 			continue
 		}
@@ -676,7 +680,7 @@ func (s *Shell) connectButtons(f frame) []layout.Widget {
 			c = new(widget.Clickable)
 			s.connects[ep.ID] = c
 		}
-		label := connectLabel + " " + cmp.Or(ep.Label, string(ep.ID))
+		label := connectLabel + " " + ep.Label
 		items = append(items, func(gtx layout.Context) layout.Dimensions {
 			return s.control(gtx, f.palette, button{click: c, label: label, variant: secondary})
 		})

@@ -13,6 +13,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
@@ -222,39 +223,11 @@ func childLinks(prev []*childLink, children []state.Child, v *state.View) []*chi
 		if !ok {
 			link = &childLink{key: child.Thread}
 		}
-		link.title, link.state = child.Thread.Thread, "Ready"
-		if summary, found := childSummary(v, child.Thread); found {
-			link.title, link.state = threadTitle(summary), threadState(summary.Status)
-		}
+		title, tag := shell.ChildStatus(v, child.Thread)
+		link.title, link.state = title, tag.Label()
 		out = append(out, link)
 	}
 	return out
-}
-
-func childSummary(v *state.View, key state.ThreadKey) (rpc.Thread, bool) {
-	if tv, ok := v.Thread(key); ok && tv.Thread.ID != "" {
-		return tv.Thread, true
-	}
-	return v.Summary(key)
-}
-
-func threadTitle(t rpc.Thread) string {
-	switch {
-	case t.Name != "":
-		return t.Name
-	case t.Preview != "":
-		return t.Preview
-	}
-	return "Untitled thread"
-}
-
-func threadState(s rpc.ThreadStatus) string {
-	for _, flag := range s.ActiveFlags {
-		if s.Type == "active" && (flag == "waitingOnApproval" || flag == "waitingOnUserInput") {
-			return "Waiting"
-		}
-	}
-	return stateWord(s.Type)
 }
 
 func (t *Transcript) sheetFor(p *pane, r *row) sheet {

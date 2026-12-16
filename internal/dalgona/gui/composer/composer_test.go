@@ -1158,15 +1158,21 @@ func TestComposerSandboxPickerSwitchesThreadModeWithoutConfigWrite(t *testing.T)
 func TestComposerShowsOuterSandboxIndicatorWhenReported(t *testing.T) {
 	h := quickSelectorHarness(t)
 	if h.shows("Outer sandbox") {
-		t.Fatal("outer sandbox indicator shown when Capabilities.Sandbox is nil")
+		t.Fatal("outer sandbox indicator shown when Capabilities.Sandbox is unreported")
 	}
-	h.view.endpoints[0].Capabilities.Sandbox = &rpc.SandboxCapabilities{
+	const reason = "running inside container"
+	h.view.endpoints[0].Capabilities.Sandbox = state.SandboxFacts{
+		Reported:           true,
 		OuterSandbox:       true,
-		OuterSandboxReason: "running inside container",
+		OuterSandboxReason: reason,
 	}
 	h.frame()
-	if !h.shows("Outer sandbox") {
+	indicator, ok := h.node("Outer sandbox")
+	if !ok {
 		t.Fatal("outer sandbox indicator missing when Capabilities.Sandbox.OuterSandbox is true")
+	}
+	if indicator.Desc.Description != reason {
+		t.Fatalf("outer sandbox explanation = %q, want %q", indicator.Desc.Description, reason)
 	}
 }
 

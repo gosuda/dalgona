@@ -103,7 +103,7 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	}
 	add(effortItem(ep.Models, model, tv.Effort, tv.TurnEffort))
 	add(bandItem{id: bandApproval, glyph: cmp.Or(approvalGlyphs[tv.Approval], tv.Approval), label: "Approval " + tv.Approval, detail: "approval " + tv.Approval}, tv.Approval != "")
-	outer := tv.OuterSandbox || ep.Capabilities.Sandbox != nil && ep.Capabilities.Sandbox.OuterSandbox
+	outer := tv.OuterSandbox || ep.Capabilities.Sandbox.Reported && ep.Capabilities.Sandbox.OuterSandbox
 	add(sandboxItem(tv.EffectiveSandbox, outer), tv.EffectiveSandbox != "")
 	add(folderItem(textinput.Escaped(tv.Thread.Cwd)))
 	add(bandItem{id: bandQueue, glyph: glyphQueue, label: queueLabel(queued), count: fmt.Sprint(queued), detail: queueLabel(queued)}, queued > 0)
@@ -367,7 +367,7 @@ func (b *band) layoutBandButton(gtx layout.Context, shaper *text.Shaper, name th
 func (b *band) deferFolderPopover(gtx layout.Context, s *Shell, name theme.Name, cwd string, anchor image.Point) {
 	p := name.Palette()
 	pad := chrome.Dp(gtx, theme.Space3)
-	maxW := chrome.Dp(gtx, theme.Dp(360))
+	maxW := chrome.Dp(gtx, theme.FolderPopoverWidth)
 	if b.folderText.Text() != cwd {
 		b.folderText.SetText(cwd)
 	}

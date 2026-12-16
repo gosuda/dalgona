@@ -168,7 +168,7 @@ func (m *machine) dispatchSlot(ep *endpointState, s *callSlot) {
 		s.ticket = m.call(ep, slotCall{id: s.view.ID}, s.method, s.params)
 		return
 	}
-	s.receipt = slices.Contains(ep.caps.ReceiptMethods, s.method)
+	s.receipt = ep.caps.Records(s.method)
 	link, params, receipt := ep.link, s.params, s.receipt
 	op := rpc.Operation{Method: s.method, OperationID: s.operation, Endpoint: string(ep.id), Generation: uint64(link.Generation)}
 	s.ticket = m.spawn(ep, slotCall{id: s.view.ID}, func(ticket uint64) effect {

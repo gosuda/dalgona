@@ -57,14 +57,6 @@ type details struct {
 	malformed  error
 }
 
-func known(method string) bool {
-	switch method {
-	case methodCommand, methodFile, methodQuestion, methodPermission:
-		return true
-	}
-	return false
-}
-
 func parse(method string, params jsontext.Value) details {
 	var d details
 	switch method {

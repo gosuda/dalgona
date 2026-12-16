@@ -145,6 +145,13 @@ The sidebar brand, New thread action, Menu trigger, collapse button, thread filt
 Threads needing approval or an answer, including root threads with waiting subagents, MUST never hide under search or Waiting filters.
 Next request and `Cmd/Ctrl+Shift+A` MUST cycle through known waiting families across endpoints, selecting each family's oldest eligible request.
 Both MUST preserve navigation guards and MUST NOT present incomplete coverage as zero.
+The view MUST count each unresolved request once per endpoint, connection generation, source thread, and request identifier.
+A request shown by both parent and child MUST keep its original source and first receipt order.
+A sent head MUST block later requests in its family until the server resolves it or asks for a correction.
+A card first displayed after submission MUST announce its endpoint and pending status once, without requesting another decision.
+A waiting summary alone MAY open its thread. It MUST NOT count as a request or authorize an answer.
+The Waiting filter MUST count known approvals and questions, including sent replies pending confirmation.
+An unsupported request MUST stay visible without adding a waiting target.
 Each lane header MUST show the endpoint label and phase word defined by [native design](native-design.md).
 The seven phases MUST remain independent, and `Idle` MUST NOT appear as a loss.
 
@@ -168,6 +175,7 @@ A changed first page MUST trigger reconciliation of that lane's other earlier pa
 It MUST NOT reconcile matching identifiers on another endpoint.
 A failed page MUST retain existing rows and retry its original cursor on the same endpoint.
 Retry MUST remove that page's previous failure notice.
+For the same viewport, the final row positions MUST NOT depend on whether a loading frame appeared during retry.
 
 A lane whose endpoint is offline MUST say `Threads unavailable` beside its retained rows.
 Its cached projections MUST remain read-only until that endpoint reconnects.
@@ -236,7 +244,16 @@ The header MUST distinguish Working, Waiting, Done, Stopped, Failed, Ready, and 
 Waiting MUST include a reason when one is known.
 Item state MUST also distinguish Declined and Timed out.
 Items awaiting approval or another request MUST display Waiting.
-Unknown item states MUST retain the server's text.
+Approval requests MUST show `needs approval` and questions MUST show `needs an answer`.
+Unresolved requests of unknown type MUST show Waiting without a guessed reason.
+
+Missing thread, turn, and item states MUST display Unknown.
+Unfamiliar nonempty state text MUST remain available wherever disclosure is permitted.
+State tags MUST NOT expose private payloads.
+
+Missing or unsupported topology states MUST NOT imply Ready or hide a known active child.
+The agent count MUST retain a child's unanswered request or recorded failure when the topology reports a different state.
+A `pending` topology state MUST show Waiting for a dependency, not a permission request.
 
 Thread status `notLoaded` MUST map to idle.
 An idle thread without a known completed turn MUST display Ready.
@@ -325,6 +342,8 @@ Panel operation errors MUST remain inside their panel unless C24 or C25 specifie
 Composer errors MUST appear beside the field and identify its accessible error description.
 Search progress MUST remain in its panel.
 Pending requests from other threads MUST share one notice with Open thread.
+A request visible in the open branch MUST NOT also produce an Open thread notice.
+If a request changes during activation, the notice MUST report the change instead of opening its replacement.
 Transient confirmation banners MUST use bordered surface cards and auto-dismiss via a one-shot timer with zero idle frames.
 
 ## C08: Desktop notifications
@@ -341,6 +360,7 @@ Each notification MUST name its endpoint and thread and avoid including transcri
 
 Notification identity MUST include `EndpointID` and thread identity.
 Duplicate delivery across reconnects MUST NOT produce duplicate attention for the same event.
+A correction that reopens a submitted answer MUST count as one new event.
 Activation MUST focus the appropriate window and open the named thread.
 It MUST NOT send input or approve a request.
 The Settings panel MUST show on, off, blocked, or unavailable state.
@@ -454,6 +474,8 @@ Equal scores MUST prefer the earlier matching field and then the earlier input r
 Reverse history search MUST apply the ranker to prompts in newest-first input order.
 The global palette MUST rank labels, details, and keywords with the same ranker.
 The global palette MUST keep disabled actions last.
+Activation MUST use the displayed command, thread or request, even if the rows move.
+When the target disappears or becomes unavailable, the palette MUST keep the query and MUST NOT run another action.
 It MUST keep recent ordering for an empty query and the recent boost for a nonempty query.
 If the literal query misses a row, the palette MUST try Hangul initials, then the Hangul-to-QWERTY query.
 Only a winning label field MUST mark matched characters, using the ranker's Unicode scalar spans.
@@ -1323,7 +1345,8 @@ Plan updates MUST replace the plan without moving transcript focus.
 ## C43: Subagents
 
 Each child of the open thread MUST appear with title, state, and Open.
-A missing summary MUST display its identifier until metadata arrives.
+Without a summary, the link MUST show the child identifier and Unknown until metadata arrives.
+The link and the agent count MUST use the same child state and ignore earlier connection generations.
 Child links MUST remain keyed by `(EndpointID, parentThreadId)`.
 History reconstruction MUST NOT apply another parent's links or an equal parent identifier from another endpoint.
 Opening a child MUST preserve a route back to its parent.

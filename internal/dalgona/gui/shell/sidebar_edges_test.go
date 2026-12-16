@@ -14,6 +14,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
@@ -70,10 +71,11 @@ func TestFilterAndKeycapRestEdgesMeetContrast(t *testing.T) {
 func TestDrawerScrimTracksSlideProgress(t *testing.T) {
 	h := newHarness(t)
 	h.shell.sidebar.drawerOpen = true
+	f := h.shell.prepare(Frame{Theme: theme.Night, View: state.Snapshot{}.View()})
 	for _, progress := range []float32{0, 0.25, 0.5, 1} {
 		h.shell.sidebar.drawerSlide.Jump(progress)
 		img := sidebarPixels(t, h, func(gtx layout.Context) layout.Dimensions {
-			h.shell.layoutNarrowDrawer(gtx, frame{theme: theme.Night, palette: theme.Night.Palette()})
+			h.shell.layoutNarrowDrawer(gtx, f)
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		})
 		got := img.RGBAAt(img.Bounds().Max.X-1, 10).A

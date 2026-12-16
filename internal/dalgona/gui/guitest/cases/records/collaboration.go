@@ -3,7 +3,6 @@
 package records
 
 import (
-	"image"
 	"slices"
 	"testing"
 
@@ -39,14 +38,14 @@ func collaboration() []cases.Case {
 			if _, ok := r.View.Summary(state.ThreadKey{Endpoint: guitest.EndpointID, Thread: "catalog-child"}); ok {
 				t.Fatal("unexpected metadata for an unlisted child")
 			}
-		}}, "catalog-child · Ready", "Subagents", "Open"),
+		}}, "catalog-child · Unknown", "Subagents", "Open"),
 		child.scene("waiting", "promoted", screen{setup: childThreads, drive: func(t *testing.T, r *guitest.Rig) {
 			spawn(t, r, "counter")
 			expect(t, r, "Count titles · Working", "Agents · 0 waiting · 1 working")
 			spawn(t, r, "editor")
 			expect(t, r, "Agents · 1 waiting · 1 working")
 			r.Access.Find(t, "Agents · 1 waiting · 1 working", platform.RoleButton)
-		}}, "Review dates · Waiting", "Count titles · Working", "Open", "Agents · 1 waiting · 1 working"),
+		}}, "Review dates · Waiting · needs approval", "Count titles · Working", "Open", "Agents · 1 waiting · 1 working"),
 		child.scene("failed", "dock", screen{setup: childThreads, drive: func(t *testing.T, r *guitest.Rig) {
 			spawn(t, r, "archivist")
 		}}, "Read archive · Failed", "Open", "Agents · 0 waiting · 0 working · 1 failed"),
@@ -59,7 +58,7 @@ func collaboration() []cases.Case {
 
 func openChild(t *testing.T, r *guitest.Rig) {
 	target := r.Size
-	r.Size = image.Pt(r.Metric.Dp(1280), r.Metric.Sp(800))
+	r.Size = recordViewport(r)
 	spawn(t, r, "counter")
 	expect(t, r, "Count titles · Working", "Open")
 	click(t, r, "Open")

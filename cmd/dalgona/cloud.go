@@ -92,25 +92,18 @@ type cloudStarter interface {
 	CloudUp(context.Context, client.CloudUpRequest) (client.CloudBox, error)
 }
 
-type cloudWriteError struct {
-	message string
-	cause   error
-}
-
-func (e *cloudWriteError) Error() string { return e.message }
-
-func (e *cloudWriteError) Unwrap() error { return e.cause }
-
 func cloudUp(ctx context.Context, remotes cloudStarter, req client.CloudUpRequest, std stdio) error {
 	if !req.CopyAuth {
-		fmt.Fprintf(std.out, "sign in inside the box with `dalgona --remote %s login`\n", req.Endpoint)
+		if _, err := fmt.Fprintf(std.out, "sign in inside the box with `dalgona --remote %s login`\n", req.Endpoint); err != nil {
+			return &commandWriteError{message: "remote: could not print the login instruction. No box was started", cause: err}
+		}
 	}
 	box, err := remotes.CloudUp(ctx, req)
 	if err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintf(std.out, "remote %s: %s box %s\n", req.Endpoint, box.Service, box.BoxID); err != nil {
-		return &cloudWriteError{
+		return &commandWriteError{
 			message: fmt.Sprintf("remote %s: %s box %s is already up, but writing its identity to stdout failed", req.Endpoint, box.Service, box.BoxID),
 			cause:   err,
 		}
@@ -125,7 +118,7 @@ func cloudDown(ctx context.Context, remotes *client.Remotes, req client.CloudReq
 	}
 	if !yes {
 		if _, err := fmt.Fprintf(std.out, "destroy %s box %s and every thread in it? [y/N] ", spec.Service, spec.BoxID); err != nil {
-			return &cloudWriteError{message: "remote: could not print the confirmation prompt. No box was destroyed", cause: err}
+			return &commandWriteError{message: "remote: could not print the confirmation prompt. No box was destroyed", cause: err}
 		}
 		answer, readErr := bufio.NewReader(std.in).ReadString('\n')
 		if readErr != nil && !errors.Is(readErr, io.EOF) {

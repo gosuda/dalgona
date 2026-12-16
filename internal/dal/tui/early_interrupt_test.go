@@ -72,6 +72,20 @@ func TestPreviousIdleDoesNotDropDeferredInterrupt(t *testing.T) {
 	}
 }
 
+func TestUnidentifiedReplyCannotRedirectAnInterrupt(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m, _ := interruptBeforeStartReply(t, caller)
+	m = deliverEvent(t, m, resultMsg{op: "send", value: new(rpc.TurnStartResponse)})
+	assertContains(t, m.View().WindowTitle, "Unknown")
+	assertContains(t, m.notice, "interrupt was not sent", "/resume")
+	m = deliverEvent(t, typeText(t, m, "new work"), press(tea.KeyEnter, 0, ""))
+	assertContains(t, m.View().WindowTitle, "Working")
+	if len(caller.calls) != 2 || caller.calls[0].method != "turn/start" || caller.calls[1].method != "turn/start" {
+		t.Fatalf("an unconfirmed interrupt was applied to a later turn: %+v", caller.calls)
+	}
+}
+
 func TestTurnStartedDoesNotEraseDispatchedInterruptNotice(t *testing.T) {
 	t.Parallel()
 	m, reply := interruptBeforeStartReply(t, new(fakeCaller))

@@ -291,6 +291,33 @@ describe("transcript rows", () => {
 		expect(container.querySelectorAll(".file-change")).toHaveLength(2);
 	});
 
+	test("shows a pending request without offering a reply or exposing private status", () => {
+		const tool = {
+			kind: "toolCall" as const,
+			name: "read",
+			arguments: null,
+			output: "",
+			status: "waitingOnRequest",
+			durationMs: null,
+		};
+		const { container } = render(Transcript, {
+			props: props([
+				{ ...tool, id: "pending" },
+				{ ...tool, id: "question", name: "ask" },
+				{ ...tool, id: "unknown", name: "ask", status: "unlisted detail" },
+			]),
+		});
+		const rows = container.querySelectorAll(".items > li");
+		for (const row of [rows[0], rows[1]]) {
+			expect(row?.querySelector(".tag")?.textContent).toBe("Waiting");
+			expect(row?.textContent).not.toMatch(/needs approval|needs an answer/u);
+		}
+		expect(rows[2]?.textContent).toContain("Status unavailable");
+		expect(container.textContent).not.toContain("unlisted detail");
+		expect(rows[1]?.querySelector("button")).toBeNull();
+		expect(rows[2]?.querySelector("button")).toBeNull();
+	});
+
 	test("duplicate Ask rows retain their own state without sharing another request’s count or resolution", () => {
 		const ask = {
 			id: "shared",

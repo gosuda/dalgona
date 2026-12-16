@@ -37,12 +37,6 @@ const figureTextureLimit = 64 << 20
 
 const zoomLevelLimit = 3
 
-const (
-	figureReserveDefaultHeight theme.Dp = 180
-	figureReserveMinHeight     theme.Dp = 64
-	figureReserveMaxHeight     theme.Dp = 480
-)
-
 type Deps struct {
 	Figures    *figure.Hub
 	Math       *gmath.Font
@@ -168,14 +162,14 @@ func (t *Transcript) figureReserveHeight(f *frame, s *figureState, kind figure.K
 	if s.reservedHeight > 0 {
 		return s.reservedHeight
 	}
-	minH := chrome.Dp(f.gtx, figureReserveMinHeight)
-	maxH := chrome.Dp(f.gtx, figureReserveMaxHeight)
+	minH := chrome.Dp(f.gtx, theme.FigureMinHeight)
+	maxH := chrome.Dp(f.gtx, theme.FigureMaxHeight)
 	if kind == figure.KindSVG {
 		if h, ok := svgReserveHeight(f, source); ok {
 			return min(max(h, minH), maxH)
 		}
 	}
-	return chrome.Dp(f.gtx, figureReserveDefaultHeight)
+	return chrome.Dp(f.gtx, theme.FigureDefaultHeight)
 }
 
 func svgReserveHeight(f *frame, source string) (int, bool) {

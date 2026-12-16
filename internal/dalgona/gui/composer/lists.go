@@ -18,10 +18,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-const (
-	choiceRowEstimate = 34
-	choiceVisibleRows = 6
-)
+const choiceVisibleRows = 6
 
 type listRow struct {
 	match     ranker.Match
@@ -56,7 +53,7 @@ func (c *choiceList) layout(gtx layout.Context, look dockLook, label string, row
 		c.active = active
 		c.list.ScrollTo(active)
 	}
-	rowH := chrome.Dp(gtx, choiceRowEstimate)
+	rowH := chrome.Dp(gtx, theme.ChoiceRowHeight)
 	peekCap := rowH*choiceVisibleRows + rowH/2
 	gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
 	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, max(chrome.Dp(gtx, theme.ControlHeight), peekCap))

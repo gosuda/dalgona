@@ -3,6 +3,7 @@
 package panel
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -17,8 +18,8 @@ import (
 func resumeHarness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected), endpointOf(box, "box", client.PhaseConnected))
-	h.snap.Lanes[local] = state.LaneView{Loaded: true, Rows: []rpc.Thread{{ID: "t1", Name: "Parser"}, {ID: "t2", Preview: "fix the lexer"}}}
-	h.snap.Lanes[box] = state.LaneView{Loaded: true, More: true, Rows: []rpc.Thread{{ID: "t0", Name: "Infra"}, {ID: "t1", Name: "Deploy"}}}
+	h.snap.Lanes[local] = state.LaneView{Loaded: true, Rows: []state.ThreadSummary{{ID: "t1", Name: "Parser"}, {ID: "t2", Preview: "fix the lexer"}}}
+	h.snap.Lanes[box] = state.LaneView{Loaded: true, More: true, Rows: []state.ThreadSummary{{ID: "t0", Name: "Infra"}, {ID: "t1", Name: "Deploy"}}}
 	h.open(shell.Route{Panel: "resume"})
 	return h
 }
@@ -31,6 +32,24 @@ func (h *harness) items() []string {
 		}
 	}
 	return out
+}
+
+func TestPanelContextDistinguishesMissingFromUntitledThreads(t *testing.T) {
+	snap := state.Snapshot{Endpoints: []state.EndpointView{endpointOf(box, "Build server", client.PhaseReconnecting)}}
+	v := snap.View()
+	if got := EndpointContext(v, box); got != "Endpoint: Build server · Reconnecting" {
+		t.Fatalf("endpoint context %q", got)
+	}
+	if got := ThreadContext(v, threadB); got != "Thread: this thread on Build server" {
+		t.Fatalf("missing thread context %q", got)
+	}
+	snap.Threads = []*state.ThreadView{{Key: threadB, Phase: client.PhaseReconnecting, Thread: state.ThreadSummary{ID: threadB.Thread}}}
+	if got := ThreadContext(snap.View(), threadB); got != "Thread: Untitled thread on Build server" {
+		t.Fatalf("untitled thread context %q", got)
+	}
+	if got := EndpointContext(v, "removed"); got != "Endpoint: removed" {
+		t.Fatalf("unknown endpoint context %q", got)
+	}
 }
 
 func TestEqualThreadIDsOnTwoEndpointsStaySeparate(t *testing.T) {
@@ -59,7 +78,7 @@ func TestFilterMatchesTitlePreviewIdentifierAndEndpointAtOnce(t *testing.T) {
 
 func TestResumeFilterRanksAcrossFieldsWithoutChangingTheOpenedThread(t *testing.T) {
 	h := resumeHarness(t)
-	h.snap.Lanes[local] = state.LaneView{Loaded: true, Rows: []rpc.Thread{
+	h.snap.Lanes[local] = state.LaneView{Loaded: true, Rows: []state.ThreadSummary{
 		{ID: "one", Name: "a_b_c"},
 		{ID: "two", Name: "abc task"},
 		{ID: "three", Name: "Top", Preview: "ABC"},
@@ -161,7 +180,7 @@ func TestEndpointConnectingAfterTheDelayIsSearchedOnce(t *testing.T) {
 		t.Fatalf("searched %v while box was connecting, want local only", first)
 	}
 	h.answer(first[local], rpc.ThreadSearchResponse{})
-	h.want("Search will include its threads once connected.")
+	h.want("box is connecting. Search will include its threads once connected.")
 	h.take()
 	h.snap.Endpoints[1] = endpointOf(box, "box", client.PhaseConnected)
 	h.settle()
@@ -190,6 +209,22 @@ func TestMatchesShowEndpointTitleAndSnippet(t *testing.T) {
 	got := h.items()
 	if !slices.Contains(got, "Old parser @ local · the parser broke") || !slices.Contains(got, "Box parser @ box · parser on box") {
 		t.Fatalf("matches %q", got)
+	}
+}
+
+func TestResumeSearchFallbackTitlesKeepTheOriginalEndpointAndID(t *testing.T) {
+	h := resumeHarness(t)
+	h.typeInto(&h.panels.resume.filter, "needle")
+	h.wait(searchDelay)
+	calls := searchCalls(h)
+	h.answer(calls[local], rpc.ThreadSearchResponse{Data: []rpc.ThreadSearchRow{{ThreadID: "shared", Preview: "Local preview", Snippet: "first needle"}}})
+	h.answer(calls[box], rpc.ThreadSearchResponse{Data: []rpc.ThreadSearchRow{{ThreadID: "shared", Snippet: "second needle"}}})
+	if got := h.items(); !slices.Contains(got, "Local preview @ local · first needle") || !slices.Contains(got, "Untitled thread @ box · second needle") {
+		t.Fatalf("fallback titles %q", got)
+	}
+	h.click("Untitled thread")
+	if !slices.Equal(h.navigated, []state.ThreadKey{{Endpoint: box, Thread: "shared"}}) {
+		t.Fatalf("untitled match opened %v", h.navigated)
 	}
 }
 
@@ -227,7 +262,7 @@ func TestOpeningFailureKeepsFilterAndResults(t *testing.T) {
 func offlineResumeHarness(t *testing.T, phase client.Phase) *harness {
 	t.Helper()
 	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected), endpointOf(box, "box", phase))
-	h.snap.Lanes[box] = state.LaneView{Loaded: true, Rows: []rpc.Thread{{ID: "t1", Name: "Deploy"}, {ID: "t2", Name: "Infra"}}}
+	h.snap.Lanes[box] = state.LaneView{Loaded: true, Rows: []state.ThreadSummary{{ID: "t1", Name: "Deploy"}, {ID: "t2", Name: "Infra"}}}
 	h.open(shell.Route{Panel: "resume"})
 	return h
 }
@@ -245,6 +280,7 @@ func (h *harness) wantRecoverable(label string) {
 
 func TestRetainedRowOfAnOfflineEndpointFailsInsideThePanel(t *testing.T) {
 	h := offlineResumeHarness(t, client.PhaseOffline)
+	h.want("box · Offline")
 	h.click("Deploy")
 	h.snap.Threads = []*state.ThreadView{{Key: state.ThreadKey{Endpoint: box, Thread: "t1"}, Phase: client.PhaseOffline}}
 	h.settle()
@@ -254,6 +290,7 @@ func TestRetainedRowOfAnOfflineEndpointFailsInsideThePanel(t *testing.T) {
 
 func TestRetainedRowOfAConnectingEndpointWaitsForTheConnection(t *testing.T) {
 	h := offlineResumeHarness(t, client.PhaseIdle)
+	h.want("box · Idle")
 	key := state.ThreadKey{Endpoint: box, Thread: "t1"}
 	h.click("Deploy")
 	h.snap.Threads = []*state.ThreadView{{Key: key, Phase: client.PhaseIdle}}
@@ -323,5 +360,15 @@ func TestLanesPageWithLoadMore(t *testing.T) {
 	loads := submitted[state.LoadThreads](h.intents)
 	if len(loads) != 1 || loads[0].Endpoint != box {
 		t.Fatalf("Load more loaded %v, want the box lane", loads)
+	}
+	lane := h.snap.Lanes[box]
+	lane.Err = errors.New("page unavailable")
+	h.snap.Lanes[box] = lane
+	h.settle()
+	h.want("Unable to list threads: page unavailable", "Deploy", "Parser")
+	h.take()
+	h.click("Try again")
+	if retry := submitted[state.LoadThreads](h.intents); !slices.Equal(retry, []state.LoadThreads{{Endpoint: box}}) {
+		t.Fatalf("retry loaded %v, want only the failed box lane", retry)
 	}
 }

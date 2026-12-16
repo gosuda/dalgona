@@ -22,6 +22,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 const (
@@ -35,11 +36,12 @@ type subagentSnapshot struct {
 	working    int
 	done       int
 	failed     int
+	other      int
 	waitingIDs []string
 }
 
 func (s subagentSnapshot) total() int {
-	return s.waiting + s.working + s.done + s.failed
+	return s.waiting + s.working + s.done + s.failed + s.other
 }
 
 type subagentDock struct {
@@ -212,10 +214,11 @@ func buildSubagentSnapshot(f frame) subagentSnapshot {
 	return snap
 }
 
-func collectAgentWords(f frame) map[string]Word {
-	words := map[string]Word{}
+func collectAgentWords(f frame) map[string]uilanguage.State {
+	words := map[string]uilanguage.State{}
 	for _, child := range f.open.Children {
-		words[child.Thread.Thread] = resolveSubagentWord(f.view, child.Thread)
+		_, tag := ChildStatus(f.view, child.Thread)
+		words[child.Thread.Thread] = tag.Word
 	}
 	if f.open.Topology == nil {
 		return words
@@ -230,68 +233,46 @@ func collectAgentWords(f frame) map[string]Word {
 	return words
 }
 
-func tallyAgentWord(snap *subagentSnapshot, id string, word Word) {
+func tallyAgentWord(snap *subagentSnapshot, id string, word uilanguage.State) {
 	switch word {
-	case Waiting:
+	case uilanguage.Waiting:
 		snap.waiting++
 		snap.waitingIDs = append(snap.waitingIDs, id)
-	case Working:
+	case uilanguage.Working:
 		snap.working++
-	case Failed:
+	case uilanguage.Failed:
 		snap.failed++
-	case Unknown, Done, Declined, TimedOut, Ready, Stopped, Offline:
+	case uilanguage.Done:
 		snap.done++
+	case uilanguage.Unknown, uilanguage.Declined, uilanguage.TimedOut, uilanguage.Ready, uilanguage.Stopped, uilanguage.Offline:
+		snap.other++
 	}
 }
 
-func resolveTopologyNodeWord(v *state.View, ep client.EndpointID, node rpc.TopologyNode, existing Word) Word {
-	if existing == Waiting {
-		return Waiting
+func resolveTopologyNodeWord(v *state.View, ep client.EndpointID, node rpc.TopologyNode, existing uilanguage.State) uilanguage.State {
+	if existing == uilanguage.Unknown {
+		_, tag := ChildStatus(v, state.ThreadKey{Endpoint: ep, Thread: node.ID})
+		existing = tag.Word
 	}
-	if key := (state.ThreadKey{Endpoint: ep, Thread: node.ID}); resolveSubagentWord(v, key) == Waiting {
-		return Waiting
+	if existing != uilanguage.Unknown {
+		return existing
 	}
-	return topologyStateWord(node.State)
+	return uilanguage.Topology(strings.ToLower(strings.TrimSpace(node.State)))
 }
 
-func topologyStateWord(s string) Word {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "waiting", "awaitingapproval", "awaitinginput":
-		return Waiting
-	case "running", "working", "active", "pending", "inprogress":
-		return Working
-	case "failed", "error":
-		return Failed
-	default:
-		return Done
+func ChildStatus(v *state.View, key state.ThreadKey) (string, Tag) {
+	ep, _ := v.Endpoint(key.Endpoint)
+	phase := ep.Phase
+	if ep.Offline {
+		phase = client.PhaseOffline
 	}
-}
-
-func resolveSubagentWord(v *state.View, key state.ThreadKey) Word {
-	if tv, ok := v.Thread(key); ok && tv.Thread.ID != "" {
-		return subagentStatusWord(tv.Thread.Status)
+	if tv := displayThread(v, key, phase); tv != nil && tv.Thread.ID != "" {
+		return tv.Thread.Title(), threadTag(tv, phase)
 	}
 	if sum, ok := v.Summary(key); ok {
-		return subagentStatusWord(sum.Status)
+		return sum.Title(), rowTag(sum, nil, phase)
 	}
-	return Ready
-}
-
-func subagentStatusWord(status rpc.ThreadStatus) Word {
-	for _, flag := range status.ActiveFlags {
-		if status.Type == "active" && (flag == "waitingOnApproval" || flag == "waitingOnUserInput") {
-			return Waiting
-		}
-	}
-	switch status.Type {
-	case "active":
-		return Working
-	case "systemError":
-		return Failed
-	case "idle", "notLoaded":
-		return Done
-	}
-	return Ready
+	return key.Thread, Tag{}
 }
 
 func subagentSnapshotsEqual(a, b subagentSnapshot) bool {
@@ -300,6 +281,7 @@ func subagentSnapshotsEqual(a, b subagentSnapshot) bool {
 		a.waiting == b.waiting &&
 		a.done == b.done &&
 		a.failed == b.failed &&
+		a.other == b.other &&
 		slices.Equal(a.waitingIDs, b.waitingIDs)
 }
 

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"gioui.org/unit"
+
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/guitest"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/guitest/cases"
@@ -140,13 +142,18 @@ func rejectLabels(t *testing.T, r *guitest.Rig, labels ...string) {
 	}
 }
 
+func recordViewport(r *guitest.Rig) image.Point {
+	reference := image.Pt(1280, 800)
+	return image.Pt(r.Metric.Dp(unit.Dp(reference.X)), r.Metric.Sp(unit.Sp(reference.Y)))
+}
+
 func (u route) scene(name, step string, s screen, labels ...string) cases.Case {
 	return cases.Case{
 		Component: u.component, Route: u.name, State: name, Step: step,
 		Scene: guitest.Scene{Setup: s.history},
 		Exercise: func(t *testing.T, r *guitest.Rig) {
 			target := r.Size
-			r.Size = image.Pt(r.Metric.Dp(1280), r.Metric.Sp(800))
+			r.Size = recordViewport(r)
 			s.checkRecords(t, r)
 			if s.active {
 				require(t, r.Fixture.Notify("turn/started", rpc.TurnStartedNotification{

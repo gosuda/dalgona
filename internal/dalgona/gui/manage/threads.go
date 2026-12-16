@@ -45,15 +45,7 @@ func threadTitle(v *state.View, key state.ThreadKey) string {
 	return key.Thread
 }
 
-func displayTitle(t rpc.Thread) string {
-	switch {
-	case t.Name != "":
-		return t.Name
-	case t.Preview != "":
-		return t.Preview
-	}
-	return t.ID
-}
+func displayTitle(t state.ThreadSummary) string { return cmp.Or(t.Name, t.Preview, t.ID) }
 
 type Rename struct {
 	base
@@ -112,7 +104,7 @@ func (r *Rename) blocked(b binding, current string) string {
 	proposed := r.name.text()
 	switch {
 	case !b.live:
-		return fmt.Sprintf("%s is %s; connect it to rename this thread.", b.endpoint, phaseWord(b.phase))
+		return fmt.Sprintf("%s is %s; connect it to rename this thread.", b.endpoint, state.PhaseName(b.phase))
 	case textinput.VisuallyBlank(proposed):
 		return "Enter a title."
 	case proposed == current:
@@ -179,7 +171,7 @@ func (k *boxRisk) lastBox() bool {
 
 func (k *boxRisk) text(b binding) (tone, string) {
 	switch {
-	case b.live && b.features[rpc.FeatureRunnerManagement] < 1:
+	case b.live && !b.capabilities.Offers(rpc.FeatureRunnerManagement):
 		return toneWarning, "This daemon cannot report remote runner bindings (runnerManagement:1). If this thread runs on a remote box, archiving its last thread destroys that box and any files not pulled. Upgrade the daemon to see the exact risk."
 	case k.loading:
 		return toneDim, "Checking the thread's runner binding…"
@@ -225,7 +217,7 @@ func (a *Archive) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	env := a.scene(host)
 	a.work.settle()
 	b := bind(env.View, a.target.Endpoint)
-	if b.live && b.features[rpc.FeatureRunnerManagement] >= 1 && !a.risk.loading && !a.risk.loaded && a.risk.err == nil {
+	if b.live && b.capabilities.Offers(rpc.FeatureRunnerManagement) && !a.risk.loading && !a.risk.loaded && a.risk.err == nil {
 		a.risk.load(a.hub, &a.work, b, a.target.Thread, a.riskGen)
 	}
 	if clicked(gtx, &a.risk.retry, a.risk.loading) {
@@ -281,14 +273,14 @@ func (a *Archive) footer(b binding, running bool) []action {
 func (a *Archive) blocked(b binding, running bool) string {
 	switch {
 	case !b.live:
-		return fmt.Sprintf("%s is %s; connect it to archive this thread.", b.endpoint, phaseWord(b.phase))
+		return fmt.Sprintf("%s is %s; connect it to archive this thread.", b.endpoint, state.PhaseName(b.phase))
 	case running:
 		return "Archive waits until the running turn finishes."
 	case a.op.running() || a.pull.op.running():
 		return "Wait for the current operation to finish."
 	case a.risk.loading:
 		return "Wait for the runner check to finish."
-	case a.risk.err != nil && b.features[rpc.FeatureRunnerManagement] >= 1:
+	case a.risk.err != nil && b.capabilities.Offers(rpc.FeatureRunnerManagement):
 		return "Check the runner binding again before archiving."
 	}
 	return ""
@@ -465,7 +457,7 @@ type Archived struct {
 	endpoint  client.EndpointID
 	pick      choice
 	filter    *field
-	rows      []rpc.Thread
+	rows      []state.ThreadSummary
 	cursor    string
 	loading   bool
 	loaded    bool
@@ -535,7 +527,7 @@ func (a *Archived) updateList(gtx layout.Context, b binding) {
 	}
 }
 
-func (a *Archived) updateRestore(gtx layout.Context, b binding, visible []rpc.Thread) {
+func (a *Archived) updateRestore(gtx layout.Context, b binding, visible []state.ThreadSummary) {
 	if at := a.restore.picked(gtx, len(visible)); at >= 0 {
 		a.unarchive(b, visible[at].ID)
 	}
@@ -561,12 +553,24 @@ func cmpEndpoint(values ...client.EndpointID) client.EndpointID {
 	return ""
 }
 
+func (a *Archived) fetchPage(b binding, cursor string) ([]state.ThreadSummary, string, error) {
+	var page rpc.ThreadListResponse
+	err := a.hub.call(b, pageDeadline, rpc.MethodThreadList, rpc.ThreadListParams{Archived: true, Limit: archivedPage, Cursor: cursor}, &page)
+	if err != nil {
+		return nil, "", err
+	}
+	rows := make([]state.ThreadSummary, len(page.Data))
+	for i := range page.Data {
+		rows[i] = state.Summarize(page.Data[i])
+	}
+	return rows, page.NextCursor, nil
+}
+
 func (a *Archived) load(b binding) {
 	a.loading, a.err = true, nil
 	epoch, cursor := a.epoch, a.cursor
 	a.work.spawn(func() func() {
-		var page rpc.ThreadListResponse
-		err := a.hub.call(b, pageDeadline, rpc.MethodThreadList, rpc.ThreadListParams{Archived: true, Limit: archivedPage, Cursor: cursor}, &page)
+		rows, next, err := a.fetchPage(b, cursor)
 		return func() {
 			if a.epoch != epoch {
 				return
@@ -575,22 +579,31 @@ func (a *Archived) load(b binding) {
 			if err != nil {
 				return
 			}
-			a.loaded, a.cursor = true, page.NextCursor
-			for _, t := range page.Data {
-				if !slices.ContainsFunc(a.rows, func(r rpc.Thread) bool { return r.ID == t.ID }) {
-					a.rows = append(a.rows, t)
-				}
-			}
+			a.loaded, a.cursor = true, next
+			a.appendPage(rows)
 		}
 	})
 }
 
-func (a *Archived) visible() []rpc.Thread {
+func (a *Archived) appendPage(rows []state.ThreadSummary) {
+	known := make(map[string]bool, len(a.rows)+len(rows))
+	for i := range a.rows {
+		known[a.rows[i].ID] = true
+	}
+	for _, row := range rows {
+		if !known[row.ID] {
+			known[row.ID] = true
+			a.rows = append(a.rows, row)
+		}
+	}
+}
+
+func (a *Archived) visible() []state.ThreadSummary {
 	query := strings.ToLower(a.filter.text())
 	if query == "" {
 		return a.rows
 	}
-	out := make([]rpc.Thread, 0, len(a.rows))
+	out := make([]state.ThreadSummary, 0, len(a.rows))
 	for _, t := range a.rows {
 		if strings.Contains(strings.ToLower(displayTitle(t)+" "+t.ID+" "+t.Cwd), query) {
 			out = append(out, t)
@@ -619,7 +632,7 @@ func (a *Archived) unarchive(b binding, thread string) {
 			}
 			m.settle(err)
 			if err == nil {
-				a.rows = slices.DeleteFunc(a.rows, func(r rpc.Thread) bool { return r.ID == thread })
+				a.rows = slices.DeleteFunc(a.rows, func(r state.ThreadSummary) bool { return r.ID == thread })
 				a.restored = append(a.restored, thread)
 				a.announce(platform.AnnounceCompletion, "Thread restored to navigation")
 			}
@@ -627,7 +640,7 @@ func (a *Archived) unarchive(b binding, thread string) {
 	})
 }
 
-func (a *Archived) body(env scene, b binding, visible []rpc.Thread) []layout.Widget {
+func (a *Archived) body(env scene, b binding, visible []state.ThreadSummary) []layout.Widget {
 	body := []layout.Widget{
 		a.endpointChoice(env),
 		func(gtx layout.Context) layout.Dimensions {
@@ -650,7 +663,7 @@ func (a *Archived) status(env scene, b binding, shown int) []layout.Widget {
 	switch {
 	case !b.live:
 		return []layout.Widget{
-			sayer(env, toneWarning, fmt.Sprintf("%s is %s; connect it to list its archived threads.", a.endpoint, phaseWord(b.phase))),
+			sayer(env, toneWarning, fmt.Sprintf("%s is %s; connect it to list its archived threads.", a.endpoint, state.PhaseName(b.phase))),
 			buttons(env, action{click: &a.connectTo, label: "Connect " + string(a.endpoint), variant: secondary}),
 		}
 	case a.err != nil:
@@ -665,14 +678,15 @@ func (a *Archived) status(env scene, b binding, shown int) []layout.Widget {
 	return nil
 }
 
-func (a *Archived) row(env scene, t rpc.Thread, restore *widget.Clickable) layout.Widget {
+func (a *Archived) row(env scene, t state.ThreadSummary, restore *widget.Clickable) layout.Widget {
 	m := a.ops[t.ID]
 	running := m != nil && m.running()
+	title := displayTitle(t)
 	return func(gtx layout.Context) layout.Dimensions {
 		items := []layout.Widget{
-			sayer(env, toneHeading, displayTitle(t)),
+			sayer(env, toneHeading, title),
 			sayer(env, toneDim, fmt.Sprintf("%s · %s · updated %s", t.ID, cmp.Or(t.Cwd, "no working directory"), unixTime(t.UpdatedAt))),
-			buttons(env, action{click: restore, label: "Unarchive " + displayTitle(t), variant: secondary, off: running}),
+			buttons(env, action{click: restore, label: "Unarchive " + title, variant: secondary, off: running}),
 		}
 		if m != nil {
 			items = append(items, m.line(env))
@@ -687,7 +701,7 @@ func (a *Archived) endpointChoice(env scene) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		items := make([]layout.Widget, len(eps))
 		for i, e := range eps {
-			label := fmt.Sprintf("%s · %s", e.ID, phaseWord(e.Phase))
+			label := fmt.Sprintf("%s · %s", e.ID, state.PhaseName(e.Phase))
 			items[i] = func(gtx layout.Context) layout.Dimensions {
 				return option(gtx, env, optionSpec{click: &a.pick.clicks[i], label: label, selected: e.ID == a.endpoint, content: sayer(env, toneBody, label)})
 			}

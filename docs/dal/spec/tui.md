@@ -80,7 +80,9 @@ A cut free text of fewer than 3 cells MUST show one `.` for each cell.
 
 The activity MUST come from queued asks, an open decision, or a waiting thread status first.
 Otherwise it MUST show the retry countdown, then a running tool call.
-A waiting thread status without a local decision MUST show `Waiting for approval` or `Waiting for an answer` without opening a card.
+When the live row shows a decision before expiry, only the state tag MUST say `Waiting`.
+With or without a local card, the activity for an unanswered request MUST read `needs approval` or `needs an answer`, as applicable.
+A waiting thread status alone MUST NOT open a card.
 With no running tool call, the activity MUST be the first plan step that is in progress, else the first pending plan step.
 The plan step text MUST be the first line of the step after the sanitizer runs.
 The client MUST NOT remove leading numbering from the step text.
@@ -88,9 +90,9 @@ With no step to show, the activity MUST be the tail of the streaming item, else 
 
 The composer shows `› ` in the thread hue, then the typed text. The terminal cursor marks the insertion point. When the composer is empty, the placeholder `Send a prompt · / commands · ? keys` follows the prompt in dim text. The placeholder never shows a keyword mark.
 
-States are `idle`, `running`, `awaiting approval`, `awaiting input`, `interrupted`, `failed`, and `disconnected`. Each state MUST appear as text. Color MUST NOT be the only signal. Live text MUST be cut to one row, and a cut text MUST end with `...`, except where fewer than 3 cells remain. At 40 columns no line may exceed 39 cells.
+States are `idle`, `running`, `awaiting approval`, `awaiting input`, `interrupted`, `failed`, `unknown`, and `disconnected`. Each state MUST appear as text. Color MUST NOT be the only signal. Live text MUST be cut to one row, and a cut text MUST end with `...`, except where fewer than 3 cells remain. At 40 columns no line may exceed 39 cells.
 
-The state words are `Working`, `Waiting`, `Stopped`, `Failed`, `Offline`, `Ready`, and `Done`. `running` shows `Working`, `awaiting approval` and `awaiting input` show `Waiting`, `interrupted` shows `Stopped`, `disconnected` shows `Offline`, and `idle` is named `Ready`, or `Done` after a completed turn. An idle live row MUST show its state in `dim` unless a diagnostic replaces it.
+The state words are `Working`, `Waiting`, `Stopped`, `Failed`, `Offline`, `Ready`, `Unknown`, and `Done`. `running` shows `Working`, `awaiting approval` and `awaiting input` show `Waiting`, and `interrupted` shows `Stopped`. `disconnected` shows `Offline`. `idle` shows `Ready`, or `Done` after a completed turn. An idle live row MUST show its state in `dim` unless a diagnostic replaces it.
 A confirmed completion MUST show `Done` in the live row and window title even when the duration is zero or absent. The state tag starts at cell zero and its word starts at cell two.
 The client MUST show one diagnostic when applicable, in priority order: `High context · 85%+`, `Stuck · <n> fails`, then `Verified`.
 A diagnostic replaces the idle word or follows the ten-cell activity tag and one space in a twenty-cell field.
@@ -99,7 +101,19 @@ Hints MUST NOT cover a diagnostic.
 
 A notice or a settings error cut in the live row MUST also print once as a row with its full text. That row MUST be bold in the failed-text role for an error notice and a settings error. A notice that a hint, a settings error or a retry wait covers MUST print only once it shows and is cut.
 
-A thread status object maps to a state. `active` with the flag `waitingOnApproval` gives `awaiting approval`. `active` with the flag `waitingOnUserInput` gives `awaiting input`. Any other `active` gives `running`. `systemError` gives `failed`. `idle` and `notLoaded` give `idle`. A turn status maps as follows: `inProgress` gives `running`, `interrupted` gives `interrupted`, `failed` gives `failed`, and `completed` gives `idle`. The `/resume` list panel shows each thread's mapped state.
+A thread status object maps to a state. `active` with the flag `waitingOnApproval` gives `awaiting approval`. `active` with the flag `waitingOnUserInput` gives `awaiting input`. Any other `active` gives `running`. `systemError` gives `failed`. `idle` and `notLoaded` give `idle`. A turn status maps as follows: `inProgress` gives `running`, `interrupted` gives `interrupted`, `failed` gives `failed`, and `completed` gives `idle`. The `/resume` list panel shows each thread's mapped state. A missing or unrecognized thread or turn status MUST map to `unknown` and show `Unknown`, never `Ready` or `Done`.
+
+An active turn in a resume snapshot takes precedence over an idle or missing thread status.
+Another turn's recorded completion MUST NOT hide the active turn.
+An unrecognized thread update MUST NOT end a turn that the client still tracks.
+An idle update for a tracked turn without an outcome MUST stop its timers and hold the queue without reporting success.
+An earlier idle update MUST NOT interrupt a pending send or discard a deferred interrupt before the turn ID arrives.
+An unconfirmed prompt delivery MUST keep the queue held across these updates.
+A start or completion notification without a turn ID MUST report a protocol error and leave the queue intact.
+A start reply without a turn ID MUST report an unknown delivery outcome and direct the user to inspect the thread.
+If an unconfirmed send had a deferred interrupt, report that the interrupt was not sent.
+The client MUST NOT redirect that interrupt to a later turn.
+Only a confirmed completed turn with a passing verification command can show `Verified`.
 
 The title of a `/resume` list row MUST be the thread name. For a thread with no name, the title MUST be the thread preview. For a thread with no name and no preview, the title MUST be the thread id. The row MUST show the title after the sanitizer runs, with each run of whitespace collapsed to one space. Each `/resume` list row shows a date between the title and the state. The date field is 7 cells wide and right aligned in dim text. A timestamp in the current year shows `MM-DD`. A timestamp in any other year shows `YYYY-MM`. The client captures the clock once for the whole list and converts each timestamp to that clock's location. The row reads `updatedAt` first, then `createdAt`. A missing or invalid timestamp leaves the field blank, and the state keeps its column.
 
@@ -827,7 +841,7 @@ A panel that sends one of these requests MUST refuse it in the same way when a t
 
 When the queue holds 32 follow-ups, Alt+Enter MUST show `follow-up queue is full (32); wait for the active turn or press Esc`. After a follow-up is queued, the notice MUST show `queued follow-up <n> of 32`. An unknown slash command MUST stay in the editor and MUST show `unknown command /<name>; start with // to send it as a prompt`. After `/advisor reset`, the notice MUST show `advisor reset; it reviews the current branch at the next turn`.
 
-A follow-up starts after `turn/completed` only when the turn ends idle. After an interrupted or failed turn, the queue MUST stay held and the notice MUST say how to release it. After a revert, a leaf change, or `thread/reverted`, the TUI MUST show `files changed by later turns are not reverted`.
+After `turn/completed`, the client MUST start a queued follow-up automatically only if the turn status is `completed`. After an interrupted or failed turn, the queue MUST stay held and the notice MUST say how to release it. If the turn ends with a missing or unrecognized status, the client MUST hold the queue and show `Unknown`. A later idle notification MUST NOT clear that outcome or release the queue. Only a confirmed completion or an explicit user action such as pressing Enter on an empty prompt MAY release the queue. After a revert, a leaf change, or `thread/reverted`, the TUI MUST show `files changed by later turns are not reverted`.
 
 The interrupt notice MUST end when the turn ends, also when the turn completes or fails before the interrupt takes effect.
 
@@ -931,7 +945,7 @@ Decoding works as follows:
 - Other notifications and responses decode through the `internal/dal/rpc` types with `encoding/json/v2`.
 - Unknown fields MUST be ignored.
 
-Settled status labels MUST use the state words in this table. Any other status MUST show whole, as sent.
+Settled item status labels MUST use the state words in this table. Any other status MUST show whole, as sent.
 
 | Status | State word |
 |---|---|
@@ -939,7 +953,7 @@ Settled status labels MUST use the state words in this table. Any other status M
 | `failed`, `systemError` | `Failed` |
 | `declined` | `Declined` |
 | `inProgress`, `active` | `Working` |
-| `awaitingApproval` | `Waiting` |
+| `awaitingApproval`, `waitingOnRequest` | `Waiting` |
 | `interrupted` | `Stopped` |
 | `timedOut` | `Timed out` |
 | `idle`, `notLoaded` | `Ready` |
@@ -955,7 +969,7 @@ The window title MUST read `<product> · <title> · <state word>`. When the clie
 
 A desktop notification MUST be sent only while the window is blurred and the `notifications` setting is true. The TUI MUST send a bell when `TMUX` is set. Otherwise it MUST send OSC 99 when `TERM` is `xterm-kitty`, OSC 9 when `TERM_PROGRAM` is `iTerm.app`, `WezTerm`, or `ghostty`, and a bell.
 
-A turn end MUST notify with `<product>: <word> · <title>`, where the word is `Done`, `Failed`, or `Stopped`.
+A turn end MUST notify with `<product>: <word> · <title>`, where the word is `Done`, `Failed`, `Stopped`, or `Unknown`.
 
 When the client shows a machine label, each desktop notification MUST start with `<machine>:` in place of `<product>:`.
 
@@ -1285,8 +1299,9 @@ An `item/tool/requestUserInput` request joins the decision queue behind earlier 
 An empty question request MUST return `{"answers":{}}` without opening a card.
 A request with host clock fields and per-question `default` objects MUST open the structured Ask card.
 An untimed legacy or host prompt without those fields MUST open the basic prompt card.
-While an unsent question card is open before expiry, the live row MUST say `Waiting for your answer`.
-After submission while awaiting confirmation before expiry, the live row MUST say `Waiting for the server`.
+Before expiry, an unsent question card MUST use `needs an answer` as its live activity.
+After submission and before expiry, the activity MUST read `for the server` until confirmation.
+At expiry, the live row MUST show `Waiting for the host` with one `Waiting` word.
 A question request that the TUI accepts MUST send `<product>: Waiting for your answer · <title>` when notifications are on and the window is blurred.
 
 ### Structured Ask

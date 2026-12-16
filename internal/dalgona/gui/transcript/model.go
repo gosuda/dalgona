@@ -10,6 +10,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 type Kind uint8
@@ -262,34 +263,21 @@ func present(e Entry, level Level) Presentation {
 	return Presentation{Mode: ModeFull}
 }
 
-var stateWords = map[string]string{
-	"active":           "Working",
-	"inProgress":       "Working",
-	statusAwaiting:     "Waiting",
-	"completed":        "Done",
-	"failed":           "Failed",
-	"declined":         "Declined",
-	"interrupted":      "Stopped",
-	"timedOut":         "Timed out",
-	"idle":             "Ready",
-	"notLoaded":        "Ready",
-	"systemError":      "Failed",
-	"disconnected":     "Offline",
-	"waitingOnRequest": "Waiting",
-}
-
 func stateWord(status string) string {
-	if w, ok := stateWords[status]; ok {
+	if w := uilanguage.Status(status).Label().Word; w != "" {
 		return w
 	}
 	return status
 }
 
-var planWords = map[string]string{"completed": "Done", "inProgress": "Working", "pending": "Pending"}
-
 func planWord(status string) string {
-	if w, ok := planWords[status]; ok {
-		return w
+	switch status {
+	case "completed":
+		return uilanguage.Done.Label().Word
+	case "inProgress":
+		return uilanguage.Working.Label().Word
+	case "pending":
+		return "Pending"
 	}
 	return status
 }

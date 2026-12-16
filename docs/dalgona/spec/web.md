@@ -254,7 +254,8 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - The transcript is not a live region. One status region announces turn changes and waiting requests.
 - While a transcript loads, the status region announces `Loading transcript…`.
 - The status region MUST announce a non-empty `reviewNote` for an edit-review notice.
-- Item statuses read `Working`, `Done`, `Failed`, `Declined`, or `Waiting`. Other statuses show their raw value.
+- Items with `waitingOnRequest` or `awaitingApproval` MUST show `Waiting`. A status alone MUST NOT offer a reply.
+- Other recognized item states use the [client state words](../../dal/decisions/client-state-words.md). Unrecognized public states retain their text.
 - Unknown item kinds show their type in plain words, such as `Web search`.
 - A `dynamicToolCall` item with tool `advisor` shows as a note card: `advisor · <severity>: <note>`. The note is the text of `contentItems`. The severity is always text. The card's inline-start border marks the severity as a second cue.
 - Other dynamic tools MUST hide their `contentItems` text until disclosure or full text opens. Disclosed arguments and output MUST render as literal text without automatic links. An output line shaped `[<path>#<tag>]` or `[<path>@<ref>]`, where `<tag>` is a hashline tag and `<ref>` is a snapshot reference, MUST NOT show.

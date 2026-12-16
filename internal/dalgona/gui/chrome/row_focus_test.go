@@ -41,7 +41,7 @@ func TestViewportWidthRowShowsAllFocusEdges(t *testing.T) {
 			t.Errorf("focus obscured row marker: %v", got)
 		}
 		d := int(theme.FocusOffset)
-		for _, pt := range []image.Point{{d, size.Y / 2}, {size.X - int(scrollbarTrackWidth) - d - 1, size.Y / 2}, {size.X / 2, d}, {size.X / 2, size.Y - d - 1}} {
+		for _, pt := range []image.Point{{d, size.Y / 2}, {size.X - int(theme.ScrollTrackWidth) - d - 1, size.Y / 2}, {size.X / 2, d}, {size.X / 2, size.Y - d - 1}} {
 			if got := img.RGBAAt(pt.X, pt.Y); contrastRatio(color.NRGBA(got), p.Surface) < 3 {
 				t.Errorf("focus missing at %v: got %v", pt, got)
 			}

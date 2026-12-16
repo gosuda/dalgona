@@ -23,13 +23,12 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 const (
-	topologyNarrowCutoff theme.Dp = 480
-	topologyCanvasHeight theme.Dp = 280
-	topologyCompileLimit          = 2 * time.Second
-	topologyRenderingMsg          = "Rendering topology diagram…"
+	topologyCompileLimit = 2 * time.Second
+	topologyRenderingMsg = "Rendering topology diagram…"
 )
 
 type agentsTab uint8
@@ -223,7 +222,7 @@ func (a *agentsPanel) settle(s *scene) {
 }
 
 func (a *agentsPanel) ensureCompiled(gtx layout.Context, s *scene) {
-	narrow := gtx.Constraints.Max.X < chrome.Dp(gtx, topologyNarrowCutoff)
+	narrow := gtx.Constraints.Max.X < chrome.Dp(gtx, theme.TopologyMinWidth)
 	if !a.loaded || a.tab != agentsTabGraph || narrow {
 		return
 	}
@@ -360,7 +359,11 @@ func (a *agentsPanel) body(gtx layout.Context, s *scene) []layout.Widget {
 	if !a.loaded {
 		return []layout.Widget{s.note("Loading subagent topology…")}
 	}
-	head := fmt.Sprintf("Working %d · Done %d · Failed %d", a.data.ActiveCount, a.data.DoneCount, a.data.FailedCount)
+	head := fmt.Sprintf("%s %d · %s %d · %s %d",
+		uilanguage.Working.Label().Word, a.data.ActiveCount,
+		uilanguage.Done.Label().Word, a.data.DoneCount,
+		uilanguage.Failed.Label().Word, a.data.FailedCount,
+	)
 	if a.data.Recipe != "" {
 		head = "Recipe: " + a.data.Recipe + " · " + head
 	}
@@ -389,7 +392,7 @@ func (a *agentsPanel) tabBarWidget(s *scene) layout.Widget {
 }
 
 func (a *agentsPanel) graphBody(gtx layout.Context, s *scene) []layout.Widget {
-	narrow := gtx.Constraints.Max.X < chrome.Dp(gtx, topologyNarrowCutoff)
+	narrow := gtx.Constraints.Max.X < chrome.Dp(gtx, theme.TopologyMinWidth)
 	if narrow {
 		out := []layout.Widget{s.note("Graph view requires at least 480dp width; showing wave lanes.")}
 		return append(out, a.waveLaneWidgets(s)...)
@@ -429,7 +432,7 @@ func (a *agentsPanel) toolbarWidget(s *scene) layout.Widget {
 func (a *agentsPanel) canvasWidget(s *scene) layout.Widget {
 	p := s.env.Theme.Palette()
 	return func(gtx layout.Context) layout.Dimensions {
-		h := chrome.Dp(gtx, topologyCanvasHeight)
+		h := chrome.Dp(gtx, theme.TopologyCanvasHeight)
 		box := gtx
 		box.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, h))
 		return a.viewer.Layout(box, p.Canvas, p.Line)
@@ -541,12 +544,12 @@ func (a *agentsPanel) waveCardsWidgets(s *scene) []layout.Widget {
 func (a *agentsPanel) agentCardWidget(s *scene, wn waveNode) layout.Widget {
 	n := wn.node
 	idx := wn.index
-	stateWord := topologyStateWord(n.State)
+	status, stateWord := topologyState(n.State)
 	title := cmp.Or(n.Label, n.ID)
 	dur := formatTopologyDuration(n.DurationMs)
 	spec := formatNodeSpecLine(n)
 	scope := formatNodeScopeLine(n)
-	summary := cmp.Or(n.Summary, defaultNodeSummary(stateWord))
+	summary := cmp.Or(n.Summary, defaultNodeSummary(status, stateWord))
 	p := s.env.Theme.Palette()
 	return func(gtx layout.Context) layout.Dimensions {
 		return chrome.Card(gtx, s.env.Theme, theme.RadiusCard, func(gtx layout.Context) layout.Dimensions {
@@ -556,7 +559,7 @@ func (a *agentsPanel) agentCardWidget(s *scene, wn waveNode) layout.Widget {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 							layout.Flexed(1, s.text(legendText(p), title)),
 							layout.Rigid(layout.Spacer{Width: dpUnit(theme.Space2)}.Layout),
-							layout.Rigid(s.text(agentStateStyle(p, stateWord), agentHeaderMeta(stateWord, dur))),
+							layout.Rigid(s.text(agentStateStyle(p, status), agentHeaderMeta(stateWord, dur))),
 						)
 					}),
 					layout.Rigid(layout.Spacer{Height: dpUnit(theme.Space1)}.Layout),
@@ -628,7 +631,7 @@ func (a *agentsPanel) waveLaneWidgets(s *scene) []layout.Widget {
 
 func formatWaveLaneLine(wave int, branch string, n rpc.TopologyNode) string {
 	title := cmp.Or(n.Label, n.ID)
-	word := topologyStateWord(n.State)
+	_, word := topologyState(n.State)
 	parts := []string{fmt.Sprintf("W%d %s[%s] %s", wave, branch, word, title)}
 	if n.Model != "" {
 		parts = append(parts, n.Model)
@@ -649,17 +652,18 @@ func agentHeaderMeta(stateWord, dur string) string {
 	return stateWord + " · " + dur
 }
 
-func agentStateStyle(p theme.Palette, stateWord string) chrome.TextStyle {
+func agentStateStyle(p theme.Palette, status uilanguage.State) chrome.TextStyle {
 	st := noteText(p)
-	switch stateWord {
-	case "Failed":
+	switch status {
+	case uilanguage.Failed:
 		st.Color = p.FailedText
 		st.Weight = theme.WeightStrong
-	case "Working":
+	case uilanguage.Working:
 		st.Color = p.AccentText
 		st.Weight = theme.WeightTitle
-	case "Offline":
+	case uilanguage.Offline:
 		st.Color = p.WarningText
+	case uilanguage.Unknown, uilanguage.Waiting, uilanguage.Done, uilanguage.Declined, uilanguage.TimedOut, uilanguage.Ready, uilanguage.Stopped:
 	}
 	return st
 }
@@ -693,35 +697,19 @@ func formatNodeScopeLine(n rpc.TopologyNode) string {
 	return strings.Join(parts, " · ")
 }
 
-func defaultNodeSummary(stateWord string) string {
-	if stateWord == "Waiting" {
+func defaultNodeSummary(status uilanguage.State, stateWord string) string {
+	if status == uilanguage.Waiting {
 		return "Waiting on dependencies."
 	}
-	if stateWord == "Done" {
+	if status == uilanguage.Done {
 		return "Completed."
 	}
 	return stateWord
 }
 
-func topologyStateWord(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "working", "running", "inprogress", "in_progress":
-		return "Working"
-	case "done", "completed", "succeeded":
-		return "Done"
-	case "failed", "error":
-		return "Failed"
-	case "waiting", "awaiting", "blocked", "pending":
-		return "Waiting"
-	case "declined":
-		return "Declined"
-	case "stopped", "cancelled", "canceled", "interrupted":
-		return "Stopped"
-	case "offline":
-		return "Offline"
-	default:
-		return "Ready"
-	}
+func topologyState(raw string) (uilanguage.State, string) {
+	status := uilanguage.Topology(strings.ToLower(strings.TrimSpace(raw)))
+	return status, cmp.Or(status.Label().Word, "Unknown")
 }
 
 func formatTopologyDuration(ms int64) string {

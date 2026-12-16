@@ -24,7 +24,7 @@ func TestChildRequestsJoinTheOpenThreadQueueInArrivalOrder(t *testing.T) {
 	child := state.ThreadKey{Endpoint: openThread.Endpoint, Thread: "t1-child"}
 	parent := thread(request("late", methodCommand, 9, commandParams))
 	parent.Children = []state.Child{{Thread: child}}
-	childView := &state.ThreadView{Key: child, Live: true, Link: liveLink, Thread: rpc.Thread{Name: "lint fixer"}}
+	childView := &state.ThreadView{Key: child, Live: true, Link: liveLink, Thread: state.ThreadSummary{ID: child.Thread, Name: "lint fixer"}}
 	early := request("early", methodPermission, 4, permissionParams)
 	early.Key.Thread = child
 	childView.Requests = []state.RequestView{early}
@@ -58,6 +58,53 @@ func TestChildRequestListedUnderTheParentKeepsItsOwnKey(t *testing.T) {
 	}
 }
 
+func TestRootKeepsSentDescendantAheadOfLaterRequestsUntilItLeaves(t *testing.T) {
+	root := thread(request("later", methodPermission, 9, permissionParams))
+	branch := thread()
+	branch.Key.Thread = "branch"
+	branch.Thread = state.ThreadSummary{ID: branch.Key.Thread, ParentThreadID: root.Key.Thread}
+	leaf := thread(request("sent", methodCommand, 4, commandParams))
+	leaf.Key.Thread = "leaf"
+	leaf.Thread = state.ThreadSummary{ID: leaf.Key.Thread, ParentThreadID: branch.Key.Thread}
+	sent := &leaf.Requests[0]
+	sent.Key.Thread, sent.Answered, sent.Actionable = leaf.Key, true, false
+	other := thread(request("unrelated", methodPermission, 1, permissionParams))
+	other.Key.Thread = "other"
+	other.Requests[0].Key.Thread = other.Key
+	h := newHarness(t)
+	h.frame(sceneWith(root, other, leaf, branch))
+	if !h.must("Accept", semantic.Button).Desc.Disabled || !h.shows("Decision sent") || !h.shows("· 1 of 2 · on box") {
+		t.Fatalf("expected only the sent descendant and later root request, got %q", h.labels())
+	}
+	gone := *leaf
+	gone.Requests = nil
+	h.frame(sceneWith(root, other, &gone, branch))
+	h.must("Allow workspace access?", semantic.Unknown)
+	if _, kept := h.dock.cards[sent.Key]; kept || len(h.submitted) != 0 {
+		t.Fatal("the departed descendant kept its card or sent an answer")
+	}
+}
+
+func TestParentHeldFileApprovalUsesTheSourceThreadChanges(t *testing.T) {
+	parent := fileThread(nil)
+	child := fileThread([]rpc.FileChange{{Path: "hello.txt", Kind: "update", Diff: greetingDiff}})
+	child.Key.Thread = "child"
+	child.Requests = nil
+	parent.Children = []state.Child{{Thread: child.Key}}
+	parent.Requests[0].Key.Thread = child.Key
+	h := newHarness(t)
+	sc := sceneWith(parent, child)
+	h.frame(sc)
+	if h.must("Accept", semantic.Button).Desc.Disabled || !h.shows("new  greeting") {
+		t.Fatalf("missing source thread changes: %q", h.labels())
+	}
+	h.click("Accept", semantic.Button)
+	h.frame(sc)
+	if got := h.onlyAnswer(); got.Request != parent.Requests[0].Key || got.Link != parent.Link || got.Arrival != parent.Requests[0].Arrival {
+		t.Fatalf("file approval used %v on %v at arrival %d instead of the original delivery", got.Request, got.Link, got.Arrival)
+	}
+}
+
 func TestDisconnectedThreadShowsNoActionableCard(t *testing.T) {
 	tv := thread(request("r1", methodCommand, 1, commandParams))
 	tv.Live, tv.Offline = false, true
@@ -77,6 +124,131 @@ func TestArrivalTakesTitleFocusAndAnnouncesTheEndpoint(t *testing.T) {
 	}
 	if !h.dock.held {
 		t.Fatal("the arriving card did not take focus")
+	}
+}
+
+func (h *harness) requireSentProgress(status string) {
+	h.t.Helper()
+	if len(h.announced) != 1 || h.announced[0].Kind != platform.AnnounceProgress {
+		h.t.Fatalf("expected one pending status, got %v", h.announced)
+	}
+	text := h.announced[0].Text
+	if !strings.Contains(text, status) || !strings.Contains(text, "box") || strings.Contains(text, "required") {
+		h.t.Fatalf("sent request announced %q", text)
+	}
+}
+
+func TestDockSentApprovalLeavesTheEditorInControl(t *testing.T) {
+	h := newHarness(t)
+	h.ax = accesstest.New()
+	sent := request("posted", methodCommand, 4, commandParams)
+	sent.Answered, sent.Actionable = true, false
+	blocked := sceneWith(thread(sent))
+	h.textInputFocused = true
+	h.frame(blocked)
+	h.frame(blocked)
+	if focus := h.ax.Tree.Snapshot().Focus(); focus != "" {
+		t.Fatalf("sent approval took focus from the editor: %q", focus)
+	}
+	h.textInputFocused = false
+	h.frame(blocked)
+	h.frame(blocked)
+	if focus := h.ax.Tree.Snapshot().Focus(); focus != "" {
+		t.Fatalf("sent approval stole focus on repaint: %q", focus)
+	}
+	h.requireSentProgress("Decision sent")
+}
+
+func TestDockSentApprovalReportsProgressUntilResolution(t *testing.T) {
+	h := newHarness(t)
+	first := request("first", methodQuestion, 9, freeParams)
+	h.frame(sceneWith(thread(first)))
+	h.must("Answer for Name", semantic.Editor)
+	h.announced = nil
+
+	child := branchThread("worker", openThread.Thread)
+	sent := request("sent", methodCommand, 4, commandParams)
+	sent.Key.Thread, sent.Answered, sent.Actionable = child.Key, true, false
+	child.Requests = []state.RequestView{sent}
+	next := request("next", methodPermission, 6, permissionParams)
+	root := thread(first, next)
+	blocked := sceneWith(root, child)
+	h.frame(blocked)
+	h.frame(blocked)
+	if !h.must("Accept", semantic.Button).Desc.Disabled || !h.shows("Decision sent") {
+		t.Fatal("the sent approval did not stay visible and disabled")
+	}
+	h.requireSentProgress("Decision sent")
+
+	gone := branchThread("worker", openThread.Thread)
+	gone.Resolved = []state.ResolvedRequest{{Key: sent.Key, Method: sent.Method, Resolution: "timedOut"}}
+	resumed := sceneWith(root, gone)
+	h.frame(resumed)
+	h.frame(resumed)
+	completion := platform.Announcement{Kind: platform.AnnounceCompletion, Text: "Request timed out on box"}
+	decision := platform.Announcement{Kind: platform.AnnounceDecision, Text: "Workspace access required on box"}
+	if len(h.announced) != 3 || h.announced[1] != completion || h.announced[2] != decision {
+		t.Fatalf("resolution and queued permission announced %v", h.announced)
+	}
+	h.click("Allow once", semantic.Button)
+	h.frame(resumed)
+	if h.onlyAnswer().Request != next.Key {
+		t.Fatal("the permission did not receive the answer after resolution")
+	}
+}
+
+func TestDockSentQuestionAnnouncesOnceWhenReopened(t *testing.T) {
+	h := newHarness(t)
+	late := request("late", methodCommand, 9, commandParams)
+	h.frame(sceneWith(thread(late)))
+	h.must("Accept", semantic.Button)
+	h.announced = nil
+
+	ask := request("ask", methodQuestion, 4, choiceParams)
+	sent := ask
+	sent.Answered, sent.Actionable = true, false
+	blocked := sceneWith(thread(late, sent))
+	h.frame(blocked)
+	h.frame(blocked)
+	requireSentQuestion(t, h)
+	h.requireSentProgress("Answer sent")
+
+	ask.Warning = &state.AnswerWarning{Field: "answers.q1.answers[0]", Reason: "text_too_large", Message: "Shorten the answer."}
+	reopened := sceneWith(thread(late, ask))
+	h.frame(reopened)
+	h.frame(reopened)
+	if len(h.announced) != 2 || h.announced[1] != (platform.Announcement{Kind: platform.AnnounceDecision, Text: "Question required on box"}) {
+		t.Fatalf("reopened question announced %v", h.announced)
+	}
+	h.click("Skip", semantic.Button)
+	h.frame(reopened)
+	if h.onlyAnswer().Request != ask.Key {
+		t.Fatal("the correction did not reach the original question")
+	}
+}
+
+func TestDockSentAskCorrectionAnnouncesOnlyItsWarning(t *testing.T) {
+	h := newHarness(t)
+	ask := h.offer(clientBatch(t))
+	sent := ask
+	sent.Answered, sent.Actionable = true, false
+	blocked := sceneWith(thread(sent))
+	h.textInputFocused = true
+	h.frame(blocked)
+	h.textInputFocused = false
+	h.frame(blocked)
+	h.frame(blocked)
+	h.requireSentProgress("Answer sent")
+	if h.ax.Tree.Snapshot().Focus() != "" {
+		t.Fatal("repainting a sent question took focus from the editor")
+	}
+
+	ask.Warning = &state.AnswerWarning{Field: "answers", Reason: "invalid_answer", Message: "Check all answers."}
+	reopened := sceneWith(thread(ask))
+	h.frame(reopened)
+	h.frame(reopened)
+	if len(h.announced) != 2 || h.announced[1] != (platform.Announcement{Kind: platform.AnnounceFailure, Text: "Check all answers."}) {
+		t.Fatalf("structured correction announced %v", h.announced)
 	}
 }
 

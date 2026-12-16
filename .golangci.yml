@@ -205,6 +205,7 @@ linters:
             - "github.com/gosuda/dalgona/internal/dal/completion$"
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
             - "github.com/gosuda/dalgona/internal/dal/diagram$"
+            - "github.com/gosuda/dalgona/internal/uilanguage$"
         diagram-boundary:
           list-mode: lax
           files:
@@ -258,6 +259,7 @@ linters:
             - "github.com/gosuda/dalgona/internal/dalgona/client$"
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
             - "github.com/gosuda/dalgona/internal/dal/svgrender$"
+            - "github.com/gosuda/dalgona/internal/uilanguage$"
             - "github.com/gosuda/dalgona/internal/dalgona/gui"
         editor-input:
           files:
@@ -361,6 +363,14 @@ linters:
           deny:
             - pkg: "gioui.org"
               desc: headless binaries and the daemon keep a graphics-free build; only cmd/dalgona-gui and internal/dalgona/gui import Gio
+        ui-language-leaf:
+          list-mode: strict
+          files:
+            - "**/internal/uilanguage/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: "github.com/gosuda/dalgona/"
+              desc: the shared presentation dictionary has no imports
         design-tokens:
           files:
             - "**/internal/dalgona/gui/theme/**"

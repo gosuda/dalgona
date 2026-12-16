@@ -711,7 +711,7 @@ func (f *Files) cancelMove() {
 }
 
 func (f *Files) moveSaveOff(b binding) bool {
-	return f.phase != grantOpen || !b.live || b.features[rpc.FeatureWorkspace] < 1 || f.doc.op.running()
+	return f.phase != grantOpen || !b.live || !b.capabilities.Offers(rpc.FeatureWorkspace) || f.doc.op.running()
 }
 
 func (f *Files) updateMove(gtx layout.Context, b binding, env scene) {

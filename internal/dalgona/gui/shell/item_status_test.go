@@ -6,14 +6,16 @@ import (
 	json "encoding/json/v2"
 	"os"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 func TestItemTagCoversWireStatusesWithoutLeakingIdentifiers(t *testing.T) {
-	want := map[string]Word{
-		"active": Working, "inProgress": Working, "completed": Done, "failed": Failed,
-		"declined": Declined, "interrupted": Stopped, "timedOut": TimedOut,
-		"awaitingApproval": Waiting, "waitingOnRequest": Waiting, "idle": Ready,
-		"notLoaded": Ready, "systemError": Failed, "disconnected": Offline,
+	want := map[string]uilanguage.State{
+		"active": uilanguage.Working, "inProgress": uilanguage.Working, "completed": uilanguage.Done, "failed": uilanguage.Failed,
+		"declined": uilanguage.Declined, "interrupted": uilanguage.Stopped, "timedOut": uilanguage.TimedOut,
+		"awaitingApproval": uilanguage.Waiting, "waitingOnRequest": uilanguage.Waiting, "idle": uilanguage.Ready,
+		"notLoaded": uilanguage.Ready, "systemError": uilanguage.Failed, "disconnected": uilanguage.Offline,
 	}
 	data, err := os.ReadFile("../../../dal/rpc/testdata/codex-schema/codex_app_server_protocol.v2.schemas.json")
 	if err != nil {
@@ -40,7 +42,7 @@ func TestItemTagCoversWireStatusesWithoutLeakingIdentifiers(t *testing.T) {
 	}
 	for status, word := range want {
 		if got := ItemTag(status); got.Word != word {
-			t.Errorf("%q rendered as %q, want %q", status, got.Name(), wordText[word])
+			t.Errorf("%q rendered as %q, want %q", status, got.Name(), word.Label().Word)
 		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 const (
@@ -330,13 +331,13 @@ func (m *model) askFact(key string) askRecord {
 func (m *model) askRow(key string, item rpc.Item) row {
 	fact := m.askFact(key)
 	r := row{label: "Ask", state: item.Status}
-	if statusWords[item.Status] == "" {
+	if uilanguage.Status(item.Status) == uilanguage.Unknown {
 		r.state = "Unknown"
 	}
 	if fact.count > 0 {
 		r.subject = pluralText(fact.count, "question")
 		if fact.resolution == "" && item.Status == rpc.StatusInProgress {
-			r.state = "awaitingApproval"
+			r.state = uilanguage.Waiting.Label().Key
 		}
 	}
 	switch fact.resolution {
@@ -734,7 +735,7 @@ type row struct {
 func (m *model) rowHead(r row, cuts *linkCuts) (string, int) {
 	s := &m.screen
 	width := terminalWidth(s.width)
-	if word := statusWords[r.state]; word != "" {
+	if word := uilanguage.Status(r.state).Label().Word; word != "" {
 		r.state = word
 		if r.mark == "" {
 			r.mark = s.iconSet().statusMark(word)
@@ -808,7 +809,7 @@ func (m *model) rowMeta(r row) string {
 	if r.hasCounts {
 		return m.rowCounts(r.additions, r.deletions)
 	}
-	if r.state == "Failed" && strings.HasPrefix(r.meta, "exit ") && r.meta != "exit 0" {
+	if r.state == uilanguage.Failed.Label().Word && strings.HasPrefix(r.meta, "exit ") && r.meta != "exit 0" {
 		return s.theme.paintBold(roleFailedText, r.meta)
 	}
 	return s.theme.paint(roleDim, r.meta)
@@ -895,25 +896,10 @@ func (m *model) rowState(word string) string {
 }
 
 func (m *model) stateText(word string) string {
-	if word == "Failed" {
+	if word == uilanguage.Failed.Label().Word {
 		return m.screen.theme.paintBold(roleFailedText, word)
 	}
 	return m.screen.theme.paint(roleDim, word)
-}
-
-var statusWords = map[string]string{
-	"completed":        "Done",
-	"failed":           "Failed",
-	"systemError":      "Failed",
-	"declined":         "Declined",
-	"inProgress":       "Working",
-	"active":           "Working",
-	"awaitingApproval": "Waiting",
-	"interrupted":      "Stopped",
-	"timedOut":         "Timed out",
-	"idle":             "Ready",
-	"notLoaded":        "Ready",
-	"disconnected":     "Offline",
 }
 
 func textLines(text string) []string {

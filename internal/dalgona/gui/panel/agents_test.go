@@ -108,6 +108,17 @@ func TestAgentsPanelDefaultCardsTabIsWaveGroupedAndZeroFPS(t *testing.T) {
 	assertZeroIdleWakeups(t, h, 3)
 }
 
+func TestAgentsPanelCardsNeverClaimReadinessForMissingOrUnsupportedStates(t *testing.T) {
+	h := openAgentsWithResult(t, nil, rpc.TopologyReadResult{
+		Nodes: []rpc.TopologyNode{
+			{ID: "plan", Label: "Planner", DurationMs: 450},
+			{ID: "build", Label: "Builder", State: "unrecognized", DurationMs: 12_000},
+		},
+	})
+	h.want("Unknown · 450 ms", "Unknown · 12s")
+	h.reject("Ready · 450 ms", "Ready · 12s")
+}
+
 func TestAgentsPanelNarrowGraphTabUsesUnicodeWaveLaneFallback(t *testing.T) {
 	var compileCalls atomic.Int32
 	fn := func(context.Context, string, figure.Theme) (*figure.List, error) {

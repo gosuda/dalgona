@@ -12,7 +12,6 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -101,7 +100,7 @@ func TestPaletteOpensOnShortcutsRanksRecentAndPreservesPreconditions(t *testing.
 	h := newHarness(t)
 	waiting := summary("t-wait", "Fix database migration", "")
 	waiting.Cwd = "/work/api"
-	waiting.Status = rpc.ThreadStatus{Type: "active", ActiveFlags: []string{"waitingOnApproval"}}
+	waiting.Status = state.ThreadStatus{Type: "active", Wait: state.ApprovalWait}
 	v := connectedView(waiting, summary("t-other", "Write release notes", "")).View()
 	h.settle(v)
 	h.press(v, "K", key.ModShortcut)

@@ -12,7 +12,7 @@ import (
 )
 
 type pending struct {
-	view     state.RequestView
+	view     *state.RequestView
 	owner    *state.ThreadView
 	link     client.Link
 	child    string
@@ -27,89 +27,69 @@ type scene struct {
 	resolved []state.ResolvedRequest
 	covered  map[state.ThreadKey]bool
 	offline  client.EndpointID
+	link     client.Link
 }
-
-type threads func(state.ThreadKey) (*state.ThreadView, bool)
 
 func sceneOf(v *state.View, open state.ThreadKey) scene {
 	if v == nil {
 		return scene{}
 	}
-	tv, ok := v.Thread(open)
-	if !ok {
-		return scene{}
-	}
-	return collect(tv, v.Thread, endpointLabel(v.Endpoints(), open.Endpoint))
-}
-
-func endpointLabel(endpoints []state.EndpointView, id client.EndpointID) string {
-	for _, e := range endpoints {
-		if e.ID == id && e.Label != "" {
-			return e.Label
-		}
-	}
-	return string(id)
-}
-
-func collect(open *state.ThreadView, lookup threads, label string) scene {
 	sc := scene{covered: map[state.ThreadKey]bool{}}
-	if open.Offline {
-		sc.offline = open.Key.Endpoint
+	if tv, ok := v.Thread(open); ok && tv.Offline {
+		sc.offline = open.Endpoint
 	}
-	seen := map[state.RequestKey]bool{}
-	holders := []*state.ThreadView{open}
-	for _, c := range open.Children {
-		if ct, ok := lookup(c.Thread); ok {
-			holders = append(holders, ct)
-		}
-		if open.Live {
-			sc.covered[c.Thread] = true
-		}
+	for _, key := range v.Threads() {
+		sc.cover(v, open, key)
 	}
-	for _, h := range holders {
-		sc.resolved = append(sc.resolved, h.Resolved...)
-		if !h.Live {
+	ep, _ := v.Endpoint(open.Endpoint)
+	sc.link = ep.Link
+	label := cmp.Or(ep.Label, string(open.Endpoint))
+	for _, d := range v.PendingDecisions() {
+		if !v.InBranch(open, d.Key.Thread) {
 			continue
 		}
-		sc.covered[h.Key] = true
-		for _, r := range h.Requests {
-			if seen[r.Key] {
-				continue
-			}
-			seen[r.Key] = true
-			sc.place(pending{view: r, owner: ownerOf(h, r.Key.Thread, lookup), link: h.Link, child: childName(open, r.Key.Thread, lookup), endpoint: label})
-		}
+		owner, _ := v.CurrentThread(d.Key.Thread)
+		sc.place(d, open, owner, label)
 	}
-	slices.SortStableFunc(sc.queue, func(a, b pending) int { return cmp.Compare(a.view.Arrival, b.view.Arrival) })
 	return sc
 }
 
-func (sc *scene) place(p pending) {
-	if known(p.view.Method) {
-		sc.queue = append(sc.queue, p)
+func (sc *scene) cover(v *state.View, open, key state.ThreadKey) {
+	if key.Endpoint != open.Endpoint {
 		return
 	}
-	sc.unknown = append(sc.unknown, p)
+	holder, ok := v.CurrentThread(key)
+	if !ok {
+		return
+	}
+	if v.InBranch(open, key) {
+		sc.covered[key] = true
+	}
+	for _, child := range holder.Children {
+		if _, present := v.Thread(child.Thread); !present && v.InBranch(open, child.Thread) {
+			sc.covered[child.Thread] = true
+		}
+	}
+	for _, r := range holder.Resolved {
+		if v.InBranch(open, r.Key.Thread) {
+			sc.resolved = append(sc.resolved, r)
+		}
+	}
 }
 
-func ownerOf(holder *state.ThreadView, thread state.ThreadKey, lookup threads) *state.ThreadView {
-	if holder.Key == thread {
-		return holder
+func (sc *scene) place(d state.Decision, open state.ThreadKey, owner *state.ThreadView, label string) {
+	p := pending{view: d.RequestView, owner: owner, link: d.Link, endpoint: label}
+	if d.Key.Thread != open {
+		p.child = d.Key.Thread.Thread
+		if owner != nil {
+			p.child = cmp.Or(owner.Thread.Name, p.child)
+		}
 	}
-	if tv, ok := lookup(thread); ok {
-		return tv
+	if state.RequestWait(d.Method) == state.NoWait {
+		sc.unknown = append(sc.unknown, p)
+		return
 	}
-	return nil
-}
-
-func childName(open *state.ThreadView, thread state.ThreadKey, lookup threads) string {
-	if thread == open.Key {
-		return ""
-	}
-	if tv, ok := lookup(thread); ok && tv.Thread.Name != "" {
-		return tv.Thread.Name
-	}
-	return thread.Thread
+	sc.queue = append(sc.queue, p)
 }
 
 func (sc scene) resolution(key state.RequestKey) (state.ResolvedRequest, bool) {
@@ -119,6 +99,13 @@ func (sc scene) resolution(key state.RequestKey) (state.ResolvedRequest, bool) {
 		}
 	}
 	return state.ResolvedRequest{}, false
+}
+
+func (sc scene) finished(key state.RequestKey, link client.Link) (state.ResolvedRequest, bool) {
+	if link != sc.link || sc.queued(key) {
+		return state.ResolvedRequest{}, false
+	}
+	return sc.resolution(key)
 }
 
 func (sc scene) queued(key state.RequestKey) bool {

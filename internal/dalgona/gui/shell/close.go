@@ -136,7 +136,10 @@ func decisionKind(method string) string {
 
 func threadName(v *state.View, key state.ThreadKey) string {
 	if tv, ok := v.Thread(key); ok && tv.Thread.ID != "" {
-		return threadTitle(tv.Thread)
+		return tv.Thread.Title()
+	}
+	if row, ok := v.Summary(key); ok {
+		return row.Title()
 	}
 	return key.Thread
 }
@@ -144,7 +147,7 @@ func threadName(v *state.View, key state.ThreadKey) string {
 func affectedDecisions(v *state.View, elsewhere func(state.ThreadKey) bool) []string {
 	byEndpoint := map[string][]string{}
 	for _, d := range v.PendingDecisions() {
-		key := d.Request.Thread
+		key := d.Key.Thread
 		if d.Answered || elsewhere != nil && elsewhere(key) {
 			continue
 		}

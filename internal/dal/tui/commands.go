@@ -724,6 +724,10 @@ func (m *model) applyTurnAccepted(msg resultMsg) tea.Cmd {
 	if !ok {
 		return m.unexpectedResult("accepted turn")
 	}
+	if response.Turn.ID == "" {
+		m.reportUnknownPrompt(msg)
+		return nil
+	}
 	var interrupt tea.Cmd
 	if !m.turnEnded(response.Turn.ID) {
 		m.trackTurn(m.thread.id, response.Turn.ID)

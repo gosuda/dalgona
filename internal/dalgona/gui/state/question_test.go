@@ -293,7 +293,7 @@ func TestChildRequestDuringParentOpenFollowsItsQueuedSpawn(t *testing.T) {
 		open <- answer{result: rpc.HistorySnapshot{
 			HistoryID: "child", Thread: rpc.Thread{ID: r.Key.Thread.Thread}, PathRevision: "path",
 			StreamID: streamOf(link), CutOrdinal: "2", PendingRequests: []rpc.PendingRequest{
-				{RequestID: r.Key.Request, Method: r.Method, Details: r.Details},
+				{RequestID: r.Key.Request, Method: r.Method, Details: rpc.ContentSummary{Total: r.Details.Total, Digest: r.Details.Digest}},
 			},
 		}}
 		child := onlyRequest(t, threadView(t, p, r.Key.Thread))

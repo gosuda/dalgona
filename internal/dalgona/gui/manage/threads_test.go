@@ -204,7 +204,7 @@ func checkUnarchiveSent(t *testing.T, r *rig, p *Archived) {
 	if len(un) != 1 || un[0].link.Endpoint != remoteEndpoint || params[rpc.ThreadUnarchiveParams](t, un[0]).ThreadID != "c" {
 		t.Fatalf("unarchive calls %+v; want c on builder", un)
 	}
-	if slices.ContainsFunc(p.rows, func(t rpc.Thread) bool { return t.ID == "c" }) {
+	if slices.ContainsFunc(p.rows, func(t state.ThreadSummary) bool { return t.ID == "c" }) {
 		t.Fatal("an unarchived thread must leave the archived view")
 	}
 }

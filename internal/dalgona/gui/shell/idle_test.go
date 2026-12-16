@@ -5,7 +5,6 @@ package shell
 import (
 	"testing"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
@@ -51,7 +50,7 @@ func runIdleCase(t *testing.T, tc idleCase) {
 		tv.Phase = tc.phase
 		tv.Offline = tc.offline
 		if tc.phase == client.PhaseOffline {
-			tv.Thread.Status = rpc.ThreadStatus{}
+			tv.Thread.Status = state.ThreadStatus{}
 		}
 		snap.Threads = []*state.ThreadView{tv}
 	}

@@ -16,15 +16,15 @@ const (
 type (
 	LoadThreads struct{ Endpoint client.EndpointID }
 	LaneView    struct {
-		Rows    []rpc.Thread
+		Rows    []ThreadSummary
 		More    bool
 		Loading bool
 		Loaded  bool
 		Err     error
 	}
 	laneState struct {
-		rows     []rpc.Thread
-		archived map[string]rpc.Thread
+		rows     []ThreadSummary
+		archived map[string]ThreadSummary
 		cursor   string
 		more     bool
 		loaded   bool
@@ -49,15 +49,15 @@ type (
 var laneUpdates = map[string]func(*laneState, jsontext.Value) bool{
 	"thread/started": func(l *laneState, raw jsontext.Value) bool {
 		note, err := decode[rpc.ThreadStartedNotification](raw)
-		return err == nil && l.insert(note.Thread)
+		return err == nil && l.insert(Summarize(note.Thread))
 	},
 	methodStatus: func(l *laneState, raw jsontext.Value) bool {
 		note, err := decode[rpc.ThreadStatusChangedNotification](raw)
-		return err == nil && l.edit(note.ThreadID, func(t *rpc.Thread) { t.Status = note.Status })
+		return err == nil && l.edit(note.ThreadID, func(t *ThreadSummary) { t.Status = statusOf(note.Status) })
 	},
 	"thread/name/updated": func(l *laneState, raw jsontext.Value) bool {
 		note, err := decode[rpc.ThreadNameUpdatedNotification](raw)
-		return err == nil && l.edit(note.ThreadID, func(t *rpc.Thread) { t.Name = note.ThreadName })
+		return err == nil && l.edit(note.ThreadID, func(t *ThreadSummary) { t.Name = note.ThreadName })
 	},
 	"thread/archived": func(l *laneState, raw jsontext.Value) bool {
 		note, err := decode[rpc.ThreadArchivedNotification](raw)
@@ -115,14 +115,18 @@ func (c laneCall) resume(m *machine, r resultMsg) {
 		lane.err = err
 		return
 	}
-	switch {
-	case c.check:
-		m.checkedPage(ep, page)
+	fresh := make([]ThreadSummary, len(page.Data))
+	for i := range page.Data {
+		fresh[i] = Summarize(page.Data[i])
+	}
+	if c.check {
+		m.checkedPage(ep, fresh, page.NextCursor)
 		return
-	case c.cursor == "":
-		lane.rows, lane.pages = slices.Clone(page.Data), 1
-	default:
-		m.appendedPage(ep, page)
+	}
+	if c.cursor == "" {
+		lane.rows, lane.pages = fresh, 1
+	} else {
+		m.appendedPage(ep, fresh, page.NextCursor)
 	}
 	lane.loaded, lane.cursor, lane.more = true, page.NextCursor, page.NextCursor != ""
 }
@@ -135,86 +139,78 @@ func decodeResult[T any](r resultMsg) (T, error) {
 	return decode[T](r.raw)
 }
 
-func (m *machine) appendedPage(ep *endpointState, page rpc.ThreadListResponse) {
+func (m *machine) appendedPage(ep *endpointState, fresh []ThreadSummary, next string) {
 	lane := &ep.lane
-	overlap := false
-	rows := slices.Clip(lane.rows)
-	for _, row := range page.Data {
-		if slices.ContainsFunc(rows, func(t rpc.Thread) bool { return t.ID == row.ID }) {
-			overlap = true
-			continue
-		}
-		rows = append(rows, row)
-	}
-	lane.rows = rows
+	overlap := lane.merge(len(lane.rows), fresh) < len(fresh)
 	lane.pages++
-	if (overlap || page.NextCursor == "") && lane.pages > 1 {
+	if (overlap || next == "") && lane.pages > 1 {
 		lane.check = laneCheck{active: true, left: lane.pages - 1}
 		m.listThreads(ep, "", true)
 	}
 }
 
-func (m *machine) checkedPage(ep *endpointState, page rpc.ThreadListResponse) {
+func (m *machine) checkedPage(ep *endpointState, fresh []ThreadSummary, next string) {
 	lane := &ep.lane
-	if lane.matches(lane.check.at, page.Data) {
+	if lane.matches(lane.check.at, fresh) {
 		lane.check = laneCheck{}
 		return
 	}
-	kept := lane.merge(lane.check.at, page.Data)
+	kept := lane.merge(lane.check.at, fresh)
 	lane.check.at += kept
 	lane.check.left--
-	if lane.check.left > 0 && page.NextCursor != "" {
-		m.listThreads(ep, page.NextCursor, true)
+	if lane.check.left > 0 && next != "" {
+		m.listThreads(ep, next, true)
 		return
 	}
 	lane.check = laneCheck{}
 }
 
-func (l *laneState) matches(at int, fresh []rpc.Thread) bool {
+func (l *laneState) matches(at int, fresh []ThreadSummary) bool {
 	if at+len(fresh) > len(l.rows) {
 		return false
 	}
-	for i, row := range fresh {
-		if l.rows[at+i].ID != row.ID || l.rows[at+i].UpdatedAt != row.UpdatedAt {
+	for i := range fresh {
+		if l.rows[at+i].ID != fresh[i].ID || l.rows[at+i].UpdatedAt != fresh[i].UpdatedAt {
 			return false
 		}
 	}
 	return true
 }
 
-func (l *laneState) merge(at int, fresh []rpc.Thread) int {
-	head := slices.Clone(l.rows[:min(at, len(l.rows))])
-	seen := map[string]bool{}
-	for _, row := range head {
-		seen[row.ID] = true
+func (l *laneState) merge(at int, fresh []ThreadSummary) int {
+	at = min(at, len(l.rows))
+	first := make(map[string]int, len(fresh))
+	for i := range slices.Backward(fresh) {
+		first[fresh[i].ID] = i
 	}
-	kept := 0
-	for _, row := range fresh {
-		if !seen[row.ID] {
-			seen[row.ID] = true
-			head = append(head, row)
-			kept++
+	for i := range l.rows[:at] {
+		delete(first, l.rows[i].ID)
+	}
+	rows := slices.Grow(slices.Clip(l.rows[:at]), len(l.rows)-at+len(first))
+	for i := range fresh {
+		if index, ok := first[fresh[i].ID]; ok && index == i {
+			rows = append(rows, fresh[i])
 		}
 	}
-	for _, row := range l.rows[min(at, len(l.rows)):] {
-		if !seen[row.ID] {
-			head = append(head, row)
+	for i := at; i < len(l.rows); i++ {
+		if _, replaced := first[l.rows[i].ID]; !replaced {
+			rows = append(rows, l.rows[i])
 		}
 	}
-	l.rows = head
-	return kept
+	l.rows = rows
+	return len(first)
 }
 
 func (l *laneState) index(id string) int {
-	return slices.IndexFunc(l.rows, func(t rpc.Thread) bool { return t.ID == id })
+	return slices.IndexFunc(l.rows, func(t ThreadSummary) bool { return t.ID == id })
 }
 
-func (l *laneState) insert(row rpc.Thread) bool {
+func (l *laneState) insert(row ThreadSummary) bool {
 	rows := slices.Clone(l.rows)
 	if at := l.index(row.ID); at >= 0 {
 		rows = slices.Delete(rows, at, at+1)
 	}
-	at := slices.IndexFunc(rows, func(t rpc.Thread) bool { return t.UpdatedAt < row.UpdatedAt })
+	at := slices.IndexFunc(rows, func(t ThreadSummary) bool { return t.UpdatedAt < row.UpdatedAt })
 	if at < 0 {
 		at = len(rows)
 	}
@@ -222,7 +218,7 @@ func (l *laneState) insert(row rpc.Thread) bool {
 	return true
 }
 
-func (l *laneState) edit(id string, change func(*rpc.Thread)) bool {
+func (l *laneState) edit(id string, change func(*ThreadSummary)) bool {
 	at := l.index(id)
 	if at < 0 {
 		return false
@@ -239,7 +235,7 @@ func (l *laneState) archive(id string) bool {
 		return false
 	}
 	if l.archived == nil {
-		l.archived = map[string]rpc.Thread{}
+		l.archived = map[string]ThreadSummary{}
 	}
 	l.archived[id] = l.rows[at]
 	l.rows = slices.Delete(slices.Clone(l.rows), at, at+1)
@@ -263,7 +259,7 @@ func (m *machine) updateLane(ep *endpointState, e envelope) {
 }
 
 func (m *machine) insertRow(ep *endpointState, row rpc.Thread) {
-	ep.lane.insert(row)
+	ep.lane.insert(Summarize(row))
 	m.touchEndpoint(ep)
 }
 

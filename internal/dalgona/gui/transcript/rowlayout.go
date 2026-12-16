@@ -29,6 +29,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 const infinite = 1 << 24
@@ -687,7 +688,7 @@ func (t *Transcript) displayStatus(e Entry) string {
 		case "interrupted", "declined":
 			return resolution
 		default:
-			return stateWords[e.status()]
+			return uilanguage.Status(e.status()).Label().Word
 		}
 	}
 	return summaryText(e.status())

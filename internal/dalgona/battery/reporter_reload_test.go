@@ -54,6 +54,77 @@ func TestReloadReporterFollowsConsentWithoutRestart(t *testing.T) {
 	requireReportAfterDisabling(t, d, queued)
 }
 
+func TestCancelledFailureDoesNotStartTheReporter(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	if err := report.WriteConsent(home, "app", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{reportHome: home, reportLogger: slog.New(slog.DiscardHandler)}
+	d.ReporterOpener = func(ctx context.Context, home string) (*report.Reporter, error) {
+		return report.Open(ctx, report.Options{Home: home, ConsentMethod: "app", Eligibility: report.Eligibility{Origin: failure.OriginMain}})
+	}
+	t.Cleanup(func() { _ = d.closeReporter() })
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	record := reportableFailure(t)
+	if err := d.ReportFailure(ctx, record); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled submission returned %v, want cancellation", err)
+	}
+	if d.reporter != nil {
+		t.Fatal("cancelled submission started a background reporter")
+	}
+	requireCancelledReporterStartupReleasesLock(t, d, record)
+	if err := d.ReportFailure(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	if got := report.Inspect(home, "app", time.Now()).QueueCount; got != 1 {
+		t.Fatalf("after cancellation, %d failures queued instead of the one live submission", got)
+	}
+	active := d.reporter
+	if err := d.ReportFailure(ctx, record); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled submission to the live worker returned %v", err)
+	}
+	if d.reporter != active {
+		t.Fatal("a cancelled submission retired the live worker")
+	}
+}
+
+func requireCancelledReporterStartupReleasesLock(t *testing.T, d *Daemon, record failure.Record) {
+	t.Helper()
+	open := d.ReporterOpener
+	during, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d.ReporterOpener = func(ctx context.Context, home string) (*report.Reporter, error) {
+		cancel()
+		return open(ctx, home)
+	}
+	if err := d.ReportFailure(during, record); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancellation during reporter startup returned %v", err)
+	}
+	if d.reporter != nil {
+		t.Fatal("cancelled reporter startup retained a worker")
+	}
+	late, abort := context.WithCancel(t.Context())
+	defer abort()
+	d.ReporterOpener = func(ctx context.Context, home string) (*report.Reporter, error) {
+		r, err := open(ctx, home)
+		abort()
+		return r, err
+	}
+	if err := d.ReportFailure(late, record); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation after opening returned %v", err)
+	}
+	probe, err := open(t.Context(), d.reportHome)
+	if err != nil {
+		t.Fatalf("cancelled startup kept the reporter directory locked: %v", err)
+	}
+	if err := probe.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	d.ReporterOpener = open
+}
+
 func requireReportBeforeConsent(t *testing.T, d *Daemon, queued func() int) {
 	t.Helper()
 	if err := d.ReportFailure(t.Context(), reportableFailure(t)); err != nil || queued() != 0 {

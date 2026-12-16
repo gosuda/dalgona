@@ -431,7 +431,7 @@ func (e *Endpoints) rowWidget(env scene, s client.EndpointStatus) layout.Widget 
 	return func(gtx layout.Context) layout.Dimensions {
 		items := []layout.Widget{
 			sayer(env, toneHeading, s.Label),
-			sayer(env, phaseTone(phase), fmt.Sprintf("%s · %s · %s", phaseWord(phase), remoteKindWord(s.Kind), s.ID)),
+			sayer(env, phaseTone(phase), fmt.Sprintf("%s · %s · %s", state.PhaseName(phase), remoteKindWord(s.Kind), s.ID)),
 		}
 		if cause != nil && phase != client.PhaseConnected {
 			items = append(items, sayer(env, toneFailed, cause.Error()))

@@ -157,8 +157,17 @@ func waitingFamily(t *testing.T, r *guitest.Rig) {
 	checkRows(t, r, rows[0].Name, rows[1].Name)
 	pill := visible(t, r, "Waiting", platform.RoleButton)
 	root := visible(t, r, rows[0].Name, platform.RoleButton)
-	if !strings.Contains(pill.Description, "active, 2 waiting") || !strings.Contains(root.Description, "Subagent waiting · needs approval") {
+	requireWaitingSummary(t, r, child)
+	if !strings.Contains(pill.Description, "(active)") || strings.ContainsAny(pill.Description, "0123456789") || !strings.Contains(root.Description, "Subagent waiting · needs approval") {
 		t.Fatalf("waiting family: pill %q, parent %q", pill.Description, root.Description)
+	}
+}
+
+func requireWaitingSummary(t *testing.T, r *guitest.Rig, child state.ThreadKey) {
+	t.Helper()
+	families := r.View.WaitingFamilies()
+	if len(families) != 1 || families[0].Target != child || families[0].Root != r.Shell.Open() || families[0].Head != nil || families[0].Count != 0 || !r.View.Incomplete() || r.View.KnownRequests() != 0 {
+		t.Fatalf("waiting summary must open the child without a reply or count: %+v", families)
 	}
 }
 

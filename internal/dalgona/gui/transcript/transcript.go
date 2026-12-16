@@ -594,7 +594,7 @@ func (t *Transcript) olderOnTop(env shell.Env, tv *state.ThreadView, p *pane) {
 }
 
 func (t *Transcript) layoutEmpty(gtx layout.Context, tv *state.ThreadView) {
-	text := "Thread ready. Start with the outcome: describe the task, the constraints, and what the agent should verify."
+	text := "Start with the outcome: describe the task, the constraints, and what the agent should verify."
 	if tv.Opening || !tv.HistoryComplete {
 		text = "Loading transcript"
 	}

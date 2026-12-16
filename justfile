@@ -518,6 +518,7 @@ desktop-fonts:
     }
     fetch bricolage.ttf 'https://raw.githubusercontent.com/google/fonts/6ce172f74aa355ea43eb964fa4a91570a4d3064d/ofl/bricolagegrotesque/BricolageGrotesque%5Bopsz,wdth,wght%5D.ttf' 413e7357809ddd12fd80a96a8a396de0e401638d4acd3cb3e37532f0472ac682
     fetch hanken.ttf 'https://raw.githubusercontent.com/google/fonts/c1eda9233c33ad7775b27efd794f931095cf6133/ofl/hankengrotesk/HankenGrotesk%5Bwght%5D.ttf' 813b3f8fa0965405669a89b38e51bbefd95eef6b8e20d1cb2d8c10cce062662f
+    fetch hanken-italic.ttf 'https://raw.githubusercontent.com/google/fonts/c1eda9233c33ad7775b27efd794f931095cf6133/ofl/hankengrotesk/HankenGrotesk-Italic%5Bwght%5D.ttf' ae5731726ff75301a3cb63f2e98d1babc77d55ab09fb8e229ca75f5bd46fbe32
     fetch pretendard.zip 'https://github.com/orioncactus/pretendard/releases/download/v1.3.9/Pretendard-1.3.9.zip' 04be351a74d6bf7d60c480a3087e51d185485d35a52023142af1df19eb8c428a
     unzip -q -o -j "$work/pretendard.zip" public/static/Pretendard-Regular.otf public/static/Pretendard-SemiBold.otf public/static/Pretendard-Bold.otf -d "$work"
     cp "$work/Pretendard-Regular.otf" "$out/Pretendard-400.otf"
@@ -528,16 +529,18 @@ desktop-fonts:
     cp "$d2fonts/SourceCodePro-Regular.ttf" "$out/SourceCodePro-400.ttf"
     cp "$d2fonts/SourceCodePro-Bold.ttf" "$out/SourceCodePro-700.ttf"
     chmod 644 "$out/SourceCodePro-400.ttf" "$out/SourceCodePro-700.ttf"
-    uv run --no-project --python 3.15 --with 'fonttools[woff]==4.69.1' python - "$work/bricolage.ttf" "$work/hanken.ttf" "$out" web/src/lib/theme/symbols-nerd-subset.woff2 <<'EOF'
+    uv run --no-project --python 3.15 --with 'fonttools[woff]==4.69.1' python - "$work/bricolage.ttf" "$work/hanken.ttf" "$work/hanken-italic.ttf" "$out" web/src/lib/theme/symbols-nerd-subset.woff2 <<'EOF'
     import sys
     from pathlib import Path
     from fontTools.ttLib import TTFont
     from fontTools.varLib import instancer
 
-    bricolage, hanken, out, icons = sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4]
+    bricolage, hanken, italic, out, icons = sys.argv[1:]
+    out = Path(out)
     jobs = [
         (bricolage, "Bricolage Grotesque", "BricolageGrotesque", {"opsz": 14, "wdth": 100}, (600, 650, 700)),
         (hanken, "Hanken Grotesk", "HankenGrotesk", {}, (400, 600, 700)),
+        (italic, "Hanken Grotesk", "HankenGrotesk-Italic", {}, (600, 700)),
     ]
     for src, family, stem, pinned, weights in jobs:
         for weight in weights:
@@ -546,9 +549,9 @@ desktop-fonts:
             for name_id in (1, 2, 3, 4, 6, 16, 17, 21, 22, 25):
                 names.removeNames(nameID=name_id)
             names.setName(family, 1, 3, 1, 0x409)
-            names.setName("Regular", 2, 3, 1, 0x409)
+            names.setName("Italic" if src == italic else "Regular", 2, 3, 1, 0x409)
             names.setName(f"{stem}-{weight}", 3, 3, 1, 0x409)
-            names.setName(f"{family} {weight}", 4, 3, 1, 0x409)
+            names.setName(f"{family}{' Italic' if src == italic else ''} {weight}", 4, 3, 1, 0x409)
             names.setName(f"{stem}-{weight}", 6, 3, 1, 0x409)
             static.save(out / f"{stem}-{weight}.ttf")
     subset = TTFont(icons, recalcTimestamp=False)

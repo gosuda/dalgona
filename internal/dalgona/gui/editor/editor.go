@@ -24,6 +24,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/editinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 type Input interface {
@@ -660,7 +661,7 @@ func (e *Editor) compositionBounds(visible image.Rectangle) image.Rectangle {
 }
 
 func (e *Editor) paintComposition(gtx layout.Context, material op.CallOp, visible image.Rectangle) {
-	thickness := max(gtx.Dp(unit.Dp(1)), 1)
+	thickness := max(gtx.Dp(unit.Dp(theme.BorderWidth)), 1)
 	for _, region := range e.compositionRegions() {
 		y := region.Bounds.Max.Y - max(region.Baseline/3, thickness)
 		underline := image.Rect(region.Bounds.Min.X, y, region.Bounds.Max.X, y+thickness).Intersect(visible)

@@ -39,7 +39,6 @@ import (
 
 const (
 	terminalRows   = 24
-	terminalSize   = 13
 	pasteLimit     = 1 << 20
 	terminalTarget = "the runner's interactive shell: $SHELL or /bin/sh on Unix, %ComSpec% on Windows"
 )
@@ -808,7 +807,7 @@ func endStateText(snap termSnapshot, b binding) (string, bool) {
 
 func (t *Terminal) viewportWidget(gtx layout.Context, env scene, s *termSession, snap termSnapshot) layout.Dimensions {
 	p := env.Theme.Palette()
-	t.painter = terminal.Painter{Shaper: env.Shaper, Palette: terminalPalette(p), Font: font.Font{Typeface: platform.CodeFace}, TextSize: unit.Sp(terminalSize)}
+	t.painter = terminal.Painter{Shaper: env.Shaper, Palette: terminalPalette(p), Font: font.Font{Typeface: platform.CodeFace}, TextSize: unit.Sp(theme.SizeSmall)}
 	t.viewport = gtx.Constraints.Max.X
 	t.top = s.window(&t.view, t.top, snap.rows, t.follow, t.sel)
 	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return t.painter.Layout(gtx, &t.view) })
@@ -1032,7 +1031,7 @@ func (t *Terminal) scrollRowHeight() float32 {
 	if t.cell.Y > 0 {
 		return float32(t.cell.Y)
 	}
-	return float32(terminalSize)
+	return float32(theme.SizeSmall)
 }
 
 func (t *Terminal) scroll(dy float32) {

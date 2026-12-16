@@ -72,3 +72,39 @@ func TestTopologyProjectionLeavesAuthoredArrowsAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitingWithoutRequestNamesTheNeedOnce(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(nil, Options{})
+	m.live.plan = decoderPlan()
+	for state, want := range map[string]string{
+		stateAwaitingApproval: "needs approval",
+		stateAwaitingInput:    "needs an answer",
+	} {
+		m.thread.state = state
+		for _, width := range []int{40, 80} {
+			m.screen.width = width
+			line := liveRowText(m)
+			assertContains(t, line, "? Waiting", want)
+			if strings.Count(line, "Waiting") != 1 {
+				t.Errorf("%s live row %q mentions Waiting %d times, want once", state, line, strings.Count(line, "Waiting"))
+			}
+		}
+	}
+}
+
+func TestTopologyDoesNotInventReadiness(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(nil, Options{})
+	m.screen.width = 120
+	topo := sampleWaveTopology()
+	topo.Nodes[1].State, topo.Nodes[1].Label = "", "absent"
+	topo.Nodes[2].State, topo.Nodes[2].Label = "future-state", "unrecognized"
+	assertContains(t, stripANSI(strings.Join(m.renderAgentsGraphBody(&topo), "\n")),
+		"[Unknown] absent", "[Unknown] unrecognized")
+	for _, node := range topo.Nodes[1:3] {
+		if !strings.HasPrefix(stripANSI(m.renderAgentCard(node)[0]), "Unknown ") {
+			t.Errorf("node state %q rendered as %q, want an Unknown prefix", node.State, stripANSI(m.renderAgentCard(node)[0]))
+		}
+	}
+}

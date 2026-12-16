@@ -29,10 +29,9 @@ const (
 	filesRoute    = "files"
 	terminalRoute = "terminal"
 
-	drawerResizeEdge  theme.Dp = 4
-	drawerLabel                = "Inspection drawer"
-	drawerToggleLabel          = "Inspect"
-	drawerHideLabel            = "Hide drawer"
+	drawerLabel       = "Inspection drawer"
+	drawerToggleLabel = "Inspect"
+	drawerHideLabel   = "Hide drawer"
 )
 
 var drawerTabs = [...]struct{ route, label string }{
@@ -350,7 +349,7 @@ func (s *Shell) drawerLayoutWidths(gtx layout.Context, totalX, sidebarFullW int,
 }
 
 func (s *Shell) paintDrawerResizeEdge(gtx layout.Context, p theme.Palette, leftX, height int) {
-	edgeW := chrome.Dp(gtx, drawerResizeEdge)
+	edgeW := chrome.Dp(gtx, theme.ResizeEdgeWidth)
 	left := max(0, leftX-edgeW/2)
 	rect := image.Rect(left, 0, left+edgeW, height)
 	s.divider(gtx, p, rect, &s.drawer.resize, "Inspection drawer width")

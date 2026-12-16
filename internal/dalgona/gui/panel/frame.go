@@ -22,10 +22,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-const (
-	compactSpan  = theme.Dp(256)
-	clearanceCut = 4
-)
+const clearanceCut = 4
 
 var wideModalTitles = map[string]bool{
 	"Changes":                true,
@@ -297,7 +294,7 @@ func dismiss(env shell.Env, c Content) {
 }
 
 func clearance(gtx layout.Context, size image.Point) int {
-	spare := (min(size.X, size.Y) - chrome.Dp(gtx, compactSpan)) / clearanceCut
+	spare := (min(size.X, size.Y) - chrome.Dp(gtx, theme.PanelCompactSpan)) / clearanceCut
 	return min(max(spare, chrome.Dp(gtx, theme.Space2)), chrome.Dp(gtx, theme.Space8))
 }
 
@@ -312,7 +309,7 @@ func (f *Frame) card(gtx layout.Context, env shell.Env, c Content) {
 	margin := clearance(gtx, size)
 	pad := chrome.Dp(gtx, theme.Space4)
 	spacing := chrome.Dp(gtx, theme.Space3)
-	if size.Y < gtx.Sp(unit.Sp(compactSpan)) {
+	if size.Y < gtx.Sp(unit.Sp(theme.PanelCompactTextHeight)) {
 		margin = chrome.Dp(gtx, theme.Space1)
 		pad, spacing = margin, margin
 	}

@@ -20,11 +20,10 @@ import (
 )
 
 const (
-	searchDelay  = 300 * time.Millisecond
-	searchLimit  = 50
-	openingText  = "Opening thread"
-	noMentions   = "No thread mentions this text. Clear the filter to see all threads."
-	untitledText = "Untitled thread"
+	searchDelay = 300 * time.Millisecond
+	searchLimit = 50
+	openingText = "Opening thread"
+	noMentions  = "No thread mentions this text. Clear the filter to see all threads."
 )
 
 type laneSearch struct {
@@ -234,8 +233,8 @@ func failedOpen(t *state.ThreadView) bool { return t.Err != nil || t.Missing }
 func opened(t *state.ThreadView) bool { return t.HistoryID != "" || t.Thread.ID != "" }
 
 func (r *resumePanel) failUnreachable(v *state.View, name string) {
-	if ep, _ := endpointView(v, r.opening.Endpoint); unreachable(ep.Phase) {
-		r.failOpen(name, name+" is "+strings.ToLower(phaseWord(ep.Phase))+". Connect it in Endpoints, then open the thread again.")
+	if ep, _ := v.Endpoint(r.opening.Endpoint); unreachable(ep.Phase) {
+		r.failOpen(name, name+" is "+strings.ToLower(state.PhaseName(ep.Phase))+". Connect it in Endpoints, then open the thread again.")
 	}
 }
 
@@ -251,28 +250,18 @@ func openFailure(t *state.ThreadView) string {
 	return "the thread no longer exists"
 }
 
-func threadName(t rpc.Thread) string {
-	switch {
-	case t.Name != "":
-		return t.Name
-	case t.Preview != "":
-		return t.Preview
-	}
-	return untitledText
-}
-
-func (r *resumePanel) shown(s *scene, ep state.EndpointView) []rpc.Thread {
+func (r *resumePanel) shown(s *scene, ep state.EndpointView) []state.ThreadSummary {
 	rows := s.env.View.Lane(ep.ID).Rows
 	if strings.TrimSpace(r.query) == "" {
 		return rows
 	}
-	label := endpointName(s.env.View, ep.ID)
+	label := endpointLabel(ep)
 	candidates := make([]completion.Candidate, len(rows))
 	for i, t := range rows {
-		candidates[i] = completion.Candidate{ID: t.ID, Fields: []string{threadName(t), t.Preview, t.ID, label}}
+		candidates[i] = completion.Candidate{ID: t.ID, Fields: []string{t.Title(), t.Preview, t.ID, label}}
 	}
 	matches := completion.Rank(r.query, candidates, 0)
-	out := make([]rpc.Thread, len(matches))
+	out := make([]state.ThreadSummary, len(matches))
 	for i, match := range matches {
 		out[i] = rows[match.Index]
 	}
@@ -308,15 +297,15 @@ func resumeContext(v *state.View) string {
 
 func (r *resumePanel) laneRows(s *scene, ep state.EndpointView) []layout.Widget {
 	lane := s.env.View.Lane(ep.ID)
-	name := endpointName(s.env.View, ep.ID)
-	out := []layout.Widget{s.legend(name + " · " + phaseWord(ep.Phase))}
+	name := endpointLabel(ep)
+	out := []layout.Widget{s.legend(name + " · " + state.PhaseName(ep.Phase))}
 	shown := r.shown(s, ep)
 	for len(r.rows[ep.ID]) < len(shown) {
 		r.rows[ep.ID] = append(r.rows[ep.ID], Choice{})
 	}
 	choices := r.rows[ep.ID]
 	for i, t := range shown {
-		o := Option{Label: threadName(t), Description: name, Disabled: r.opening.Thread != ""}
+		o := Option{Label: t.Title(), Description: name, Disabled: r.opening.Thread != ""}
 		out = append(out, func(gtx layout.Context) layout.Dimensions { return choices[i].Item(gtx, s.frame, s.env, o) })
 	}
 	return append(out, r.laneStatus(s, ep, lane, len(shown))...)
@@ -379,10 +368,10 @@ func (r *resumePanel) searchRows(s *scene) []layout.Widget {
 
 func (r *resumePanel) endpointMatches(s *scene, ep state.EndpointView, tally *searchTally) []layout.Widget {
 	ls := r.searches[ep.ID]
-	name := endpointName(s.env.View, ep.ID)
+	name := endpointLabel(ep)
 	switch {
 	case ls == nil && !connected(ep):
-		return []layout.Widget{s.note(fmt.Sprintf("%s is %s. Search will include its threads once connected.", name, strings.ToLower(phaseWord(ep.Phase))))}
+		return []layout.Widget{s.note(fmt.Sprintf("%s is %s. Search will include its threads once connected.", name, strings.ToLower(state.PhaseName(ep.Phase))))}
 	case ls == nil || !ls.done:
 		tally.pending = true
 		return nil
@@ -409,13 +398,7 @@ func (r *resumePanel) hitRows(s *scene, name string, ls *laneSearch) []layout.Wi
 	}
 	out := make([]layout.Widget, 0, len(ls.hits))
 	for i, hit := range ls.hits {
-		title := hit.Name
-		if title == "" {
-			title = hit.Preview
-		}
-		if title == "" {
-			title = untitledText
-		}
+		title := state.ThreadSummary{Name: hit.Name, Preview: hit.Preview}.Title()
 		o := Option{Label: title, Description: name + " · " + hit.Snippet, Disabled: r.opening.Thread != ""}
 		out = append(out, func(gtx layout.Context) layout.Dimensions { return ls.items[i].Item(gtx, s.frame, s.env, o) })
 	}

@@ -22,8 +22,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-const thumbnailHeight = 240
-
 const zoomSideLimit = 2048
 
 const preparingImageCopy = "Preparing the image for the clipboard."
@@ -243,7 +241,7 @@ func (img *userImage) zoomsFurther(column int) bool {
 
 func (t *Transcript) submitImage(img *userImage, gtx layout.Context, column int) {
 	scale := float64(gtx.Metric.PxPerDp)
-	img.job, img.err = t.requestImagePreview(img, [2]float64{float64(column) / scale, thumbnailHeight}, scale)
+	img.job, img.err = t.requestImagePreview(img, [2]float64{float64(column) / scale, float64(theme.ThumbnailHeight)}, scale)
 }
 
 func (t *Transcript) requestImagePreview(img *userImage, viewport [2]float64, scale float64) (uint64, error) {
@@ -592,7 +590,7 @@ func (t *Transcript) thumbnail(gtx layout.Context, img *userImage) layout.Dimens
 		if img.fullPicture == nil {
 			return layout.Dimensions{}
 		}
-		limit := image.Pt(gtx.Constraints.Max.X, 3*chrome.Dp(gtx, thumbnailHeight)).Mul(img.zoom.factor())
+		limit := image.Pt(gtx.Constraints.Max.X, 3*chrome.Dp(gtx, theme.ThumbnailHeight)).Mul(img.zoom.factor())
 		dims := img.zoom.clipped(gtx, gtx.Constraints.Max.X, func(gtx layout.Context) layout.Dimensions {
 			return img.fullPicture.Layout(gtx, limit, "Image "+strconv.Itoa(img.index+1)+" full size")
 		})
@@ -602,7 +600,7 @@ func (t *Transcript) thumbnail(gtx layout.Context, img *userImage) layout.Dimens
 	if img.picture == nil {
 		return layout.Dimensions{}
 	}
-	limit := image.Pt(gtx.Constraints.Max.X, chrome.Dp(gtx, thumbnailHeight))
+	limit := image.Pt(gtx.Constraints.Max.X, chrome.Dp(gtx, theme.ThumbnailHeight))
 	dims := img.picture.Layout(gtx, limit, "Image "+strconv.Itoa(img.index+1))
 	dims.Size.Y += chrome.Dp(gtx, theme.Space1)
 	return dims

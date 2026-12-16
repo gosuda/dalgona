@@ -18,7 +18,6 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -197,7 +196,7 @@ func (s *Shell) statusSpec(f frame) cardSpec {
 }
 
 func (s *Shell) sandboxSpec(f frame) cardSpec {
-	ep, hasEp := endpointOf(f.view, s.open.Endpoint)
+	ep, hasEp := f.view.Endpoint(s.open.Endpoint)
 	if eps := f.view.Endpoints(); !hasEp && len(eps) > 0 {
 		ep = eps[0]
 	}
@@ -208,7 +207,7 @@ func (s *Shell) sandboxSpec(f frame) cardSpec {
 		if f.open.EffectiveSandbox != "" {
 			effective = normalizeSandboxMode(f.open.EffectiveSandbox)
 		}
-	} else if sb != nil && !sb.Available {
+	} else if sb.Reported && !sb.Available {
 		effective = "off"
 	}
 	lines := make([]string, 1, 4)
@@ -225,12 +224,12 @@ func (s *Shell) sandboxSpec(f frame) cardSpec {
 	}
 }
 
-func sandboxCapabilitiesSummary(sb *rpc.SandboxCapabilities, threadOuter bool) (backend, outer string) {
+func sandboxCapabilitiesSummary(sb state.SandboxFacts, threadOuter bool) (backend, outer string) {
 	outer = "no"
 	if threadOuter {
 		outer = "yes"
 	}
-	if sb == nil {
+	if !sb.Reported {
 		return "unknown", outer
 	}
 	backend = cmp.Or(sb.Backend, "unknown")

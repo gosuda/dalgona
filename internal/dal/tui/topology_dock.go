@@ -14,6 +14,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/diagram"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/uilanguage"
 )
 
 const (
@@ -71,7 +72,7 @@ func (m *model) syncSubagentItem(item rpc.Item, completed bool) tea.Cmd {
 		return m.upsertSubagent(subagentEntry{
 			id:      item.ID,
 			label:   cmp.Or(toolSubject(item), sanitizeText(item.ID)),
-			state:   "Failed",
+			state:   uilanguage.Failed.Label().Word,
 			summary: sanitizeText(firstLine(item.Output)),
 			failed:  true,
 		})
@@ -83,7 +84,7 @@ func (m *model) syncSubagentItem(item rpc.Item, completed bool) tea.Cmd {
 	return m.upsertSubagent(subagentEntry{
 		id:      item.ID,
 		label:   cmp.Or(toolSubject(item), sanitizeText(item.ID)),
-		state:   "Working",
+		state:   uilanguage.Working.Label().Word,
 		summary: sanitizeText(firstLine(item.Output)),
 	})
 }
@@ -142,14 +143,14 @@ func (m *model) noteSubagentWaiting(threadID string, waiting bool) {
 		return
 	}
 	if !ok {
-		entry = subagentEntry{id: threadID, label: sanitizeText(threadID), state: "Waiting"}
+		entry = subagentEntry{id: threadID, label: sanitizeText(threadID)}
 		d.order = append(d.order, threadID)
 	}
 	entry.waiting = waiting
 	entry.failed = false
-	entry.state = "Working"
+	entry.state = uilanguage.Working.Label().Word
 	if waiting {
-		entry.state = "Waiting"
+		entry.state = uilanguage.Waiting.Label().Word
 	}
 	d.workers[threadID] = entry
 	m.flushSubagentDock()
@@ -239,7 +240,10 @@ func (m *model) bandAgents() segment {
 	if m.screen.width < topologyMinCols {
 		return item
 	}
-	item.full = fmt.Sprintf("Agents %3s Working %3s Waiting %3s Failed", numberText(d.working), numberText(d.waiting), numberText(d.failed))
+	item.full = fmt.Sprintf("Agents %3s %s %3s %s %3s %s",
+		numberText(d.working), uilanguage.Working.Label().Word,
+		numberText(d.waiting), uilanguage.Waiting.Label().Word,
+		numberText(d.failed), uilanguage.Failed.Label().Word)
 	item.cells = m.screen.cells(item.text)
 	if cells := m.screen.cells(item.full); cells <= item.cells {
 		item.text, item.full, item.cells = item.full, "", cells
@@ -286,35 +290,22 @@ func collectTopologyDockEntries(nodes []rpc.TopologyNode) (map[string]subagentEn
 }
 
 func topologyDockEntry(node rpc.TopologyNode) (subagentEntry, bool) {
-	word := topologyStateWord(node.State)
-	if word != "Working" && word != "Waiting" && word != "Failed" {
+	state := uilanguage.Topology(strings.ToLower(strings.TrimSpace(node.State)))
+	if state != uilanguage.Working && state != uilanguage.Waiting && state != uilanguage.Failed {
 		return subagentEntry{}, false
 	}
 	return subagentEntry{
 		id:      node.ID,
 		label:   cmp.Or(sanitizeText(node.Label), sanitizeText(node.ID)),
-		state:   word,
+		state:   state.Label().Word,
 		summary: sanitizeText(node.Summary),
-		waiting: word == "Waiting",
-		failed:  word == "Failed",
+		waiting: state == uilanguage.Waiting,
+		failed:  state == uilanguage.Failed,
 	}, true
 }
 
 func topologyStateWord(state string) string {
-	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "running", "working", "inprogress", "in_progress":
-		return "Working"
-	case "waiting", "awaiting", "blocked", "pending":
-		return "Waiting"
-	case "done", "completed":
-		return "Done"
-	case "failed", "error":
-		return "Failed"
-	case "stopped", "interrupted", "cancelled":
-		return "Stopped"
-	default:
-		return "Ready"
-	}
+	return cmp.Or(uilanguage.Topology(strings.ToLower(strings.TrimSpace(state))).Label().Word, "Unknown")
 }
 
 func (m *model) applyTopologyNotification(params jsontext.Value) (tea.Cmd, error) {
@@ -480,7 +471,7 @@ func (m *model) renderAgentSummaryLine(word, summary string) string {
 	if clean == "" {
 		return th.paint(roleDim, "  No summary yet")
 	}
-	if word == "Failed" {
+	if word == uilanguage.Failed.Label().Word {
 		return th.paintBold(roleFailedText, "  "+clean)
 	}
 	return th.paint(roleText, "  "+clean)
@@ -488,9 +479,9 @@ func (m *model) renderAgentSummaryLine(word, summary string) string {
 
 func paintTopologyState(th theme, padded, word string) string {
 	switch word {
-	case "Failed":
+	case uilanguage.Failed.Label().Word:
 		return th.paintBold(roleFailedText, padded)
-	case "Working":
+	case uilanguage.Working.Label().Word:
 		return th.paintBold(roleText, padded)
 	default:
 		return th.paint(roleDim, padded)

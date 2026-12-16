@@ -111,7 +111,7 @@ func (m *machine) dispatchWaiting(ep *endpointState) {
 
 func (m *machine) dispatch(ep *endpointState, mu *mutation) {
 	mu.state, mu.link, mu.err = MutationDispatched, ep.link, nil
-	mu.receipt = slices.Contains(ep.caps.ReceiptMethods, mu.method)
+	mu.receipt = ep.caps.Records(mu.method)
 	link, params := ep.link, mu.params
 	op := rpc.Operation{Method: mu.method, OperationID: mu.id, Endpoint: string(ep.id), Generation: uint64(ep.link.Generation)}
 	receipt := mu.receipt

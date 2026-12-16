@@ -68,13 +68,13 @@ func TestCloudRejectsMalformedArguments(t *testing.T) {
 	}
 }
 
-type failingBoxOutput struct {
-	boxID string
+type failingCommandOutput struct {
+	match string
 	err   error
 }
 
-func (w failingBoxOutput) Write(p []byte) (int, error) {
-	if bytes.Contains(p, []byte(w.boxID)) {
+func (w failingCommandOutput) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(w.match)) {
 		return 0, w.err
 	}
 	return len(p), nil
@@ -89,18 +89,38 @@ func (s localCloudStarter) CloudUp(ctx context.Context, _ client.CloudUpRequest)
 
 func TestCloudUpReportsRunningBoxWhenIdentityWriteFails(t *testing.T) {
 	boxes := localCloudStarter{sandboxsvc.NewFake()}
-	out := failingBoxOutput{boxID: "box-7", err: errors.New("private output failure")}
+	out := failingCommandOutput{match: "box-7", err: errors.New("private output failure")}
 	req := client.CloudUpRequest{Endpoint: "work"}
 
 	err := cloudUp(t.Context(), boxes, req, stdio{out: out})
 	if !errors.Is(err, out.err) {
 		t.Fatalf("cloud up returned %v, want the identity write error", err)
 	}
-	if _, attachErr := boxes.Attach(t.Context(), out.boxID); attachErr != nil {
+	if _, attachErr := boxes.Attach(t.Context(), "box-7"); attachErr != nil {
 		t.Fatalf("box unavailable after the failed receipt: %v", attachErr)
 	}
-	if !strings.Contains(err.Error(), out.boxID) || !strings.Contains(err.Error(), "already up") || strings.Contains(err.Error(), out.err.Error()) {
+	if !strings.Contains(err.Error(), "box-7") || !strings.Contains(err.Error(), "already up") || strings.Contains(err.Error(), out.err.Error()) {
 		t.Fatalf("expected a running box receipt without private write details, got %q", err)
+	}
+}
+
+func TestCloudUpDoesNotStartBoxWhenLoginInstructionWriteFails(t *testing.T) {
+	boxes := localCloudStarter{sandboxsvc.NewFake()}
+	out := failingCommandOutput{match: "sign in inside the box", err: errors.New("private instruction failure")}
+	req := client.CloudUpRequest{Endpoint: "work"}
+
+	err := cloudUp(t.Context(), boxes, req, stdio{out: out})
+	if !errors.Is(err, out.err) {
+		t.Fatalf("cloud up returned %v, want the login instruction write error", err)
+	}
+	if strings.Contains(err.Error(), out.err.Error()) || strings.Contains(err.Error(), "already up") {
+		t.Fatalf("expected a safe pre-start failure without a running-box claim, got %q", err)
+	}
+	if _, attachErr := boxes.Attach(t.Context(), "box-7"); attachErr == nil {
+		t.Fatal("box-7 exists after the failed login instruction")
+	}
+	if boxes.CreateCount() != 0 {
+		t.Fatalf("starter created %d boxes after the failed login instruction, want 0", boxes.CreateCount())
 	}
 }
 
@@ -121,7 +141,7 @@ func TestCloudDownSkipsConsentAndDestructionWhenPromptWriteFails(t *testing.T) {
 		t.Error("cloud down started without a visible prompt")
 	}}
 	in := strings.NewReader("yes\n")
-	out := failingBoxOutput{boxID: id, err: errors.New("private prompt failure")}
+	out := failingCommandOutput{match: id, err: errors.New("private prompt failure")}
 
 	err = cloudDown(t.Context(), remotes, req, false, stdio{in: in, out: out})
 	if !errors.Is(err, out.err) || strings.Contains(err.Error(), out.err.Error()) {

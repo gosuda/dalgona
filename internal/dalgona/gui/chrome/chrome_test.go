@@ -674,6 +674,102 @@ func renderHeadless(t *testing.T, size image.Point, ops *op.Ops) *image.RGBA {
 	return img
 }
 
+func TestPaintedControlEdgeContrast(t *testing.T) {
+	configureHeadlessTestEnv(t)
+	r := newRig(t)
+	for _, density := range []int{1, 2} {
+		checkPaintedEdges(t, r, density)
+	}
+}
+
+type paintedControl struct {
+	name    theme.Name
+	role    string
+	bounds  image.Rectangle
+	offsets []int
+}
+
+func checkPaintedEdges(t *testing.T, r *testRig, density int) {
+	t.Helper()
+	var samples []paintedControl
+	gtx := layout.Context{
+		Ops:         new(op.Ops),
+		Now:         r.now,
+		Metric:      unit.Metric{PxPerDp: float32(density), PxPerSp: float32(density)},
+		Constraints: layout.Constraints{Max: image.Pt(128, 64).Mul(density)},
+		Source:      r.router.Source(),
+	}
+	row := image.Pt(5*gtx.Constraints.Max.X, gtx.Constraints.Max.Y)
+	y := 0
+	for _, base := range allThemes {
+		for _, name := range []theme.Name{base, base.WithHighContrast()} {
+			p := name.Palette()
+			FillRect(gtx, p.Surface, image.Rectangle{Max: row}.Add(image.Pt(0, y)))
+			stroke := []int{-1, Dp(gtx, theme.BorderWidth)}
+			origin := image.Pt(8*density, y+8*density)
+			draw := func(role string, offsets []int, w layout.Widget) {
+				stack := op.Offset(origin).Push(gtx.Ops)
+				size := w(gtx).Size
+				stack.Pop()
+				samples = append(samples, paintedControl{name, role, image.Rectangle{Min: origin, Max: origin.Add(size)}, offsets})
+				origin.X += gtx.Constraints.Max.X
+			}
+			draw("secondary", stroke, func(gtx layout.Context) layout.Dimensions {
+				return TextButtonFace(gtx, r.shaper, TextButton{Kind: ButtonSecondary, Palette: p, Label: "Edit"})
+			})
+			draw("decision", stroke, func(gtx layout.Context) layout.Dimensions {
+				return TextButtonFace(gtx, r.shaper, TextButton{Kind: ButtonDecision, Palette: p, Label: "Allow"})
+			})
+			draw("keycap", stroke, func(gtx layout.Context) layout.Dimensions {
+				return Keycap(gtx, r.shaper, p, "Esc")
+			})
+			draw("destructive", stroke, func(gtx layout.Context) layout.Dimensions {
+				return TextButtonFace(gtx, r.shaper, TextButton{Kind: ButtonDestructive, Palette: p, Label: "Delete"})
+			})
+			draw("point", []int{-1}, func(gtx layout.Context) layout.Dimensions {
+				look := ResolveButtonLook(ButtonPoint, false, false, p, name.Point("thread-0"))
+				size := image.Pt(96, 40).Mul(density)
+				box := ButtonBox{Look: look, Size: size, Radius: Dp(gtx, theme.RadiusDecision)}
+				call, dims := Record(gtx, func(gtx layout.Context) layout.Dimensions {
+					return InlineKeycap(gtx, r.shaper, look.Ink, "esc")
+				})
+				at := size.Sub(dims.Size).Div(2)
+				PaintButtonBox(gtx, box, func(gtx layout.Context) {
+					Place(gtx, at, call)
+				})
+				bounds := image.Rectangle{Max: dims.Size}.Add(origin.Add(at))
+				samples = append(samples, paintedControl{name, "inline keycap", bounds, stroke})
+				return layout.Dimensions{Size: size}
+			})
+			y += row.Y
+		}
+	}
+	img := renderHeadless(t, image.Pt(row.X, y), gtx.Ops)
+	for _, s := range samples {
+		s.checkEdges(t, img, density)
+	}
+}
+
+func (s paintedControl) checkEdges(t *testing.T, img *image.RGBA, density int) {
+	t.Helper()
+	mid := s.bounds.Min.Add(s.bounds.Size().Div(2))
+	check := func(at, inward image.Point) {
+		t.Helper()
+		edge := color.NRGBA(img.RGBAAt(at.X, at.Y))
+		for _, offset := range s.offsets {
+			adjacent := at.Add(inward.Mul(offset))
+			ground := color.NRGBA(img.RGBAAt(adjacent.X, adjacent.Y))
+			if ratio := contrastRatio(edge, ground); ratio < 3 {
+				t.Errorf("theme %d %dx %s edge %v at %v against %v at %v: %.3f < 3", s.name, density, s.role, edge, at, ground, adjacent, ratio)
+			}
+		}
+	}
+	check(image.Pt(s.bounds.Min.X, mid.Y), image.Pt(1, 0))
+	check(image.Pt(s.bounds.Max.X-1, mid.Y), image.Pt(-1, 0))
+	check(image.Pt(mid.X, s.bounds.Min.Y), image.Pt(0, 1))
+	check(image.Pt(mid.X, s.bounds.Max.Y-1), image.Pt(0, -1))
+}
+
 func TestClickableFocusRingPaintsOutsideClipBoundary(t *testing.T) {
 	configureHeadlessTestEnv(t)
 	r := newRig(t)
