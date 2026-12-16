@@ -25,6 +25,8 @@ const (
 
 type bgJob struct {
 	mu       sync.Mutex
+	ready    chan struct{}
+	started  bool
 	id       string
 	command  string
 	run      runner.Runner
@@ -42,6 +44,10 @@ type bgJob struct {
 
 type JobTable struct {
 	mu           sync.Mutex
+	closed       chan struct{}
+	stops        sync.WaitGroup
+	launching    int
+	missingExit  bool
 	active       map[string]*bgJob
 	expired      map[string]*bgJob
 	expiring     map[string]chan error
@@ -68,12 +74,16 @@ func (t *Tool) ensureJobs() *JobTable {
 }
 
 func (t *Tool) Close() error {
-	t.jobsMu.Lock()
-	table := t.jobs
-	t.jobsMu.Unlock()
-	if table == nil {
-		return nil
+	table := t.ensureJobs()
+	table.mu.Lock()
+	if done := table.closed; done != nil {
+		table.mu.Unlock()
+		<-done
+		return table.takeStopStatus()
 	}
+	table.closed = make(chan struct{})
+	table.mu.Unlock()
+	defer close(table.closed)
 	jobs, expiring, errs := table.drainAll()
 	if err := t.closeJobs(jobs); err != nil {
 		errs = append(errs, err)
@@ -82,6 +92,10 @@ func (t *Tool) Close() error {
 		if err := <-expiring[id]; err != nil {
 			errs = append(errs, err)
 		}
+	}
+	table.stops.Wait()
+	if err := table.takeStopStatus(); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
@@ -94,9 +108,9 @@ type stopTarget struct {
 }
 
 func (t *Tool) closeJobs(jobs []*bgJob) error {
-	targets := claimJobStops(jobs)
+	targets, launchErr := claimJobStops(jobs)
 	if len(targets) == 0 {
-		return nil
+		return launchErr
 	}
 	signalAllTerm(targets)
 	grace := cmp.Or(t.grace, 5*time.Second)
@@ -106,17 +120,41 @@ func (t *Tool) closeJobs(jobs []*bgJob) error {
 	defer cancelGrace()
 	killCtx, cancelKill := context.WithDeadline(context.Background(), graceDeadline.Add(killWait))
 	defer cancelKill()
-	return awaitAllExits(graceCtx, killCtx, killWait, targets)
+	return errors.Join(launchErr, awaitAllExits(graceCtx, killCtx, killWait, targets))
 }
 
-func claimJobStops(jobs []*bgJob) []stopTarget {
+func claimJobStops(jobs []*bgJob) ([]stopTarget, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), rpcOpTimeout)
+	defer cancel()
+	var errs []error
 	targets := make([]stopTarget, 0, len(jobs))
 	for _, job := range jobs {
+		if err := job.awaitStartForStop(ctx); err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		if target, ok := claimJobStop(job); ok {
 			targets = append(targets, target)
 		}
 	}
-	return targets
+	return targets, errors.Join(errs...)
+}
+
+func (job *bgJob) awaitStartForStop(ctx context.Context) error {
+	select {
+	case <-job.ready:
+		return nil
+	case <-ctx.Done():
+	}
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	select {
+	case <-job.ready:
+		return nil
+	default:
+		job.stopped = true
+		return fmt.Errorf("exec: waiting for start of %q: %w", job.id, ctx.Err())
+	}
 }
 
 func claimJobStop(job *bgJob) (stopTarget, bool) {
@@ -197,34 +235,45 @@ func (t *Tool) startBackground(ctx context.Context, run runner.Runner, spec runn
 	lease = clampLease(lease)
 	spec.Lease = lease
 	job := &bgJob{
-		id:       spec.ID,
-		command:  command,
-		run:      run,
-		sandbox:  spec.Sandbox,
-		lease:    lease,
-		deadline: time.Now().Add(lease),
+		id:      spec.ID,
+		command: command,
+		run:     run,
+		sandbox: spec.Sandbox,
+		lease:   lease,
+		ready:   make(chan struct{}),
 	}
 	if err := table.reserve(spec.ID, job); err != nil {
 		return tool.Result{}, err
 	}
-	if err := run.Start(ctx, spec); err != nil {
-		table.releaseFailed(spec.ID)
+	err := run.Start(ctx, spec)
+	stop := t.finishLaunch(table, job, err)
+	if err != nil {
 		return startFailure(ctx, err)
 	}
-	t.armJobTimer(job, lease)
+	if stop {
+		defer table.releaseLaunch(job)
+		return tool.Result{}, errors.Join(context.Canceled, t.stopJob(context.WithoutCancel(ctx), job))
+	}
 	out := fmt.Sprintf("job_id=%s status=running lease_ms=%d", job.id, lease.Milliseconds())
 	return tool.Result{Output: []byte(out), OK: true}, nil
 }
 
-func (t *Tool) armJobTimer(job *bgJob, lease time.Duration) {
+func (t *Tool) finishLaunch(table *JobTable, job *bgJob, err error) bool {
 	job.mu.Lock()
 	defer job.mu.Unlock()
-	if job.done || job.stopped || job.expired {
-		return
+	defer close(job.ready)
+	job.started = err == nil
+	if job.started && job.stopped {
+		return true
 	}
-	effective := cmp.Or(job.lease, lease)
-	job.deadline = time.Now().Add(effective)
-	t.replaceJobTimerLocked(job, effective)
+	table.releaseLaunch(job)
+	if !job.started {
+		job.done = true
+		return false
+	}
+	job.deadline = time.Now().Add(job.lease)
+	t.replaceJobTimerLocked(job, job.lease)
+	return false
 }
 
 func (t *Tool) expireJob(job *bgJob, gen uint64) {
@@ -253,13 +302,22 @@ func (t *Tool) expireJob(job *bgJob, gen uint64) {
 	table.finishExpiry(id, result, errors.Join(termErr, waitErr))
 }
 
+func (job *bgJob) launched() bool {
+	select {
+	case <-job.ready:
+		return job.started
+	default:
+		return false
+	}
+}
+
 func (t *Tool) pollBackground(ctx context.Context, args arguments) (tool.Result, error) {
 	if args.jobID == "" {
 		return tool.Result{}, errors.New("exec: poll requires job_id")
 	}
 	table := t.ensureJobs()
 	job, ok := table.lookup(args.jobID)
-	if !ok {
+	if !ok || !job.launched() {
 		return tool.Result{}, fmt.Errorf("exec: unknown background job %q", args.jobID)
 	}
 	target := t.beginPoll(job, args.lease)
@@ -355,10 +413,12 @@ func (t *Tool) stopBackground(ctx context.Context, jobID string) (tool.Result, e
 	if jobID == "" {
 		return tool.Result{}, errors.New("exec: stop requires job_id")
 	}
-	job, ok := t.ensureJobs().take(jobID)
+	table := t.ensureJobs()
+	job, ok := table.take(jobID)
 	if !ok {
 		return tool.Result{}, fmt.Errorf("exec: unknown background job %q", jobID)
 	}
+	defer table.stops.Done()
 	if err := t.stopJob(ctx, job); err != nil {
 		return tool.Result{}, err
 	}
@@ -366,23 +426,40 @@ func (t *Tool) stopBackground(ctx context.Context, jobID string) (tool.Result, e
 }
 
 func (t *Tool) stopJob(ctx context.Context, job *bgJob) error {
+	wait, cancel := context.WithTimeout(ctx, rpcOpTimeout)
+	err := job.awaitStartForStop(wait)
+	cancel()
+	if err != nil {
+		return err
+	}
+	if !job.started {
+		return fmt.Errorf("exec: unknown background job %q", job.id)
+	}
 	target, ok := claimJobStop(job)
 	if !ok {
 		return nil
 	}
 	termErr := signalProcess(ctx, target.run, target.id, runner.SignalTerm)
-	_, waitErr := t.awaitExit(ctx, target.run, target.id, target.offset, termErr)
+	out, waitErr := t.awaitExit(ctx, target.run, target.id, target.offset, termErr)
+	if out.Exit == nil {
+		table := t.ensureJobs()
+		table.mu.Lock()
+		table.missingExit = true
+		table.mu.Unlock()
+	}
 	return errors.Join(termErr, waitErr)
 }
 
 func (t *Tool) listBackground() tool.Result {
 	jobs := t.ensureJobs().snapshotSorted()
-	if len(jobs) == 0 {
-		return tool.Result{Output: []byte("no active background jobs"), OK: true}
-	}
 	lines := make([]string, 0, len(jobs))
 	for _, job := range jobs {
-		lines = append(lines, formatJobSummary(job))
+		if job.launched() {
+			lines = append(lines, formatJobSummary(job))
+		}
+	}
+	if len(lines) == 0 {
+		return tool.Result{Output: []byte("no active background jobs"), OK: true}
 	}
 	return tool.Result{Output: []byte(strings.Join(lines, "\n")), OK: true}
 }
@@ -390,22 +467,42 @@ func (t *Tool) listBackground() tool.Result {
 func (j *JobTable) reserve(id string, job *bgJob) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.closed != nil {
+		return fmt.Errorf("exec: background job %q: %w", id, context.Canceled)
+	}
 	if _, used := j.usedIDs[id]; used {
 		return fmt.Errorf("exec: background job %q already exists", id)
 	}
 	if len(j.active) >= maxBackgroundJobs {
 		return fmt.Errorf("exec: background job limit (%d) reached", maxBackgroundJobs)
 	}
+	j.launching++
 	j.active[id] = job
 	j.usedIDs[id] = struct{}{}
 	return nil
 }
 
-func (j *JobTable) releaseFailed(id string) {
+func (j *JobTable) releaseLaunch(job *bgJob) {
 	j.mu.Lock()
-	delete(j.active, id)
-	delete(j.usedIDs, id)
-	j.mu.Unlock()
+	defer j.mu.Unlock()
+	j.launching--
+	if !job.started {
+		delete(j.active, job.id)
+		delete(j.usedIDs, job.id)
+	}
+}
+
+func (j *JobTable) takeStopStatus() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.launching != 0 {
+		return errors.New("exec: background launch cleanup is pending")
+	}
+	if j.missingExit {
+		j.missingExit = false
+		return errNoExit
+	}
+	return nil
 }
 
 func (j *JobTable) markExpired(id string, job *bgJob) chan error {
@@ -443,12 +540,16 @@ func (j *JobTable) lookup(id string) (*bgJob, bool) {
 func (j *JobTable) take(id string) (*bgJob, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if job, ok := j.active[id]; ok {
+	job, ok := j.active[id]
+	if ok {
 		delete(j.active, id)
-		return job, true
+	} else {
+		job, ok = j.expired[id]
+		delete(j.expired, id)
 	}
-	job, ok := j.expired[id]
-	delete(j.expired, id)
+	if ok {
+		j.stops.Add(1)
+	}
 	return job, ok
 }
 

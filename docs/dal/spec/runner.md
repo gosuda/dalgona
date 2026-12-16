@@ -89,6 +89,16 @@ When `ProcessSpec.Lease` is positive, the runner MUST write an atomic `lease` de
 Closing the exec tool MUST wait for pending background lease terminations and report any failure to observe exit within the termination deadline.
 `exec` MUST report background lease expiry cleanup errors once on the next `Close`, even if cleanup finished before `Close` began.
 
+Exec handles for the same thread MUST share one shutdown.
+Overlapping exec closers MUST wait for the same shutdown, including explicit stops already in progress, without repeating its errors.
+Only a successful start MAY expose a running job to list or poll.
+An explicit stop MUST NOT report success for a rejected start.
+If a stop cannot confirm exit, the next closing handle MUST report that failure once.
+A stop MUST wait for an admitted start before signaling the job.
+If that wait expires, the caller MUST receive an error and the starter MUST stop any later successful launch.
+While that launch or its cleanup remains pending, a later close MUST report the unresolved state.
+Shutdown MUST reject new background starts and keep the empty job list available.
+
 A tool that signals a run MUST poll `Read` until `Exit` exists before the tool returns. The poll MUST stop at a bounded deadline. `AwaitExit` MUST advance through output using bounded `ReadProcessPage` requests rather than rereading from offset zero. The tool MUST report a deadline timeout as an error. A `Read` error that the tool deadline causes MUST surface as the deadline timeout. A `Read` error from caller cancellation or I/O failure MUST surface unchanged.
 
 The poll MUST end when the caller's context ends, and it MUST return that context's cause. A tool's own timeout MUST NOT end the poll. On caller cancellation `exec` MUST bound its `TERM` grace and `KILL` exit wait before returning the caller context cause.
