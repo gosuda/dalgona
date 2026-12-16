@@ -223,6 +223,28 @@ func TestPredeclared_timeUsesInjectedEffects(t *testing.T) {
 	}
 }
 
+func TestPredeclared_timeSleepDurationBoundary(t *testing.T) {
+	t.Parallel()
+	const want time.Duration = 1<<63 - 1024
+	var slept []time.Duration
+	hooks := stdlib.Hooks{
+		Sleep: func(d time.Duration) error {
+			slept = append(slept, d)
+			return nil
+		},
+	}
+	_, err := execStarlark("time.sleep(9223372036.854774)", hooks)
+	if err != nil || len(slept) != 1 || slept[0] != want {
+		t.Fatalf("last valid sleep: error = %v, effects = %v, want [%v]", err, slept, want)
+	}
+
+	slept = slept[:0]
+	_, err = execStarlark("time.sleep(9223372036.854776)", hooks)
+	if err == nil || len(slept) != 0 {
+		t.Fatalf("first overflowing sleep: error = %v, effects = %v, want error and no effects", err, slept)
+	}
+}
+
 func TestPredeclared_timePropagatesSleepFailure(t *testing.T) {
 	t.Parallel()
 	want := errors.New("replay interrupted")

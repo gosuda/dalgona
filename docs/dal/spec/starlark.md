@@ -74,7 +74,10 @@ For each effect the engine MUST call `Lookup` first:
 - `Denied`: the run MUST stop with status `denied`. Any other `Error`: the effect MUST fail with that text.
 - Otherwise the effect MUST return the recorded result and MUST NOT run again.
 
-`sleep` MUST record the absolute wake deadline in Unix nanoseconds before it waits. A replayed sleep MUST wait only until that deadline.
+`sleep` MUST record the absolute wake deadline in Unix nanoseconds before it waits.
+The duration and any new deadline MUST each fit in a signed 64-bit count of nanoseconds.
+On overflow, the call MUST raise a run error without recording a sleep or waiting.
+A replayed sleep MUST use the recorded deadline without computing a new one.
 
 ## The ctx object
 
@@ -92,7 +95,7 @@ Workflows and `eval` cells have `ctx` and `tools` (the same as `ctx.tools`). Plu
   Any other value MUST fail with a typed error that names the value and says to run `<product> models`.
   When the catalog cannot be loaded, the call MUST fail.
 - `ctx.wait(ids)` MUST return a list of final texts.
-- `ctx.sleep(seconds)` MUST accept a non-negative finite number.
+- `ctx.sleep(seconds)` MUST accept non-negative finite seconds within the [sleep limits](#effects-and-replay).
 - `ctx.log(msg)` MUST pass the message to `Log`.
 - `ctx.judge(state, questions, model = None)` MUST return `struct(answers, model, fallback)`. `answers` maps each question name to its answer. The state MUST be a string, dict, or list. Each question MUST be a dict with `type` `choice`, `noul`, `bool`, or `score`. `bool` MUST be sent as `noul`. A `choice` answer is `struct(choice, probabilities, confidence)`. A `noul` answer is `struct(noul)`. A `score` answer is `struct(score, probabilities, confidence)`. A missing field MUST be `None`. `model` MUST be the answering model. `fallback` MUST be the primary model and its failure, or an empty string.
 - `ctx.judge_batch(states, questions, concurrency = 8, model = None)` MUST return one `struct(answers, model, fallback, error)` per state, in input order. `concurrency` MUST be from 1 to 64. An item failure MUST set `error` to a string and `answers`, `model` and `fallback` to `None`. Invalid questions, an invalid concurrency, and each stop condition listed for `ctx.try_call` MUST raise. A batch MUST hold at most 4096 states.

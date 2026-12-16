@@ -6,11 +6,12 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"go.starlark.net/starlark"
 	"modernc.org/quickjs"
+
+	"github.com/gosuda/dalgona/internal/dal/script/stdlib"
 )
 
 const (
@@ -208,10 +209,11 @@ func (r *Runtime) jsSleep(ctx context.Context, args []any) error {
 	default:
 		return errors.New(invalid)
 	}
-	if seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
-		return errors.New(invalid)
+	d, err := stdlib.SleepDuration(seconds, invalid)
+	if err != nil {
+		return err
 	}
-	return r.sleepFor(ctx, time.Duration(seconds*float64(time.Second)))
+	return r.sleepFor(ctx, d)
 }
 
 func (r *Runtime) jsSpawn(ctx context.Context, args []any) (any, error) {
