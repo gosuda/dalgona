@@ -102,8 +102,7 @@ func (m *model) closeLogin() {
 }
 
 func (m *model) signedIn(provider string) {
-	if m.conn.startup == startupSignIn || m.conn.startup == startupModel {
-		m.conn.startup = startupModel
+	if m.conn.startup == startupModel {
 		m.noticef("Signed in to %s. Choose /model or /preset.", provider)
 		m.noticeAction = "/model or /preset"
 		return

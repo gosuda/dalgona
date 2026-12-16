@@ -304,6 +304,9 @@ func (m *model) applyLoginCompleted(params jsontext.Value) (tea.Cmd, error) {
 		return nil, nil
 	}
 	if event.Success {
+		if m.conn.startup == startupSignIn {
+			m.conn.startup = startupModel
+		}
 		m.closeLogin()
 		if m.deciderLogin != "" && event.Provider == m.deciderLogin {
 			m.noticef("Signed in to %s. Open /preset, select Decider and choose %s", event.Provider, event.Provider)

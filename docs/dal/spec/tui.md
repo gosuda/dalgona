@@ -483,6 +483,8 @@ A failed `initialize` MUST print one row that starts with `Could not start:`.
 On first start without a configured model, the client MUST open the provider list once and preserve the draft.
 Closing the list MUST leave `/login` available.
 After login, the client MUST offer `/model` or `/preset` and start the first thread only after configuration succeeds.
+A successful first login from Decider MUST show Setup and direct the user back to Decider in `/preset`.
+Login alone MUST NOT select a decider or send the draft.
 If an explicit new thread has no model, the client MUST offer `/model` and `/preset`.
 Authentication errors MUST direct the user to `/login` and exhausted quota to `/model`.
 For an unknown outcome, the client MUST offer `/resume` to inspect the thread before sending again.
