@@ -47,6 +47,9 @@ func (w *rawWindow) read() {
 			w.resolved <- fieldOf(w.t, m.Params, "resolution")
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		w.t.Errorf("read question stream: %v", err)
+	}
 }
 
 func (w *rawWindow) respond(id jsontext.Value, result string) {

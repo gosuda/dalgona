@@ -801,6 +801,11 @@ func (p *stubProcess) drainStderr(pipe io.ReadCloser, ready chan<- string) {
 			}
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		p.mu.Lock()
+		fmt.Fprintf(&p.stderr, "llmstub stderr scan: %v\n", err)
+		p.mu.Unlock()
+	}
 }
 
 func (p *stubProcess) stderrString() string {
