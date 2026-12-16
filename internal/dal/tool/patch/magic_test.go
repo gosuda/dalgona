@@ -466,9 +466,7 @@ func TestMagicRollsBackEveryFileOnMidCommitFailure(t *testing.T) {
 	if readFixture(t, cwd, "a.ts") != "export const a = 1;\n" || readFixture(t, cwd, "b.ts") != "export const b = 1;\n" {
 		t.Fatal("failed commit left a partial write")
 	}
-	if residue, _ := filepath.Glob(filepath.Join(cwd, "*.dalgona-*")); len(residue) != 0 {
-		t.Fatalf("staging residue %v", residue)
-	}
+	requireNoResidue(t, cwd)
 }
 
 func TestMagicPreservesBOMAndCRLF(t *testing.T) {

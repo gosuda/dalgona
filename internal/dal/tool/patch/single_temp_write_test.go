@@ -2,6 +2,7 @@ package patch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,18 +21,21 @@ type stageTempObserverContext struct {
 }
 
 func (c *stageTempObserverContext) Err() error {
-	if c.err != nil {
-		return nil
+	err := c.Context.Err()
+	if err == nil && c.err == nil {
+		c.err = c.observeStaging()
 	}
+	return err
+}
+
+func (c *stageTempObserverContext) observeStaging() error {
 	entries, err := os.ReadDir(c.dir)
 	if err != nil {
-		c.err = err
-		return nil
+		return err
 	}
 	for _, entry := range entries {
 		if err := c.recordEntry(entry.Name()); err != nil {
-			c.err = err
-			return nil
+			return err
 		}
 	}
 	return nil
@@ -100,11 +104,12 @@ func assertSingleTempRename(t *testing.T, style Style, names []string, editText 
 	t.Helper()
 	cwd, plan := prepareSingleTempPlan(t, style, names, editText)
 	ctx := &stageTempObserverContext{Context: t.Context(), dir: cwd, staged: map[string]os.FileInfo{}}
-	if _, err := plan.Apply(ctx); err != nil {
-		t.Fatalf("Apply(%s): %v", style, err)
-	}
+	_, err := plan.Apply(ctx)
 	if ctx.err != nil {
 		t.Fatalf("stage observer error (%s): %v", style, ctx.err)
+	}
+	if err != nil {
+		t.Fatalf("Apply(%s): %v", style, err)
 	}
 	verifySingleTempApplied(t, style, cwd, names, ctx.staged)
 }
@@ -126,35 +131,54 @@ func TestModifiedFileUsesSingleTempWrite(t *testing.T) {
 	}
 }
 
-type swapTargetOnStageContext struct {
+type changeOnStageContext struct {
 	context.Context
-	dir    string
-	target string
-	fired  bool
-	err    error
+	target          string
+	allowMissingDir bool
+	change          func(path string) error
+	fired           bool
+	err             error
 }
 
-func (c *swapTargetOnStageContext) Err() error {
-	if c.fired {
-		return nil
+func (c *changeOnStageContext) Err() error {
+	err := c.Context.Err()
+	if err == nil && !c.fired && c.err == nil {
+		c.err = c.changeIfStaged()
 	}
-	temps, err := filepath.Glob(filepath.Join(c.dir, c.target+".dalgona-tmp-*"))
-	if err != nil || len(temps) == 0 {
-		return nil
+	return err
+}
+
+func (c *changeOnStageContext) changeIfStaged() error {
+	dir, name := filepath.Split(c.target)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if c.allowMissingDir && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
-	c.fired = true
-	path := filepath.Join(c.dir, c.target)
-	if removeErr := os.Remove(path); removeErr != nil {
-		c.err = removeErr
-		return nil
+	prefix := name + ".dalgona-tmp-"
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			c.fired = true
+			return c.change(c.target)
+		}
 	}
-	c.err = os.Mkdir(path, 0o755)
 	return nil
 }
 
 func applyWithTargetSwap(t *testing.T, cwd string, plan tool.Plan) error {
 	t.Helper()
-	ctx := &swapTargetOnStageContext{Context: t.Context(), dir: cwd, target: "b.txt"}
+	ctx := &changeOnStageContext{
+		Context: t.Context(),
+		target:  filepath.Join(cwd, "b.txt"),
+		change: func(path string) error {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			return os.Mkdir(path, 0o755)
+		},
+	}
 	_, err := plan.Apply(ctx)
 	if !ctx.fired || ctx.err != nil {
 		t.Fatalf("target swap during staging failed: fired=%v err=%v", ctx.fired, ctx.err)
@@ -203,6 +227,6 @@ func statIdentity(path string) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-	return f.Stat()
+	info, err := f.Stat()
+	return info, errors.Join(err, f.Close())
 }

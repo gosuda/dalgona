@@ -301,9 +301,8 @@ func TestIndeterminateWhenShaUnreadable(t *testing.T) {
 		requireWrappedOutcome(t, err, HashlineLight, withPaths(commitUnknown, "a.txt", "unknown", "b.txt", "before"))
 		requireBackupHolds(t, err.Error(), "a.txt", "a-before\n")
 		requireBackupHolds(t, err.Error(), "b.txt", "b-before\n")
-		temps, globErr := filepath.Glob(filepath.Join(f.cwd, "*.dalgona-tmp-*"))
-		if globErr != nil || len(temps) != 0 {
-			t.Fatalf("temporary files remain: %v, %v", temps, globErr)
+		if temps := scratchFiles(t, f.cwd, ".dalgona-tmp-"); len(temps) != 0 {
+			t.Fatalf("temporary files remain: %v", temps)
 		}
 	})
 	t.Run("IO-04/unreadable file that was to be deleted", func(t *testing.T) {
@@ -406,9 +405,9 @@ func TestLegacyCommitFailureIsUnchanged(t *testing.T) {
 		input := `{"changes":[{"path":"a.txt","old":"a-before","new":"a-after"},{"path":"b.txt","old":"b-before","new":"b-after"}]}`
 		_, err := runPatch(t, env, Replace, input)
 		requireNoOutcome(t, err)
-		backups, globErr := filepath.Glob(filepath.Join(cwd, "*.dalgona-backup-*"))
-		if globErr != nil || len(backups) != 2 {
-			t.Fatalf("backups = %v, %v; want one per file", backups, globErr)
+		backups := scratchFiles(t, cwd, ".dalgona-backup-")
+		if len(backups) != 2 {
+			t.Fatalf("backups = %v; want one per file", backups)
 		}
 		backupA, backupB := backups[0], backups[1]
 		want := "patch: commit failed at b.txt: patch: cannot write " + filepath.Join(cwd, "b.txt") +
