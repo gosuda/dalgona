@@ -20,28 +20,13 @@ import (
 	"github.com/charmbracelet/x/ansi/kitty"
 )
 
-const (
-	testHangWorkerArg    = "--test-diagram-hang-worker"
-	testRepliedWorkerArg = "--test-diagram-replied-worker"
-)
+const testHangWorkerArg = "--test-diagram-hang-worker"
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case WorkerArgument:
 			os.Exit(WorkerMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-		case testRepliedWorkerArg:
-			if _, err := readFrame(os.Stdin); err != nil {
-				os.Exit(1)
-			}
-			if err := writeFrame(os.Stdout, []byte(`{"boxArt":"done"}`)); err != nil {
-				os.Exit(1)
-			}
-			if err := os.WriteFile(os.Args[2], []byte("sent"), 0o600); err != nil {
-				os.Exit(1)
-			}
-			time.Sleep(4 * time.Second)
-			os.Exit(0)
 		case testHangWorkerArg:
 			_, _ = readFrame(os.Stdin)
 			time.Sleep(time.Hour)
@@ -340,10 +325,22 @@ func TestWorkerDeadlineClosesAReaderWithAnotherWriter(t *testing.T) {
 	}
 }
 
+func buildReplyWorker(t *testing.T) string {
+	t.Helper()
+	exe := filepath.Join(t.TempDir(), "replied.exe")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", exe, "./testdata/replied")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build reply worker: %v: %s", err, out)
+	}
+	return exe
+}
+
 func TestWorkerDeadlineCoversExitAfterReply(t *testing.T) {
 	t.Parallel()
 	sent := filepath.Join(t.TempDir(), "sent")
-	r := NewRenderer(Options{Args: []string{testRepliedWorkerArg, sent}, Timeout: time.Second})
+	r := NewRenderer(Options{Executable: buildReplyWorker(t), Args: []string{sent}, Timeout: time.Second})
 	var pid int
 	r.onSpawn = func(spawnedPID int) { pid = spawnedPID }
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
