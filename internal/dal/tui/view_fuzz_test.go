@@ -119,7 +119,7 @@ func printedChunks(command tea.Cmd) []string {
 		commands := reflect.ValueOf(command())
 		var chunks []string
 		for i := range commands.Len() {
-			inner, _ := commands.Index(i).Interface().(tea.Cmd)
+			inner, _ := reflect.TypeAssert[tea.Cmd](commands.Index(i))
 			chunks = append(chunks, printedChunks(inner)...)
 		}
 		return chunks

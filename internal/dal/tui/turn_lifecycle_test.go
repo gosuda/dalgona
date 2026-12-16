@@ -167,7 +167,7 @@ func (h *lifeHarness) run(command tea.Cmd) {
 			return
 		}
 		for i := range value.Len() {
-			next, _ := value.Index(i).Interface().(tea.Cmd)
+			next, _ := reflect.TypeAssert[tea.Cmd](value.Index(i))
 			h.run(next)
 		}
 	}
