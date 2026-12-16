@@ -40,6 +40,7 @@ func TestUnknownTurnHoldsFollowupsUntilEmptyEnter(t *testing.T) {
 		{"nonterminal", `{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				client := new(deliveryCaller)
 				m := finishWithQueuedDrafts(t, client, tc.params)
@@ -127,7 +128,7 @@ func TestResumingAnIdleThreadDoesNotCertifyAnUnknownTurn(t *testing.T) {
 			ID: "restored", Status: rpc.ThreadStatus{Type: "idle"},
 			Turns: []rpc.Turn{{ID: "prior", Status: tc.status}},
 		}
-		snapshot := &resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: thread}}
+		snapshot := &resumedThread{Thread: thread}
 		m, _ = drive(t, m, resultMsg{op: "resumed", value: snapshot})
 		assertContains(t, m.View().WindowTitle, tc.word)
 	}
@@ -154,7 +155,7 @@ func TestThreadHintsCannotReleaseAQueueDuringAnOpenTurn(t *testing.T) {
 				m = deliverEvent(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"active","items":[],"status":"inProgress"}}`)))
 			} else {
 				thread := rpc.Thread{ID: "t1", Status: rpc.ThreadStatus{Type: "idle"}, Turns: origin.turns}
-				snapshot := &resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: thread}}
+				snapshot := &resumedThread{Thread: thread}
 				m = deliverEvent(t, m, resultMsg{op: "resumed", value: snapshot})
 			}
 			checkIdleWithoutCompletion(t, m, client)

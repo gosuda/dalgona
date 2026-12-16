@@ -20,11 +20,11 @@ import (
 )
 
 func TestMousePTY(t *testing.T) {
+	t.Parallel()
 	if mode := os.Getenv("DAL_TEST_MOUSE_PTY"); mode != "" {
 		runMouseChild(t, mode)
 		return
 	}
-	t.Parallel()
 	for _, mode := range []string{"quit", "panic", "signal"} {
 		t.Run(mode, func(t *testing.T) { t.Parallel(); checkMousePTY(t, mode) })
 	}
