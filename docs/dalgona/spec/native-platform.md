@@ -260,6 +260,7 @@ An asynchronous paste MUST retain its target field, thread, draft revision, sele
 If that target no longer exists, the result MUST be discarded with a notice.
 It MUST never attach to whichever thread happens to be open later.
 Changed target text or selection MUST prevent stale replacement. Active preedit MUST not be overwritten by a completed transfer.
+Replacing a draft MUST invalidate pending pastes even when the new text and selection match the old ones.
 Rejected candidates MUST remain recoverable without changing committed text, selection, or undo history.
 
 The adapter MUST bound transferred bytes before decoding and close every transfer stream.

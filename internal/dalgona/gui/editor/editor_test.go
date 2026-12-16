@@ -633,6 +633,34 @@ func TestEditorPasteIsOneUndoableEdit(t *testing.T) {
 	rig.wantShown(before.Text)
 }
 
+func TestEditorDiscardsPasteAcrossEqualDraftReplacement(t *testing.T) {
+	for _, draft := range []textinput.Draft{{}, {Text: "role", Selection: caretAt(4)}} {
+		t.Run("native/"+draft.Text, func(t *testing.T) {
+			rig := newEditorRig(t, prompt(100), draft)
+			stale := pasteThroughReader(rig, platform.ClipboardContent{Text: "late"}, func() {
+				if err := rig.editor.SetDraft(draft); err != nil {
+					t.Fatal(err)
+				}
+			})
+			wantEditorRejection(t, stale, platform.ErrPasteStale)
+			rig.wantDraft(draft)
+			pasteThroughReader(rig, platform.ClipboardContent{Text: "now"}, func() {})
+			rig.wantDraft(textinput.Draft{Text: draft.Text + "now", Selection: caretAt(len(draft.Text) + 3)})
+		})
+		t.Run("gio/"+draft.Text, func(t *testing.T) {
+			rig := newEditorRig(t, prompt(100), draft)
+			rig.press("V", key.ModShortcut)
+			rig.frame()
+			if err := rig.editor.SetDraft(draft); err != nil {
+				t.Fatal(err)
+			}
+			rig.queuePaste("late")
+			wantEditorRejection(t, rig.frame(), platform.ErrPasteStale)
+			rig.wantDraft(draft)
+		})
+	}
+}
+
 func TestEditorDiscardsAPasteThatArrivesDuringComposition(t *testing.T) {
 	rig := newEditorRig(t, prompt(100), textinput.Draft{Text: "a", Selection: caretAt(1)})
 	rig.press("V", key.ModShortcut)

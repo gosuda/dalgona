@@ -173,8 +173,12 @@ func (e *Editor) SetDraft(d textinput.Draft) error {
 	if e.composer.Composing() {
 		return ErrComposing
 	}
+	revision := e.revision
 	if err := e.adopt(d); err != nil {
 		return err
+	}
+	if e.revision == revision {
+		e.revision++
 	}
 	clear(e.history)
 	e.history, e.applied, e.historyBytes = e.history[:0], 0, 0
