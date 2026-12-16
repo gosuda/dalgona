@@ -300,8 +300,8 @@ func (m *model) loginProvidersView() panelView {
 		view.title = m.iconSet().hint("No model yet · choose a provider")
 	}
 	hint := loginProvidersHint
-	if m.screen.width < 61 && panel.filter != "" {
-		hint = strings.TrimSuffix(hint, "Esc close") + "Esc clear filter"
+	if panel.filter != "" {
+		hint = "Esc clear filter" + panelHintSeparator + strings.TrimSuffix(hint, panelHintSeparator+"Esc close")
 	}
 	view.actions = m.iconSet().loginActions(panel.err, hint)
 	if panel.loading {

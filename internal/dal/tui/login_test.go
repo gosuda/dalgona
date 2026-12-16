@@ -165,6 +165,25 @@ func TestNarrowLoginEscapeClearsFilterBeforeClosing(t *testing.T) {
 	}
 }
 
+func TestFilteredProviderHintMatchesEscape(t *testing.T) {
+	t.Parallel()
+	for _, size := range []tea.WindowSizeMsg{{Width: 61, Height: 6}, {Width: 80, Height: 6}, {Width: 120, Height: 12}} {
+		m := openLoginPanel(t, new(fakeCaller), "")
+		m, _ = drive(t, m, size)
+		m, _ = drive(t, m, press('o', 0, "o"))
+		assertContains(t, dockText(m), "Esc clear filter")
+		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+		if m.login == nil || m.login.filter != "" {
+			t.Fatalf("%dx%d: Esc did not clear the provider filter", size.Width, size.Height)
+		}
+		assertContains(t, dockText(m), "Esc close")
+		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+		if m.login != nil {
+			t.Fatalf("%dx%d: Esc did not close the provider list", size.Width, size.Height)
+		}
+	}
+}
+
 func assertOperationID(t *testing.T, id string) {
 	t.Helper()
 	if _, err := rpc.OperationTime(id); err != nil {
