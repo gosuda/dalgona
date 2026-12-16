@@ -154,6 +154,7 @@ func TestFailedWriterStopsDependentAndDiscardsPartialEdit(t *testing.T) {
 	for _, cause := range []error{errors.New("provider failed"), context.Canceled} {
 		t.Run(cause.Error(), func(t *testing.T) {
 			repo := initTestRepo(t, map[string]string{"pkg/file": "original"})
+			t.Parallel()
 			var inspected atomic.Bool
 			_, err := orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
 				RepoDir: repo,
