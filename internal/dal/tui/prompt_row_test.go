@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -11,27 +12,32 @@ import (
 
 var promptSGR = regexp.MustCompile(`^\x1b\[([0-9;]*)m`)
 
+func boldAfterSGR(bold bool, params string) bool {
+	for code := range strings.SplitSeq(params, ";") {
+		switch code {
+		case "", "0", "22":
+			bold = false
+		case "1":
+			bold = true
+		}
+	}
+	return bold
+}
+
 func plainRunes(line string) string {
 	var out strings.Builder
 	bold := false
 	for line != "" {
 		if match := promptSGR.FindStringSubmatch(line); match != nil {
-			for code := range strings.SplitSeq(match[1], ";") {
-				switch code {
-				case "", "0", "22":
-					bold = false
-				case "1":
-					bold = true
-				}
-			}
+			bold = boldAfterSGR(bold, match[1])
 			line = line[len(match[0]):]
 			continue
 		}
-		r := []rune(line)[0]
+		r, size := utf8.DecodeRuneInString(line)
 		if !bold && r != ' ' {
 			out.WriteRune(r)
 		}
-		line = line[len(string(r)):]
+		line = line[size:]
 	}
 	return out.String()
 }

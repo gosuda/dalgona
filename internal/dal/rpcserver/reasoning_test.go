@@ -31,27 +31,34 @@ func readReasoning(t *testing.T, notes []message) *reasoningWire {
 	t.Helper()
 	w := &reasoningWire{firstDelta: -1}
 	for i, m := range notes {
-		switch m.Method {
-		case "item/agentMessage/delta":
-			w.agentID = fieldOf(t, m.Params, "itemId")
-		case "item/reasoning/textDelta":
-			w.deltaIDs = append(w.deltaIDs, fieldOf(t, m.Params, "itemId"))
-			w.text.WriteString(fieldOf(t, m.Params, "delta"))
-			if w.firstDelta < 0 {
-				w.firstDelta = i
-			}
-		case "item/started":
-			if it := itemOf(t, m); it.Type == rpc.KindReasoning {
-				w.started = append(w.started, i)
-				w.startedIDs = append(w.startedIDs, it.ID)
-			}
-		case "item/completed":
-			if it := itemOf(t, m); it.Type == rpc.KindReasoning {
-				w.completed = append(w.completed, it.ID)
-			}
-		}
+		w.observe(t, i, m)
 	}
 	return w
+}
+
+func (w *reasoningWire) observe(t *testing.T, i int, m message) {
+	t.Helper()
+	switch m.Method {
+	case "item/agentMessage/delta":
+		w.agentID = fieldOf(t, m.Params, "itemId")
+	case "item/reasoning/textDelta":
+		w.deltaIDs = append(w.deltaIDs, fieldOf(t, m.Params, "itemId"))
+		w.text.WriteString(fieldOf(t, m.Params, "delta"))
+		if w.firstDelta < 0 {
+			w.firstDelta = i
+		}
+	case "item/started", "item/completed":
+		it := itemOf(t, m)
+		if it.Type != rpc.KindReasoning {
+			return
+		}
+		if m.Method == "item/completed" {
+			w.completed = append(w.completed, it.ID)
+			return
+		}
+		w.started = append(w.started, i)
+		w.startedIDs = append(w.startedIDs, it.ID)
+	}
 }
 
 func TestReasoningDeltaCarriesReasoningItemID(t *testing.T) {
