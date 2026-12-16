@@ -37,8 +37,9 @@ func imagePNGFile(header []byte, chunks ...[]byte) []byte {
 	return slices.Concat(append([][]byte{signed}, chunks...)...)
 }
 
-func imageRawPNG(tb testing.TB, header []byte, rowBytes, rows int, ancillary ...[]byte) []byte {
+func imageRawPNG(tb testing.TB, header []byte, rowBytes int, ancillary ...[]byte) []byte {
 	tb.Helper()
+	rows := int(binary.BigEndian.Uint32(header[4:8]))
 	var compressed bytes.Buffer
 	writer := zlib.NewWriter(&compressed)
 	if _, err := writer.Write(make([]byte, (1+rowBytes)*rows)); err != nil {
@@ -172,8 +173,7 @@ func imageNativeBytes(tb testing.TB, m image.Image) int64 {
 	r := m.Bounds()
 	switch m := m.(type) {
 	case *image.YCbCr:
-		planes := image.NewYCbCr(r, m.SubsampleRatio)
-		return int64(len(planes.Y) + len(planes.Cb) + len(planes.Cr))
+		return imageYCbCrBytes(r, m.SubsampleRatio)
 	case *image.Paletted:
 		return int64(len(image.NewPaletted(r, nil).Pix))
 	case *image.CMYK:
@@ -216,8 +216,8 @@ func imageStdlibDecode(tb testing.TB, format ImageFormat, data []byte) image.Ima
 	return decoded
 }
 
-func imageYCbCrBytes(width, height int, ratio image.YCbCrSubsampleRatio) int64 {
-	planes := image.NewYCbCr(image.Rect(0, 0, width, height), ratio)
+func imageYCbCrBytes(bounds image.Rectangle, ratio image.YCbCrSubsampleRatio) int64 {
+	planes := image.NewYCbCr(bounds, ratio)
 	return int64(len(planes.Y) + len(planes.Cb) + len(planes.Cr))
 }
 
@@ -376,13 +376,13 @@ func TestInspectImagePixelBytesMatchStdlibDecoder(t *testing.T) {
 	cases := map[string][]byte{
 		"png gray 8":                    imageEncodedPNG(t, image.NewGray(image.Rect(0, 0, 5, 3))),
 		"png gray 16":                   imageEncodedPNG(t, image.NewGray16(image.Rect(0, 0, 5, 3))),
-		"png gray 1-bit":                imageRawPNG(t, imagePNGHeader(5, 3, 1, 0), 1, 3),
-		"png gray 8 with transparency":  imageRawPNG(t, imagePNGHeader(5, 3, 8, 0), 5, 3, imagePNGChunk("tRNS", []byte{0, 0})),
-		"png gray 16 with transparency": imageRawPNG(t, imagePNGHeader(5, 3, 16, 0), 10, 3, imagePNGChunk("tRNS", []byte{0, 0})),
-		"png gray alpha 8":              imageRawPNG(t, imagePNGHeader(5, 3, 8, 4), 10, 3),
-		"png gray alpha 16":             imageRawPNG(t, imagePNGHeader(5, 3, 16, 4), 20, 3),
+		"png gray 1-bit":                imageRawPNG(t, imagePNGHeader(5, 3, 1, 0), 1),
+		"png gray 8 with transparency":  imageRawPNG(t, imagePNGHeader(5, 3, 8, 0), 5, imagePNGChunk("tRNS", []byte{0, 0})),
+		"png gray 16 with transparency": imageRawPNG(t, imagePNGHeader(5, 3, 16, 0), 10, imagePNGChunk("tRNS", []byte{0, 0})),
+		"png gray alpha 8":              imageRawPNG(t, imagePNGHeader(5, 3, 8, 4), 10),
+		"png gray alpha 16":             imageRawPNG(t, imagePNGHeader(5, 3, 16, 4), 20),
 		"png rgb 8":                     imageEncodedPNG(t, imageOpaqueRGBA(5, 3)),
-		"png rgb 8 with transparency":   imageRawPNG(t, imagePNGHeader(5, 3, 8, 2), 15, 3, imagePNGChunk("tRNS", []byte{0, 0, 0, 0, 0, 0})),
+		"png rgb 8 with transparency":   imageRawPNG(t, imagePNGHeader(5, 3, 8, 2), 15, imagePNGChunk("tRNS", []byte{0, 0, 0, 0, 0, 0})),
 		"png rgba 8":                    imageEncodedPNG(t, translucent),
 		"png rgb 16":                    imageEncodedPNG(t, deep),
 		"png rgba 16":                   imageEncodedPNG(t, wide),
@@ -406,6 +406,7 @@ func TestInspectImagePixelBytesMatchStdlibDecoder(t *testing.T) {
 
 func TestInspectImageJPEGPixelBytesFollowDecoderLayout(t *testing.T) {
 	const width, height = 17, 9
+	bounds := image.Rect(0, 0, width, height)
 	frame := func(components ...[3]byte) []byte {
 		return imageJPEGSegment(0xC0, imageJPEGFrame(width, height, components...))
 	}
@@ -418,18 +419,18 @@ func TestInspectImageJPEGPixelBytesFollowDecoderLayout(t *testing.T) {
 	}
 	jfif := imageJPEGSegment(0xE0, []byte("JFIF\x00\x01\x02\x00\x00\x01\x00\x01\x00\x00"))
 	fourBytes := int64(width * height * 4)
-	full := imageYCbCrBytes(width, height, image.YCbCrSubsampleRatio444)
+	full := imageYCbCrBytes(bounds, image.YCbCrSubsampleRatio444)
 	cases := []struct {
 		name     string
 		segments [][]byte
 		want     int64
 	}{
 		{"4:4:4", [][]byte{ycbcr(0x11, 0x11, 0x11)}, full},
-		{"4:2:2", [][]byte{ycbcr(0x21, 0x11, 0x11)}, imageYCbCrBytes(width, height, image.YCbCrSubsampleRatio422)},
-		{"4:2:0", [][]byte{ycbcr(0x22, 0x11, 0x11)}, imageYCbCrBytes(width, height, image.YCbCrSubsampleRatio420)},
-		{"4:4:0", [][]byte{ycbcr(0x12, 0x11, 0x11)}, imageYCbCrBytes(width, height, image.YCbCrSubsampleRatio440)},
-		{"4:1:1", [][]byte{ycbcr(0x41, 0x11, 0x11)}, imageYCbCrBytes(width, height, image.YCbCrSubsampleRatio411)},
-		{"4:1:0", [][]byte{ycbcr(0x42, 0x11, 0x11)}, imageYCbCrBytes(width, height, image.YCbCrSubsampleRatio410)},
+		{"4:2:2", [][]byte{ycbcr(0x21, 0x11, 0x11)}, imageYCbCrBytes(bounds, image.YCbCrSubsampleRatio422)},
+		{"4:2:0", [][]byte{ycbcr(0x22, 0x11, 0x11)}, imageYCbCrBytes(bounds, image.YCbCrSubsampleRatio420)},
+		{"4:4:0", [][]byte{ycbcr(0x12, 0x11, 0x11)}, imageYCbCrBytes(bounds, image.YCbCrSubsampleRatio440)},
+		{"4:1:1", [][]byte{ycbcr(0x41, 0x11, 0x11)}, imageYCbCrBytes(bounds, image.YCbCrSubsampleRatio411)},
+		{"4:1:0", [][]byte{ycbcr(0x42, 0x11, 0x11)}, imageYCbCrBytes(bounds, image.YCbCrSubsampleRatio410)},
 		{"luma below the chroma maximum", [][]byte{ycbcr(0x11, 0x22, 0x22)}, full},
 		{"unequal chroma factors", [][]byte{ycbcr(0x22, 0x21, 0x11)}, full},
 		{"vertical ratio four", [][]byte{ycbcr(0x14, 0x11, 0x11)}, full},
@@ -475,12 +476,13 @@ func TestDecodeImageConvertsOpaquePNGPixels(t *testing.T) {
 }
 
 func TestDecodeImageMatchesTheStdlibJPEGDecoder(t *testing.T) {
-	data := imageEncodedJPEG(t, imageOpaqueRGBA(17, 9))
+	source := imageOpaqueRGBA(17, 9)
+	data := imageEncodedJPEG(t, source)
 	decoded, header, err := DecodeImage(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (ImageHeader{Format: ImageJPEG, Width: 17, Height: 9, Frames: 1, PixelBytes: imageYCbCrBytes(17, 9, image.YCbCrSubsampleRatio420), Orientation: 1}); header != want {
+	if want := (ImageHeader{Format: ImageJPEG, Width: 17, Height: 9, Frames: 1, PixelBytes: imageYCbCrBytes(source.Bounds(), image.YCbCrSubsampleRatio420), Orientation: 1}); header != want {
 		t.Fatalf("header = %+v, want %+v", header, want)
 	}
 	oracle := imageStdlibDecode(t, ImageJPEG, data)
