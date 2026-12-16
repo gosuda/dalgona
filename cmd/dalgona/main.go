@@ -26,6 +26,14 @@ type stdio struct {
 func (s stdio) Read(p []byte) (int, error)  { return s.in.Read(p) }
 func (s stdio) Write(p []byte) (int, error) { return s.out.Write(p) }
 
+type commandWriteError struct {
+	message string
+	cause   error
+}
+
+func (e *commandWriteError) Error() string { return e.message }
+func (e *commandWriteError) Unwrap() error { return e.cause }
+
 func main() {
 	if err := config.AnchorHome(); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", binary, err)
