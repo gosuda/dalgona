@@ -170,6 +170,8 @@ The model MUST be called again when the rendered context ends with user content.
 ## Postbox mail events
 
 Without a bound mail turn, `post` MUST return an ordinary refusal.
+A post interrupted before submission MUST NOT enter the delivery queue.
+After admission, the router MUST finish delivery even if the sender stops waiting.
 If `post` cannot read the bound thread's records, it MUST return the error without sending mail.
 It MUST mark that failure `internal` unless the call was interrupted or its deadline expired.
 

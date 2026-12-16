@@ -466,9 +466,11 @@ func (snd *PostboxSender) Post(ctx context.Context, request PostboxRequest) (Pos
 	if snd.service.closed.Load() {
 		return PostboxReceipt{}, errors.New("post: service closed")
 	}
+	if err := ctx.Err(); err != nil {
+		return PostboxReceipt{}, err
+	}
 	reply := make(chan postResult, 1)
 	pending := routedPost{
-		ctx:        ctx,
 		sender:     snd.thread,
 		senderID:   snd.threadID,
 		senderTurn: snd.turnID,

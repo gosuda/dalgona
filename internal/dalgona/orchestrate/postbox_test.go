@@ -761,3 +761,35 @@ func (fx *postFixture) cycleRegistry(ctx context.Context, children []*agent.Thre
 	}
 	return nil
 }
+
+func TestPostPreCancelledContextNotAdmitted(t *testing.T) {
+	t.Parallel()
+	fx := testFixture(t)
+	sender := bindSender(t, fx.svc, fx.idA)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for i := range 16 {
+		receipt, err := sender.Post(ctx, PostboxRequest{OperationID: fmt.Sprintf("pre-cancelled-%d", i), To: fx.idB, Text: fmt.Sprintf("not admitted %d", i)})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("pre-cancelled post %d err = %v, want context.Canceled", i, err)
+		}
+		if receipt.MessageID != "" {
+			t.Fatalf("pre-cancelled post %d receipt = %+v, want empty MessageID", i, receipt)
+		}
+	}
+	mustPost(t, sender, "pre-cancelled-barrier", fx.idC, "pre-cancelled-barrier")
+	snapC, err := fx.c.MailSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapC.Pending) != 1 || snapC.Pending[0].Text != "pre-cancelled-barrier" {
+		t.Fatalf("barrier recipient pending = %+v, want exactly the barrier message", snapC.Pending)
+	}
+	snapB, err := fx.b.MailSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapB.Pending) != 0 {
+		t.Fatalf("pre-cancelled posts delivered %d messages", len(snapB.Pending))
+	}
+}
