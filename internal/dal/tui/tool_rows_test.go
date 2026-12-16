@@ -26,6 +26,57 @@ func toolCells(t *testing.T, text string, width, height int) string {
 	return strings.TrimSpace(em.String())
 }
 
+func normalizedItemLines(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimSpace(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestUnknownItemCompletionLimitsOnlyScrollback(t *testing.T) {
+	t.Parallel()
+	head := countedLines("start", 3)
+	tail := countedLines("detail", 9) + "\nfinal-diagnostic"
+	full := head + "\n" + tail
+	short := head + "\nlast"
+	briefFailure := "first\n" + tail
+	for _, tc := range []struct {
+		name, level, status, output, want string
+	}{
+		{"short success", verbosityMedium, rpc.StatusCompleted, short, short},
+		{"low success", verbosityLow, rpc.StatusCompleted, head + "\nextra\nlast", head + "\n… 2 more lines · ctrl+o"},
+		{"medium success", verbosityMedium, rpc.StatusCompleted, full, head + "\n… 10 more lines · ctrl+o"},
+		{"high success", verbosityHigh, rpc.StatusCompleted, full, full},
+		{"short failure", verbosityLow, rpc.StatusFailed, briefFailure, briefFailure},
+		{"low failure", verbosityLow, rpc.StatusFailed, "first\nextra\n" + tail, "… 2 earlier lines · ctrl+o\n" + tail},
+		{"medium failure", verbosityMedium, rpc.StatusFailed, full, "… 3 earlier lines · ctrl+o\n" + tail},
+		{"high failure", verbosityHigh, rpc.StatusFailed, full, "… 3 earlier lines · ctrl+o\n" + tail},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			encoded, err := json.Marshal(tc.output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := verbosityModel(t, tc.level)
+			m = notifyItem(t, m, "item/completed", `{"type":"futureReport","id":"report","status":"`+tc.status+`","aggregatedOutput":`+string(encoded)+`}`)
+			chunk, _ := m.nextChunk(24)
+			title, body, _ := strings.Cut(toolCells(t, chunk, 80, 24), "\n")
+			assertContains(t, title, "futureReport")
+			if normalizedItemLines(body) != tc.want {
+				t.Errorf("scrollback = %q, want %q", normalizedItemLines(body), tc.want)
+			}
+			m = rawUpdate(t, settleFrames(m), press('o', tea.ModCtrl, ""))
+			view := m.View()
+			review := normalizedItemLines(toolCells(t, view.Content, 80, 24))
+			if !view.AltScreen || !strings.Contains(review, "\n"+tc.output+"\n") || strings.Contains(review, "ctrl+o") {
+				t.Error("Ctrl+O did not reveal the complete, ordered output without an omission cue")
+			}
+		})
+	}
+}
+
 func TestToolSummaryCellsKeepOneRowPerCallAtEveryLevel(t *testing.T) {
 	t.Parallel()
 	for _, level := range []string{verbosityLow, verbosityMedium, verbosityHigh} {

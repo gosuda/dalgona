@@ -401,7 +401,25 @@ func (m *model) renderOtherItem(item rpc.Item, level string) []string {
 	case "contextCompaction":
 		return m.renderRow(row{label: "Compacted context", body: textLines(item.Text), dimBody: true})
 	}
-	return m.renderRow(row{label: item.Type, state: statusWord(item.Status), body: itemBody(item), dimBody: true})
+	return m.renderRow(row{label: item.Type, state: statusWord(item.Status), body: m.fallbackBody(item, level), dimBody: true})
+}
+
+func (m *model) fallbackBody(item rpc.Item, level string) []string {
+	const head, tail = 3, 10
+	lines := itemBody(item)
+	if level == verbosityFull {
+		return lines
+	}
+	if item.Status == rpc.StatusFailed {
+		if extra := len(lines) - tail; extra >= 2 {
+			lines = lines[extra-1:]
+			lines[0] = m.subtleText("… " + pluralText(extra, "earlier line") + " · ctrl+o")
+		}
+	} else if extra := len(lines) - head; level != verbosityHigh && extra >= 2 {
+		lines[head] = m.dimText("… " + pluralText(extra, "more line") + " · ctrl+o")
+		lines = lines[:head+1]
+	}
+	return lines
 }
 
 func (m *model) mcpRow(item rpc.Item, level string) row {

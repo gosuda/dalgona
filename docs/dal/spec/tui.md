@@ -1147,6 +1147,9 @@ There MUST be no low-verbosity tool group line.
 Failed tool calls MUST preserve their status, non-zero exit code, and first visible diagnostic line on that collapsed row.
 A completed unspilled `read` call MUST show `N lines` in meta, with `0 lines` for empty or blank output.
 Other completed unspilled generic dynamic tool calls with visible output MUST show `N lines` in meta, using singular `1 line`.
+For unknown item types, previews MUST keep the first three lines at low and medium verbosity and all lines at high verbosity.
+A failed unknown item MUST instead keep the last ten lines at every verbosity.
+A preview MUST omit lines only when it can replace at least two lines with their count and a Ctrl+O hint.
 At `low` and `medium`, the client MUST write reasoning as one line, `Thinking · N lines · ctrl+o`.
 At `high`, the client MUST write reasoning as a `Thinking` row with its full dim body, and MUST print `uncertain` review verdicts.
 Plan rows MUST show up to five single-line steps plus `+N more` in scrollback at every verbosity, and every step in full in review.
