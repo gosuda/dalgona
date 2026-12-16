@@ -409,6 +409,12 @@ linters:
           deny:
             - pkg: "github.com/gosuda/dalgona/internal/dal/agent"
               desc: the lifecycle client owns endpoint trust and identity, never the agent core
+            - pkg: "github.com/gosuda/dalgona/internal/dal/model"
+              desc: the lifecycle client owns endpoint trust and identity, never providers
+            - pkg: "github.com/gosuda/dalgona/llm$"
+              desc: the lifecycle client owns endpoint trust and identity, never providers
+            - pkg: "github.com/gosuda/dalgona/llm/"
+              desc: the lifecycle client owns endpoint trust and identity, never providers
             - pkg: "github.com/gosuda/dalgona/internal/dal/journal"
               desc: the lifecycle client owns endpoint trust and identity, never the journal
             - pkg: "github.com/gosuda/dalgona/internal/dal/tool"

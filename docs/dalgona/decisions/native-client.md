@@ -91,6 +91,7 @@ Worker limits contain failures and resource use. They are not an operating-syste
 
 The implementation must update `.golangci.yml` in the same change that introduces each new import boundary.
 The `lifecycle-client` rule keeps `client` free of the agent core, journal, tools, server handlers, the daemon runtime, and thread runner binding.
+It also rejects provider imports from `llm`, its adapters, and `internal/dal/model`.
 Core packages must continue to reject presentation imports.
 The GUI must not import journal or agent internals to bypass the wire.
 The `gui-imports` rule holds `internal/dalgona/gui` to `internal/dal/rpc`, `internal/dal/completion`, `client`, `textinput`, `svgrender`, and the GUI packages, denying other `internal/`, `llm/`, and `llmstub` imports.
