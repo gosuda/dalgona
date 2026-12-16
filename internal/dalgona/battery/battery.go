@@ -71,6 +71,10 @@ func (d *Daemon) Load(ctx context.Context, base app.Base) (app.Batteries, error)
 	if err != nil {
 		logger.Error("plugins: some files did not load", "error", err)
 	}
+	daltokiSvc, err := loadDaltoki(ctx, base, logger)
+	if err != nil {
+		return app.Batteries{}, err
+	}
 	life := context.WithoutCancel(ctx)
 	native := nativeServers(base.Config.MCPServers)
 	creds := mcpAuth{home: base.Config.Home, store: base.Auth}
@@ -93,10 +97,6 @@ func (d *Daemon) Load(ctx context.Context, base app.Base) (app.Batteries, error)
 	d.Scripts = orchestrate.Config{
 		Core:    corescripthost.Config{Judge: base.Judge, Mode: base.Config.ToolMode, ModeFn: modeFn, Eval: base.Config.Eval, Logger: logger},
 		Plugins: plugins,
-	}
-	daltokiSvc, err := loadDaltoki(ctx, base, logger)
-	if err != nil {
-		return app.Batteries{}, err
 	}
 	d.daltoki = daltokiSvc
 	return app.Batteries{

@@ -2,6 +2,8 @@
 
 Daltoki runs inside the dalgona daemon as a single owned service. It admits GitHub events, triages and fixes issues through delegation graphs, and holds every decision in a service journal. Disabled configuration MUST perform no credential read, HTTP request, model request, or goroutine start. An empty status MUST remain available. Startup errors MUST fail closed with no partial dispatch.
 
+If Daltoki setup fails, daemon startup MUST leave no native MCP process or failure reporter running from that attempt.
+
 ## Configuration
 
 The `[daltoki]` table carries the keys below. All keys are dalgona-only. `dal` MUST reject the table. The document contract for these keys lives in the config spec.
