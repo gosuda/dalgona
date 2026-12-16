@@ -347,6 +347,9 @@ The splitter counts hunk lines, so a changed line that starts with `---` or `+++
 `internal/dalgona/gui/document` renders bordered, column-aligned Markdown tables, distinct H1 through H4 heading sizes from registered tokens, and unwrapped code rows.
 `internal/dalgona/gui/transcript` frames code blocks in `chrome.PaintCard` with a language label header and Copy and Save actions on the right.
 Activating Copy confirms with Copied for 1.5 seconds via a one-shot deadline, and wide code blocks scroll horizontally.
+Scrolling past the widest measured code line MUST NOT shrink the block’s horizontal range.
+Appending lines to an open fence MUST preserve the horizontal position when the widest line stays unchanged.
+The scrollbar MUST stay in place on an idle redraw and disappear when the replacement code fits.
 `internal/dalgona/gui/transcript` and `internal/dalgona/gui/panel` render one-line adaptive AST diff headers when `astSummary` arrives.
 Raw hunks collapse only when `CollapseBody` is set, changed lines exceed 24, and a structural symbol delta exists.
 Edits of 24 lines or fewer and zero-symbol-delta edits stay expanded verbatim.

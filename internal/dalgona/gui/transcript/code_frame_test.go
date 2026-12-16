@@ -12,6 +12,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/pointer"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
@@ -91,7 +92,7 @@ func TestMultiLineCodeBlockWithShortFirstLineRetainsHorizontalScroll(t *testing.
 		h.size = image.Pt(420, 420)
 		h.frame()
 		pl := h.placedText("wideValue")
-		if pl.code == nil || pl.code.contentWidth() <= float32(pl.code.viewWidth) {
+		if pl.code == nil || pl.code.maxWidth <= float32(pl.code.viewWidth) {
 			t.Fatalf("multi-line code block did not record horizontal overflow: %+v", pl.code)
 		}
 		probe := f32.Pt(float32(pl.text.X+24), float32(pl.y+pl.text.Y)+pl.layout.Height/2)
@@ -109,6 +110,143 @@ func TestMultiLineCodeBlockWithShortFirstLineRetainsHorizontalScroll(t *testing.
 		after, ok := h.tr.panes[h.key].hit(probe)
 		if !ok || after.Offset <= before.Offset {
 			t.Fatalf("line 1 hit after horizontal scroll stayed at %d -> %d", before.Offset, after.Offset)
+		}
+	})
+}
+
+func TestStreamingCodeBlockRetainsHorizontalScrollThroughGrowthAndFenceClose(t *testing.T) {
+	for _, ending := range []struct{ name, eol string }{{"LF", "\n"}, {"CRLF", "\r\n"}} {
+		t.Run(ending.name+"/unterminated", func(t *testing.T) {
+			checkStreamingCodeBlockScroll(t, "", ending.eol, "")
+		})
+		t.Run(ending.name+"/same-line-growth", func(t *testing.T) {
+			checkStreamingCodeBlockScroll(t, "", ending.eol, " + more")
+		})
+		t.Run(ending.name+"/terminated", func(t *testing.T) {
+			checkStreamingCodeBlockScroll(t, ending.eol, "", "")
+		})
+	}
+}
+
+func checkStreamingCodeBlockScroll(t *testing.T, firstEnd, nextEnd, extension string) {
+	t.Helper()
+	eol := firstEnd + nextEnd
+	withTranscript(t, func(*daemon) []rpc.HistoryTurn { return nil }, func(t *testing.T, h *harness) {
+		h.size = image.Pt(420, 420)
+		h.d.event(h.key.Thread, "turn/started", map[string]any{"turn": map[string]string{"id": "u1", "status": "inProgress"}})
+		h.d.event(h.key.Thread, "item/started", map[string]any{"turnId": "u1", "item": h.d.header("a1", rpc.KindAgent, nil)})
+		delta := func(text string) {
+			h.d.event(h.key.Thread, "item/agentMessage/delta", map[string]string{"turnId": "u1", "itemId": "a1", "delta": text})
+			h.settle()
+		}
+		wide := "result := " + strings.Repeat("part+", 32) + "0"
+		expectLine := func(line string) {
+			t.Helper()
+			if eol == "\r\n" && h.has(line+"\r") {
+				return
+			}
+			h.expect(line)
+		}
+		delta("```go" + eol + "func f() {" + eol + wide + firstEnd)
+		h.expect("go")
+		expectLine("func f() {")
+		expectLine(wide)
+		probe := h.textPoint("result")
+		hit := func() int {
+			t.Helper()
+			pos, ok := h.tr.panes[h.key].hit(probe)
+			if !ok {
+				t.Fatal("no text hit on the streamed result line")
+			}
+			return pos.Offset
+		}
+		left := hit()
+		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: probe, Scroll: f32.Pt(160, 0)})
+		h.frame()
+		right := hit()
+		if right-left < len("result") {
+			t.Fatalf("horizontal wheel moved the hit from %d to %d, want to scroll past result", left, right)
+		}
+		checkHit := func(stage string) {
+			t.Helper()
+			expectLine(wide)
+			if got := hit(); got != right {
+				t.Fatalf("%s moved the hit from %d to %d", stage, right, got)
+			}
+		}
+		if extension != "" {
+			delta(extension)
+			wide += extension
+			checkHit("extending the wide line")
+		}
+		delta(nextEnd + "}" + eol)
+		expectLine("}")
+		checkHit("appending a short line")
+		delta("```" + eol + eol + "# After" + eol)
+		h.expect("After")
+		checkHit("closing the fence")
+	})
+}
+
+func TestCodeScrollSurvivesOffscreenWideLineAndClampsOnResize(t *testing.T) {
+	wide := "result := " + strings.Repeat("part+", 32) + "0"
+	source := "```go\nfunc f() {\nif ready {\n" + wide + "\n" + strings.Repeat("step()\n", 48) + "}\n}\n```\n\nAfter"
+	withTranscript(t, assistantTurn(source), func(t *testing.T, h *harness) {
+		h.size = image.Pt(480, 360)
+		h.frame()
+		h.scroll(-1e6)
+		h.expect(wide)
+		hit := func() int {
+			t.Helper()
+			pos, ok := h.tr.panes[h.key].hit(h.textPoint("result"))
+			if !ok {
+				t.Fatal("no text hit on the result line")
+			}
+			return pos.Offset
+		}
+		scrollRight := func() int {
+			h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: h.textPoint("result"), Scroll: f32.Pt(1e6, 0)})
+			h.frame()
+			return hit()
+		}
+		endGap := func() float32 {
+			h.scroll(1e6)
+			h.frame()
+			return h.textPoint("After").Y - h.textPoint("}").Y
+		}
+
+		left, right := hit(), scrollRight()
+		if right <= left {
+			t.Fatalf("horizontal scroll moved the hit from %d to %d, want a later character", left, right)
+		}
+		withBar := endGap()
+		if h.has(wide) {
+			t.Fatal("the widest line is still mounted at the end of the block")
+		}
+		h.scroll(-1e6)
+		if got := hit(); got != right {
+			t.Fatalf("returning from the closing braces hit %d, want %d", got, right)
+		}
+
+		h.size.X = 760
+		h.frame()
+		resized := hit()
+		if resized <= left || resized >= right || scrollRight() != resized {
+			t.Fatalf("wider viewport hit %d, want the new right limit between %d and %d", resized, left, right)
+		}
+
+		h.size.X = 480
+		h.d.mu.Lock()
+		replacement := assistantTurn(strings.Replace(source, wide, "result := 1", 1))(h.d)[0]
+		h.d.mu.Unlock()
+		item := replacement.Items[0]
+		item.ItemRevision += "-short"
+		h.d.event(h.key.Thread, "item/completed", map[string]any{"turnId": replacement.TurnID, "item": item})
+		h.settle()
+		h.scroll(-1e6)
+		h.expect("result := 1")
+		if gap := endGap(); gap >= withBar {
+			t.Fatalf("short replacement left %v px between the braces and following text, want less than %v with a scrollbar", gap, withBar)
 		}
 	})
 }

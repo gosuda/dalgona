@@ -40,8 +40,10 @@ type codeButtons struct {
 	copiedUntil time.Time
 	scrollX     float32
 	maxWidth    float32
-	frameMax    float32
-	frame       uint64
+	widest      int
+	fingerprint uint64
+	metric      unit.Metric
+	hidden      int
 	viewWidth   int
 	hbar        widget.Scrollbar
 }

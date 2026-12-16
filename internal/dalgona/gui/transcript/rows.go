@@ -381,6 +381,12 @@ func (r *row) next(s sheet, wake func()) (document.Parsed, bool) {
 }
 
 func (r *row) install(st *document.State, res document.Parsed) bool {
+	if res.Change.Appended {
+		last := r.doc.Len() - 1
+		if buttons := r.sourceActions.code[last]; buttons != nil && last < res.Doc.Len() {
+			buttons.extend(r.doc.Block(last), res.Doc.Block(last))
+		}
+	}
 	r.doc = res.Doc
 	return st.Publish(res.Change, res.Doc) != nil
 }
