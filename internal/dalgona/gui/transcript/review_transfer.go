@@ -257,29 +257,40 @@ func (r *reviewer) revealMatch(p *pane) {
 		return
 	}
 	f := r.fields[m.field]
-	if f.seekMatch(m.offset) {
+	pending := f.pull
+	if f.seekMatch(m) {
+		if f.pull && !pending {
+			r.wake()
+		}
 		return
 	}
-	e, ok := p.scope.Index(f.id)
-	if !ok {
+	if !p.scrollToMatch(f, m) {
 		return
-	}
-	doc, ok := p.scope.Loaded(e)
-	if !ok {
-		return
-	}
-	selection, ok := f.viewSelection(doc, m)
-	if !ok {
-		return
-	}
-	if row, ok := p.vp.Locate(p.scope, selection.Anchor); ok {
-		p.scrolled = p.vp.RowTop(row) - p.vp.Offset()
 	}
 	r.mu.Lock()
 	if r.match == m {
 		r.match = nil
 	}
 	r.mu.Unlock()
+}
+
+func (p *pane) scrollToMatch(f *viewField, m *matchSpot) bool {
+	e, ok := p.scope.Index(f.id)
+	if !ok {
+		return false
+	}
+	doc, ok := p.scope.Loaded(e)
+	if !ok {
+		return false
+	}
+	selection, ok := f.viewSelection(doc, m)
+	if !ok {
+		return false
+	}
+	if row, ok := p.vp.Locate(p.scope, selection.Anchor); ok {
+		p.scrolled = p.vp.RowTop(row) - p.vp.Offset()
+	}
+	return true
 }
 
 func (l *logical) find(ctx context.Context, pager document.Pager, query string) (int, *matchSpot, error) {

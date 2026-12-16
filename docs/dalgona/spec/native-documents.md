@@ -213,6 +213,8 @@ It MUST never silently copy only the currently mounted rows.
 Selection MUST survive new output, syntax highlighting, theme changes, font loading, window resizing, and virtualization.
 Find MUST search the complete selected document scope, including unloaded pages.
 It MUST identify the scope and result count before moving focus to a match.
+In Full text, Find MUST locate a match by its original byte offset even after the viewer releases earlier lines of raw text.
+If the viewer discards part of a line containing the match, it MUST reload the match without splitting a UTF-8 character.
 
 Status: `internal/dalgona/gui/document` implements one selection across blocks and documents with grapheme, word, and block movement.
 Copy uses the plain text projection, and `Markdown` returns the exact source slice.
