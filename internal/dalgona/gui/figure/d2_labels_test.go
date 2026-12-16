@@ -28,15 +28,15 @@ func runsWith(l *List, keep func(TextRun) bool) []TextRun {
 	return out
 }
 
-func chunkOf(l *List, text string) (TextChunk, bool) {
+func chunkOf(l *List, text string) TextChunk {
 	for _, c := range l.Chunks {
 		for _, r := range c.Runs {
 			if strings.Contains(r.Text, text) {
-				return c, true
+				return c
 			}
 		}
 	}
-	return TextChunk{}, false
+	return TextChunk{}
 }
 
 var markdownRunChecks = []struct {
@@ -69,9 +69,9 @@ func TestD2RendersMarkdownLabelsNatively(t *testing.T) {
 	if got := len(runsWith(l, func(r TextRun) bool { return r.Text == "•" })); got != 2 {
 		t.Errorf("list bullets = %d, want 2", got)
 	}
-	title, _ := chunkOf(l, "Title")
-	body, _ := chunkOf(l, "bold")
-	first, _ := chunkOf(l, "one")
+	title := chunkOf(l, "Title")
+	body := chunkOf(l, "bold")
+	first := chunkOf(l, "one")
 	if !(title.Origin.Y < body.Origin.Y && body.Origin.Y < first.Origin.Y) {
 		t.Errorf("block baselines %g, %g, %g do not descend in source order", title.Origin.Y, body.Origin.Y, first.Origin.Y)
 	}
@@ -207,7 +207,7 @@ func glyphsAroundBar(bar Rect, glyphs []Rect) (int, int) {
 func fractionParts(l *List) (Rect, []Rect) {
 	var bar Rect
 	var glyphs []Rect
-	for _, o := range opsOf(l, OpFill) {
+	for _, o := range opsOf(l) {
 		r := pathBounds(l.Paths[o.Index])
 		if r.Width() > 4*r.Height() && r.Height() < 3 {
 			bar = r

@@ -18,7 +18,7 @@ import (
 	model "github.com/gosuda/dalgona/llm"
 )
 
-func newCatalogServer(t *testing.T, listed []wire.ModelDetails, scripts ...func(*fakeConn)) (*fakeCursor, *httptest.Server) {
+func newCatalogServer(t *testing.T, listed []wire.ModelDetails, scripts ...func(*fakeConn)) *httptest.Server {
 	t.Helper()
 	fake := &fakeCursor{t: t, script: scripts}
 	mux := http.NewServeMux()
@@ -31,7 +31,7 @@ func newCatalogServer(t *testing.T, listed []wire.ModelDetails, scripts ...func(
 	server.EnableHTTP2 = true
 	server.StartTLS()
 	t.Cleanup(server.Close)
-	return fake, server
+	return server
 }
 
 func TestGetUsableModelsGroupingEffortsMaxModeAndContext(t *testing.T) {
@@ -50,7 +50,7 @@ func TestGetUsableModelsGroupingEffortsMaxModeAndContext(t *testing.T) {
 		{ModelIDView: []byte("custom-future-high")},
 		{ModelIDView: []byte("composer-2.5")},
 	}
-	_, server := newCatalogServer(t, listed, func(*fakeConn) {})
+	server := newCatalogServer(t, listed, func(*fakeConn) {})
 	models, err := newProvider(server, time.Second).Models(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestRequestedModelParametersMaxModeAndContextOverrides(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var captured []wire.RequestedModel
-	_, server := newCatalogServer(t, listed, func(c *fakeConn) {
+	server := newCatalogServer(t, listed, func(c *fakeConn) {
 		mu.Lock()
 		if c.run.RequestedModel != nil {
 			captured = append(captured, *c.run.RequestedModel)

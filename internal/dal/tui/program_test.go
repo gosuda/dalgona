@@ -32,8 +32,8 @@ func (r *recordedOutput) String() string {
 	return r.data.String()
 }
 
-func startRecorded(width, height int, out *recordedOutput) *emulatedRun {
-	return startRecordedWith(new(fakeCaller), width, height, out)
+func startRecorded(width int, out *recordedOutput) *emulatedRun {
+	return startRecordedWith(new(fakeCaller), width, 24, out)
 }
 
 func startRecordedWith(client caller, width, height int, out io.Writer, options ...tea.ProgramOption) *emulatedRun {
@@ -101,7 +101,7 @@ func TestInvI4NoClearOrResetBytes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		out := new(recordedOutput)
-		run := startRecorded(100, 24, out)
+		run := startRecorded(100, out)
 		defer run.stop()
 		run.send(commandDone("seq 3"))
 		waitModel(t, run, "first row printed", func(m model) bool { return m.out.started })
@@ -128,7 +128,7 @@ func TestInvI5EachItemPrintedOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		out := new(recordedOutput)
-		run := startRecorded(100, 24, out)
+		run := startRecorded(100, out)
 		defer run.stop()
 		written := func(text string) int { return strings.Count(ansi.Strip(out.String()), text) }
 		settled := func(m model) bool {

@@ -3,7 +3,6 @@ package agent
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	model "github.com/gosuda/dalgona/llm"
@@ -12,7 +11,7 @@ import (
 func childTaskError(t *testing.T, reply response) (*Thread, string) {
 	t.Helper()
 	h := newHarness(t, withCatalog(t), func(h *harness) { h.cfg.Config.Model = "openai/A" })
-	h.host.cacheModels("openai", []model.Model{{ID: "B"}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "B"}})
 	h.model.route = newChildScript(map[string][]response{"inspect": {reply}}).route
 	h.model.push(calls(call{id: "task", name: "task", args: `{"prompt":"inspect","model":"openai/B"}`}), text("done"))
 	parent := h.idleThread("delegate")

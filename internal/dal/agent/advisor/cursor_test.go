@@ -311,7 +311,7 @@ func TestReviewCursor_compactionResetsTheDuplicateHistory(t *testing.T) {
 		t.Helper()
 		reviews++
 		h.model.push(roleAdvisor, calls(advise(id, "check the error path", "nit")), text("done"))
-		h.model.push(rolePrimary, heavy("done", 5000))
+		h.model.push(rolePrimary, heavy("done"))
 		h.submit(thread, prompt)
 		h.waitFor("the review to end", func() bool {
 			child, ok := h.host.AdvisorChild(thread.ID(), config.DefaultAdvisorName)

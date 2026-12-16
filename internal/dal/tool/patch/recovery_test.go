@@ -34,8 +34,8 @@ func readUnknown(path string) *tool.Recovery {
 	return &tool.Recovery{Kind: "read", Path: path, Mapping: "unknown"}
 }
 
-func knownRead(path string, ranges, remaining []tool.LineRange) *tool.Recovery {
-	return &tool.Recovery{Kind: "read", Path: path, Ranges: ranges, Mapping: "known", Remaining: remaining}
+func knownRead(ranges, remaining []tool.LineRange) *tool.Recovery {
+	return &tool.Recovery{Kind: "read", Path: "f.txt", Ranges: ranges, Mapping: "known", Remaining: remaining}
 }
 
 func withRecovery(outcome tool.Outcome, recovery *tool.Recovery) tool.Outcome {
@@ -43,9 +43,9 @@ func withRecovery(outcome tool.Outcome, recovery *tool.Recovery) tool.Outcome {
 	return outcome
 }
 
-func refusalOf(t *testing.T, env tool.Env, style Style, input string) *tool.OutcomeError {
+func refusalOf(t *testing.T, env tool.Env, input string) *tool.OutcomeError {
 	t.Helper()
-	_, err := runPatch(t, env, style, input)
+	_, err := runPatch(t, env, HashlineEnhanced, input)
 	var failure *tool.OutcomeError
 	if !errors.As(err, &failure) {
 		t.Fatalf("error %v carries no outcome", err)
@@ -79,8 +79,8 @@ func TestRecoveryRangesAreBoundedTo40Lines(t *testing.T) {
 		source := numberedLines(100)
 		writeFixture(t, cwd, "f.txt", source)
 		ref := env.Snapshots.Put("f.txt", []byte(source), nil)
-		failure := refusalOf(t, env, HashlineEnhanced, profileInput("f.txt", ref, "PUT 1-100:\n+x\n"))
-		requireRecovery(t, failure, knownRead("f.txt", lineRanges(1, 40), lineRanges(41, 100)))
+		failure := refusalOf(t, env, profileInput("f.txt", ref, "PUT 1-100:\n+x\n"))
+		requireRecovery(t, failure, knownRead(lineRanges(1, 40), lineRanges(41, 100)))
 	})
 	t.Run("C15/ranges follow a cooperating prefix insertion", func(t *testing.T) {
 		env, cwd := editTestEnv(t)
@@ -90,8 +90,8 @@ func TestRecoveryRangesAreBoundedTo40Lines(t *testing.T) {
 		if _, err := runPatch(t, env, HashlineLight, profileInput("f.txt", ref, "PUT <1:\n+a\n+b\n+c\n")); err != nil {
 			t.Fatal(err)
 		}
-		failure := refusalOf(t, env, HashlineEnhanced, profileInput("f.txt", ref, "PUT 1-100:\n+x\n"))
-		requireRecovery(t, failure, knownRead("f.txt", lineRanges(4, 43), lineRanges(44, 103)))
+		failure := refusalOf(t, env, profileInput("f.txt", ref, "PUT 1-100:\n+x\n"))
+		requireRecovery(t, failure, knownRead(lineRanges(4, 43), lineRanges(44, 103)))
 	})
 	t.Run("INV-COVERAGE/a range that crosses the 40th line is cut there", func(t *testing.T) {
 		env, cwd := editTestEnv(t)
@@ -99,8 +99,8 @@ func TestRecoveryRangesAreBoundedTo40Lines(t *testing.T) {
 		writeFixture(t, cwd, "f.txt", source)
 		shown := []snapshot.Range{{Start: 1, End: 10}, {Start: 31, End: 40}}
 		ref := env.Snapshots.Put("f.txt", []byte(source), shown)
-		failure := refusalOf(t, env, HashlineEnhanced, profileInput("f.txt", ref, "PUT 1-100:\n+x\n"))
-		requireRecovery(t, failure, knownRead("f.txt", lineRanges(1, 40), lineRanges(41, 100)))
+		failure := refusalOf(t, env, profileInput("f.txt", ref, "PUT 1-100:\n+x\n"))
+		requireRecovery(t, failure, knownRead(lineRanges(1, 40), lineRanges(41, 100)))
 	})
 	t.Run("OBS-10/one row of 20 KiB is listed and nothing is captured", func(t *testing.T) {
 		env, cwd := editTestEnv(t)
@@ -109,9 +109,9 @@ func TestRecoveryRangesAreBoundedTo40Lines(t *testing.T) {
 		shown := []snapshot.Range{{Start: 1, End: 1}, {Start: 3, End: 3}}
 		ref := env.Snapshots.Put("f.txt", []byte(source), shown)
 		first := env.Snapshots.Put("probe.txt", []byte("p\n"), nil)
-		failure := refusalOf(t, env, HashlineEnhanced, profileInput("f.txt", ref, "PUT 2:\n+y\n"))
+		failure := refusalOf(t, env, profileInput("f.txt", ref, "PUT 2:\n+y\n"))
 		second := env.Snapshots.Put("probe.txt", []byte("p\n"), nil)
-		requireRecovery(t, failure, knownRead("f.txt", lineRanges(2, 2), nil))
+		requireRecovery(t, failure, knownRead(lineRanges(2, 2), nil))
 		if got, err := env.Snapshots.Shown(ref); err != nil || !slices.Equal(got, shown) {
 			t.Fatalf("Shown = %v, %v; want the unchanged %v", got, err, shown)
 		}
@@ -131,8 +131,8 @@ func TestRecoveryRemainingHoldsTheSpanTail(t *testing.T) {
 			shown = append(shown, snapshot.Range{Start: line, End: line})
 		}
 		ref := env.Snapshots.Put("f.txt", []byte(source), shown)
-		failure := refusalOf(t, env, HashlineEnhanced, profileInput("f.txt", ref, "PUT 1-400:\n+x\n"))
-		requireRecovery(t, failure, knownRead("f.txt", lineRanges(1, 40), lineRanges(41, 400)))
+		failure := refusalOf(t, env, profileInput("f.txt", ref, "PUT 1-400:\n+x\n"))
+		requireRecovery(t, failure, knownRead(lineRanges(1, 40), lineRanges(41, 400)))
 		if got := len(failure.Outcome.Recovery.Remaining); got != 1 {
 			t.Fatalf("remaining holds %d ranges, want 1", got)
 		}
@@ -153,7 +153,7 @@ func TestRecoveryMappingUnknownPresentsNoCoordinates(t *testing.T) {
 		writeFixture(t, cwd, "f.txt", outcomeSource)
 		ref := seedReference(env, "f.txt", outcomeSource, true)
 		writeFixture(t, cwd, "f.txt", "one\nTWO\nthree\n")
-		failure := refusalOf(t, env, HashlineEnhanced, profileInput("f.txt", ref, "PUT 1:\n+x\n"))
+		failure := refusalOf(t, env, profileInput("f.txt", ref, "PUT 1:\n+x\n"))
 		if failure.Outcome.Reason != tool.ReasonHistoryGap {
 			t.Fatalf("reason %q, want history_gap", failure.Outcome.Reason)
 		}
@@ -185,7 +185,7 @@ func TestRecoveryMappingUnknownPresentsNoCoordinates(t *testing.T) {
 		env, _ := editTestEnv(t)
 		ref := env.Snapshots.Put("f.txt", []byte(outcomeSource), []snapshot.Range{{Start: 1, End: 3}})
 		got := recoveryFor(env, requestedCoverage(ref, 1, 3, []byte(outcomeSource)))
-		want := knownRead("f.txt", lineRanges(1, 3), nil)
+		want := knownRead(lineRanges(1, 3), nil)
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("recovery %+v, want %+v", got, want)
 		}
@@ -221,8 +221,8 @@ func TestGapCoverageRefusalNamesTheSnapshotRow(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			failure := refusalOf(t, env, HashlineEnhanced, profileInput("f.txt", ref, test.tail))
-			requireRecovery(t, failure, knownRead("f.txt", test.want, nil))
+			failure := refusalOf(t, env, profileInput("f.txt", ref, test.tail))
+			requireRecovery(t, failure, knownRead(test.want, nil))
 		})
 	}
 }
@@ -245,7 +245,7 @@ func TestRecoveryDoesNotReadTheFile(t *testing.T) {
 		ref := env.Snapshots.Put("f.txt", []byte(source), []snapshot.Range{{Start: 1, End: 5}})
 		counter := &countingReadRunner{Runner: env.Runner}
 		env.Runner = counter
-		failure := refusalOf(t, env, HashlineEnhanced, profileInput("f.txt", ref, "PUT 6-10:\n+x\n"))
+		failure := refusalOf(t, env, profileInput("f.txt", ref, "PUT 6-10:\n+x\n"))
 		if failure.Outcome.Reason != tool.ReasonUnobservedRange {
 			t.Fatalf("reason %q, want unobserved_range", failure.Outcome.Reason)
 		}
@@ -263,8 +263,8 @@ func TestRecoveryReadsTheWholeMappedSpan(t *testing.T) {
 		shown := []snapshot.Range{{Start: 1, End: 3}, {Start: 8, End: 10}}
 		ref := env.Snapshots.Put("f.txt", []byte(source), shown)
 		patch := profileInput("f.txt", ref, "PUT 1-10:\n+x\n")
-		failure := refusalOf(t, env, HashlineEnhanced, patch)
-		want := knownRead("f.txt", lineRanges(1, 10), nil)
+		failure := refusalOf(t, env, patch)
+		want := knownRead(lineRanges(1, 10), nil)
 		requireRecovery(t, failure, want)
 
 		fresh, ok := env.Snapshots.Capture("f.txt", []byte(source), readShown(t, failure))

@@ -54,5 +54,5 @@ func TestDeciderRoleFailureNamesResolvedModel(t *testing.T) {
 	if got.OK || got.Error == nil || got.Model != model {
 		t.Errorf("failed check: got model %q error %+v, want failure for %q", got.Model, got.Error, model)
 	}
-	catalog.requireRequests(t, false, "missing")
+	catalog.requireRequests(t, "missing")
 }

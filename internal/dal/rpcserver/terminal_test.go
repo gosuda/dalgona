@@ -139,9 +139,9 @@ func containing(want string) func(*terminalReader) bool {
 	return func(rd *terminalReader) bool { return bytes.Contains(rd.data, []byte(want)) }
 }
 
-func (tr *terminalRig) writeTo(terminalID, lease string, seq int, data string) {
+func (tr *terminalRig) writeTo(terminalID, lease string, data string) {
 	tr.t.Helper()
-	params := map[string]any{"terminalId": terminalID, "writerLease": lease, "inputSeq": strconv.Itoa(seq), "dataBase64": base64.StdEncoding.EncodeToString([]byte(data))}
+	params := map[string]any{"terminalId": terminalID, "writerLease": lease, "inputSeq": "1", "dataBase64": base64.StdEncoding.EncodeToString([]byte(data))}
 	tr.c.ok("dalgona/terminal/write", params, nil)
 }
 
@@ -178,7 +178,7 @@ func TestTerminalResizesAtOneOffsetReplayInOrderToEveryAttachment(t *testing.T) 
 	viewer := tr.attach(tr.c, tr.workspaceID, id, accessRead)
 	const resizes = terminalReadResizes + 2
 	applyResizes(t, tr, id, lease, resizes)
-	tr.writeTo(id, lease, 1, "go\r")
+	tr.writeTo(id, lease, "go\r")
 	readerOfViewer := tr.reader(tr.c, id, viewer.Attachment.AttachmentID, viewer.Checkpoint.NextOffset, viewer.Checkpoint.ResizeOrdinal)
 	checkFirstResizePage(t, readerOfViewer)
 	readerOfViewer.until(containing("after:go"))
@@ -244,7 +244,7 @@ func TestTerminalCheckpointAtSplitUTF8ReconstructsTheStream(t *testing.T) {
 	if err := json.Unmarshal(tr.downloadCheckpoint(tr.c, id, att, cp, 7), &state); err != nil {
 		t.Fatal(err)
 	}
-	tr.writeTo(id, opened.Attachment.WriterLease, 1, "x\r")
+	tr.writeTo(id, opened.Attachment.WriterLease, "x\r")
 	rest := tr.reader(tr.c, id, att, cp.NextOffset, cp.ResizeOrdinal)
 	rest.until(containing("done"))
 	full.until(containing("done"))
@@ -261,7 +261,7 @@ func TestTerminalRefusedRefreshKeepsThePreviousCheckpoint(t *testing.T) {
 	tr := newTerminalRig(t, "read line\nprintf HUGE\nread line\n")
 	opened := tr.open(80, 24)
 	id, att := opened.Identity.TerminalID, opened.Attachment.AttachmentID
-	tr.writeTo(id, opened.Attachment.WriterLease, 1, "go\r")
+	tr.writeTo(id, opened.Attachment.WriterLease, "go\r")
 	tr.reader(tr.c, id, att, "0", "0").until(containing("HUGE"))
 	_ = tr.c.failsWith("dalgona/terminal/checkpoint/open", map[string]any{"terminalId": id, "attachmentId": att}, rpc.ErrorLimitExceeded)
 	tr.downloadCheckpoint(tr.c, id, att, opened.Checkpoint, checkpointReadMax)
@@ -277,7 +277,7 @@ func TestTerminalFourOccupiedSlotsRecoverThroughCheckpointRefresh(t *testing.T) 
 		readers = append(readers, tr.attach(tr.c, tr.workspaceID, id, accessRead))
 	}
 	_ = tr.c.failsWith("dalgona/terminal/attach", map[string]any{"workspaceId": tr.workspaceID, "terminalId": id, "access": accessRead}, rpc.ErrorLimitExceeded)
-	tr.writeTo(id, opened.Attachment.WriterLease, 1, "go\r")
+	tr.writeTo(id, opened.Attachment.WriterLease, "go\r")
 	last := readers[len(readers)-1]
 	att := last.Attachment.AttachmentID
 	deadline := time.Now().Add(waitLimit)
@@ -323,7 +323,7 @@ func TestTerminalCloseCollectsFinalOutputEmittedDuringShutdown(t *testing.T) {
 	checkRepeatCloseStable(t, tr, id, final)
 	viewer := checkDeniedWriteAttach(t, tr, id, att)
 	checkFinalCheckpoint(t, tr, id, viewer, final)
-	checkDetachedReadExpired(t, tr, id, viewer)
+	checkDetachedReadExpired(t, tr, id)
 }
 
 func closeTerminal(t *testing.T, tr *terminalRig, id string) terminalStatusWire {
@@ -391,7 +391,7 @@ func checkFinalCheckpoint(t *testing.T, tr *terminalRig, id string, viewer termi
 	tr.c.ok("dalgona/terminal/detach", map[string]any{"terminalId": id, "attachmentId": viewer.Attachment.AttachmentID}, &detached)
 }
 
-func checkDetachedReadExpired(t *testing.T, tr *terminalRig, id string, viewer terminalAttachedWire) {
+func checkDetachedReadExpired(t *testing.T, tr *terminalRig, id string) {
 	t.Helper()
 	_ = tr.c.failsWith("dalgona/terminal/attach", map[string]any{"workspaceId": tr.workspaceID, "terminalId": id, "access": accessRead}, rpc.ErrorExpired)
 }
@@ -418,7 +418,7 @@ func TestTerminalDetachReleasesOnlyThatAttachment(t *testing.T) {
 	detach(tr.c, viewer.Attachment.AttachmentID, "detached")
 	detach(tr.c, viewer.Attachment.AttachmentID, "notFound")
 	_ = tr.c.failsWith("dalgona/terminal/read", map[string]any{"terminalId": id, "attachmentId": viewer.Attachment.AttachmentID, "offset": "0", "afterResizeOrdinal": "0"}, rpc.ErrorExpired)
-	tr.writeTo(id, lease, 1, "one\r")
+	tr.writeTo(id, lease, "one\r")
 	tr.reader(tr.c, id, writerAtt, "0", "0").until(containing("got:one;"))
 	_ = other.failsWith("dalgona/terminal/attach", map[string]any{"workspaceId": otherWorkspace, "terminalId": id, "access": accessWrite}, rpc.ErrorBusy)
 	detach(tr.c, writerAtt, "detached")
@@ -493,7 +493,7 @@ func TestTerminalWriterLeaseResumesOnAnotherConnection(t *testing.T) {
 	tr := newTerminalRig(t, "while read -r line; do printf 'got:%s;' \"$line\"; done\n")
 	opened := tr.open(80, 24)
 	id, lease := opened.Identity.TerminalID, opened.Attachment.WriterLease
-	tr.writeTo(id, lease, 1, "one\r")
+	tr.writeTo(id, lease, "one\r")
 	resize := map[string]any{"terminalId": id, "writerLease": lease, "resizeSeq": "1", "columns": 100, "rows": 30}
 	tr.c.ok("dalgona/terminal/resize", resize, nil)
 	other := tr.r.connectNative(ServeOptions{Terminals: tr.host})

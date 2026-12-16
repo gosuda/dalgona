@@ -53,11 +53,11 @@ func isParentOnlyTool(name string) bool {
 	return name == asktool.Name || name == taskName || name == threadSearchToolName || name == webfetch.SearchName
 }
 
-func (t *Thread) confine(ctx context.Context, tools []tool.Tool) ([]tool.Tool, error) {
+func (t *Thread) confine(tools []tool.Tool) ([]tool.Tool, error) {
 	if t.created.Parent == "" || t.created.Advisor != "" {
 		return tools, nil
 	}
-	allowed, err := t.ceiling(ctx)
+	allowed, err := t.ceiling()
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func (t *Thread) confine(ctx context.Context, tools []tool.Tool) ([]tool.Tool, e
 	return kept, nil
 }
 
-func (t *Thread) ceiling(ctx context.Context) ([]string, error) {
+func (t *Thread) ceiling() ([]string, error) {
 	recorded, err := t.host.recordedCeiling(t.created.Parent, t.id)
 	if err != nil {
 		return nil, err

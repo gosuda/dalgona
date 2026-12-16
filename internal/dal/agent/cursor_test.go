@@ -190,7 +190,7 @@ func TestCursorRepeatedHashlineCallCompletesTurn(t *testing.T) {
 	if end := lastTurn(events); end.Status != statusCompleted {
 		t.Fatalf("turn did not complete: %+v", end)
 	}
-	if startsOf(events, "p1") != 1 || approvalsOf(events, "p1") != 1 || !completedOutputs(events)["p1"].OK {
+	if startsOf(events) != 1 || approvalsOf(events, "p1") != 1 || !completedOutputs(events)["p1"].OK {
 		t.Fatalf("expected one successful execution: %v", h.types(thread.ID()))
 	}
 }
@@ -213,7 +213,7 @@ func TestCursorInBandEditUsesStreamingRequestCutoff(t *testing.T) {
 	events := h.events(thread.ID())
 	edit := completedOutputs(events)["p1"]
 	requireHashlineRecovery(t, edit.Meta, hashlineWant{"hashline-light", "needs_context", "none", "reference_unknown", "proof"}, unknownRead)
-	if edit.OK || startsOf(events, "p1") != 0 || h.read("a.txt") != "before\n" {
+	if edit.OK || startsOf(events) != 0 || h.read("a.txt") != "before\n" {
 		t.Fatalf("the late reference authorized a write: %+v", edit)
 	}
 	_, readCarrier := carrierOf(t, events, "r1")

@@ -83,7 +83,7 @@ func (s *server) workspaceSearch(ctx context.Context, params jsontext.Value) (js
 	if err != nil {
 		return nil, err
 	}
-	return s.searchPage(use.handle, found, limit)
+	return s.searchPage(found, limit)
 }
 
 func (s *server) searchResults(use workspaceUse, p workspaceSearchParams) (*workspaceCursor, error) {
@@ -130,7 +130,7 @@ func (s *server) continueSearch(use workspaceUse, p workspaceSearchParams) (*wor
 	return found, nil
 }
 
-func (s *server) searchPage(h *workspaceHandle, found *workspaceCursor, limit int) (jsontext.Value, error) {
+func (s *server) searchPage(found *workspaceCursor, limit int) (jsontext.Value, error) {
 	end := min(found.offset+limit, len(found.matches))
 	page := workspaceSearchPage{Entries: found.matches[found.offset:end], Incomplete: found.incomplete}
 	if end < len(found.matches) {

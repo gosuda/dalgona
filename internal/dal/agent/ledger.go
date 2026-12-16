@@ -235,7 +235,7 @@ func writeLedgerCommands(out *strings.Builder, commands []CommandOutcome) {
 		if cmd.OK {
 			status = "ok"
 		}
-		fmt.Fprintf(out, "- exit=%d %s %s\n", cmd.ExitCode, status, singleLinePreview(cmd.Command, stubFirstLineLimit))
+		fmt.Fprintf(out, "- exit=%d %s %s\n", cmd.ExitCode, status, singleLinePreview(cmd.Command))
 	}
 	out.WriteString("</commands>\n")
 }
@@ -335,20 +335,20 @@ func countOutputLines(text string) int {
 
 func firstOutputLine(text string) string {
 	line, _, _ := strings.Cut(text, "\n")
-	return singleLinePreview(line, stubFirstLineLimit)
+	return singleLinePreview(line)
 }
 
-func singleLinePreview(text string, limit int) string {
+func singleLinePreview(text string) string {
 	cleaned := strings.ReplaceAll(strings.TrimSpace(strings.TrimRight(text, "\r")), "\n", " ")
 	if cleaned == "" {
 		return "(empty)"
 	}
-	return truncate(cleaned, limit)
+	return truncate(cleaned, stubFirstLineLimit)
 }
 
 func formatPrunedStub(toolName, sha string, byteCount int64, lineCount int, firstLine string) string {
 	name := cmp.Or(toolName, "tool")
-	preview := singleLinePreview(firstLine, stubFirstLineLimit)
+	preview := singleLinePreview(firstLine)
 	return fmt.Sprintf(
 		"[pruned tool output: %s sha256=%s]\nbytes=%d lines=%d recall=%s\nfirst_line: %s",
 		name, sha, byteCount, lineCount, recallBlockToolName, preview,

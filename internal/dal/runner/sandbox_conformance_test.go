@@ -69,14 +69,13 @@ func TestConformance_requireSandboxAssertionOnLinux(t *testing.T) {
 	}
 }
 
-func isolateHostTemp(t *testing.T, base string) string {
+func isolateHostTemp(t *testing.T, base string) {
 	t.Helper()
 	hostTmp := filepath.Join(base, "host-tmp")
 	if err := os.Mkdir(hostTmp, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", hostTmp)
-	return hostTmp
 }
 
 func TestConformance_outsideWorkspaceWritePairedControl(t *testing.T) {
@@ -400,19 +399,19 @@ func TestConformance_execServerFloorRootClampAndCapabilities(t *testing.T) {
 func requireFloorChecks(t *testing.T, local *Local, rootDir string, wsPolicy, roPolicy execPolicy) {
 	t.Helper()
 	offProc, _ := encodeProcessSpec(ProcessSpec{ID: "p1", Argv: []string{"true"}, Dir: rootDir, Sandbox: Sandbox{Mode: SandboxOff}})
-	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "process/start", offProc, wsPolicy), rpcInvalidParams, ErrSandboxDowngrade)
+	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "process/start", offProc, wsPolicy), ErrSandboxDowngrade)
 	wsProc, _ := encodeProcessSpec(ProcessSpec{ID: "p2", Argv: []string{"true"}, Dir: rootDir, Sandbox: Sandbox{Mode: SandboxWorkspaceWrite}})
-	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "process/start", wsProc, roPolicy), rpcInvalidParams, ErrSandboxDowngrade)
+	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "process/start", wsProc, roPolicy), ErrSandboxDowngrade)
 	offTerm, _ := encodeTerminalSpec(TerminalSpec{Dir: rootDir, Columns: 80, Rows: 24, Sandbox: Sandbox{Mode: SandboxOff}})
-	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "terminal/open", offTerm, wsPolicy), rpcInvalidParams, ErrSandboxDowngrade)
+	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "terminal/open", offTerm, wsPolicy), ErrSandboxDowngrade)
 	wsTerm, _ := encodeTerminalSpec(TerminalSpec{Dir: rootDir, Columns: 80, Rows: 24, Sandbox: Sandbox{Mode: SandboxWorkspaceWrite}})
-	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "terminal/open", wsTerm, roPolicy), rpcInvalidParams, ErrSandboxDowngrade)
+	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "terminal/open", wsTerm, roPolicy), ErrSandboxDowngrade)
 	writeParams, _ := encodeWriteParams(filepath.Join(rootDir, "a.txt"), []byte("x"), 0o600, 0)
-	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "fs/writeFile", writeParams, roPolicy), rpcInvalidParams, ErrSandboxDowngrade)
+	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "fs/writeFile", writeParams, roPolicy), ErrSandboxDowngrade)
 	renameParams, _ := encodeRenameParams(filepath.Join(rootDir, "a.txt"), filepath.Join(rootDir, "b.txt"))
-	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "fs/rename", renameParams, roPolicy), rpcInvalidParams, ErrSandboxDowngrade)
+	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "fs/rename", renameParams, roPolicy), ErrSandboxDowngrade)
 	removeParams, _ := pathParams(filepath.Join(rootDir, "a.txt"))
-	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "fs/remove", removeParams, roPolicy), rpcInvalidParams, ErrSandboxDowngrade)
+	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "fs/remove", removeParams, roPolicy), ErrSandboxDowngrade)
 }
 
 func requireRootClampChecks(t *testing.T, local *Local, fx rootClampFixture, policy execPolicy) {
@@ -429,14 +428,14 @@ func requireRootClampChecks(t *testing.T, local *Local, fx rootClampFixture, pol
 		fx.escapeLink,
 	} {
 		badWrite, _ := encodeWriteParams(escaped, []byte("no"), 0o600, 0)
-		requireRPCErrorCode(t, callMethodErr(t.Context(), local, "fs/writeFile", badWrite, policy), rpcInvalidParams, nil)
+		requireRPCErrorCode(t, callMethodErr(t.Context(), local, "fs/writeFile", badWrite, policy), nil)
 		badRead, _ := encodeReadFileParams(escaped, 0, 64)
-		requireRPCErrorCode(t, callMethodErr(t.Context(), local, "fs/readFile", badRead, policy), rpcInvalidParams, nil)
+		requireRPCErrorCode(t, callMethodErr(t.Context(), local, "fs/readFile", badRead, policy), nil)
 	}
 	badCwd, _ := encodeProcessSpec(ProcessSpec{ID: "p-esc", Argv: []string{"true"}, Dir: fx.outsideDir, Sandbox: Sandbox{Mode: SandboxWorkspaceWrite}})
-	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "process/start", badCwd, policy), rpcInvalidParams, nil)
+	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "process/start", badCwd, policy), nil)
 	badRoot, _ := encodeProcessSpec(ProcessSpec{ID: "p-root", Argv: []string{"true"}, Dir: fx.rootDir, Sandbox: Sandbox{Mode: SandboxWorkspaceWrite, WritableRoots: []string{fx.outsideDir}}})
-	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "process/start", badRoot, policy), rpcInvalidParams, nil)
+	requireRPCErrorCode(t, callMethodErr(t.Context(), local, "process/start", badRoot, policy), nil)
 }
 
 func encodeWorkspaceOpenParams(t *testing.T, root string) jsontext.Value {
@@ -461,9 +460,9 @@ func requireWorkspacePolicyChecks(t *testing.T, local *Local, fx rootClampFixtur
 	t.Helper()
 	for _, escaped := range []string{"", fx.outsideDir, "../outside", fx.escapeLink} {
 		openParams := encodeWorkspaceOpenParams(t, escaped)
-		requireRPCErrorCode(t, callMethodErr(t.Context(), local, workspaceOpenMethod, openParams, wsPolicy), rpcInvalidParams, nil)
+		requireRPCErrorCode(t, callMethodErr(t.Context(), local, workspaceOpenMethod, openParams, wsPolicy), nil)
 		callParams := encodeWorkspaceCallParams(t, WorkspaceRequest{Op: WorkspaceStat, Root: escaped})
-		requireRPCErrorCode(t, callMethodErr(t.Context(), local, workspaceMethod, callParams, wsPolicy), rpcInvalidParams, nil)
+		requireRPCErrorCode(t, callMethodErr(t.Context(), local, workspaceMethod, callParams, wsPolicy), nil)
 	}
 
 	ctx, pins := contextWithPinTable(t.Context())
@@ -479,9 +478,9 @@ func requireWorkspacePolicyChecks(t *testing.T, local *Local, fx rootClampFixtur
 
 	for _, op := range []WorkspaceOp{WorkspaceStage, WorkspacePublish, WorkspaceDiscard, WorkspaceMkdir, WorkspaceRename, WorkspaceRemove} {
 		tokenless := encodeWorkspaceCallParams(t, WorkspaceRequest{Op: op, Root: fx.rootDir, Path: "a.txt"})
-		requireRPCErrorCode(t, callMethodErr(ctx, local, workspaceMethod, tokenless, roPolicy), rpcInvalidParams, ErrSandboxDowngrade)
+		requireRPCErrorCode(t, callMethodErr(ctx, local, workspaceMethod, tokenless, roPolicy), ErrSandboxDowngrade)
 		tokened := encodeWorkspaceCallParams(t, WorkspaceRequest{Op: op, Token: opened.Token, Path: "a.txt"})
-		requireRPCErrorCode(t, callMethodErr(ctx, local, workspaceMethod, tokened, roPolicy), rpcInvalidParams, ErrSandboxDowngrade)
+		requireRPCErrorCode(t, callMethodErr(ctx, local, workspaceMethod, tokened, roPolicy), ErrSandboxDowngrade)
 	}
 
 	if _, err := callMethod(ctx, local, workspaceMethod, encodeWorkspaceCallParams(t, WorkspaceRequest{Op: WorkspaceList, Root: fx.rootDir}), roPolicy); err != nil {
@@ -512,7 +511,7 @@ func TestWorkspacePolicyUsesDecodedWireFields(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := callMethodErr(t.Context(), local, tc.method, jsontext.Value(tc.params), policy)
-			requireRPCErrorCode(t, err, rpcInvalidParams, tc.want)
+			requireRPCErrorCode(t, err, tc.want)
 		})
 	}
 }
@@ -690,14 +689,14 @@ func callMethodErr(ctx context.Context, local *Local, method string, params json
 	return err
 }
 
-func requireRPCErrorCode(t *testing.T, err error, wantCode int, wantErr error) {
+func requireRPCErrorCode(t *testing.T, err error, wantErr error) {
 	t.Helper()
 	if err == nil {
-		t.Fatalf("call succeeded, want RPC code %d", wantCode)
+		t.Fatalf("call succeeded, want RPC code %d", rpcInvalidParams)
 	}
 	code, _ := rpcStatus(err)
-	if code != wantCode {
-		t.Fatalf("rpcStatus(%v) = %d, want %d", err, code, wantCode)
+	if code != rpcInvalidParams {
+		t.Fatalf("rpcStatus(%v) = %d, want %d", err, code, rpcInvalidParams)
 	}
 	if wantErr != nil && !errors.Is(err, wantErr) {
 		t.Fatalf("err = %v, want %v", err, wantErr)

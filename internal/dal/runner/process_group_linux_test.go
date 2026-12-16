@@ -118,7 +118,7 @@ func runEscapedExitCase(t *testing.T, local *Local, dir string) {
 		Sandbox: Sandbox{Mode: SandboxOff},
 	})
 	waitForReadyFile(t, ready)
-	state := waitForBoundedExit(t, local, "esc-exit", descendantExitBound)
+	state := waitForBoundedExit(t, local, "esc-exit")
 	if state.Exit.Code != 0 {
 		t.Fatalf("exit = %+v, want 0", state.Exit)
 	}
@@ -146,7 +146,7 @@ func runEscapedCancelCase(t *testing.T, local *Local, dir string) {
 	if err := local.Signal(t.Context(), "esc-cancel", SignalKill); err != nil {
 		t.Fatal(err)
 	}
-	state := waitForBoundedExit(t, local, "esc-cancel", descendantExitBound)
+	state := waitForBoundedExit(t, local, "esc-cancel")
 	if state.Exit.Code == 0 {
 		t.Fatalf("exit = %+v, want nonzero signal exit", state.Exit)
 	}
@@ -170,7 +170,7 @@ func runSetpgidClearedEnvCase(t *testing.T, local *Local, dir string) {
 	if err := local.Signal(t.Context(), "esc-setpgid", SignalTerm); err != nil {
 		t.Fatal(err)
 	}
-	state := waitForBoundedExit(t, local, "esc-setpgid", descendantExitBound)
+	state := waitForBoundedExit(t, local, "esc-setpgid")
 	if state.Exit.Code == 0 {
 		t.Fatalf("exit = %+v, want nonzero exit", state.Exit)
 	}
@@ -201,7 +201,7 @@ func runEscapedReopenCase(t *testing.T, dir string) {
 	if err := reopened.Signal(t.Context(), "esc-reopen", SignalKill); err != nil {
 		t.Fatal(err)
 	}
-	waitForBoundedExit(t, reopened, "esc-reopen", descendantExitBound)
+	waitForBoundedExit(t, reopened, "esc-reopen")
 	requireProcGone(t, pid)
 }
 

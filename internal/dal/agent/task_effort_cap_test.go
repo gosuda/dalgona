@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	model "github.com/gosuda/dalgona/llm"
@@ -20,7 +19,7 @@ func TestTaskCannotSelectMaxEffort(t *testing.T) {
 	} {
 		t.Run(value, func(t *testing.T) {
 			h := newHarness(t, withCatalog(t))
-			h.host.cacheModels("openai", []model.Model{{ID: "gpt-child", Efforts: []string{"max"}}}, time.Time{})
+			h.host.cacheModels("openai", []model.Model{{ID: "gpt-child", Efforts: []string{"max"}}})
 			parent := h.start()
 			seedSpawnCalls(t, h, parent, "task", 1)
 			h.model.push(yieldData("answer", "1"))
@@ -36,7 +35,7 @@ func TestTaskCannotSelectMaxEffort(t *testing.T) {
 func TestScriptSpawnRetainsMaxEffort(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withCatalog(t))
-	h.host.cacheModels("openai", []model.Model{{ID: "gpt-child", Efforts: []string{"max"}}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "gpt-child", Efforts: []string{"max"}}})
 	parent := h.start()
 	seedSpawnCalls(t, h, parent, "script", 1)
 	h.model.push(yieldData("answer", "1"))

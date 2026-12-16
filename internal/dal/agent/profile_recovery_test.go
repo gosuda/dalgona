@@ -17,7 +17,7 @@ func TestUnobservedRangeOutputEndsWithTheSentence(t *testing.T) {
 		h := newProfileHarness(t, "hashline-enhanced")
 		h.write("a.txt", sourceFile)
 		events := h.runRounds(
-			calls(readCall("r1", `{"path":"a.txt","limit":1}`)),
+			calls(readCall(`{"path":"a.txt","limit":1}`)),
 			calls(patchCall("p1", "[a.txt@{ref:a.txt}]\nPUT 2-5:\n+x\n")),
 		)
 		got := completedOutputs(events)["p1"]

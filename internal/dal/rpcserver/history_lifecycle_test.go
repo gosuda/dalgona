@@ -10,13 +10,12 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
-func openSnapshot(t *testing.T, table *historyTable, id, replace string, now time.Time) *historySnapshot {
+func openSnapshot(t *testing.T, table *historyTable, id string, now time.Time) {
 	t.Helper()
 	snap := &historySnapshot{id: id, threadID: "thread", expires: now.Add(5 * time.Minute)}
-	if err := table.publish(snap, replace, now); err != nil {
+	if err := table.publish(snap, "", now); err != nil {
 		t.Fatalf("publish %s: %v", id, err)
 	}
-	return snap
 }
 
 func requireHeld(t *testing.T, table *historyTable, base int64, want int, what string) {
@@ -31,8 +30,8 @@ func TestHistoryHandleExpiresFiveMinutesAfterItsLastRead(t *testing.T) {
 	table := newHistoryTable()
 	t.Cleanup(table.closeAll)
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	openSnapshot(t, table, "idle", "", start)
-	openSnapshot(t, table, "read", "", start)
+	openSnapshot(t, table, "idle", start)
+	openSnapshot(t, table, "read", start)
 	for _, at := range []time.Duration{4 * time.Minute, 8*time.Minute + 59*time.Second} {
 		snap, err := table.acquire("read", start.Add(at))
 		if err != nil {
@@ -59,7 +58,7 @@ func TestHistoryDaemonRefusesTheSixtyFifthSnapshot(t *testing.T) {
 	}
 	free := 64 - int(base)
 	for i := range free {
-		openSnapshot(t, tables[i/8], fmt.Sprint("h", i), "", now)
+		openSnapshot(t, tables[i/8], fmt.Sprint("h", i), now)
 	}
 	extra := &historySnapshot{id: "extra", threadID: "thread", expires: now.Add(5 * time.Minute)}
 	refusedWith(t, tables[8].publish(extra, "", now), rpc.ErrorLimitExceeded)
@@ -89,7 +88,7 @@ func TestHistoryLeasedSnapshotNeedsAFreeSlotForItsReplacement(t *testing.T) {
 	table := newHistoryTable()
 	t.Cleanup(table.closeAll)
 	for i := range 8 {
-		openSnapshot(t, table, fmt.Sprint("h", i), "", now)
+		openSnapshot(t, table, fmt.Sprint("h", i), now)
 	}
 	leased, err := table.acquire("h0", now)
 	if err != nil {
@@ -121,8 +120,8 @@ func TestHistoryCloseStopsNewReadsAndKeepsAdmittedOnes(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	table := newHistoryTable()
 	t.Cleanup(table.closeAll)
-	openSnapshot(t, table, "idle", "", now)
-	openSnapshot(t, table, "busy", "", now)
+	openSnapshot(t, table, "idle", now)
+	openSnapshot(t, table, "busy", now)
 	admitted, err := table.acquire("busy", now)
 	if err != nil {
 		t.Fatal(err)

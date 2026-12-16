@@ -481,7 +481,7 @@ func (c *Client) botStatus(ctx context.Context, spec requestSpec, progress *botP
 		return c.botMutationStatus(spec, result)
 	}
 	if isRateLimited(status, result.meta, result.data, c.now()) {
-		return c.botRateLimited(ctx, spec, progress, result)
+		return c.botRateLimited(ctx, progress, result)
 	}
 	return c.botSettledStatus(ctx, spec, progress, result)
 }
@@ -518,7 +518,7 @@ func (c *Client) maybeRefreshCredential(ctx context.Context, spec requestSpec, p
 	return true
 }
 
-func (c *Client) botRateLimited(ctx context.Context, spec requestSpec, progress *botProgress, result roundResult) (roundResult, bool, error) {
+func (c *Client) botRateLimited(ctx context.Context, progress *botProgress, result roundResult) (roundResult, bool, error) {
 	c.mu.Lock()
 	wait := rateWait(result.meta, &c.rate, c.now())
 	c.mu.Unlock()

@@ -72,12 +72,11 @@ func (v hostileVendor) client(base string, httpClient *http.Client, timeout time
 
 var hostileQuestions = map[string]decide.Question{"is_bug": {Type: decide.TypeNoul}}
 
-func (v hostileVendor) ask(t *testing.T, handler http.HandlerFunc) (decide.Result, *httptest.Server, error) {
+func (v hostileVendor) ask(t *testing.T, handler http.HandlerFunc) (decide.Result, error) {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	result, err := v.client(server.URL, nil, 0).Ask(t.Context(), jsontext.Value(`{"ticket":"x"}`), hostileQuestions)
-	return result, server, err
+	return v.client(server.URL, nil, 0).Ask(t.Context(), jsontext.Value(`{"ticket":"x"}`), hostileQuestions)
 }
 
 func serveBody(body string) http.HandlerFunc {
@@ -99,7 +98,7 @@ func TestVendorResponsesPositiveControl(t *testing.T) {
 	for _, v := range hostileVendors() {
 		t.Run(v.name, func(t *testing.T) {
 			t.Parallel()
-			result, _, err := v.ask(t, serveBody(v.validBody("0.75")))
+			result, err := v.ask(t, serveBody(v.validBody("0.75")))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +117,7 @@ func TestVendorResponseEveryTruncationDeclines(t *testing.T) {
 			body := v.validBody("0.75")
 			for n := range len(body) {
 				prefix := body[:n]
-				result, _, err := v.ask(t, serveBody(prefix))
+				result, err := v.ask(t, serveBody(prefix))
 				if err == nil {
 					t.Fatalf("truncated at %d accepted %q -> %+v", n, prefix, result)
 				}
@@ -180,7 +179,7 @@ func TestVendorResponseHostileShapesDecline(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			for _, v := range hostileVendors() {
-				result, _, err := v.ask(t, serveBody(shape(v)))
+				result, err := v.ask(t, serveBody(shape(v)))
 				if err == nil {
 					t.Fatalf("%s accepted %q -> %+v", v.name, shape(v), result)
 				}
@@ -206,14 +205,14 @@ func TestVendorResponseContradictoryAnswersDecline(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			v := hostileVendors()[0]
-			result, _, err := v.ask(t, serveBody(body))
+			result, err := v.ask(t, serveBody(body))
 			requireDeclined(t, result, err)
 		})
 	}
 	t.Run("refusal reports both categories", func(t *testing.T) {
 		t.Parallel()
 		v := hostileVendors()[0]
-		_, _, err := v.ask(t, serveBody(`{"answers":{"is_bug":{"type":"refusal"}}}`))
+		_, err := v.ask(t, serveBody(`{"answers":{"is_bug":{"type":"refusal"}}}`))
 		if !errors.Is(err, decide.ErrRefusal) || !errors.Is(err, decide.ErrAnswer) {
 			t.Fatalf("error = %v, want ErrRefusal and ErrAnswer", err)
 		}
@@ -222,13 +221,13 @@ func TestVendorResponseContradictoryAnswersDecline(t *testing.T) {
 		t.Parallel()
 		v := hostileVendors()[2]
 		body := `{"answers":[{"name":"is_bug","type":"predicate","probability":0.1},{"name":"is_bug","type":"predicate","probability":0.99}]}`
-		result, _, err := v.ask(t, serveBody(body))
+		result, err := v.ask(t, serveBody(body))
 		requireDeclined(t, result, err)
 	})
 	t.Run("openai refusal answer", func(t *testing.T) {
 		t.Parallel()
 		v := hostileVendors()[2]
-		result, _, err := v.ask(t, serveBody(`{"answers":[{"name":"is_bug","type":"refusal","probability":0.99}]}`))
+		result, err := v.ask(t, serveBody(`{"answers":[{"name":"is_bug","type":"refusal","probability":0.99}]}`))
 		requireDeclined(t, result, err)
 		if !errors.Is(err, decide.ErrRefusal) {
 			t.Fatalf("error = %v, want ErrRefusal", err)
@@ -238,21 +237,21 @@ func TestVendorResponseContradictoryAnswersDecline(t *testing.T) {
 		t.Parallel()
 		v := hostileVendors()[2]
 		body := `{"answers":[{"name":"is_bug","type":"predicate","probability":0.5,"probabilities":[{"value":"true","probability":7}]}]}`
-		result, _, err := v.ask(t, serveBody(body))
+		result, err := v.ask(t, serveBody(body))
 		requireDeclined(t, result, err)
 	})
 	t.Run("workers success false", func(t *testing.T) {
 		t.Parallel()
 		v := hostileVendors()[3]
 		body := `{"success":false,"result":{"answers":{"is_bug":{"type":"noul","noul":0.99}}}}`
-		result, _, err := v.ask(t, serveBody(body))
+		result, err := v.ask(t, serveBody(body))
 		requireDeclined(t, result, err)
 	})
 	t.Run("workers success after result false", func(t *testing.T) {
 		t.Parallel()
 		v := hostileVendors()[3]
 		body := `{"result":{"answers":{"is_bug":{"type":"noul","noul":0.99}}},"success":false}`
-		result, _, err := v.ask(t, serveBody(body))
+		result, err := v.ask(t, serveBody(body))
 		requireDeclined(t, result, err)
 	})
 }
@@ -272,7 +271,7 @@ func TestVendorWrongStatusNeverApproves(t *testing.T) {
 
 func checkWrongStatus(t *testing.T, v hostileVendor, status int) {
 	t.Helper()
-	result, _, err := v.ask(t, func(w http.ResponseWriter, _ *http.Request) {
+	result, err := v.ask(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, v.validBody("0.99"))
 	})
@@ -293,7 +292,7 @@ func TestVendorEmptySuccessStatusesDecline(t *testing.T) {
 		for _, status := range []int{http.StatusNoContent, http.StatusResetContent, http.StatusAccepted, http.StatusNonAuthoritativeInfo} {
 			t.Run(fmt.Sprintf("%s/%d", v.name, status), func(t *testing.T) {
 				t.Parallel()
-				result, _, err := v.ask(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+				result, err := v.ask(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
 				requireDeclined(t, result, err)
 			})
 		}
@@ -314,7 +313,7 @@ func TestVendorRedirectNeverForwardsCredential(t *testing.T) {
 					_, _ = io.WriteString(w, v.validBody("0.99"))
 				}))
 				t.Cleanup(other.Close)
-				result, _, err := v.ask(t, func(w http.ResponseWriter, r *http.Request) {
+				result, err := v.ask(t, func(w http.ResponseWriter, r *http.Request) {
 					http.Redirect(w, r, other.URL+"/steal", status)
 				})
 				requireDeclined(t, result, err)
@@ -354,12 +353,12 @@ func TestVendorErrorsNeverExposeCredential(t *testing.T) {
 		})
 		t.Run(v.name+"/garbage body", func(t *testing.T) {
 			t.Parallel()
-			_, _, err := v.ask(t, serveBody(`{"answers":`+v.token))
+			_, err := v.ask(t, serveBody(`{"answers":`+v.token))
 			check(t, err)
 		})
 		t.Run(v.name+"/echoing error body", func(t *testing.T) {
 			t.Parallel()
-			_, _, err := v.ask(t, func(w http.ResponseWriter, r *http.Request) {
+			_, err := v.ask(t, func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusInternalServerError)
 				_, _ = fmt.Fprint(w, "failed: ", v.token)
 			})
@@ -411,7 +410,7 @@ func TestVendorOversizedErrorBodyIsBounded(t *testing.T) {
 	for _, v := range hostileVendors() {
 		t.Run(v.name, func(t *testing.T) {
 			t.Parallel()
-			_, _, err := v.ask(t, floodErrorBody)
+			_, err := v.ask(t, floodErrorBody)
 			httpErr, ok := errors.AsType[*decide.HTTPError](err)
 			if !ok {
 				t.Fatalf("error = %v, want *HTTPError", err)

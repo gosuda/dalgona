@@ -369,7 +369,7 @@ func validateRecipeTarget(cwd, target string) (bool, string, error) {
 	if !strings.HasSuffix(target, ".star") {
 		return false, "", invalidParams("target must be a built-in recipe or workspace .star file")
 	}
-	rel, _, err := confineWorkspacePath(cwd, target)
+	rel, err := confineWorkspacePath(cwd, target)
 	if err != nil {
 		return false, "", invalidParams("target " + err.Error())
 	}
@@ -509,24 +509,24 @@ func (s *server) checkScriptRunConfinement(params jsontext.Value) error {
 	case "boost", "teamwork", "swarm":
 		return nil
 	}
-	if _, _, err := confineWorkspacePath(cwd, entry); err != nil {
+	if _, err := confineWorkspacePath(cwd, entry); err != nil {
 		return invalidParams("entry " + err.Error())
 	}
 	return nil
 }
 
-func confineWorkspacePath(cwdReal, rawPath string) (string, string, error) {
+func confineWorkspacePath(cwdReal, rawPath string) (string, error) {
 	trimmed, err := validateWorkspacePathInput(rawPath)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	candidate, err := workspaceCandidatePath(cwdReal, trimmed)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	resolved, err := resolveWithExistingAncestors(candidate)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	return relativeConfinedPath(cwdReal, resolved)
 }
@@ -545,15 +545,15 @@ func validateWorkspacePathInput(rawPath string) (string, error) {
 	return trimmed, nil
 }
 
-func relativeConfinedPath(cwdReal, resolved string) (string, string, error) {
+func relativeConfinedPath(cwdReal, resolved string) (string, error) {
 	if !withinAuthorizedRoot(cwdReal, resolved) || resolved == cwdReal {
-		return "", "", errors.New("path escapes workspace")
+		return "", errors.New("path escapes workspace")
 	}
 	rel, err := filepath.Rel(cwdReal, resolved)
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-		return "", "", errors.New("path escapes workspace")
+		return "", errors.New("path escapes workspace")
 	}
-	return rel, resolved, nil
+	return rel, nil
 }
 
 func workspaceCandidatePath(cwdReal, trimmed string) (string, error) {

@@ -78,10 +78,10 @@ func (f *threadDirCaller) callFileSearch(params any) error {
 	return nil
 }
 
-func resumedDirModel(t *testing.T, cwd string, cwds map[string]string) (*threadDirCaller, model) {
+func resumedDirModel(t *testing.T, cwds map[string]string) (*threadDirCaller, model) {
 	t.Helper()
 	caller := &threadDirCaller{resumeCwds: cwds}
-	m := newTestModel(caller, Options{Cwd: cwd})
+	m := newTestModel(caller, Options{Cwd: "/work"})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	return caller, m
 }
@@ -102,7 +102,7 @@ func TestShellRunsInResumedThreadDirectory(t *testing.T) {
 }
 
 func testResumedDirectoryReachesShellAndFileSearch(t *testing.T) {
-	caller, m := resumedDirModel(t, "/work", map[string]string{"t1": "/other"})
+	caller, m := resumedDirModel(t, map[string]string{"t1": "/other"})
 	m = resumeDrive(t, m, "t1")
 	m, command := typeCommand(t, m, "@mod")
 	m = runFileSearch(t, m, command)
@@ -118,7 +118,7 @@ func testResumedDirectoryReachesShellAndFileSearch(t *testing.T) {
 }
 
 func testFolderHelpShowsResumedDirectory(t *testing.T) {
-	_, m := resumedDirModel(t, "/work", map[string]string{"t1": "/other"})
+	_, m := resumedDirModel(t, map[string]string{"t1": "/other"})
 	if row := bandRowOf(m); strings.Contains(row, "other") {
 		t.Fatalf("band shows the resumed directory before a resume: %q", row)
 	}
@@ -138,7 +138,7 @@ func testFolderHelpShowsResumedDirectory(t *testing.T) {
 }
 
 func testStartResponseDirectoryReplacesLaunchInput(t *testing.T) {
-	caller, m := resumedDirModel(t, "/work", nil)
+	caller, m := resumedDirModel(t, nil)
 	m, _ = drive(t, m, m.newThread()())
 	if got := m.workDir(); got != "/elsewhere" {
 		t.Fatalf("workDir after thread/start = %q, want /elsewhere", got)
@@ -150,7 +150,7 @@ func testStartResponseDirectoryReplacesLaunchInput(t *testing.T) {
 }
 
 func testSwitchToAnotherResumedDirectory(t *testing.T) {
-	caller, m := resumedDirModel(t, "/work", map[string]string{"t1": "/other", "t2": "/moved"})
+	caller, m := resumedDirModel(t, map[string]string{"t1": "/other", "t2": "/moved"})
 	m = resumeDrive(t, m, "t1")
 	m = resumeDrive(t, m, "t2")
 	shellSubmit(t, shellType(t, m, "!pwd"))
@@ -160,7 +160,7 @@ func testSwitchToAnotherResumedDirectory(t *testing.T) {
 }
 
 func testFailedResumeKeepsPreviousDirectory(t *testing.T) {
-	caller, m := resumedDirModel(t, "/work", map[string]string{"t1": "/other", "t2": "/moved"})
+	caller, m := resumedDirModel(t, map[string]string{"t1": "/other", "t2": "/moved"})
 	m = resumeDrive(t, m, "t1")
 	caller.resumeErr = errors.New("resume failed")
 	m = resumeDrive(t, m, "t2")
@@ -177,7 +177,7 @@ func testFailedResumeKeepsPreviousDirectory(t *testing.T) {
 }
 
 func testBeforeThreadUsesLaunchDirectory(t *testing.T) {
-	caller, m := resumedDirModel(t, "/work", map[string]string{"t1": "/other"})
+	caller, m := resumedDirModel(t, map[string]string{"t1": "/other"})
 	m, command := typeCommand(t, m, "@mod")
 	m = runFileSearch(t, m, command)
 	if len(caller.searchRoots) != 1 || len(caller.searchRoots[0]) != 1 || caller.searchRoots[0][0] != "/work" {

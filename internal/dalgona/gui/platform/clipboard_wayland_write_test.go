@@ -41,7 +41,6 @@ type waylandWriteServer struct {
 	source   uint32
 	synced   bool
 	capture  *waylandWriteCapture
-	png      []byte
 }
 
 func waylandWritePair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
@@ -68,7 +67,7 @@ func (s *waylandWriteServer) run(done chan<- struct{}) {
 		s.pending = append(s.pending, buf[:n]...)
 		s.drain()
 		if s.synced && s.source != 0 {
-			emitWaylandSend(s.t, s.conn, s.source, s.png, s.capture)
+			emitWaylandSend(s.t, s.conn, s.source, s.capture)
 			return
 		}
 	}
@@ -151,7 +150,7 @@ func (s *waylandWriteServer) offer(body []byte) {
 	s.capture.note("offer")
 }
 
-func emitWaylandSend(t *testing.T, server *net.UnixConn, source uint32, png []byte, capture *waylandWriteCapture) {
+func emitWaylandSend(t *testing.T, server *net.UnixConn, source uint32, capture *waylandWriteCapture) {
 	t.Helper()
 	received, send, err := os.Pipe()
 	if err != nil {
@@ -181,7 +180,7 @@ func TestWaylandClipboardWritesImageThroughDataSource(t *testing.T) {
 	client, server := waylandWritePair(t)
 	capture := &waylandWriteCapture{}
 	done := make(chan struct{})
-	go (&waylandWriteServer{t: t, conn: server, capture: capture, png: png}).run(done)
+	go (&waylandWriteServer{t: t, conn: server, capture: capture}).run(done)
 	clipboard := &WaylandClipboard{dial: func() (*net.UnixConn, error) { return client, nil }}
 	t.Cleanup(clipboard.CloseImageClipboard)
 	publishTestPNG(t, clipboard.ImageClipboard(t.Context()), image.Pt(4, 3), png)

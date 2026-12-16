@@ -5,7 +5,6 @@ import (
 	json "encoding/json/v2"
 	"slices"
 	"testing"
-	"time"
 
 	model "github.com/gosuda/dalgona/llm"
 )
@@ -27,7 +26,7 @@ func TestDelegatedAutoEffortChangesOnlyOnCacheSafeModels(t *testing.T) {
 			h.host.cacheModels("openai", []model.Model{
 				{ID: "gpt-6-pro", Efforts: []string{"low", "high"}},
 				{ID: "gpt-6.1-sol", Efforts: []string{"low", "high"}, CacheSafeEffort: true},
-			}, time.Time{})
+			})
 			parent := h.start()
 			seedSpawnCalls(t, h, parent, "delegate", 1)
 			child, err := parent.childFor(t.Context(), "delegate-0", "child", TaskRequest{Prompt: "summarize", Effort: "auto"})
@@ -162,7 +161,7 @@ func TestAutoEffortCompactionStartsFreshWindow(t *testing.T) {
 	t.Parallel()
 	judge := &effortJudge{answers: []string{"low", "high"}}
 	h := newHarness(t, judge.configure, func(h *harness) { h.cfg.Config.CompactionKeepTokens = 1 })
-	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", Context: 128000, Efforts: []string{"low", "high"}}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", Context: 128000, Efforts: []string{"low", "high"}}})
 	h.model.push(textWithInput(distinctProse("alpha-", 720), 10000), textWithInput(distinctProse("beta-", 600), 10000), text("summary"), text("after"))
 	thread := h.start()
 	for _, prompt := range []string{"first", "second"} {

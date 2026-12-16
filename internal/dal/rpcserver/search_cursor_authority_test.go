@@ -129,7 +129,7 @@ func TestSearchCursorRechecksOnlyItsOriginalTimedCut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		first := issueTimedSearchPage(t, s, use.handle, found)
+		first := issueTimedSearchPage(t, s, found)
 		if !first.Incomplete || first.NextCursor == "" {
 			t.Fatalf("timed scan returned %+v, want a partial page and continuation", first)
 		}
@@ -139,7 +139,7 @@ func TestSearchCursorRechecksOnlyItsOriginalTimedCut(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unchanged workspace refused its partial continuation: %v", err)
 		}
-		second := issueTimedSearchPage(t, s, use.handle, next)
+		second := issueTimedSearchPage(t, s, next)
 		if !second.Incomplete || len(second.Entries) != 1 || second.Entries[0].Path == first.Entries[0].Path {
 			t.Fatalf("partial continuation returned %+v after %+v", second, first)
 		}
@@ -156,7 +156,7 @@ func TestSearchCursorRemainsUsableWhenRecheckingTimesOut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		first := issueTimedSearchPage(t, s, use.handle, found)
+		first := issueTimedSearchPage(t, s, found)
 		params.Cursor = first.NextCursor
 		files.delayPath = "a"
 		_, err = s.searchResults(use, params)
@@ -166,15 +166,15 @@ func TestSearchCursorRemainsUsableWhenRecheckingTimesOut(t *testing.T) {
 		if err != nil {
 			t.Fatalf("timed-out revision check consumed the cursor: %v", err)
 		}
-		if second := issueTimedSearchPage(t, s, use.handle, next); !second.Incomplete || len(second.Entries) != 1 {
+		if second := issueTimedSearchPage(t, s, next); !second.Incomplete || len(second.Entries) != 1 {
 			t.Fatalf("retried continuation returned %+v", second)
 		}
 	})
 }
 
-func issueTimedSearchPage(t *testing.T, s *server, h *workspaceHandle, found *workspaceCursor) workspaceSearchPage {
+func issueTimedSearchPage(t *testing.T, s *server, found *workspaceCursor) workspaceSearchPage {
 	t.Helper()
-	raw, err := s.searchPage(h, found, 1)
+	raw, err := s.searchPage(found, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -543,12 +543,8 @@ func fuzzStep(kind byte, settle bool, args ...byte) []byte {
 	return append([]byte{code}, args...)
 }
 
-func fuzzKeywordStep(settle bool, args ...byte) []byte {
-	code := byte(fuzzKeywordCode)
-	if settle {
-		code |= 1
-	}
-	return append([]byte{code}, args...)
+func fuzzKeywordStep(args ...byte) []byte {
+	return append([]byte{byte(fuzzKeywordCode) | 1}, args...)
 }
 
 func fuzzTyping(text string) []byte {
@@ -624,15 +620,15 @@ func FuzzUpdateSequence(f *testing.F) {
 		fuzzStep(opKey, true, 9),
 	))
 	f.Add(fuzzSeed(
-		fuzzKeywordStep(true, 0),
+		fuzzKeywordStep(0),
 		fuzzStep(opPhrase, false, 19),
-		fuzzKeywordStep(true, 0),
-		fuzzKeywordStep(true, 2, 1, 0, 9, 3, 6),
-		fuzzKeywordStep(true, 3, 0, 1, 7),
+		fuzzKeywordStep(0),
+		fuzzKeywordStep(2, 1, 0, 9, 3, 6),
+		fuzzKeywordStep(3, 0, 1, 7),
 		fuzzStep(opKey, true, 4),
-		fuzzKeywordStep(true, 1),
-		fuzzKeywordStep(true, 0),
-		fuzzKeywordStep(true, 2, 0, 0, 255),
+		fuzzKeywordStep(1),
+		fuzzKeywordStep(0),
+		fuzzKeywordStep(2, 0, 0, 255),
 	))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		runFuzzSequence(t, data)

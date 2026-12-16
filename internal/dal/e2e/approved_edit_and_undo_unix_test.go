@@ -41,7 +41,7 @@ func TestApprovedEditAndUndo(t *testing.T) {
 	s.waitUntil(t, "patch response", ptyWaitTimeout, func(history, screen, _ string) bool {
 		return strings.Contains(history+screen, "Edited notes.md.")
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 	assertNotesBytes(t, path, "new line\n")
 	if code := s.quitCleanly(t); code != 0 {
 		t.Fatalf("dal exited with %d", code)
@@ -59,7 +59,7 @@ func TestApprovedEditAndUndo(t *testing.T) {
 	s.waitUntil(t, "restore preview", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return containsAll(screen, "Restore 1 file from last turn?", "notes.md", "Enter restore")
 	})
-	s.waitSettled(t, 500*time.Millisecond, ptyWaitTimeout)
+	s.waitSettled(t, 500*time.Millisecond)
 	s.sendInput(t, "\r")
 	s.waitUntil(t, "restore completed", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Restored 1 file from turn")

@@ -97,13 +97,13 @@ func bruteForceBestRow(t *testing.T, store *Store, term string) map[string]int {
 	return expected
 }
 
-func requireSearchEqualsOracle(t *testing.T, store *Store, term string) []SearchHit {
+func requireSearchEqualsOracle(t *testing.T, store *Store) []SearchHit {
 	t.Helper()
-	hits, err := store.Search(context.Background(), SearchQuery{Text: term})
+	hits, err := store.Search(context.Background(), SearchQuery{Text: "needle"})
 	if err != nil {
-		t.Fatalf("Search %q: %v", term, err)
+		t.Fatalf("Search %q: %v", "needle", err)
 	}
-	expected := bruteForceBestRow(t, store, term)
+	expected := bruteForceBestRow(t, store, "needle")
 	if len(hits) != len(expected) {
 		t.Fatalf("hits = %d (%v), want %d (%v)", len(hits), hits, len(expected), expected)
 	}
@@ -159,7 +159,7 @@ func TestSearchMatchesBruteForce(t *testing.T) {
 	for _, session := range sessions {
 		appendRaw(t, store, session.id, session.events...)
 	}
-	hits := requireSearchEqualsOracle(t, store, "needle")
+	hits := requireSearchEqualsOracle(t, store)
 	if len(hits) != 6 {
 		t.Fatalf("hits = %d, want 6", len(hits))
 	}
@@ -245,7 +245,7 @@ func TestMirrorRebuildRestoresIndex(t *testing.T) {
 	if rows := ftsRowCount(t, again, "s1"); rows != 1 {
 		t.Fatalf("s1 index rows after reopen = %d, want 1", rows)
 	}
-	requireSearchEqualsOracle(t, again, "needle")
+	requireSearchEqualsOracle(t, again)
 }
 
 func TestMirrorReopenPreservesIndex(t *testing.T) {
@@ -263,7 +263,7 @@ func TestMirrorReopenPreservesIndex(t *testing.T) {
 	final := mustOpen(t, dir)
 	defer closeStore(t, final)
 	requireMirrorVersion(t, final)
-	requireSearchEqualsOracle(t, final, "needle")
+	requireSearchEqualsOracle(t, final)
 }
 
 func requireMirrorVersion(t *testing.T, store *Store) {

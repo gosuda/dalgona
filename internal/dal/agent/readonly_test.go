@@ -24,13 +24,13 @@ func startSpecThread(t *testing.T, h *harness, spec ThreadSpec) *Thread {
 	return thread
 }
 
-func runSpecCalls(t *testing.T, h *harness, spec ThreadSpec, prompt string, c ...call) (*Thread, []event.Seqd) {
+func runSpecCalls(t *testing.T, h *harness, spec ThreadSpec, prompt string, c ...call) []event.Seqd {
 	t.Helper()
 	h.model.push(calls(c...), text("done"))
 	thread := startSpecThread(t, h, spec)
 	h.submit(thread, prompt)
 	h.waitIdle(thread)
-	return thread, h.events(thread.ID())
+	return h.events(thread.ID())
 }
 
 func requireRefused(t *testing.T, events []event.Seqd, id string) {
@@ -51,7 +51,7 @@ func TestReadOnlyThreadRefusesWriteAndExec(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.write("a.txt", threeLines)
-	_, events := runSpecCalls(t, h, ThreadSpec{ReadOnly: true}, "run the task",
+	events := runSpecCalls(t, h, ThreadSpec{ReadOnly: true}, "run the task",
 		call{id: "r", name: "read", args: `{"path":"a.txt"}`},
 		call{id: "p", name: "patch", args: `{"changes":[{"path":"a.txt","old":"one","new":"ONE"}]}`},
 		call{id: "x", name: "exec", args: `{"command":"touch ro-exec-proof.txt"}`},
@@ -164,7 +164,7 @@ func TestReadOnlyThreadRefusesNetworkReadTools(t *testing.T) {
 		h.extraTools = append(h.extraTools, webfetch.New())
 	})
 	h.write("a.txt", threeLines)
-	_, events := runSpecCalls(t, h, ThreadSpec{ReadOnly: true, Approval: config.ApprovalAuto}, "fetch remote",
+	events := runSpecCalls(t, h, ThreadSpec{ReadOnly: true, Approval: config.ApprovalAuto}, "fetch remote",
 		call{id: "r", name: "read", args: `{"path":"a.txt"}`},
 		call{id: "wf", name: "web_fetch", args: `{"url":"http://127.0.0.1:1/secret"}`},
 		call{id: "ws", name: webfetch.SearchName, args: `{"query":"exfiltrate"}`},
@@ -224,7 +224,7 @@ func TestThreadSearchIsolatedFromReadOnlyAndDisabledThreads(t *testing.T) {
 func assertThreadSearchAllowed(t *testing.T, h *harness, canary string) {
 	t.Helper()
 	before := h.model.count()
-	_, events := runSpecCalls(t, h, ThreadSpec{}, "search allowed",
+	events := runSpecCalls(t, h, ThreadSpec{}, "search allowed",
 		call{id: "ts-ok", name: threadSearchToolName, args: `{"query":"` + canary + `"}`},
 	)
 	if !slices.Contains(requestToolNames(h.model.request(before)), threadSearchToolName) {
@@ -239,7 +239,7 @@ func assertThreadSearchAllowed(t *testing.T, h *harness, canary string) {
 func assertThreadSearchBlocked(t *testing.T, h *harness, spec ThreadSpec, canary string) {
 	t.Helper()
 	before := h.model.count()
-	_, events := runSpecCalls(t, h, spec, "search blocked",
+	events := runSpecCalls(t, h, spec, "search blocked",
 		call{id: "ts-blocked", name: threadSearchToolName, args: `{"query":"` + canary + `"}`},
 	)
 	if slices.Contains(requestToolNames(h.model.request(before)), threadSearchToolName) {

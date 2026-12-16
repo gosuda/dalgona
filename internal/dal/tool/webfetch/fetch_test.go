@@ -17,7 +17,7 @@ import (
 func TestFetchPlainText(t *testing.T) {
 	t.Parallel()
 	const text = "first  line\nsecond\tline\n"
-	server := textServer(t, "text/plain", text)
+	server := textServer(t, text)
 	result := runLocal(t, server.URL, defaultMaxBytes)
 	requireFetchOutput(t, result, text)
 }
@@ -35,7 +35,7 @@ func TestFetchBinary(t *testing.T) {
 
 func TestFetchCapsOversizedBody(t *testing.T) {
 	t.Parallel()
-	server := textServer(t, "text/plain", "0123456789")
+	server := textServer(t, "0123456789")
 	result := runLocal(t, server.URL, 5)
 	requireFetchOutput(t, result, "01234\n[content truncated at 5 bytes. Increase max_bytes up to 16777216 or use a smaller source.]")
 }
@@ -68,7 +68,7 @@ func TestFetchReportsHTTPError(t *testing.T) {
 
 func TestMainBlocksLoopbackWhileToolAllows(t *testing.T) {
 	t.Parallel()
-	server := textServer(t, "text/plain", "A & B")
+	server := textServer(t, "A & B")
 	direct := runLocal(t, server.URL, 1024)
 	if !direct.OK {
 		t.Fatalf("loopback fetch through test client failed: %q", direct.Output)
@@ -130,10 +130,10 @@ func requireFetchOutput(t *testing.T, result tool.Result, want string) {
 	}
 }
 
-func textServer(t *testing.T, contentType, body string) *httptest.Server {
+func textServer(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		writer.Header().Set("Content-Type", contentType)
+		writer.Header().Set("Content-Type", "text/plain")
 		_, _ = fmt.Fprint(writer, body)
 	}))
 	t.Cleanup(server.Close)

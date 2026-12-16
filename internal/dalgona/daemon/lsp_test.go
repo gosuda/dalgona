@@ -37,7 +37,7 @@ func writeLSPTestMessage(w io.Writer, payload any) error {
 	return err
 }
 
-func startPipeLSPSession(t *testing.T, handler func(lspMessage, io.Writer)) (*lspSession, <-chan struct{}) {
+func startPipeLSPSession(t *testing.T, handler func(lspMessage, io.Writer)) *lspSession {
 	t.Helper()
 	srvR, cliW := io.Pipe()
 	cliR, srvW := io.Pipe()
@@ -65,7 +65,7 @@ func startPipeLSPSession(t *testing.T, handler func(lspMessage, io.Writer)) (*ls
 		_ = srvR.Close()
 		<-done
 	})
-	return sess, done
+	return sess
 }
 
 func TestLSPQueryDiagnosticsWaitsForPushAfterMethodNotFound(t *testing.T) {
@@ -76,7 +76,7 @@ func TestLSPQueryDiagnosticsWaitsForPushAfterMethodNotFound(t *testing.T) {
 func testLSPDiagnosticsPush(t *testing.T) {
 	targetURI := "file:///workspace/main.go"
 	otherURI := "file:///workspace/other.go"
-	sess, _ := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {
+	sess := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {
 		if msg.Method != "textDocument/diagnostic" {
 			return
 		}
@@ -129,7 +129,7 @@ func TestLSPQueryDiagnosticsEmptyPushRemainsAvailable(t *testing.T) {
 func testLSPEmptyDiagnosticsPush(t *testing.T) {
 	targetURI := "file:///workspace/clean.go"
 	var pushed atomic.Bool
-	sess, _ := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {
+	sess := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {
 		if msg.Method != "textDocument/diagnostic" {
 			return
 		}
@@ -170,7 +170,7 @@ func TestLSPQueryDiagnosticsReturnsUnavailableOnPushTimeout(t *testing.T) {
 func testLSPDiagnosticsPushTimeout(t *testing.T) {
 	targetURI := "file:///workspace/silent.go"
 	otherURI := "file:///workspace/other.go"
-	sess, _ := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {
+	sess := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {
 		if msg.Method != "textDocument/diagnostic" {
 			return
 		}
@@ -236,7 +236,7 @@ func testLSPCollidingServerRequestsAwaited(t *testing.T) {
 
 func testLSPCollidingServerRequestBlast(t *testing.T) {
 	t.Parallel()
-	sess, _ := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {
+	sess := startPipeLSPSession(t, func(msg lspMessage, w io.Writer) {
 		if msg.Method != "textDocument/hover" {
 			return
 		}

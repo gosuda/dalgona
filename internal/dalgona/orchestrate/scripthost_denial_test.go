@@ -10,7 +10,7 @@ import (
 func TestDeniedTryCallRecordsAMarkedEffect(t *testing.T) {
 	t.Parallel()
 	h := newHostHarness(t, withPolicy(t))
-	h.model.push(evalCallReply("r = ctx.try_call(tools.exec, command = \"x\")\n42"), textReply("done"))
+	h.model.push(evalCallReply("r = ctx.try_call(tools.exec, command = \"x\")\n42"), textReply())
 	parent := h.run("run the cell")
 	done := outputs(h.idle(parent))
 	if !strings.Contains(done["e"].Output, `"status":"denied"`) || strings.Contains(done["e"].Output, `"value":42`) {

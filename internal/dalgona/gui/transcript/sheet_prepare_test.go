@@ -71,7 +71,7 @@ func TestBodyTextMemoFollowsPromote(t *testing.T) {
 func TestReaderTailStaysOnItsField(t *testing.T) {
 	l := newLoader()
 	l.begin(state.Snapshot{}.View())
-	item := tailItem("u1", "i1", "output", "tail", []rpc.ContentReference{loaderRef("output", 4), loaderRef("error", 4)})
+	item := tailItem("output", "tail", []rpc.ContentReference{loaderRef("output", 4), loaderRef("error", 4)})
 	r := reader{loader: l, thread: prepareThread, item: item}
 	if got := r.text("output"); got.text != "tail" {
 		t.Fatalf("output text = %q, want the live tail", got.text)
@@ -102,7 +102,7 @@ func TestBodyProgressChangesRowSignature(t *testing.T) {
 func TestRowInputsCoverTailAndRevision(t *testing.T) {
 	tr := &Transcript{}
 	p := newPane(prepareThread)
-	r := &row{entry: Entry{Kind: KindAssistant, Item: tailItem("u1", "i1", "text", "a", nil)}}
+	r := &row{entry: Entry{Kind: KindAssistant, Item: tailItem("text", "a", nil)}}
 	before := r.inputsFor(tr, p)
 	r.entry.Item.Tail = []byte("b")
 	if r.inputsFor(tr, p) == before {

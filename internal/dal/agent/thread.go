@@ -342,7 +342,7 @@ func (t *Thread) buildToolset(ctx context.Context, modelID, style string, genera
 		return nil, fmt.Errorf("agent: duplicate tool name %q", built.duplicate)
 	}
 	if t.delegated() {
-		built.allowed, err = t.ceiling(ctx)
+		built.allowed, err = t.ceiling()
 		if err != nil {
 			return nil, err
 		}
@@ -386,13 +386,13 @@ func (t *Thread) toolsGeneration() uint64 {
 
 func (t *Thread) buildTools(ctx context.Context, modelID, style string) ([]tool.Tool, error) {
 	if t.fixedTools != nil {
-		return t.confine(ctx, withProfile(t.fixedTools, style))
+		return t.confine(withProfile(t.fixedTools, style))
 	}
 	built, err := t.host.cfg.Tools(ContextWithThread(ctx, t), modelID, t.created.Cwd)
 	if err != nil {
 		return nil, fmt.Errorf("agent: build tools: %w", err)
 	}
-	return t.confine(ctx, t.ext.Tools(t.withThreadTools(withProfile(built, style))))
+	return t.confine(t.ext.Tools(t.withThreadTools(withProfile(built, style))))
 }
 
 func withProfile(tools []tool.Tool, style string) []tool.Tool {
@@ -588,7 +588,7 @@ func (t *Thread) beginClose() {
 	})
 }
 
-func (t *Thread) do(ctx context.Context, fn func(*actor)) error {
+func (t *Thread) do(fn func(*actor)) error {
 	select {
 	case t.inbox <- fn:
 		return nil
@@ -602,7 +602,7 @@ func (t *Thread) do(ctx context.Context, fn func(*actor)) error {
 func ask[T any](ctx context.Context, t *Thread, fn func(*actor) T) (T, error) {
 	reply := make(chan T, 1)
 	var zero T
-	if err := t.do(ctx, func(a *actor) { reply <- fn(a) }); err != nil {
+	if err := t.do(func(a *actor) { reply <- fn(a) }); err != nil {
 		return zero, err
 	}
 	select {
@@ -804,21 +804,21 @@ func (a *actor) publish(update Update) {
 
 func (t *Thread) publish(update Update) {
 	update.Thread = t.id
-	if err := t.do(context.Background(), func(a *actor) { a.publish(update) }); err != nil {
+	if err := t.do(func(a *actor) { a.publish(update) }); err != nil {
 		t.host.log.Debug("agent: drop update after close", "thread", t.id)
 	}
 }
 
 func (t *Thread) Subscribe() <-chan Update {
 	ch := make(chan Update, subscriberBuffer)
-	if err := t.do(context.Background(), func(a *actor) { a.subscribe(ch) }); err != nil {
+	if err := t.do(func(a *actor) { a.subscribe(ch) }); err != nil {
 		close(ch)
 	}
 	return ch
 }
 
 func (t *Thread) Unsubscribe(ch <-chan Update) {
-	if err := t.do(context.Background(), func(a *actor) { a.unsubscribe(ch) }); err != nil {
+	if err := t.do(func(a *actor) { a.unsubscribe(ch) }); err != nil {
 		t.host.log.Debug("agent: unsubscribe after close", "thread", t.id)
 	}
 }

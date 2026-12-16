@@ -96,8 +96,8 @@ func TestD2RendersGrammarWithinBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireLabels(t, l, "그룹", "시작 Start", "연결", "id", "int")
-	if l.Width <= 0 || l.Height <= 0 || len(opsOf(l, OpFill)) < 6 {
-		t.Fatalf("figure %gx%g with %d fills is not a drawn diagram", l.Width, l.Height, len(opsOf(l, OpFill)))
+	if l.Width <= 0 || l.Height <= 0 || len(opsOf(l)) < 6 {
+		t.Fatalf("figure %gx%g with %d fills is not a drawn diagram", l.Width, l.Height, len(opsOf(l)))
 	}
 	var edges strings.Builder
 	for i := range GraphNodeLimit + 1 {

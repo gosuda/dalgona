@@ -13,7 +13,7 @@ func overLimitAnswer() string {
 	return `{"answers":{"q1":{"answers":["` + strings.Repeat("a", asktool.MaxAnswer+1) + `"]}}}`
 }
 
-func awaitCorrection(t *testing.T, c *wireClient, requestID string) message {
+func awaitCorrection(t *testing.T, c *wireClient, requestID string) {
 	t.Helper()
 	warning := c.await("warning", func(m message) bool { return fieldOf(t, m.Params, "requestId") == requestID })
 	want := map[string]string{
@@ -26,7 +26,6 @@ func awaitCorrection(t *testing.T, c *wireClient, requestID string) message {
 			t.Fatalf("warning %s = %q, want %q in %s", key, got, value, warning.Params)
 		}
 	}
-	return warning
 }
 
 func requireNoResolution(t *testing.T, c *wireClient, results <-chan askOutcome) {

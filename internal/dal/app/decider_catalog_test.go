@@ -71,12 +71,12 @@ func (c *judgeCatalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	)
 }
 
-func (c *judgeCatalog) requireRequests(t *testing.T, listed bool, asked ...string) {
+func (c *judgeCatalog) requireRequests(t *testing.T, asked ...string) {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.listed != listed || !slices.Equal(c.asked, asked) {
-		t.Fatalf("catalog queried = %v, judges asked = %q, want %v and %q", c.listed, c.asked, listed, asked)
+	if c.listed || !slices.Equal(c.asked, asked) {
+		t.Fatalf("catalog queried = %v, judges asked = %q, want no catalog query and %q", c.listed, c.asked, asked)
 	}
 }
 
@@ -124,7 +124,7 @@ func TestJudgeUsesPresetSmolBeforeItsFallbacks(t *testing.T) {
 	if err != nil || got.Model != "local/preset" || !strings.HasPrefix(got.Fallback, openRouterJudge+":") {
 		t.Fatalf("preset answer = %+v, %v", got, err)
 	}
-	catalog.requireRequests(t, false, "preset")
+	catalog.requireRequests(t, "preset")
 }
 
 func TestDeciderDeclinesWithoutAnOfferedSmol(t *testing.T) {
@@ -137,7 +137,7 @@ func TestDeciderDeclinesWithoutAnOfferedSmol(t *testing.T) {
 	if err != nil || got.Allow || got.Scores != nil || got.By != "decider:openrouter/typesafe/jev-1.14" {
 		t.Fatalf("exhausted decision = %+v, %v", got, err)
 	}
-	catalog.requireRequests(t, false)
+	catalog.requireRequests(t)
 }
 
 var errJudgeInterrupted = errors.New("judge interrupted")
@@ -170,7 +170,7 @@ func requireInterruptedJudges(t *testing.T, err error, catalog *judgeCatalog) {
 	if !errors.Is(err, errJudgeInterrupted) {
 		t.Fatalf("lost parent cause: %v", err)
 	}
-	catalog.requireRequests(t, false, "preset")
+	catalog.requireRequests(t, "preset")
 }
 
 func requireExhaustedJudges(t *testing.T, err error, catalog *judgeCatalog) {
@@ -178,7 +178,7 @@ func requireExhaustedJudges(t *testing.T, err error, catalog *judgeCatalog) {
 	if httpErr, ok := errors.AsType[*model.HTTPError](err); !ok || httpErr.Status != http.StatusNotFound {
 		t.Fatalf("lost provider error: %v", err)
 	}
-	catalog.requireRequests(t, false, "preset", "PRIMARY", "chosen", "second", "first", "unused")
+	catalog.requireRequests(t, "preset", "PRIMARY", "chosen", "second", "first", "unused")
 }
 
 func askJudge(t *testing.T, ctx context.Context, j *judges, override string) (decide.Result, error) {
@@ -209,7 +209,7 @@ func TestLiveDecisionSettingsRespectJudgeOverridesAndAutoReset(t *testing.T) {
 		t.Fatalf("per-call judge = %+v, %v", result, err)
 	}
 	requireChosenDecision(t, decider, "local/updated")
-	catalog.requireRequests(t, false, "chosen", "chosen", "override", "updated", "updated")
+	catalog.requireRequests(t, "chosen", "chosen", "override", "updated", "updated")
 }
 
 func decisionRPC(t *testing.T, host *agent.Host) *rpc.Conn {
@@ -255,7 +255,7 @@ func TestDecisionCheckProbesOnlyTheNamedModel(t *testing.T) {
 	if result.OK || result.Error == nil {
 		t.Fatalf("missing model reported ready: %+v", result)
 	}
-	catalog.requireRequests(t, false, "probe", "missing")
+	catalog.requireRequests(t, "probe", "missing")
 }
 
 func requireChosenDecision(t *testing.T, decider agent.Decider, want string) {

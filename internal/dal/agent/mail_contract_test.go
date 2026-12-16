@@ -199,10 +199,10 @@ func expectMailAdvanceErr(t *testing.T, thread *Thread, turnID string, hop uint8
 	}
 }
 
-func mustMailAdvance(t *testing.T, thread *Thread, turnID string, hop uint8) {
+func mustMailAdvance(t *testing.T, thread *Thread, hop uint8) {
 	t.Helper()
-	if err := thread.MailAdvanceHop(t.Context(), turnID, hop); err != nil {
-		t.Fatalf("MailAdvanceHop(%s, %d): %v", turnID, hop, err)
+	if err := thread.MailAdvanceHop(t.Context(), "turn-1", hop); err != nil {
+		t.Fatalf("MailAdvanceHop(%s, %d): %v", "turn-1", hop, err)
 	}
 }
 
@@ -214,13 +214,13 @@ func TestMailAdvanceHopBoundTurn(t *testing.T) {
 	if first.Hop != 1 {
 		t.Fatalf("first post hop = %d, want 1", first.Hop)
 	}
-	mustMailAdvance(t, sender, "turn-1", 3)
+	mustMailAdvance(t, sender, 3)
 	second := mustMailOut(t, sender, MailOutRequest{OriginTurnID: "turn-1", OperationID: "call-2", Text: "two", To: to})
 	if second.Hop != 4 {
 		t.Fatalf("post hop after advance to 3 = %d, want 4", second.Hop)
 	}
-	mustMailAdvance(t, sender, "turn-1", 2)
-	mustMailAdvance(t, sender, "turn-1", 3)
+	mustMailAdvance(t, sender, 2)
+	mustMailAdvance(t, sender, 3)
 	third := mustMailOut(t, sender, MailOutRequest{OriginTurnID: "turn-1", OperationID: "call-3", Text: "three", To: to})
 	if third.Hop != 4 {
 		t.Fatalf("post hop after a lower advance = %d, want 4", third.Hop)
@@ -238,13 +238,13 @@ func TestMailAdvanceHopBoundTurn(t *testing.T) {
 func TestMailHopLimit(t *testing.T) {
 	sender, recipient := postTestThreads(t, newHarness(t))
 	to := recipientAddress(t, recipient)
-	mustMailAdvance(t, sender, "turn-1", 7)
+	mustMailAdvance(t, sender, 7)
 	last := mustMailOut(t, sender, MailOutRequest{OriginTurnID: "turn-1", OperationID: "call-1", Text: "at the limit", To: to})
 	if last.Hop != 8 {
 		t.Fatalf("post hop after advance to 7 = %d, want 8", last.Hop)
 	}
 	expectMailAdvanceErr(t, sender, "turn-1", 9, "post: hop limit is 8")
-	mustMailAdvance(t, sender, "turn-1", 8)
+	mustMailAdvance(t, sender, 8)
 	expectMailOutErr(t, sender, MailOutRequest{
 		OriginTurnID: "turn-1", OperationID: "call-2", Text: "over the limit", To: to,
 	}, "post: hop limit is 8", "post above hop 8")

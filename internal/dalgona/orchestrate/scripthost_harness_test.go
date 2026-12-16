@@ -57,8 +57,8 @@ func quoted(text string) string {
 
 const doneFrame = `{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":5,"output_tokens":2}}}`
 
-func textReply(body string) modelReply {
-	delta := `{"type":"response.output_text.delta","output_index":0,"delta":` + quoted(body) + `}`
+func textReply() modelReply {
+	delta := `{"type":"response.output_text.delta","output_index":0,"delta":` + quoted("done") + `}`
 	return modelReply{body: frame("response.output_text.delta", delta) + frame("response.completed", doneFrame)}
 }
 
@@ -113,7 +113,7 @@ func (f *fakeModel) next(body []byte) modelReply {
 		return routed[index]
 	}
 	if len(f.queue) == 0 {
-		return textReply("done")
+		return textReply()
 	}
 	head := f.queue[0]
 	f.queue = f.queue[1:]

@@ -16,7 +16,7 @@ func TestSearchExcludesStoredBlobText(t *testing.T) {
 	ref := `{"blob":` + strconv.Quote(digest) + `,"bytes":` + strconv.Itoa(len(body)) + `}`
 	appendRaw(t, store, "blob", []byte(`{"type":"user.message","item_id":"u","turn_id":"t","text":"","text_blob":`+ref+`,"kind":"prompt"}`))
 	appendRaw(t, store, "inline", searchUser(body))
-	requireSearchEqualsOracle(t, store, "needle")
+	requireSearchEqualsOracle(t, store)
 }
 
 func TestSearchCapsMatchingThreads(t *testing.T) {

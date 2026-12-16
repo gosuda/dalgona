@@ -254,7 +254,7 @@ func runDescendantRow(t *testing.T, local *Local, dir string, row descendantRow)
 	record := filepath.Join(scratch, "record")
 	started := time.Now()
 	startTestProcess(t, local, ProcessSpec{ID: "desc-" + row.name, Argv: []string{"sh", "-c", row.script, "_", ready, record}, Dir: dir, Sandbox: Sandbox{Mode: SandboxOff}})
-	state := waitForBoundedExit(t, local, "desc-"+row.name, descendantExitBound)
+	state := waitForBoundedExit(t, local, "desc-"+row.name)
 	elapsed := time.Since(started)
 	if state.Exit.Code != row.code {
 		t.Fatalf("exit = %+v, want code %d", state.Exit, row.code)
@@ -297,7 +297,7 @@ func runDescendantCleanExit(t *testing.T, local *Local, dir string) {
 		id := "desc-clean-" + strconv.Itoa(attempt)
 		started := time.Now()
 		startTestProcess(t, local, ProcessSpec{ID: id, Argv: []string{"sh", "-c", "true"}, Dir: dir, Sandbox: Sandbox{Mode: SandboxOff}})
-		state := waitForBoundedExit(t, local, id, descendantExitBound)
+		state := waitForBoundedExit(t, local, id)
 		if state.Exit.Code != 0 {
 			t.Fatalf("exit = %+v, want code 0", state.Exit)
 		}
@@ -316,7 +316,7 @@ func runDescendantCanceledLeader(t *testing.T, local *Local, dir string) {
 	if err := local.Signal(t.Context(), id, SignalTerm); err != nil {
 		t.Fatal(err)
 	}
-	state := waitForBoundedExit(t, local, id, descendantExitBound)
+	state := waitForBoundedExit(t, local, id)
 	if state.Exit.Code == 0 || state.Exit.Signal == "" {
 		t.Fatalf("canceled exit = %+v, want a signal", state.Exit)
 	}
@@ -332,22 +332,22 @@ func runDescendantCanceledLeader(t *testing.T, local *Local, dir string) {
 func runDescendantSetupFailure(t *testing.T, local *Local, dir string) {
 	t.Helper()
 	startTestProcess(t, local, ProcessSpec{ID: "desc-setup", Argv: []string{"dalgona-missing-command-for-test"}, Dir: dir, Sandbox: Sandbox{Mode: SandboxOff}})
-	state := waitForBoundedExit(t, local, "desc-setup", descendantExitBound)
+	state := waitForBoundedExit(t, local, "desc-setup")
 	if state.Exit.Code != 1 {
 		t.Fatalf("setup failure exit = %+v, want code 1", state.Exit)
 	}
 }
 
-func waitForBoundedExit(t *testing.T, local *Local, id string, limit time.Duration) Output {
+func waitForBoundedExit(t *testing.T, local *Local, id string) Output {
 	t.Helper()
-	deadline := time.Now().Add(limit)
+	deadline := time.Now().Add(descendantExitBound)
 	for {
 		state, err := local.Read(context.Background(), id, 0)
 		if err == nil && state.Exit != nil {
 			return state
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("run %s did not exit within %s", id, limit)
+			t.Fatalf("run %s did not exit within %s", id, descendantExitBound)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -764,7 +764,7 @@ func TestLocal_startAcceptsNormalID(t *testing.T) {
 	if !equalDirNames(entries, []string{"same"}) {
 		t.Fatalf("runs directory = %q, want [same]", entries)
 	}
-	state := waitForBoundedExit(t, local, "same", descendantExitBound)
+	state := waitForBoundedExit(t, local, "same")
 	if state.Exit == nil || state.Exit.Code != 0 {
 		t.Fatalf("exit = %+v, want code 0", state.Exit)
 	}

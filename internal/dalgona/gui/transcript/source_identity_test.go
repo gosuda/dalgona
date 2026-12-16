@@ -14,7 +14,7 @@ import (
 func TestSettledPatchReadsReplacementReferenceAtSameRevision(t *testing.T) {
 	tr := &Transcript{loader: newLoader()}
 	p := newPane(prepareThread)
-	item := loaderItem("u1", "i1", "changes", 10)
+	item := loaderItem("i1", "changes", 10)
 	r := &row{entry: Entry{Thread: prepareThread, Kind: KindFileChange, Item: item}, pres: Presentation{Mode: ModeFull}}
 	tr.loader.begin(state.Snapshot{}.View())
 	tr.prepareRow(p, r)
@@ -33,7 +33,7 @@ func TestSettledPatchReadsReplacementReferenceAtSameRevision(t *testing.T) {
 func TestSettledMessageReplacesBodyWhenSnapshotReusesContentID(t *testing.T) {
 	tr := &Transcript{loader: newLoader()}
 	p := newPane(prepareThread)
-	item := loaderItem("u1", "i1", "text", 3)
+	item := loaderItem("i1", "text", 3)
 	r := &row{entry: Entry{Thread: prepareThread, Kind: KindAssistant, Item: item}, pres: Presentation{Mode: ModeFull}}
 	ref := &item.Header.Contents[0]
 	for _, text := range []string{"old", "new", "new text"} {

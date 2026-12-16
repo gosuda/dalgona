@@ -45,10 +45,10 @@ func testPresetConfig(h *harness) {
 	}
 }
 
-func assertResolvedRoles(t *testing.T, host *Host, threadID, fallback string, want map[string]string) {
+func assertResolvedRoles(t *testing.T, host *Host, threadID string, want map[string]string) {
 	t.Helper()
 	for _, role := range []string{"default", "slow", "smol", "advisor"} {
-		got, err := host.ResolveRoleForThread(t.Context(), threadID, role, fallback)
+		got, err := host.ResolveRoleForThread(t.Context(), threadID, role, "openai/gpt-test")
 		if err != nil {
 			t.Fatalf("ResolveRoleForThread(%q, %q): %v", threadID, role, err)
 		}
@@ -85,7 +85,7 @@ func TestThreadPresetAndRoleBranchIsolationAcrossForkRevertAndResume(t *testing.
 		"smol":    "openai/gpt-focus-smol",
 		"advisor": "openai/adv-branch-a",
 	}
-	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", wantA)
+	assertResolvedRoles(t, h.host, thread.ID(), wantA)
 
 	assertBranchBRevertAndSwitch(t, h, thread, branchATurn)
 	assertBranchForkAndResume(t, h, thread, branchATurn, wantA)
@@ -96,7 +96,7 @@ func assertBranchBRevertAndSwitch(t *testing.T, h *harness, thread *Thread, bran
 	if err := thread.Revert(t.Context(), branchATurn); err != nil {
 		t.Fatalf("Revert: %v", err)
 	}
-	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", map[string]string{
+	assertResolvedRoles(t, h.host, thread.ID(), map[string]string{
 		"default": "openai/gpt-test",
 		"slow":    "openai/gpt-6.3-astra",
 		"smol":    "openai/gpt-6-luna",
@@ -110,7 +110,7 @@ func assertBranchBRevertAndSwitch(t *testing.T, h *harness, thread *Thread, bran
 	}
 	h.submit(thread, "turn three on branch B")
 	h.waitIdle(thread)
-	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", map[string]string{
+	assertResolvedRoles(t, h.host, thread.ID(), map[string]string{
 		"default": "openai/gpt-6-luna",
 		"slow":    "openai/gpt-speed-slow",
 		"smol":    "openai/smol-branch-b",
@@ -123,13 +123,13 @@ func assertBranchBRevertAndSwitch(t *testing.T, h *harness, thread *Thread, bran
 
 func assertBranchForkAndResume(t *testing.T, h *harness, thread *Thread, branchATurn string, wantA map[string]string) {
 	t.Helper()
-	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", wantA)
+	assertResolvedRoles(t, h.host, thread.ID(), wantA)
 	forked, err := thread.Fork(t.Context(), branchATurn)
 	if err != nil {
 		t.Fatalf("Fork: %v", err)
 	}
 	defer closeThread(t, forked)
-	assertResolvedRoles(t, h.host, forked.ID(), "openai/gpt-test", wantA)
+	assertResolvedRoles(t, h.host, forked.ID(), wantA)
 	if err = forked.SetRole(t.Context(), RoleOverride{Role: "advisor", Model: "openai/adv-fork", Effort: "medium", Operation: "op-adv-fork"}); err != nil {
 		t.Fatalf("fork SetRole: %v", err)
 	}
@@ -141,10 +141,10 @@ func assertBranchForkAndResume(t *testing.T, h *harness, thread *Thread, branchA
 	}
 	id := thread.ID()
 	closeThread(t, thread)
-	assertResolvedRoles(t, h.host, id, "openai/gpt-test", wantA)
+	assertResolvedRoles(t, h.host, id, wantA)
 	resumed := resumeOrFail(t, h.host, id)
 	defer closeThread(t, resumed)
-	assertResolvedRoles(t, h.host, resumed.ID(), "openai/gpt-test", wantA)
+	assertResolvedRoles(t, h.host, resumed.ID(), wantA)
 }
 
 func TestResetRestoresInheritedWithoutMutatingRunningTurn(t *testing.T) {
@@ -204,7 +204,7 @@ func TestResolveRoleForThreadPrecedenceAndValidation(t *testing.T) {
 	})
 	thread := h.start()
 
-	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", map[string]string{
+	assertResolvedRoles(t, h.host, thread.ID(), map[string]string{
 		"default": "openai/gpt-6.1-sol",
 		"slow":    "openai/global-slow",
 		"smol":    "openai/gpt-calm-smol",
@@ -469,7 +469,7 @@ func TestEffectiveSettingsAndDefaultRoleFollowSequenceOrder(t *testing.T) {
 		t.Fatalf("request 0 model = %v, want gpt-5", got)
 	}
 	assertDefaultModelAndSettings(t, h, thread, "openai/gpt-5", config.ReasoningHigh)
-	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", map[string]string{
+	assertResolvedRoles(t, h.host, thread.ID(), map[string]string{
 		"default": "openai/gpt-5",
 		"slow":    "openai/gpt-focus-slow",
 		"smol":    "openai/gpt-focus-smol",

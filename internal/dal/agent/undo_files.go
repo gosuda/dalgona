@@ -93,7 +93,7 @@ func (a *actor) beginUndo(reserve bool) undoStart {
 }
 
 func (t *Thread) endUndo() {
-	if err := t.do(context.Background(), func(a *actor) { a.undoing = false }); err != nil {
+	if err := t.do(func(a *actor) { a.undoing = false }); err != nil {
 		t.host.log.Debug("agent: clear undo reservation after close", "thread", t.id)
 	}
 }

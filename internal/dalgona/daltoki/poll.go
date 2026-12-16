@@ -222,7 +222,7 @@ func (p *Poller) newScan(cursor PollCursor, found bool) *scanState {
 func (p *Poller) runTargets(ctx context.Context, state *scanState, resume scanTarget) (bool, error) {
 	for _, target := range p.scanOrder(resume) {
 		if !state.budgetLeft() {
-			state.cursor.NextURL = p.continuationURL(ctx, state, target)
+			state.cursor.NextURL = p.continuationURL(state, target)
 			return false, nil
 		}
 		done, err := p.runPhase(ctx, state, target)
@@ -289,7 +289,7 @@ func (p *Poller) targetsForRepo(resume scanTarget, r github.Repository) []scanTa
 	}
 }
 
-func (p *Poller) continuationURL(ctx context.Context, state *scanState, target scanTarget) string {
+func (p *Poller) continuationURL(state *scanState, target scanTarget) string {
 	if state.cursor.NextURL != "" && !isContinuation(state.cursor.NextURL) {
 		return state.cursor.NextURL
 	}

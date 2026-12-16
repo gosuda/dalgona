@@ -381,14 +381,14 @@ func fillStore(store *Store, count int) {
 	}
 }
 
-func requireEdgeStarts(t *testing.T, store *Store, path string, want ...uint64) {
+func requireEdgeStarts(t *testing.T, store *Store, want ...uint64) {
 	t.Helper()
-	got := make([]uint64, 0, len(store.edges[path]))
-	for _, edge := range store.edges[path] {
+	got := make([]uint64, 0, len(store.edges["f.txt"]))
+	for _, edge := range store.edges["f.txt"] {
 		got = append(got, edge.FromRevision)
 	}
 	if !slices.Equal(got, want) {
-		t.Fatalf("%s keeps edges that start at %v, want %v", path, got, want)
+		t.Fatalf("%s keeps edges that start at %v, want %v", "f.txt", got, want)
 	}
 }
 
@@ -399,15 +399,15 @@ func TestEvictionDropsChainEdgesNoEntryCanUse(t *testing.T) {
 	middle := store.Record("f.txt", first, second, []Splice{{Start: 0, End: 1, Inserted: 1}})
 	store.Record("f.txt", second, third, []Splice{{Start: 1, End: 2, Inserted: 1}})
 	fillStore(store, maxEntries-3)
-	requireEdgeStarts(t, store, "f.txt", 1, 2)
+	requireEdgeStarts(t, store, 1, 2)
 	fillStore(store, 1)
-	requireEdgeStarts(t, store, "f.txt", 2)
+	requireEdgeStarts(t, store, 2)
 	span, err := store.ResolveSpan(middle, "f.txt", third, Span{Start: 0, End: 1})
 	if err != nil || span != (Span{Start: 0, End: 1}) {
 		t.Fatalf("retained reference maps to %+v, %v", span, err)
 	}
 	fillStore(store, 1)
-	requireEdgeStarts(t, store, "f.txt")
+	requireEdgeStarts(t, store)
 	if _, kept := store.edges["f.txt"]; kept {
 		t.Fatal("the store keeps an empty edge list for f.txt")
 	}
@@ -419,7 +419,7 @@ func TestEdgeOfAnEvictedSourceIsNotKept(t *testing.T) {
 	store.Put("f.txt", before, nil)
 	fillStore(store, maxEntries-1)
 	store.Record("f.txt", before, after, []Splice{{Start: 0, End: 1, Inserted: 1}})
-	requireEdgeStarts(t, store, "f.txt")
+	requireEdgeStarts(t, store)
 }
 
 func TestByteCeilingEvictsTheOldestEntryFirst(t *testing.T) {

@@ -30,7 +30,7 @@ func hookNotes(events []event.Seqd) []event.AdvisorNote {
 func TestToolResultHookContextReachesTheModel(t *testing.T) {
 	t.Parallel()
 	h := newHostHarness(t, withFormatHook(t))
-	h.model.push(toolCallReply("x", "exec", `{"command":"echo hi"}`), textReply("done"))
+	h.model.push(toolCallReply("x", "exec", `{"command":"echo hi"}`), textReply())
 	events := h.idle(h.run("run it"))
 	notes := hookNotes(events)
 	if len(notes) != 1 || notes[0].Advisor != "hook:fmt.star:check" || notes[0].Note != "checked exec x" || notes[0].Severity != "concern" || notes[0].Delivery != "steer" {
@@ -47,7 +47,7 @@ func TestToolResultHookContextReachesTheModel(t *testing.T) {
 func TestToolResultHookRunsForANestedCall(t *testing.T) {
 	t.Parallel()
 	h := newHostHarness(t, withFormatHook(t))
-	h.model.push(evalCallReply("tools.exec(command = \"echo hi\")"), textReply("done"))
+	h.model.push(evalCallReply("tools.exec(command = \"echo hi\")"), textReply())
 	notes := hookNotes(h.idle(h.run("run the cell")))
 	texts := make([]string, len(notes))
 	for i, note := range notes {

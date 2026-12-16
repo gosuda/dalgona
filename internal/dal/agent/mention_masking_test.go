@@ -3,7 +3,6 @@ package agent
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
@@ -21,7 +20,7 @@ func TestMaskedModelMentionOmittedFromJournalAndRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newHarness(t, func(h *harness) { h.cfg.Auth = store })
-	h.host.cacheModels("openai", []model.Model{{ID: secret}, {ID: "hidden-model"}, {ID: "public-model"}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: secret}, {ID: "hidden-model"}, {ID: "public-model"}})
 	thread := h.start()
 	h.submit(thread, "compare @openai/private-model-42 @openai/hidden-model @openai/public-model")
 	h.waitIdle(thread)

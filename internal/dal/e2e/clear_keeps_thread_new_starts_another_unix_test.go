@@ -56,7 +56,7 @@ func TestClearKeepsThreadNewStartsAnother(t *testing.T) {
 func threadStep(t *testing.T, s *ptySession, input, want string) {
 	t.Helper()
 	if input == "" {
-		s.waitSettled(t, 500*time.Millisecond, ptyWaitTimeout)
+		s.waitSettled(t, 500*time.Millisecond)
 	}
 	history, screen, _ := s.snapshot()
 	count := strings.Count(history+screen, want)
@@ -64,7 +64,7 @@ func threadStep(t *testing.T, s *ptySession, input, want string) {
 	s.waitUntil(t, want, ptyWaitTimeout, func(history, screen, _ string) bool {
 		return strings.Count(history+screen, want) > count
 	})
-	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	s.waitSettled(t, ptySettleQuiet)
 }
 
 func threadJournal(t *testing.T, home, id string, want ...string) []byte {

@@ -3,7 +3,6 @@ package agent
 import (
 	"strings"
 	"testing"
-	"time"
 
 	model "github.com/gosuda/dalgona/llm"
 )
@@ -11,7 +10,7 @@ import (
 func TestMentionExcludesEffortsChildCannotSave(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withCatalog(t))
-	h.host.cacheModels("openai", []model.Model{{ID: "child", Efforts: []string{"high", "turbo"}}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "child", Efforts: []string{"high", "turbo"}}})
 	thread := h.start()
 	h.submit(thread, "compare @openai/child:turbo and @openai/child:high")
 	h.waitIdle(thread)

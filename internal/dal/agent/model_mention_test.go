@@ -4,7 +4,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
@@ -41,7 +40,7 @@ func effortCatalog(h *harness) {
 	h.host.cacheModels("openai", []model.Model{
 		{ID: "gpt-test"},
 		{ID: "gpt-child", Efforts: []string{"low", "high"}},
-	}, time.Time{})
+	})
 }
 
 func TestModelMentionNamesModelOnceAndKeepsThreadModel(t *testing.T) {

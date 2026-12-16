@@ -2,7 +2,6 @@ package agent
 
 import (
 	"testing"
-	"time"
 
 	model "github.com/gosuda/dalgona/llm"
 )
@@ -18,7 +17,7 @@ func TestRecoveredYieldSurvivesChildModelRemoval(t *testing.T) {
 	if result, err := parent.spawnChild(t.Context(), "work-0", req); err != nil || !result.OK {
 		t.Fatalf("initial task = %+v, %v", result, err)
 	}
-	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test"}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test"}})
 	assertTaskModelRejected(t, parent, req.Model, "not in the model catalog")
 	result, err := parent.spawnChild(t.Context(), "work-0", req)
 	if err != nil || !result.OK || string(result.Output) != `{"data":"recorded"}` {

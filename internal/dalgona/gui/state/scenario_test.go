@@ -1134,8 +1134,8 @@ func TestRetryWaitShowsItsRemainingTimeUntilAZeroWaitClearsIt(t *testing.T) {
 		if turn := wait("0"); turn.RetryWait != 0 || !turn.RetryWaitAt.IsZero() {
 			t.Fatalf("a zero wait left %v from %v, want no wait", turn.RetryWait, turn.RetryWaitAt)
 		}
-		expectResyncs(t, p, "well-formed waits", 0, 0)
+		expectResyncs(t, p, "well-formed waits", 0)
 		p.event(link, "t1", methodRetryWait, jsontext.Value(`{"threadId":"t1","turnId":"turn-1","remainingMs":"soon"}`))
-		expectResyncs(t, p, "a wait that is not a number", 1, 0)
+		expectResyncs(t, p, "a wait that is not a number", 1)
 	})
 }

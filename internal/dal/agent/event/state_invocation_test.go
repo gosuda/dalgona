@@ -45,10 +45,10 @@ func foldInvSettle(identity string) event.HashlineInvocationSettled {
 	return event.HashlineInvocationSettled{Identity: identity, OK: true, Output: "applied\n"}
 }
 
-func foldInvOpen(turn string, calls ...string) []event.Event {
-	events := []event.Event{event.TurnStarted{TurnID: turn}, foldInvAssistant(turn, calls...)}
+func foldInvOpen(calls ...string) []event.Event {
+	events := []event.Event{event.TurnStarted{TurnID: foldInvTurn}, foldInvAssistant(foldInvTurn, calls...)}
 	for _, call := range calls {
-		events = append(events, foldInvStart(turn, call))
+		events = append(events, foldInvStart(foldInvTurn, call))
 	}
 	return events
 }
@@ -71,7 +71,7 @@ func foldInvCheck(t *testing.T, state event.State, label, identity string, want 
 
 func TestFoldInvocationIndexesBothRecords(t *testing.T) {
 	t.Parallel()
-	journal := foldInvOpen(foldInvTurn, "c1")
+	journal := foldInvOpen("c1")
 	journal = append(journal, foldInvBegin(foldInvTurn, "c1", foldInvIDA, foldInvPrintA))
 	want := event.InvocationState{CallID: "c1", TurnID: foldInvTurn, Fingerprint: foldInvPrintA, StartedSeq: uint64(len(journal))}
 	state := foldInvMust(t, journal...)
@@ -188,7 +188,7 @@ func TestFoldInvocationRulesRejectIllegalRecords(t *testing.T) {
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			prefix := foldInvOpen(foldInvTurn, "c1", "c2")
+			prefix := foldInvOpen("c1", "c2")
 			last := len(test.bad) - 1
 			state := foldInvMust(t, slices.Concat(prefix, test.bad[:last])...)
 			seq := uint64(len(prefix) + last + 1)
@@ -202,7 +202,7 @@ func TestFoldInvocationRulesRejectIllegalRecords(t *testing.T) {
 
 func TestFoldInvocationFailureKeepsTheLastGoodState(t *testing.T) {
 	t.Parallel()
-	journal := slices.Concat(foldInvOpen(foldInvTurn, "c1"), []event.Event{foldInvBegin(foldInvTurn, "c1", foldInvIDA, foldInvPrintA)})
+	journal := slices.Concat(foldInvOpen("c1"), []event.Event{foldInvBegin(foldInvTurn, "c1", foldInvIDA, foldInvPrintA)})
 	state := foldInvMust(t, journal...)
 	seq := uint64(len(journal)) + 1
 	second := state.Clone()
@@ -230,7 +230,7 @@ func TestFoldInvocationFailureKeepsTheLastGoodState(t *testing.T) {
 
 func TestFoldInvocationAcceptsBothCrashShapes(t *testing.T) {
 	t.Parallel()
-	started := slices.Concat(foldInvOpen(foldInvTurn, "c1"), []event.Event{foldInvBegin(foldInvTurn, "c1", foldInvIDA, foldInvPrintA)})
+	started := slices.Concat(foldInvOpen("c1"), []event.Event{foldInvBegin(foldInvTurn, "c1", foldInvIDA, foldInvPrintA)})
 	t.Run("started record without a settled record", func(t *testing.T) {
 		t.Parallel()
 		foldInvInterruptedCall(t, started)
@@ -317,7 +317,7 @@ func TestFoldInvocationKeysEachCallByIdentity(t *testing.T) {
 
 func TestFoldInvocationDoesNotMutateInput(t *testing.T) {
 	t.Parallel()
-	open := foldInvOpen(foldInvTurn, "c1")
+	open := foldInvOpen("c1")
 	running := foldInvMust(t, open...)
 	started, err := event.Fold(running, uint64(len(open))+1, foldInvBegin(foldInvTurn, "c1", foldInvIDA, foldInvPrintA))
 	if err != nil {
@@ -340,7 +340,7 @@ func TestFoldInvocationDoesNotMutateInput(t *testing.T) {
 
 func TestFoldWithoutInvocationRecordsLeavesInvocationStateEmpty(t *testing.T) {
 	t.Parallel()
-	open := foldInvOpen(foldInvTurn, "c1")
+	open := foldInvOpen("c1")
 	running := foldInvMust(t, open...)
 	if running.Invocations != nil || running.InFlight["c1"].Invocation != "" {
 		t.Fatalf("a journal without invocation records produced %+v, %+v", running.Invocations, running.InFlight["c1"])
@@ -391,7 +391,7 @@ func foldInvRandomJournal(r *rand.Rand, calls int) ([]event.Event, map[string]ev
 		scripts := foldInvScripts()
 		live[i] = foldInvLive{call: names[i], identity: "thread/0/turn-1/req-1/" + names[i], steps: scripts[r.IntN(len(scripts))]}
 	}
-	events := foldInvOpen(foldInvTurn, names...)
+	events := foldInvOpen(names...)
 	model := make(map[string]event.InvocationState)
 	for len(live) > 0 {
 		pick := r.IntN(len(live))

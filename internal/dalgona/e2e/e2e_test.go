@@ -46,7 +46,7 @@ func newStub(t *testing.T, script llmstub.Script, record *bytes.Buffer) *httptes
 	return server
 }
 
-func postChat(t *testing.T, server *httptest.Server, body string) (int, string) {
+func postChat(t *testing.T, server *httptest.Server, body string) int {
 	t.Helper()
 	request, err := http.NewRequest("POST", server.URL+"/v1/chat/completions", strings.NewReader(body))
 	if err != nil {
@@ -59,11 +59,11 @@ func postChat(t *testing.T, server *httptest.Server, body string) (int, string) 
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
+	_, err = io.Copy(io.Discard, response.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response.StatusCode, string(data)
+	return response.StatusCode
 }
 
 func recordedTurns(t *testing.T, record *bytes.Buffer) []string {
@@ -139,7 +139,7 @@ func TestLiveScriptRoutesScriptedRequests(t *testing.T) {
 			t.Parallel()
 			var record bytes.Buffer
 			server := newStub(t, script, &record)
-			code, _ := postChat(t, server, tc.body)
+			code := postChat(t, server, tc.body)
 			if code != tc.code {
 				t.Fatalf("status = %d, want %d", code, tc.code)
 			}
@@ -227,7 +227,7 @@ func TestLiveEditReviewContinuationKeepsJudgeRouting(t *testing.T) {
 	for _, tc := range cases {
 		var record bytes.Buffer
 		server := newStub(t, script, &record)
-		code, _ := postChat(t, server, tc.body)
+		code := postChat(t, server, tc.body)
 		if code != 200 {
 			t.Fatalf("routed request status = %d, want 200", code)
 		}
@@ -237,7 +237,7 @@ func TestLiveEditReviewContinuationKeepsJudgeRouting(t *testing.T) {
 	}
 	var record bytes.Buffer
 	server := newStub(t, script, &record)
-	code, _ := postChat(t, server, `{"messages":[{"role":"user","content":"unrelated feedback"}]}`)
+	code := postChat(t, server, `{"messages":[{"role":"user","content":"unrelated feedback"}]}`)
 	if code != 400 {
 		t.Fatalf("unrelated feedback status = %d, want 400", code)
 	}
@@ -291,7 +291,7 @@ func routeRatchetTurn(t *testing.T, script llmstub.Script, tc ratchetRoute) {
 	t.Helper()
 	var record bytes.Buffer
 	server := newStub(t, script, &record)
-	code, _ := postChat(t, server, tc.body)
+	code := postChat(t, server, tc.body)
 	if code != 200 {
 		t.Fatalf("routed request status = %d, want 200", code)
 	}

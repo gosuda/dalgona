@@ -2,7 +2,6 @@ package agent
 
 import (
 	"testing"
-	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
 	model "github.com/gosuda/dalgona/llm"
@@ -20,7 +19,7 @@ func TestAutomaticMailNeverJudgesPeerText(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			judge := &effortJudge{answers: []string{"low", "xhigh"}}
 			h := newHarness(t, judge.configure, func(h *harness) { h.cfg.Config.Reasoning = config.ReasoningAuto })
-			h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", CacheSafeEffort: true, Efforts: []string{"max", "low", "medium", "xhigh"}}}, time.Time{})
+			h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", CacheSafeEffort: true, Efforts: []string{"max", "low", "medium", "xhigh"}}})
 			thread := h.start()
 			prior := len(tc.want) - 1
 			if prior != 0 {

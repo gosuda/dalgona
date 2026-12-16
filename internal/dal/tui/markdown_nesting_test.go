@@ -53,13 +53,13 @@ func TestMarkdownNestingOnlyFlattensOffendingBlock(t *testing.T) {
 
 func TestNestedMarkdownStreamKeepsCommittedRows(t *testing.T) {
 	m := answerThread(t)
-	m, _ = drive(t, m, agentDelta("a1", "**finished**\n\n"))
+	m, _ = drive(t, m, agentDelta("**finished**\n\n"))
 	index := entryIndex(m, "block:", "finished")
 	if index < 0 {
 		t.Fatal("first block not committed")
 	}
 	first := m.out.entries[index].text
-	m, _ = drive(t, m, agentDelta("a1", strings.Repeat(">", 33)+"**literal**\n\ntail\n"))
+	m, _ = drive(t, m, agentDelta(strings.Repeat(">", 33)+"**literal**\n\ntail\n"))
 	if entryCount(m, "finished") != 1 || m.out.entries[index].text != first || entryIndex(m, "block:", "**literal**") <= index {
 		t.Fatal("nested tail rewrote or displaced finished text")
 	}

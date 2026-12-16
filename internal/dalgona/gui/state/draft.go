@@ -187,20 +187,19 @@ func (m *machine) ready(ep *endpointState, ts *threadState) bool {
 	return ep.live && ts.proj != nil && ts.proj.activeTurn == "" && ts.starting == "" && !m.busy(ts.key)
 }
 
-func (m *machine) dropFollowUp(key DraftKey, id uint64) (FollowUp, bool) {
+func (m *machine) dropFollowUp(key DraftKey, id uint64) {
 	queue := m.queues[key]
 	at := slices.IndexFunc(queue, func(f FollowUp) bool { return f.ID == id })
 	if at < 0 {
-		return FollowUp{}, false
+		return
 	}
-	removed := queue[at]
+
 	queue = slices.Delete(slices.Clone(queue), at, at+1)
 	if len(queue) == 0 {
 		delete(m.queues, key)
 	} else {
 		m.queues[key] = queue
 	}
-	return removed, true
 }
 
 func (m *machine) notify(n Notice) {

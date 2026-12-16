@@ -53,7 +53,7 @@ func TestNegativeControl1_MidStreamFailureNeverSwitchesModelsOrReplaysSideEffect
 	seedSlots(host.Auth(), "primary", "sk-prim-slot-1", "sk-prim-slot-2")
 	seedSlots(host.Auth(), "fallback", "sk-fb-slot-1")
 
-	records := runSingleTurn(t, host, cwd, "primary/m1", "trigger tool then drop")
+	records := runSingleTurn(t, host, cwd, "trigger tool then drop")
 	assertNegativeControl1Outcome(t, records, primaryHits.Load(), fallbackHits.Load(), sideEffects.Load())
 }
 
@@ -133,7 +133,7 @@ func TestPreDeltaFallbackRotates401429529402ExpiredCleanly(t *testing.T) {
 	seedSlots(host.Auth(), "primary", "sk-slot-401", "sk-slot-429", "sk-slot-529", "sk-slot-402", "sk-slot-expired")
 	seedSlots(host.Auth(), "fallback", "sk-fb-good")
 
-	records := runSingleTurn(t, host, cwd, "primary/m1", "pre-delta failover")
+	records := runSingleTurn(t, host, cwd, "pre-delta failover")
 	assertPreDeltaFailoverOutcome(t, records, fallbackHits.Load(), &mu, &seenAuth)
 }
 
@@ -198,9 +198,9 @@ func seedSlots(store *auth.Store, provider string, keys ...string) {
 	}
 }
 
-func runSingleTurn(t *testing.T, host *agent.Host, cwd, modelID, prompt string) []event.Seqd {
+func runSingleTurn(t *testing.T, host *agent.Host, cwd, prompt string) []event.Seqd {
 	t.Helper()
-	thread, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: cwd, Model: modelID, Approval: config.ApprovalYolo})
+	thread, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: cwd, Model: "primary/m1", Approval: config.ApprovalYolo})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -545,14 +545,14 @@ func TestHostLivePresetUpdatesNextTurnAndLogsNotice(t *testing.T) {
 	seedSlots(host.Auth(), "fallback", "sk-f1")
 	seedSlots(host.Auth(), "defaultfb", "sk-f2")
 
-	rec1 := runSingleTurn(t, host, cwd, "primary/m1", "first")
+	rec1 := runSingleTurn(t, host, cwd, "first")
 	if got := lastAssistantText(rec1); got != "fb-one" {
 		t.Fatalf("initial preset text = %q, want fb-one", got)
 	}
 	if _, err := host.WriteCheckedSettings("", nil, config.SettingEdit{Key: "preset", Value: "two"}, config.SettingEdit{Key: "usage_reserve_pct", Value: 15}); err != nil {
 		t.Fatal(err)
 	}
-	rec2 := runSingleTurn(t, host, cwd, "primary/m1", "second")
+	rec2 := runSingleTurn(t, host, cwd, "second")
 	if got := lastAssistantText(rec2); got != "fb-two" {
 		t.Fatalf("live-updated preset text = %q, want fb-two", got)
 	}

@@ -535,7 +535,7 @@ func TestInvI8TickChangesOnlyFixedFields(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			out := new(recordedOutput)
-			run := startRecorded(100, 24, out)
+			run := startRecorded(100, out)
 			defer run.stop()
 			run.send(commandDone("seq 3"))
 			waitModel(t, run, "row printed and frame settled", func(m model) bool {

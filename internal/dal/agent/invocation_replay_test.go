@@ -87,8 +87,8 @@ func countOf[E event.Event](events []event.Seqd, callID func(E) string, id strin
 	return count
 }
 
-func startsOf(events []event.Seqd, id string) int {
-	return countOf(events, func(e event.ToolStarted) string { return e.CallID }, id)
+func startsOf(events []event.Seqd) int {
+	return countOf(events, func(e event.ToolStarted) string { return e.CallID }, "p1")
 }
 
 func approvalsOf(events []event.Seqd, id string) int {
@@ -176,8 +176,8 @@ func TestInBandDuplicateJoinsRunningOwner(t *testing.T) {
 	}
 	requireReplayOf(t, first.completed, second.completed)
 	events := h.events(thread.ID())
-	if approvalsOf(events, "p1") != 1 || startsOf(events, "p1") != 1 || h.read("n.txt") != "body" {
-		t.Fatalf("approvals %d, starts %d, file %q; want one owner execution", approvalsOf(events, "p1"), startsOf(events, "p1"), h.read("n.txt"))
+	if approvalsOf(events, "p1") != 1 || startsOf(events) != 1 || h.read("n.txt") != "body" {
+		t.Fatalf("approvals %d, starts %d, file %q; want one owner execution", approvalsOf(events, "p1"), startsOf(events), h.read("n.txt"))
 	}
 }
 

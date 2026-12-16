@@ -58,7 +58,7 @@ func TestAutoEffortRejectsMaxAndUndeclaredChoices(t *testing.T) {
 	t.Parallel()
 	judge := &effortJudge{answers: []string{"max", "xhigh", "low"}}
 	h := newHarness(t, judge.configure, withCatalog(t))
-	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", CacheSafeEffort: true, Efforts: []string{"minimal", "low", "medium", "max"}}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", CacheSafeEffort: true, Efforts: []string{"minimal", "low", "medium", "max"}}})
 	thread := h.start()
 	for range 3 {
 		submitEffort(t, thread, "sk-catalog-test-key-0001 "+strings.Repeat("x", 3000), "auto")
@@ -123,7 +123,7 @@ func TestAutoEffortWithoutCacheSupportRepicksOnlyAfterClear(t *testing.T) {
 	t.Parallel()
 	judge := &effortJudge{answers: []string{"high", "low"}}
 	h := newHarness(t, judge.configure)
-	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", Efforts: []string{"low", "high"}}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test", Efforts: []string{"low", "high"}}})
 	thread := h.start()
 	for i := range 3 {
 		if i == 2 {
@@ -225,7 +225,7 @@ func TestAutomaticYieldReminderDoesNotRejudgeChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newHarness(t, judge.configure, func(h *harness) { h.cfg.Auth = store })
-	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test"}, {ID: "gpt-6.1-sol", CacheSafeEffort: true, Efforts: []string{"low", "high"}}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test"}, {ID: "gpt-6.1-sol", CacheSafeEffort: true, Efforts: []string{"low", "high"}}})
 	h.model.route = newChildScript(map[string][]response{"inspect child": {text("finished"), yieldData("done", "1")}}).route
 	h.model.push(calls(call{id: "delegate", name: "task", args: `{"prompt":"inspect child","model":"openai/gpt-6.1-sol:auto"}`}), text("done"))
 	h.idleThread("delegate this")
@@ -239,7 +239,7 @@ func TestTaskMatchingReminderStillGetsJudgedAndNudged(t *testing.T) {
 	t.Parallel()
 	judge := &effortJudge{answers: []string{"high"}}
 	h := newHarness(t, judge.configure, withCatalog(t))
-	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test"}, {ID: "gpt-6.1-sol", CacheSafeEffort: true, Efforts: []string{"low", "high"}}}, time.Time{})
+	h.host.cacheModels("openai", []model.Model{{ID: "gpt-test"}, {ID: "gpt-6.1-sol", CacheSafeEffort: true, Efforts: []string{"low", "high"}}})
 	script := newChildScript(map[string][]response{yieldNudge: {text("finished"), yieldData("done", "1")}})
 	h.model.route = script.route
 	h.model.push(calls(call{id: "delegate", name: "task", args: `{"prompt":"` + yieldNudge + `","model":"openai/gpt-6.1-sol:auto"}`}), text("done"))

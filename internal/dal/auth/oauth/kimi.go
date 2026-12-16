@@ -50,10 +50,10 @@ func KimiHeaders() map[string]string {
 		"User-Agent":         "KimiCLI/" + kimiClientVersion,
 		"X-Msh-Platform":     kimiClientPlatform,
 		"X-Msh-Version":      kimiClientVersion,
-		"X-Msh-Device-Name":  sanitizeASCIIHeader(hostname, "unknown"),
-		"X-Msh-Device-Model": sanitizeASCIIHeader(kimiDeviceModel(), "unknown"),
-		"X-Msh-Os-Version":   sanitizeASCIIHeader(runtime.GOOS+"/"+runtime.GOARCH, "unknown"),
-		"X-Msh-Device-Id":    sanitizeASCIIHeader(kimiDeviceID(), "unknown"),
+		"X-Msh-Device-Name":  sanitizeASCIIHeader(hostname),
+		"X-Msh-Device-Model": sanitizeASCIIHeader(kimiDeviceModel()),
+		"X-Msh-Os-Version":   sanitizeASCIIHeader(runtime.GOOS + "/" + runtime.GOARCH),
+		"X-Msh-Device-Id":    sanitizeASCIIHeader(kimiDeviceID()),
 	}
 }
 
@@ -131,7 +131,7 @@ func mintKimiDeviceID() string {
 	return hex.EncodeToString(buf)
 }
 
-func sanitizeASCIIHeader(value, fallback string) string {
+func sanitizeASCIIHeader(value string) string {
 	var b strings.Builder
 	b.Grow(len(value))
 	for _, r := range value {
@@ -142,5 +142,5 @@ func sanitizeASCIIHeader(value, fallback string) string {
 	if trimmed := strings.TrimSpace(b.String()); trimmed != "" {
 		return trimmed
 	}
-	return fallback
+	return "unknown"
 }

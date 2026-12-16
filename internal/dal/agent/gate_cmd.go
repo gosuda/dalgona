@@ -108,7 +108,7 @@ func (w *worker) handleGateFailure(ctx context.Context, cmd string, exitCode int
 		return false, err
 	}
 	if w.gateAttempts >= maxGateAttempts {
-		msg, maskErr := w.t.host.mask(fmt.Sprintf("gate command %q failed after %d attempts (exit %d): %s", maskedCmd, w.gateAttempts, exitCode, singleLinePreview(maskedOutput, stubFirstLineLimit)))
+		msg, maskErr := w.t.host.mask(fmt.Sprintf("gate command %q failed after %d attempts (exit %d): %s", maskedCmd, w.gateAttempts, exitCode, singleLinePreview(maskedOutput)))
 		if maskErr != nil {
 			return false, maskErr
 		}

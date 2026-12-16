@@ -137,7 +137,7 @@ func TestRecoverExecMasksGrowingInlineBacking(t *testing.T) {
 		}
 	})
 	h.model.push(text("done"))
-	h.seed(execPrefix("c1", "true")...)
+	h.seed(execPrefix("true")...)
 	completed := completedOutputs(h.recoverSession())["c1"]
 	assertInlineMaskedPEM(t, completed, nil)
 	if completed.Recovered != recoveredReplay {

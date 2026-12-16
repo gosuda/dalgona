@@ -269,7 +269,7 @@ func TestRepeatedRequestIdentifierIsOneCardOnItsConnectionAndAnotherOnASecondEnd
 		first := p.request(local, p.next(local), "t1", "req-1")
 		again := p.request(local, p.next(local), "t1", "req-1")
 		other := p.request(box, p.next(box), "t1", "req-1")
-		expectResyncs(t, p, "a repeated request identifier", 0, 0)
+		expectResyncs(t, p, "a repeated request identifier", 0)
 		mine := onlyRequest(t, threadView(t, p, localThread))
 		theirs := onlyRequest(t, threadView(t, p, boxThread))
 		localKey, boxKey := RequestKey{Thread: localThread, Request: "req-1"}, RequestKey{Thread: boxThread, Request: "req-1"}

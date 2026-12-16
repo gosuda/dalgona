@@ -122,7 +122,7 @@ func TestProfileEditJournalsOneInvocationLifecycle(t *testing.T) {
 			t.Parallel()
 			h := newProfileHarness(t, test.style)
 			h.write("a.txt", threeLines)
-			events := h.runRounds(calls(readCall("r1", `{"path":"a.txt"}`)), calls(patchCall("p1", test.edit)))
+			events := h.runRounds(calls(readCall(`{"path":"a.txt"}`)), calls(patchCall("p1", test.edit)))
 			if completed := completedOutputs(events)["p1"]; !completed.OK || h.read("a.txt") != test.file {
 				t.Fatalf("completion = %+v, file %q; want ok and %q", completed, h.read("a.txt"), test.file)
 			}

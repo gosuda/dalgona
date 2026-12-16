@@ -68,7 +68,7 @@ func (r *rig) connectNative(opts ServeOptions) *nativeClient {
 	return c
 }
 
-func (c *nativeClient) negotiate() rpc.InitializeResult {
+func (c *nativeClient) negotiate() {
 	c.t.Helper()
 	var init rpc.InitializeResult
 	c.ok("initialize", nativeInitialize(rpc.NativeVersion, rpc.NativeDelivery), &init)
@@ -78,7 +78,6 @@ func (c *nativeClient) negotiate() rpc.InitializeResult {
 	c.mu.Lock()
 	c.streamID = init.DalgonaNative.StreamID
 	c.mu.Unlock()
-	return init
 }
 
 func nativeInitialize(version int, delivery string) map[string]any {

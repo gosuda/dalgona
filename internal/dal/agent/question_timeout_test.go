@@ -12,7 +12,7 @@ import (
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
 )
 
-func openQuestion(t *testing.T, thread *Thread, updates <-chan Update) QuestionPrompt {
+func openQuestion(t *testing.T, updates <-chan Update) QuestionPrompt {
 	t.Helper()
 	return nextQuestionUpdate(t, updates, false)
 }
@@ -62,7 +62,7 @@ func TestQuestionTimesOutExactlyAtTimeout(t *testing.T) {
 		thread := newHarness(t).start()
 		updates := thread.Subscribe()
 		results := askAsync(t.Context(), thread, testQuestions())
-		prompt := openQuestion(t, thread, updates)
+		prompt := openQuestion(t, updates)
 		time.Sleep(5*time.Minute - time.Nanosecond)
 		synctest.Wait()
 		if count := questionCount(t, thread); count != 1 {
@@ -95,7 +95,7 @@ func TestAnswerOneTickBeforeTimeoutWins(t *testing.T) {
 		thread := newHarness(t).start()
 		updates := thread.Subscribe()
 		results := askAsync(t.Context(), thread, testQuestions())
-		prompt := openQuestion(t, thread, updates)
+		prompt := openQuestion(t, updates)
 		time.Sleep(5*time.Minute - time.Nanosecond)
 		answer := asktool.Reply{Outcome: asktool.OutcomeAnswered, Answers: [][]string{{"Postgres"}}}
 		if err := thread.AnswerQuestion(prompt.RequestID, answer); err != nil {
@@ -164,7 +164,7 @@ func requireQuestionEndsWithoutLateFire(t *testing.T, end func(in questionEndInp
 		defer cancel()
 		updates := thread.Subscribe()
 		results := askAsync(ctx, thread, testQuestions())
-		prompt := openQuestion(t, thread, updates)
+		prompt := openQuestion(t, updates)
 		end(questionEndInput{t: t, thread: thread, updates: updates, prompt: prompt, cancel: cancel})
 		if reply := waitQuestionResult(t, results); reply.Outcome != want {
 			t.Fatalf("outcome = %v, want %v", reply.Outcome, want)
@@ -183,7 +183,7 @@ func TestLateSubscriberDoesNotRestartTimeout(t *testing.T) {
 		thread := newHarness(t).start()
 		first := thread.Subscribe()
 		results := askAsync(t.Context(), thread, testQuestions())
-		prompt := openQuestion(t, thread, first)
+		prompt := openQuestion(t, first)
 		time.Sleep(2 * time.Minute)
 		second := thread.Subscribe()
 		replayed := nextQuestionUpdate(t, second, false)
@@ -211,7 +211,7 @@ func TestAnswerAfterTimeoutIsUnknownRequest(t *testing.T) {
 		thread := newHarness(t).start()
 		updates := thread.Subscribe()
 		results := askAsync(t.Context(), thread, testQuestions())
-		prompt := openQuestion(t, thread, updates)
+		prompt := openQuestion(t, updates)
 		time.Sleep(5 * time.Minute)
 		synctest.Wait()
 		if reply := waitQuestionResult(t, results); reply.Outcome != asktool.OutcomeTimedOut {

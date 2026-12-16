@@ -152,7 +152,7 @@ func requireNoAuthCredential(t *testing.T, home, id string) {
 	}
 }
 
-func requireFinalState(t *testing.T, peer *rpc.Conn, transactionID, want string) rpc.AuthStatus {
+func requireFinalState(t *testing.T, peer *rpc.Conn, transactionID, want string) {
 	t.Helper()
 	final := awaitAuthState(t, peer, transactionID, want)
 	if final.Challenge != nil || (want != "succeeded" && want != "cancelled" && final.Error == "") {
@@ -161,7 +161,6 @@ func requireFinalState(t *testing.T, peer *rpc.Conn, transactionID, want string)
 	if strings.Contains(final.Error, scriptedAccess) {
 		t.Fatalf("final status error %q holds the access token", final.Error)
 	}
-	return final
 }
 
 func authOK(t *testing.T, peer *rpc.Conn, method string, params map[string]any, out any) {

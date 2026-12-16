@@ -549,16 +549,17 @@ func TestRecipeRunnerConcurrentStartCloseRace(t *testing.T) {
 	}
 }
 
+const confinedRecipe = `plan = {"recipe": "custom", "nodes": [{"id": "a", "prompt": "hi"}]}`
+
 func TestRecipeReadConfinedFileSymlinkRootAndNonRegular(t *testing.T) {
 	t.Parallel()
 	realWS, outside := t.TempDir(), t.TempDir()
-	recipeBody := `plan = {"recipe": "custom", "nodes": [{"id": "a", "prompt": "hi"}]}`
 	realStar := filepath.Join(realWS, "flow.star")
-	if err := os.WriteFile(realStar, []byte(recipeBody), 0o600); err != nil {
+	if err := os.WriteFile(realStar, []byte(confinedRecipe), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	outsideStar := filepath.Join(outside, "escape.star")
-	if err := os.WriteFile(outsideStar, []byte(recipeBody), 0o600); err != nil {
+	if err := os.WriteFile(outsideStar, []byte(confinedRecipe), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outsideStar, filepath.Join(realWS, "link.star")); err != nil {
@@ -572,15 +573,15 @@ func TestRecipeReadConfinedFileSymlinkRootAndNonRegular(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assertAllowedConfinedStar(t, linkWS, "flow.star", recipeBody)
-	assertAllowedConfinedStar(t, linkWS, filepath.Join(linkWS, "flow.star"), recipeBody)
-	assertAllowedConfinedStar(t, linkWS, filepath.Join(realWS, "flow.star"), recipeBody)
+	assertAllowedConfinedStar(t, linkWS, "flow.star")
+	assertAllowedConfinedStar(t, linkWS, filepath.Join(linkWS, "flow.star"))
+	assertAllowedConfinedStar(t, linkWS, filepath.Join(realWS, "flow.star"))
 	aliasParent := filepath.Join(t.TempDir(), "alias-parent")
 	if err := os.Symlink(filepath.Dir(realWS), aliasParent); err != nil {
 		t.Fatal(err)
 	}
-	assertAllowedConfinedStar(t, linkWS, filepath.Join(aliasParent, filepath.Base(realWS), "flow.star"), recipeBody)
-	assertAllowedConfinedStar(t, realWS, filepath.Join(aliasParent, filepath.Base(realWS), "flow.star"), recipeBody)
+	assertAllowedConfinedStar(t, linkWS, filepath.Join(aliasParent, filepath.Base(realWS), "flow.star"))
+	assertAllowedConfinedStar(t, realWS, filepath.Join(aliasParent, filepath.Base(realWS), "flow.star"))
 
 	for _, bad := range []string{"link.star", filepath.Join(linkWS, "link.star"), "dir.star", outsideStar} {
 		if _, _, err := readConfinedRecipeFile(linkWS, bad); err == nil {
@@ -590,13 +591,13 @@ func TestRecipeReadConfinedFileSymlinkRootAndNonRegular(t *testing.T) {
 	assertConfinedRecipeRejectsFIFO(t, linkWS, realWS)
 }
 
-func assertAllowedConfinedStar(t *testing.T, workspace, target, wantBody string) {
+func assertAllowedConfinedStar(t *testing.T, workspace, target string) {
 	t.Helper()
 	src, name, err := readConfinedRecipeFile(workspace, target)
 	if err != nil {
 		t.Fatalf("readConfinedRecipeFile(%q, %q): %v", workspace, target, err)
 	}
-	if name != "flow" || string(src) != wantBody {
+	if name != "flow" || string(src) != confinedRecipe {
 		t.Fatalf("readConfinedRecipeFile(%q, %q) = (%q, %q), want (flow, body)", workspace, target, name, string(src))
 	}
 }

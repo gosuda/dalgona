@@ -39,26 +39,6 @@ func awaitExecStdout(c *cursorConn) string {
 	}
 }
 
-func mustAwaitExecStdout(c *cursorConn) string {
-	timer := time.NewTimer(10 * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case message, ok := <-c.inbound:
-			if !ok {
-				c.t.Error("cursor client closed before the exec reply")
-				return ""
-			}
-			if message.Exec != nil {
-				return shellStdout(message.Exec)
-			}
-		case <-timer.C:
-			c.t.Error("in-band exec reply timed out")
-			return ""
-		}
-	}
-}
-
 func TestInBandCancelInterruptsTurn(t *testing.T) {
 	t.Parallel()
 	stdout := make(chan string, 1)
@@ -101,7 +81,7 @@ func TestInBandSecondCallDeclinedAfterCancel(t *testing.T) {
 			c.send(&wire.AgentServerMessage{Exec: &wire.ExecServerMessage{
 				ID: 1, ExecIDView: []byte("exec-1"), Shell: &wire.ShellArgs{CommandView: []byte("echo first"), ToolCallIDView: []byte("call-1")},
 			}})
-			mustAwaitExecStdout(c)
+			c.awaitExecReply()
 			c.send(&wire.AgentServerMessage{Exec: &wire.ExecServerMessage{
 				ID: 2, ExecIDView: []byte("exec-2"), Shell: &wire.ShellArgs{CommandView: []byte("echo cancel"), ToolCallIDView: []byte("call-2")},
 			}})
@@ -116,7 +96,7 @@ func TestInBandSecondCallDeclinedAfterCancel(t *testing.T) {
 			c.send(&wire.AgentServerMessage{Exec: &wire.ExecServerMessage{
 				ID: 4, ExecIDView: []byte("exec-4"), Shell: &wire.ShellArgs{CommandView: []byte("echo later"), ToolCallIDView: []byte("call-4")},
 			}})
-			mustAwaitExecStdout(c)
+			c.awaitExecReply()
 			c.endTurn("kept going")
 		},
 	), withApproval(config.ApprovalAsk))

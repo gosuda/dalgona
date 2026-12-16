@@ -48,11 +48,11 @@ func TestCircuitBreakerExclusiveHalfOpenProbeAndGenerationStamp(t *testing.T) {
 		Now:              clock.Now,
 	})
 
-	tripCircuit(t, cb, "anthropic", 2, 30*time.Second)
-	assertCircuitState(t, cb, "anthropic", fallback.CircuitOpen, 30*time.Second)
+	tripCircuit(t, cb, 2)
+	assertCircuitState(t, cb, fallback.CircuitOpen, 30*time.Second)
 
 	clock.Advance(-time.Hour)
-	assertCircuitState(t, cb, "anthropic", fallback.CircuitOpen, 30*time.Second)
+	assertCircuitState(t, cb, fallback.CircuitOpen, 30*time.Second)
 
 	clock.Advance(time.Hour + 30*time.Second)
 
@@ -67,18 +67,18 @@ func TestCircuitBreakerExclusiveHalfOpenProbeAndGenerationStamp(t *testing.T) {
 	}
 
 	winner.RecordFailure(time.Minute)
-	assertCircuitState(t, cb, "anthropic", fallback.CircuitHalfOpen, 0)
+	assertCircuitState(t, cb, fallback.CircuitHalfOpen, 0)
 
 	second.RecordSuccess()
 	second.Release()
-	assertCircuitState(t, cb, "anthropic", fallback.CircuitClosed, 0)
+	assertCircuitState(t, cb, fallback.CircuitClosed, 0)
 }
 
-func assertCircuitState(t *testing.T, cb *fallback.FallbackCircuitBreaker, provider string, wantState fallback.CircuitState, wantRemaining time.Duration) {
+func assertCircuitState(t *testing.T, cb *fallback.FallbackCircuitBreaker, wantState fallback.CircuitState, wantRemaining time.Duration) {
 	t.Helper()
-	gotState, gotRemaining := cb.State(provider)
+	gotState, gotRemaining := cb.State("anthropic")
 	if gotState != wantState || gotRemaining != wantRemaining {
-		t.Fatalf("circuit(%s) = (%v, %v), want (%v, %v)", provider, gotState, gotRemaining, wantState, wantRemaining)
+		t.Fatalf("circuit(%s) = (%v, %v), want (%v, %v)", "anthropic", gotState, gotRemaining, wantState, wantRemaining)
 	}
 }
 
@@ -122,14 +122,14 @@ func assertProbeInFlightErr(t *testing.T, err error) {
 	}
 }
 
-func tripCircuit(t *testing.T, cb *fallback.FallbackCircuitBreaker, provider string, count int, cooldown time.Duration) {
+func tripCircuit(t *testing.T, cb *fallback.FallbackCircuitBreaker, count int) {
 	t.Helper()
 	for range count {
-		lease, err := cb.Acquire(provider)
+		lease, err := cb.Acquire("anthropic")
 		if err != nil {
 			t.Fatalf("Acquire before trip: %v", err)
 		}
-		lease.RecordFailure(cooldown)
+		lease.RecordFailure(30 * time.Second)
 		lease.Release()
 	}
 }
@@ -191,7 +191,7 @@ func TestRouterHalfOpenProbeReleasesOnPanicAndContextCancel(t *testing.T) {
 	})
 	router := fallback.NewRouter(credPool, fallback.WithCircuitBreaker(cb), fallback.WithClock(clock.Now))
 
-	tripCircuit(t, cb, "anthropic", 1, 30*time.Second)
+	tripCircuit(t, cb, 1)
 	clock.Advance(30 * time.Second)
 
 	plan := fallback.Plan{
@@ -423,7 +423,7 @@ func TestRouterConcurrentHalfOpenProbeAllowsOneAndFailsOverOthers(t *testing.T) 
 	})
 	router := fallback.NewRouter(credPool, fallback.WithCircuitBreaker(cb), fallback.WithClock(clock.Now))
 
-	tripCircuit(t, cb, "anthropic", 1, 30*time.Second)
+	tripCircuit(t, cb, 1)
 	clock.Advance(30 * time.Second)
 
 	probeEntered := make(chan struct{})
@@ -520,7 +520,7 @@ func TestRouterHalfOpenTransientBlipReleasesWithoutPenaltyAndHardFailureReopens(
 		Now:              clock.Now,
 	})
 	router := fallback.NewRouter(credPool, fallback.WithCircuitBreaker(cb), fallback.WithClock(clock.Now))
-	tripCircuit(t, cb, "anthropic", 1, 30*time.Second)
+	tripCircuit(t, cb, 1)
 	clock.Advance(30 * time.Second)
 
 	plan := fallback.Plan{

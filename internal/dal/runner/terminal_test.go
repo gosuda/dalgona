@@ -27,7 +27,7 @@ func terminalTestSpec(t *testing.T, columns, rows int) TerminalSpec {
 	}
 }
 
-func readTerminalUntil(t *testing.T, term Terminal, want string) string {
+func readTerminalUntil(t *testing.T, term Terminal, want string) {
 	t.Helper()
 	var seen bytes.Buffer
 	chunk := make([]byte, 4096)
@@ -40,18 +40,16 @@ func readTerminalUntil(t *testing.T, term Terminal, want string) string {
 			t.Fatalf("terminal output ended before %q: %v; saw %q", want, err, seen.String())
 		}
 	}
-	return seen.String()
 }
 
-func drainTerminal(t *testing.T, term Terminal) string {
+func drainTerminal(t *testing.T, term Terminal) {
 	t.Helper()
 	deadline := time.AfterFunc(10*time.Second, func() { _ = term.Close() })
 	defer deadline.Stop()
-	rest, err := io.ReadAll(term)
+	_, err := io.Copy(io.Discard, term)
 	if err != nil {
 		t.Fatalf("drain terminal: %v", err)
 	}
-	return string(rest)
 }
 
 func exerciseTerminal(t *testing.T, term Terminal) {

@@ -344,7 +344,7 @@ func localSpans(spans []keywordSpan, row editorRow) []keywordSpan {
 	return out
 }
 
-func (c editor) markedRow(s *screenState, text string, spans []keywordSpan, t theme) string {
+func markedRow(text string, spans []keywordSpan, t theme) string {
 	shown := displayText(text)
 	if len(spans) == 0 {
 		return shown
@@ -366,7 +366,7 @@ func (c editor) layout(s *screenState, width int, spans []keywordSpan, t theme) 
 			lines[i] = t.paint(roleText, s.fit(ch.label, editorCells(width)))
 			continue
 		}
-		lines[i] = s.expandFrom(c.markedRow(s, r.text, localSpans(spans, r), t), r.col)
+		lines[i] = s.expandFrom(markedRow(r.text, localSpans(spans, r), t), r.col)
 	}
 	if c.Value() == "" && len(c.chips) == 0 {
 		lines[0] = t.paint(roleDim, s.fit(c.placeholder, editorCells(width)))

@@ -17,8 +17,8 @@ func TestTurnEndKeepsStreamedAnswerOfItemThatNeverCompleted(t *testing.T) {
 				m := newTestModel(nil, Options{})
 				m.screen.width = 120
 				m, _ = drive(t, m, turnStartedMsg())
-				m, _ = drive(t, m, agentStarted("a1"))
-				m, _ = drive(t, m, agentDelta("a1", tc.delta))
+				m, _ = drive(t, m, agentStarted())
+				m, _ = drive(t, m, agentDelta(tc.delta))
 				m, _ = drive(t, m, turnCompleted(status))
 				if got := stripANSI(committedText(m) + m.liveRow()); !strings.Contains(got, tc.want) {
 					t.Fatalf("after a %s turn the transcript = %q, want the streamed %q kept", status, got, tc.want)
@@ -35,9 +35,9 @@ func TestCarriageReturnSplitAcrossDeltasRendersAsOneDelta(t *testing.T) {
 		m := newTestModel(nil, Options{})
 		m.screen.width = 120
 		m, _ = drive(t, m, turnStartedMsg())
-		m, _ = drive(t, m, agentStarted("a1"))
+		m, _ = drive(t, m, agentStarted())
 		for _, delta := range deltas {
-			m, _ = drive(t, m, agentDelta("a1", delta))
+			m, _ = drive(t, m, agentDelta(delta))
 		}
 		m, _ = drive(t, m, newNotification("item/completed", []byte(final)))
 		return stripANSI(committedText(m))

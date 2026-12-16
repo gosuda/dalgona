@@ -640,10 +640,10 @@ func kimiQuotaHeaders(storeDir string) map[string]string {
 		"User-Agent":         "KimiCLI/1.0",
 		"X-Msh-Platform":     "kimi_cli",
 		"X-Msh-Version":      "1.0",
-		"X-Msh-Device-Name":  sanitizeQuotaASCII(hostname, "unknown"),
-		"X-Msh-Device-Model": sanitizeQuotaASCII(kimiQuotaDeviceModel(), "unknown"),
-		"X-Msh-Os-Version":   sanitizeQuotaASCII(runtime.GOOS+"/"+runtime.GOARCH, "unknown"),
-		"X-Msh-Device-Id":    sanitizeQuotaASCII(kimiQuotaDeviceID(storeDir), "unknown"),
+		"X-Msh-Device-Name":  sanitizeQuotaASCII(hostname),
+		"X-Msh-Device-Model": sanitizeQuotaASCII(kimiQuotaDeviceModel()),
+		"X-Msh-Os-Version":   sanitizeQuotaASCII(runtime.GOOS + "/" + runtime.GOARCH),
+		"X-Msh-Device-Id":    sanitizeQuotaASCII(kimiQuotaDeviceID(storeDir)),
 	}
 }
 
@@ -715,7 +715,7 @@ func mintQuotaDeviceID() string {
 	return hex.EncodeToString(buf)
 }
 
-func sanitizeQuotaASCII(value, fallback string) string {
+func sanitizeQuotaASCII(value string) string {
 	var b strings.Builder
 	b.Grow(len(value))
 	for _, r := range value {
@@ -726,5 +726,5 @@ func sanitizeQuotaASCII(value, fallback string) string {
 	if trimmed := strings.TrimSpace(b.String()); trimmed != "" {
 		return trimmed
 	}
-	return fallback
+	return "unknown"
 }

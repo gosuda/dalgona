@@ -31,14 +31,14 @@ on("tool_result", check)
 	startRecordHook = "def opened(ctx, event):\n    ctx.log(\"opened \" + event[\"thread\"])\non('session_start', opened)\n"
 )
 
-func patched(id string) orchestrate.CompletedCall {
-	return orchestrate.CompletedCall{Call: tool.Call{ID: id, Name: "patch", Args: jsontext.Value(`{"path":"a.go"}`)}, Output: "patched 1 file"}
+func patched() orchestrate.CompletedCall {
+	return orchestrate.CompletedCall{Call: tool.Call{ID: "c1", Name: "patch", Args: jsontext.Value(`{"path":"a.go"}`)}, Output: "patched 1 file"}
 }
 
 func TestToolResultHookAddsContext(t *testing.T) {
 	plugins := loadPlugins(t, map[string]string{"aa-fmt.star": formatHook, "bb-note.star": noteHook})
 	j := newScriptJournal(echoTool)
-	got, err := plugins.ToolResult(t.Context(), j, patched("c1"))
+	got, err := plugins.ToolResult(t.Context(), j, patched())
 	want := []orchestrate.HookContext{
 		{By: "hook:aa-fmt.star:check", Text: "gofmt a.go after c1: patched 1 file"},
 		{By: "hook:bb-note.star:note", Text: "second note"},
@@ -58,7 +58,7 @@ func TestToolResultHookAddsContext(t *testing.T) {
 
 func TestToolResultHookWithoutContextAddsNothing(t *testing.T) {
 	plugins := loadPlugins(t, map[string]string{"fmt.star": formatHook})
-	failed := patched("c1")
+	failed := patched()
 	failed.IsError = true
 	read := orchestrate.CompletedCall{Call: tool.Call{ID: "c2", Name: "read"}, Output: "text"}
 	for _, done := range []orchestrate.CompletedCall{failed, read} {
@@ -95,7 +95,7 @@ func TestToolResultHookCannotDecideOrRewrite(t *testing.T) {
 				"aa-bad.star":  "def bad(ctx, event):\n    return " + result + "\non('tool_result', bad)\n",
 				"bb-note.star": noteHook,
 			})
-			got, err := plugins.ToolResult(t.Context(), newScriptJournal(echoTool), patched("c1"))
+			got, err := plugins.ToolResult(t.Context(), newScriptJournal(echoTool), patched())
 			const message = `hook:aa-bad.star:bad: hook result must be None or {"context": str}`
 			if err == nil || err.Error() != message {
 				t.Fatalf("error = %v, want %s", err, message)
@@ -110,7 +110,7 @@ func TestToolResultHookCannotDecideOrRewrite(t *testing.T) {
 func TestToolResultRunIsSeparateFromTheToolCallRun(t *testing.T) {
 	plugins := loadPlugins(t, map[string]string{"both.star": bothEventsHook})
 	j := newScriptJournal(echoTool)
-	done := patched("c1")
+	done := patched()
 	decision, err := plugins.ToolCall(t.Context(), j, done.Call.ID, done.Call)
 	if err != nil || decision != (orchestrate.HookDecision{Decision: "allow", By: "hook:both.star:seen"}) {
 		t.Fatalf("decision = %+v, %v", decision, err)
@@ -129,7 +129,7 @@ func TestToolResultHookDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		j := newScriptJournal(echoTool)
 		start := time.Now()
-		got, err := plugins.ToolResult(t.Context(), j, patched("c1"))
+		got, err := plugins.ToolResult(t.Context(), j, patched())
 		if err == nil || err.Error() != "plugin aa-hang.star hook timed out after 50ms" || time.Since(start) != shortHookLimit {
 			t.Fatalf("error = %v after %v, want the hook timeout at 50ms", err, time.Since(start))
 		}
@@ -143,7 +143,7 @@ func TestToolResultHookDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		defer cancel()
-		_, err := plugins.ToolResult(ctx, newScriptJournal(echoTool), patched("c1"))
+		_, err := plugins.ToolResult(ctx, newScriptJournal(echoTool), patched())
 		if err == nil || strings.Contains(err.Error(), "hook timed out") || !strings.Contains(err.Error(), "context deadline exceeded") {
 			t.Fatalf("error = %v, want the caller deadline", err)
 		}

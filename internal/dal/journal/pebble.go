@@ -662,7 +662,7 @@ func setSessionRow(batch *pebble.Batch, db *pebble.DB, sid, status string, headS
 	return batch.Set(keySession(sid), []byte(row), nil)
 }
 
-func insertEvents(batch *pebble.Batch, db *pebble.DB, sid string, recs []emitRec) error {
+func insertEvents(batch *pebble.Batch, sid string, recs []emitRec) error {
 	for _, rec := range recs {
 		if err := batch.Set(keyEvent(sid, rec.seq), append([]byte(rec.hash), append([]byte{0}, rec.ev...)...), nil); err != nil {
 			return err
@@ -687,7 +687,7 @@ func mirrorAppend(m *mirrorDB, sid string, recs []emitRec, headSeq uint64) error
 	return m.withDB(func(db *pebble.DB) error {
 		batch := db.NewBatch()
 		defer func() { _ = batch.Close() }()
-		if err := insertEvents(batch, db, sid, recs); err != nil {
+		if err := insertEvents(batch, sid, recs); err != nil {
 			return err
 		}
 		if err := setSessionRow(batch, db, sid, string(SessionOK), headSeq); err != nil {
@@ -732,7 +732,7 @@ func replaceSessionDB(db *pebble.DB, sid string, recs []emitRec, head SessionHea
 	if err := deleteSessionRows(batch, db, sid); err != nil {
 		return err
 	}
-	if err := insertEvents(batch, db, sid, recs); err != nil {
+	if err := insertEvents(batch, sid, recs); err != nil {
 		return err
 	}
 	if err := setSessionRow(batch, db, sid, string(head.Status), head.HeadSeq); err != nil {
