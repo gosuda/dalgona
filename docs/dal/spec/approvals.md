@@ -96,3 +96,8 @@ A sandbox choice of `Accept` MUST route every exec call of the thread that reach
 ## Post-turn gate commands
 
 `GateCommand` MUST NOT run on a `ReadOnly` thread. When `created.ReadOnly` is true, the host MUST refuse `GateCommand` attachment and leave the thread read-only.
+
+After a gate read failure, timeout or interrupt, the host MUST stop the command using the [runner protocol](runner.md).
+Signal replies and exit checks MUST have separate deadlines.
+A missing exit record MUST NOT turn the original failure into a pass or a retry.
+The host MUST report both the original cause and an unconfirmed exit when the final wait expires.
