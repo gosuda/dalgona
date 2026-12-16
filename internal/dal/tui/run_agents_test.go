@@ -233,9 +233,7 @@ func TestDockChildThreadBackHeaderAndAltBNavigation(t *testing.T) {
 	m.rememberThreadTitle("parent-warm", "Auth refactor")
 
 	m, _ = drive(t, m, resultMsg{op: "resumed", value: &resumedThread{
-		ThreadReadResponse: rpc.ThreadReadResponse{
-			Thread: rpc.Thread{ID: "child-1", Name: "Worker 1", ParentThreadID: "parent-warm", Status: rpc.ThreadStatus{Type: "idle"}},
-		},
+		Thread: rpc.Thread{ID: "child-1", Name: "Worker 1", ParentThreadID: "parent-warm", Status: rpc.ThreadStatus{Type: "idle"}},
 	}})
 	warmLines := m.dockLines()
 	if len(warmLines) != rootHeight {
@@ -245,9 +243,7 @@ func TestDockChildThreadBackHeaderAndAltBNavigation(t *testing.T) {
 	assertNoBackgroundSGR(t, "child back header", warmLines[0])
 
 	m, cmd := drive(t, m, resultMsg{op: "resumed", value: &resumedThread{
-		ThreadReadResponse: rpc.ThreadReadResponse{
-			Thread: rpc.Thread{ID: "child-2", Name: "Worker 2", ParentThreadID: "parent-cold", Status: rpc.ThreadStatus{Type: "idle"}},
-		},
+		Thread: rpc.Thread{ID: "child-2", Name: "Worker 2", ParentThreadID: "parent-cold", Status: rpc.ThreadStatus{Type: "idle"}},
 	}})
 	assertContains(t, stripANSI(m.dockLines()[0]), "Back to parent-cold")
 	m = runCommand(t, m, cmd, "cold child resume did not fetch parent metadata")

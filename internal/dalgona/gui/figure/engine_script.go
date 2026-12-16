@@ -317,9 +317,8 @@ func callScript(ctx context.Context, vm *quickjs.VM, function string, args ...an
 }
 
 func scriptFailure(err error) error {
-	var jsErr *quickjs.Error
 	message := err.Error()
-	if errors.As(err, &jsErr) {
+	if jsErr, ok := errors.AsType[*quickjs.Error](err); ok {
 		message = jsErr.Error()
 	}
 	message = firstLine(message)

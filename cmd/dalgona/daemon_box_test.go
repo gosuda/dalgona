@@ -318,7 +318,7 @@ func TestCloudUpProvisionsOnlyTheBoxHomeOnOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(root, "home", ".dalgona", "auth.json")
-	req := client.CloudUpRequest{CloudRequest: client.CloudRequest{Endpoint: "box"}, Workspace: t.TempDir()}
+	req := client.CloudUpRequest{Endpoint: "box", Workspace: t.TempDir()}
 	if _, err := remotes.CloudUp(ctx, req); err != nil {
 		t.Fatal(err)
 	}

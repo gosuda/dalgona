@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -321,9 +322,7 @@ func mcpHTTPTable(cfg rpc.MCPConfig, name string) (map[string]any, error) {
 		return nil, invalidNative("the http config for " + strconv.Quote(name) + " needs a url")
 	}
 	table := map[string]any{"url": cfg.URL}
-	for key, value := range httpOptionsTable(cfg) {
-		table[key] = value
-	}
+	maps.Copy(table, httpOptionsTable(cfg))
 	return table, nil
 }
 

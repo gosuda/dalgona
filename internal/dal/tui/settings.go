@@ -581,13 +581,14 @@ func (m *model) reportSettingsSave(submitted map[string]string, path string) {
 	if path != "" {
 		notice += " to " + path
 	}
+	var consequence string
 	for key := range submitted {
 		if key == "approval" || strings.HasPrefix(key, "sandbox.") {
-			notice += "; open threads keep their approval and sandbox"
+			consequence = "; open threads keep their approval and sandbox"
 			break
 		}
 	}
-	m.noticef("%s", notice)
+	m.noticef("%s%s", notice, consequence)
 }
 
 func (m *model) commitSetting(saved *settingsPanel, key, text string) {

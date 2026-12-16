@@ -140,8 +140,8 @@ func appendLoopWarningOutput(completed *event.ToolCompleted, warning string) {
 }
 
 func lastUserMessageIndex(path []event.Seqd) int {
-	for i := len(path) - 1; i >= 0; i-- {
-		if _, ok := path[i].Event.(event.UserMessage); ok {
+	for i, p := range slices.Backward(path) {
+		if _, ok := p.Event.(event.UserMessage); ok {
 			return i
 		}
 	}

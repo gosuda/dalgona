@@ -246,10 +246,7 @@ func (f *fallbackClient) recordCooldown(name string, err error) {
 	if provider, ok := errors.AsType[*model.HTTPError](err); ok && model.Classify(provider.Status, nil) == model.Auth {
 		return
 	}
-	wait := retryAfterOf(err)
-	if wait < cooldownFloor {
-		wait = cooldownFloor
-	}
+	wait := max(retryAfterOf(err), cooldownFloor)
 	f.cooldowns.set(name, f.cooldowns.now().Add(wait))
 }
 

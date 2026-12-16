@@ -56,8 +56,8 @@ func markdownStyle(t theme) ansi.StyleConfig {
 	cfg.BlockQuote.Color = &dim
 	cfg.HTMLBlock.Color = &dim
 	cfg.HTMLSpan.Color = &dim
-	cfg.Code = ansi.StyleBlock{StylePrimitive: ansi.StylePrimitive{Color: &text, Bold: &bold}}
-	cfg.CodeBlock = ansi.StyleCodeBlock{StyleBlock: ansi.StyleBlock{StylePrimitive: ansi.StylePrimitive{Color: &text}, Margin: cfg.CodeBlock.Margin}}
+	cfg.Code = ansi.StyleBlock{Color: &text, Bold: &bold}
+	cfg.CodeBlock = ansi.StyleCodeBlock{Color: &text, Margin: cfg.CodeBlock.Margin}
 	return cfg
 }
 

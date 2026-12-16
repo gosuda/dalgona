@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	json "encoding/json/v2"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,9 +45,7 @@ func sendImageTurn(t *testing.T, r *rig, c *wireClient, threadID string, payload
 
 func (it imageItem) params(extra map[string]any) map[string]any {
 	params := map[string]any{"threadId": it.threadID, "turnId": it.turnID, "itemId": it.itemID, "imageIndex": 0}
-	for key, value := range extra {
-		params[key] = value
-	}
+	maps.Copy(params, extra)
 	return params
 }
 

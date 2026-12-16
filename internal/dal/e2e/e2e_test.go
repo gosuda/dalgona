@@ -70,7 +70,7 @@ func postChat(t *testing.T, server *httptest.Server, body string) int {
 func recordedTurns(t *testing.T, record *bytes.Buffer) []string {
 	t.Helper()
 	var turns []string
-	for _, line := range bytes.Split(record.Bytes(), []byte("\n")) {
+	for line := range bytes.SplitSeq(record.Bytes(), []byte("\n")) {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue

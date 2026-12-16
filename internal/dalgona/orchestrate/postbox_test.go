@@ -8,7 +8,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -191,7 +191,7 @@ func TestPostPairOrder(t *testing.T) {
 	for _, message := range snap.Pending {
 		seqs = append(seqs, message.PairSeq)
 	}
-	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+	slices.Sort(seqs)
 	for i, seq := range seqs {
 		if seq != uint64(i+1) {
 			t.Fatalf("pair seqs = %v, want 1,2,3 in order", seqs)

@@ -186,7 +186,7 @@ func parseRule(text string, order *int) (cssRule, string, string) {
 		return cssRule{}, "", problem
 	}
 	var sels []selector
-	for _, raw := range strings.Split(text[:open], ",") {
+	for raw := range strings.SplitSeq(text[:open], ",") {
 		sel, ok := parseSelector(strings.TrimSpace(raw))
 		if !ok {
 			return cssRule{}, "", "style selector " + quoted(raw) + " is outside the engine style profile"
@@ -261,12 +261,7 @@ func (c compound) matches(n *svgNode) bool {
 }
 
 func hasClass(n *svgNode, class string) bool {
-	for _, have := range n.classes {
-		if have == class {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(n.classes, class)
 }
 
 func (s selector) matches(n *svgNode) bool {

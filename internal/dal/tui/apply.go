@@ -604,8 +604,10 @@ func (m *model) liveItem(threadID, turnID, id string) *liveItem {
 	if _, settled := m.out.printed[itemKey(threadID, turnID, id)]; settled {
 		return nil
 	}
-	item := liveItem{turnID: turnID}
-	item.ID = id
+	item := liveItem{
+		turnID: turnID,
+		ID:     id,
+	}
 	m.live.items = append(m.live.items, item)
 	m.live.byID[id] = len(m.live.items) - 1
 	return &m.live.items[len(m.live.items)-1]

@@ -221,7 +221,7 @@ func (p *markdownPen) code(b document.Block, indent float64) {
 	top := p.y
 	p.y += pad
 	width := 0.0
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		run := markdownRun{text: line, x: indent + pad, y: p.baseline(size, codeLeading), size: size, weight: 400, mono: true}
 		width = math.Max(width, p.measure(run))
 		p.place(run)

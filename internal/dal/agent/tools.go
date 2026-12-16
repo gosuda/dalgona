@@ -1194,8 +1194,8 @@ type stagnationScan struct {
 
 func toolStagnated(path []event.Seqd, name string) bool {
 	scan := stagnationScan{name: name, completed: make(map[string]event.ToolCompleted)}
-	for i := len(path) - 1; i >= 0; i-- {
-		stop, tripped := scan.observe(path[i].Event)
+	for _, p := range slices.Backward(path) {
+		stop, tripped := scan.observe(p.Event)
 		if tripped {
 			return true
 		}

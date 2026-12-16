@@ -319,10 +319,7 @@ func truncateUTF8(s string, limit int) string {
 	if len(s) <= limit {
 		return s
 	}
-	cut := limit - len(truncatedMarker)
-	if cut < 0 {
-		cut = 0
-	}
+	cut := max(limit-len(truncatedMarker), 0)
 	for cut > 0 && !utf8.ValidString(s[:cut]) {
 		cut--
 	}
@@ -569,12 +566,12 @@ func isAbsolutePath(path string) bool {
 }
 
 func cleanURL(match string) string {
-	schemeEnd := strings.Index(match, ":")
-	if schemeEnd < 0 {
+	before, after, ok := strings.Cut(match, ":")
+	if !ok {
 		return match
 	}
-	scheme := match[:schemeEnd]
-	rest := match[schemeEnd+1:]
+	scheme := before
+	rest := after
 	rest = strings.ReplaceAll(rest, `\/`, "/")
 	rest = strings.TrimPrefix(rest, "//")
 	host := rest
@@ -729,8 +726,8 @@ func mapFailureFile(path string) string {
 	if path == "" || strings.HasPrefix(path, stdPrefix) || strings.HasPrefix(path, externalPrefix) {
 		return path
 	}
-	if index := strings.Index(path, modulePathPrefix); index >= 0 {
-		return path[index+len(modulePathPrefix):]
+	if _, after, ok := strings.Cut(path, modulePathPrefix); ok {
+		return after
 	}
 	if at := strings.Index(path, "@v"); at >= 0 && strings.Contains(path[at:], "/") {
 		return externalFile(path)

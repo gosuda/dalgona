@@ -66,8 +66,8 @@ func TestAutoEffortResumeSeedsPickWithAutoWord(t *testing.T) {
 	m.thread.levels["gpt-test"] = autoLadder
 	picked := "high"
 	m.applyResumed(&resumedThread{
-		ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "t1", Turns: []rpc.Turn{{ID: "active", Status: "inProgress"}}}},
-		effort:             "auto", turnEffort: &picked, turnEffortAuto: true, model: "gpt-test",
+		Thread: rpc.Thread{ID: "t1", Turns: []rpc.Turn{{ID: "active", Status: "inProgress"}}},
+		effort: "auto", turnEffort: &picked, turnEffortAuto: true, model: "gpt-test",
 	})
 	if got := m.effortText(unicodeIcons); got != "auto · ⣶" {
 		t.Fatalf("resumed auto turn shows %q, want auto · ⣶", got)

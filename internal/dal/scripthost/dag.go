@@ -298,7 +298,7 @@ func validWritePath(w string) bool {
 	if hasBadWriteChars(w) {
 		return false
 	}
-	for _, part := range strings.Split(w, "/") {
+	for part := range strings.SplitSeq(w, "/") {
 		if !validWritePart(part) {
 			return false
 		}

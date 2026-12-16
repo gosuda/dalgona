@@ -814,9 +814,9 @@ func TestAnswerEndedBeforeItsTurnIsTrackedPrintsOnce(t *testing.T) {
 	}
 	seq, revision := m.resetPendingResume(""), m.thread.turnRevision
 	snapshot := &resumedThread{
-		ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "t1", Status: rpc.ThreadStatus{Type: "idle"}, Turns: []rpc.Turn{
+		Thread: rpc.Thread{ID: "t1", Status: rpc.ThreadStatus{Type: "idle"}, Turns: []rpc.Turn{
 			{ID: "turn-1", Status: "completed", Items: []rpc.Item{{Type: "agentMessage", ID: "a1", Text: "Streamed answer text"}}},
-		}}},
+		}},
 		turnRevision: &revision,
 		resumeSeq:    seq,
 	}
@@ -861,10 +861,10 @@ func TestStaleResumeSnapshotKeepsTurnsThatEndedSinceTheRequest(t *testing.T) {
 	seq, revision := m.resetPendingResume(""), m.thread.turnRevision
 	m, _ = drive(t, m, fuzzNote("turn/completed", "{\"threadId\":\"t1\",\"turn\":{\"id\":\"turn-2\",\"items\":[],\"status\":\"completed\"}}"))
 	snapshot := &resumedThread{
-		ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "t1", Status: rpc.ThreadStatus{Type: "active"}, Turns: []rpc.Turn{
+		Thread: rpc.Thread{ID: "t1", Status: rpc.ThreadStatus{Type: "active"}, Turns: []rpc.Turn{
 			{ID: "turn-1", Status: "completed"},
 			{ID: "turn-2", Status: "inProgress"},
-		}}},
+		}},
 		turnRevision: &revision,
 		resumeSeq:    seq,
 	}

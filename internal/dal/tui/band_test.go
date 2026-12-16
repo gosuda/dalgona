@@ -441,8 +441,8 @@ func TestEffortResumeEmptyAndStaleNotifications(t *testing.T) {
 
 func resumedWithTurnEffort(effort string) *resumedThread {
 	return &resumedThread{
-		ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "t1", Turns: []rpc.Turn{{ID: "active", Status: "inProgress"}}}},
-		effort:             "low", turnEffort: &effort, model: "gpt-test",
+		Thread: rpc.Thread{ID: "t1", Turns: []rpc.Turn{{ID: "active", Status: "inProgress"}}},
+		effort: "low", turnEffort: &effort, model: "gpt-test",
 	}
 }
 

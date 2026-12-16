@@ -130,8 +130,8 @@ func (t *Thread) UndoFiles(ctx context.Context, dryRun bool) (UndoFilesResult, e
 func lastCompletedTurnEvents(path []event.Seqd) (string, []event.Event, bool) {
 	endIdx := -1
 	turnID := ""
-	for i := len(path) - 1; i >= 0; i-- {
-		if done, ok := path[i].Event.(event.TurnCompleted); ok {
+	for i, p := range slices.Backward(path) {
+		if done, ok := p.Event.(event.TurnCompleted); ok {
 			endIdx = i
 			turnID = done.TurnID
 			break
@@ -364,8 +364,7 @@ func (t *Thread) applySingleUndoPlan(ctx context.Context, plan undoPlan) error {
 
 func (t *Thread) rollbackUndoPlans(ctx context.Context, applied []undoPlan) error {
 	var errs []error
-	for i := len(applied) - 1; i >= 0; i-- {
-		plan := applied[i]
+	for _, plan := range slices.Backward(applied) {
 		if !plan.liveExisted {
 			if err := t.runner.Remove(ctx, plan.absPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 				errs = append(errs, fmt.Errorf("undo-files: rollback remove %s: %w", plan.relPath, err))

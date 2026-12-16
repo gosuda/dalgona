@@ -26,7 +26,7 @@ var stormSizes = []tea.WindowSizeMsg{
 
 func stormResize(t *testing.T, m model, rounds int) model {
 	t.Helper()
-	for i := 0; i < rounds; i++ {
+	for i := range rounds {
 		size := stormSizes[i%len(stormSizes)]
 		m, _ = drive(t, m, size)
 		assertStormFrame(t, m, size.Width, size.Height)
@@ -48,7 +48,7 @@ func assertStormFrame(t *testing.T, m model, width, height int) {
 		limit = width - 1
 	}
 	screen := screenState{method: m.screen.method}
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		if cells := screen.cells(line); cells > limit {
 			t.Fatalf("width %d height %d screen %dx%d printing=%v frozen=%d: line has %d cells: %.120q", width, height, m.screen.width, m.screen.height, m.out.printing, len(m.out.frozen.Content), cells, line)
 		}
@@ -127,10 +127,10 @@ func churnNotify(method, params string) tea.Msg {
 
 func churnTurns(t *testing.T, m model, turns, itemsPerTurn int) model {
 	t.Helper()
-	for turn := 0; turn < turns; turn++ {
+	for turn := range turns {
 		turnID := fmt.Sprintf("turn-%d", turn)
 		m, _ = drive(t, m, churnNotify("turn/started", fmt.Sprintf(`{"threadId":"t1","turn":{"id":%q,"items":[],"status":"inProgress"}}`, turnID)))
-		for item := 0; item < itemsPerTurn; item++ {
+		for item := range itemsPerTurn {
 			itemID := fmt.Sprintf("c%d", item)
 			m, _ = drive(t, m, churnNotify("item/started", fmt.Sprintf(`{"threadId":"t1","turnId":%q,"startedAtMs":1,"item":{"type":"commandExecution","id":%q,"command":"cmd-%02d-%02d","commandActions":[],"cwd":"/w","status":"inProgress","aggregatedOutput":null}}`, turnID, itemID, turn, item)))
 			m, _ = drive(t, m, churnNotify("item/commandExecution/outputDelta", fmt.Sprintf(`{"threadId":"t1","turnId":%q,"itemId":%q,"delta":"line one\\nline two\\n"}`, turnID, itemID)))
@@ -143,7 +143,7 @@ func churnTurns(t *testing.T, m model, turns, itemsPerTurn int) model {
 
 func churnStatus(t *testing.T, m model, n int) model {
 	t.Helper()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		m, _ = drive(t, m, churnNotify("thread/status/changed", fmt.Sprintf(`{"threadId":"t1","seq":%d,"status":{"type":"idle","activeFlags":[]}}`, i+1)))
 		m, _ = drive(t, m, churnNotify("thread/tokenUsage/updated", fmt.Sprintf(`{"threadId":"t1","tokenUsage":{"last":{"inputTokens":%d}}}`, i)))
 	}
@@ -207,7 +207,7 @@ func TestDeltaChurnStaysLinear(t *testing.T) {
 	const deltas = 1000
 	chunk := strings.Repeat("x", 512)
 	params := fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, chunk)
-	for i := 0; i < deltas; i++ {
+	for range deltas {
 		m, _ = drive(t, m, churnNotify("item/agentMessage/delta", params))
 	}
 	if len(m.live.items) != 1 {
@@ -253,7 +253,7 @@ func TestOutOfOrderAndDuplicateNotifications(t *testing.T) {
 func TestResizeStormWithQueuedFollowups(t *testing.T) {
 	t.Parallel()
 	m := stormSeed(t)
-	for i := 0; i < 33; i++ {
+	for i := range 33 {
 		m.input.composer.SetValue(fmt.Sprintf("follow %d", i))
 		m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
 	}

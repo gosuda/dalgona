@@ -134,10 +134,10 @@ func checkConfirmBody(t *testing.T, tc confirmCase, width, height int) {
 			break
 		}
 	}
-	for i := len(frames) - 1; i >= 0; i-- {
+	for i, frame := range slices.Backward(frames) {
 		shown, _ := confirmFrameRows(t, m, tc, width, height)
-		if !slices.Equal(shown, frames[i]) {
-			t.Fatalf("%s at %dx%d: body after scrolling back reads %q, want the row before it %q", tc.name, width, height, shown, frames[i])
+		if !slices.Equal(shown, frame) {
+			t.Fatalf("%s at %dx%d: body after scrolling back reads %q, want the row before it %q", tc.name, width, height, shown, frame)
 		}
 		if i > 0 {
 			m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyUp})

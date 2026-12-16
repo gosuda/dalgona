@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -393,8 +394,8 @@ base_url = "` + fallbackURL + `"
 
 func lastTurnCompleted(t *testing.T, records []event.Seqd) event.TurnCompleted {
 	t.Helper()
-	for i := len(records) - 1; i >= 0; i-- {
-		if done, ok := records[i].Event.(event.TurnCompleted); ok {
+	for _, record := range slices.Backward(records) {
+		if done, ok := record.Event.(event.TurnCompleted); ok {
 			return done
 		}
 	}
@@ -403,8 +404,8 @@ func lastTurnCompleted(t *testing.T, records []event.Seqd) event.TurnCompleted {
 }
 
 func lastAssistantText(records []event.Seqd) string {
-	for i := len(records) - 1; i >= 0; i-- {
-		if msg, ok := records[i].Event.(event.AssistantMessage); ok {
+	for _, record := range slices.Backward(records) {
+		if msg, ok := record.Event.(event.AssistantMessage); ok {
 			return msg.Text
 		}
 	}
@@ -564,12 +565,7 @@ func TestHostLivePresetUpdatesNextTurnAndLogsNotice(t *testing.T) {
 }
 
 func containsMessage(items []string, want string) bool {
-	for _, s := range items {
-		if s == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(items, want)
 }
 
 func newLiveSwitchServer(t *testing.T) *httptest.Server {

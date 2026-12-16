@@ -86,10 +86,7 @@ func (m *model) retryRemaining() (time.Duration, bool) {
 	if m.live.retryUntil.IsZero() || m.leaving || !m.turnActiveState() {
 		return 0, false
 	}
-	left := m.live.retryUntil.Sub(m.now())
-	if left < 0 {
-		left = 0
-	}
+	left := max(m.live.retryUntil.Sub(m.now()), 0)
 	return left, true
 }
 

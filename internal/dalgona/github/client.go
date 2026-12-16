@@ -288,10 +288,7 @@ func (c *Client) spaceMutation(ctx context.Context) error {
 	c.mu.Lock()
 	wait := time.Duration(0)
 	if last := c.lastMutation[host]; !last.IsZero() {
-		wait = mutationSpacing - c.now().Sub(last)
-		if wait < 0 {
-			wait = 0
-		}
+		wait = max(mutationSpacing-c.now().Sub(last), 0)
 	}
 	c.lastMutation[host] = c.now().Add(wait)
 	c.mu.Unlock()

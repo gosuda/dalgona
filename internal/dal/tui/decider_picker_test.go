@@ -28,10 +28,10 @@ type deciderCaller struct {
 
 func newDeciderCaller() *deciderCaller {
 	return &deciderCaller{
-		humaneCaller: humaneCaller{presets: rpc.PresetListResult{
+		presets: rpc.PresetListResult{
 			Active:  "Balanced",
 			Presets: []rpc.PresetItem{{Name: "Balanced", Default: "sonnet", Active: true, Builtin: true}},
-		}},
+		},
 		list: rpc.DeciderListResponse{
 			Resolved: typesafeSpec,
 			Candidates: []rpc.DeciderCandidate{

@@ -453,7 +453,7 @@ func requireWholeErrorRow(t *testing.T, m model, width int, want string) {
 	if len(m.out.entries) != 1 || strings.Join(strings.Fields(plainRows(m.out.entries[0].text)), " ") != want {
 		t.Fatalf("committed rows = %+v, want one row with %q", m.out.entries, want)
 	}
-	for _, line := range strings.Split(m.out.entries[0].text, "\n") {
+	for line := range strings.SplitSeq(m.out.entries[0].text, "\n") {
 		if cells := cellCount(m, line); cells >= width {
 			t.Fatalf("committed line %q takes %d cells in a %d column window", line, cells, width)
 		}

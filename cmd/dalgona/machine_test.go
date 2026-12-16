@@ -26,8 +26,10 @@ type pairRun struct {
 func runPair(t *testing.T, remote, stdin string, args ...string) pairRun {
 	t.Helper()
 	var out, errOut strings.Builder
-	std := stdio{in: strings.NewReader(stdin), out: &out, errOut: &errOut}
-	std.remote = remote
+	std := stdio{
+		in: strings.NewReader(stdin), out: &out, errOut: &errOut,
+		remote: remote,
+	}
 	code := runPairing(t.Context(), args, std)
 	return pairRun{code: code, out: out.String(), errOut: errOut.String()}
 }

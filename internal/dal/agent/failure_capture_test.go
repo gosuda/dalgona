@@ -440,7 +440,7 @@ func TestAdvisorFailureIsCapturedLocallyAsSideOrigin(t *testing.T) {
 	rig := &failureLogRig{}
 	h := newHarness(t, withFailureLog(rig))
 	parent := h.start()
-	advisor, err := h.host.Start(t.Context(), ThreadSpec{Parent: parent.ID(), Advisor: "critic", Overrides: Overrides{Tools: []tool.Tool{}, System: "critic"}})
+	advisor, err := h.host.Start(t.Context(), ThreadSpec{Parent: parent.ID(), Advisor: "critic", Tools: []tool.Tool{}, System: "critic"})
 	if err != nil {
 		t.Fatal(err)
 	}

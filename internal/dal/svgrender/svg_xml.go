@@ -164,8 +164,7 @@ func parseTree(src []byte) (*svgNode, error) {
 }
 
 func xmlMessage(err error) string {
-	var syntax *xml.SyntaxError
-	if errors.As(err, &syntax) {
+	if syntax, ok := errors.AsType[*xml.SyntaxError](err); ok {
 		return syntax.Msg
 	}
 	return err.Error()

@@ -534,8 +534,10 @@ func (m *model) settleAnswer(item rpc.Item) {
 		return
 	}
 	m.flushGroup()
-	settled := liveItem{turnID: m.thread.turnID}
-	settled.ID = item.ID
+	settled := liveItem{
+		turnID: m.thread.turnID,
+		ID:     item.ID,
+	}
 	m.finishAnswer(m.thread.id, &settled, sanitizeItem(item).Text)
 }
 

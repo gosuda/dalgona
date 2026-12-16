@@ -249,24 +249,20 @@ func TestBatteryReconnectUserMCPConcurrentWithReloadRace(t *testing.T) {
 	holdInit.Store(true)
 	var wg sync.WaitGroup
 	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 5 {
 				ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 				_, _ = d.ReconnectUserMCP(ctx, []string{"flaky"})
 				cancel()
 			}
-		}()
+		})
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range 5 {
 			_, _ = d.ReloadUserMCP()
 			time.Sleep(5 * time.Millisecond)
 		}
-	}()
+	})
 	wg.Wait()
 }
 

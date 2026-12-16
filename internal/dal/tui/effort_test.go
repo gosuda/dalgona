@@ -177,7 +177,7 @@ func TestResumeLatestRequestSupersedesPending(t *testing.T) {
 	m.thread.id = "a"
 	m.resumeThread("b")
 	m.resumeThread("c")
-	m.applyResumed(&resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "b"}}, resumeSeq: 1})
+	m.applyResumed(&resumedThread{Thread: rpc.Thread{ID: "b"}, resumeSeq: 1})
 	if m.thread.id != "a" {
 		t.Fatalf("stale resume switched thread to %q", m.thread.id)
 	}
@@ -188,7 +188,7 @@ func TestResumeLatestRequestSupersedesPending(t *testing.T) {
 	if m.pending == nil || m.pending.target != "c" {
 		t.Fatalf("stale resume error cleared the newer pending target: %+v", m.pending)
 	}
-	m.applyResumed(&resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "c", Name: "see"}}, resumeSeq: 2})
+	m.applyResumed(&resumedThread{Thread: rpc.Thread{ID: "c", Name: "see"}, resumeSeq: 2})
 	if m.thread.id != "c" {
 		t.Fatalf("newest resume did not apply: %q", m.thread.id)
 	}
@@ -228,7 +228,7 @@ func TestResumePendingOverflowPreservesThread(t *testing.T) {
 	if !strings.Contains(m.notice, "snapshot for b. Run /resume again.") {
 		t.Fatalf("overflow notice missing: %q", m.notice)
 	}
-	m.applyResumed(&resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "b"}}, resumeSeq: 1})
+	m.applyResumed(&resumedThread{Thread: rpc.Thread{ID: "b"}, resumeSeq: 1})
 	if m.thread.id != "a" {
 		t.Fatalf("failed resume installed the snapshot on %q", m.thread.id)
 	}
@@ -239,7 +239,7 @@ func TestResumePendingOverflowPreservesThread(t *testing.T) {
 
 func requireFailedResumeRefused(t *testing.T, m *model, current string) {
 	t.Helper()
-	m.applyResumed(&resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "b"}}, resumeSeq: 1})
+	m.applyResumed(&resumedThread{Thread: rpc.Thread{ID: "b"}, resumeSeq: 1})
 	if m.thread.id != current || m.conn.threadOpen {
 		t.Fatalf("failed resume installed the snapshot: thread %q open %v", m.thread.id, m.conn.threadOpen)
 	}

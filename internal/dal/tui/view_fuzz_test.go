@@ -261,7 +261,7 @@ func (s *viewSession) assertRows(msg tea.Msg, content string, limit int) {
 func (s *viewSession) assertWidths(msg tea.Msg, content string, reviewing bool) {
 	s.t.Helper()
 	limit := terminalWidth(s.m.screen.width)
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		if s.m.screen.cells(line) > limit && (!reviewing || !s.wrapFits(line, limit)) {
 			s.t.Fatalf("after %T at %dx%d printing %t review %t: line has %d cells, want at most %d: %q\n%s", msg, s.width, s.height, s.m.out.printing, reviewing, s.m.screen.cells(line), limit, line, content)
 		}

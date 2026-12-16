@@ -645,18 +645,14 @@ func TestLSPPoolEvictsBrokenEntryWithQueuedCallerWithoutLeakingProcess(t *testin
 
 	q := rpc.LSPQueryParams{Cwd: cwd, Op: "hover", Path: "main.go", Line: 1, Col: 1}
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		_, _ = pool.query(t.Context(), cfg, q)
-	}()
+	})
 
 	waitForFileExists(t, startedPath, 3*time.Second)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		_, _ = pool.query(t.Context(), cfg, q)
-	}()
+	})
 
 	waitForPoolInUse(t, pool, 2, 3*time.Second)
 	writeFileStrict(t, releasePath, "go")

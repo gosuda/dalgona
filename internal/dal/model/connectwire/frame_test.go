@@ -111,7 +111,7 @@ func TestFrameRoundTripProperty(t *testing.T) {
 	const limit = 1024
 	r := rand.New(rand.NewSource(1))
 	sizes := []int{0, 1, 2, 7, 127, 255, 256, limit - 1, limit}
-	for i := 0; i < 24; i++ {
+	for range 24 {
 		sizes = append(sizes, r.Intn(limit+1))
 	}
 	flags := []byte{0, connectwire.Compressed, connectwire.EndStream, connectwire.Compressed | connectwire.EndStream}

@@ -30,7 +30,7 @@ func TestDeciderRejectsRemoteKeyMaskThatExposesFieldValue(t *testing.T) {
 	if err := store.SetAPIKey("stub", "password"); err != nil {
 		t.Fatal(err)
 	}
-	client := &approvalStateCapture{stubAskClient: stubAskClient{noul: 1}}
+	client := &approvalStateCapture{noul: 1}
 	h := newHarness(t, func(h *harness) {
 		h.cfg.Auth = store
 		h.cfg.Decider = NewDecider(client, "judge", .9, config.ProductDal)
@@ -49,7 +49,7 @@ func TestDeciderMasksDecodedRemoteValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &approvalStateCapture{stubAskClient: stubAskClient{noul: 1}}
+	client := &approvalStateCapture{noul: 1}
 	h := newHarness(t, func(h *harness) {
 		h.cfg.Auth = store
 		h.cfg.Decider = NewDecider(client, "judge", .9, config.ProductDal)
@@ -82,7 +82,7 @@ func TestDeciderMasksCommandAndJustification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &approvalStateCapture{stubAskClient: stubAskClient{noul: 1}}
+	client := &approvalStateCapture{noul: 1}
 	h := newHarness(t, func(h *harness) {
 		h.cfg.Auth = store
 		h.cfg.Decider = NewDecider(client, "judge", .9, config.ProductDal)

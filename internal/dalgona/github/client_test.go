@@ -678,7 +678,7 @@ func TestMutationSpacing(t *testing.T) {
 	client := testClient(t, server, policyBot, &stubCredential{tokens: []string{"tok"}})
 	clock := newFakeClock()
 	clock.install(client)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if _, _, err := client.CreateComment(context.Background(), CreateCommentRequest{
 			Repository: repo(), Number: 1, Body: "x",
 		}); err != nil {

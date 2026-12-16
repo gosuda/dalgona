@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"slices"
 	"sync"
 )
 
@@ -34,8 +35,8 @@ func (l *Lifetime) End() {
 		return
 	}
 	cancel()
-	for i := len(detaches) - 1; i >= 0; i-- {
-		detaches[i]()
+	for _, detach := range slices.Backward(detaches) {
+		detach()
 	}
 }
 

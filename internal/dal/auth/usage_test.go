@@ -44,7 +44,7 @@ func newQuotaFixtureServer(t *testing.T, fixtures map[string]quotaFixture, mu *s
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/")
-		provider := strings.SplitN(path, "/", 2)[0]
+		provider, _, _ := strings.Cut(path, "/")
 		mu.Lock()
 		seenHeaders[provider] = r.Header.Clone()
 		mu.Unlock()

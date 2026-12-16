@@ -595,9 +595,9 @@ func runChainedCmd(t *testing.T, m model, cmd tea.Cmd, missing string) model {
 
 func lastMCPToggleParams(t *testing.T, calls []callRecord) mcpToggleParams {
 	t.Helper()
-	for i := len(calls) - 1; i >= 0; i-- {
-		if calls[i].method == methodMCPToggle {
-			return calls[i].params.(mcpToggleParams)
+	for _, call := range slices.Backward(calls) {
+		if call.method == methodMCPToggle {
+			return call.params.(mcpToggleParams)
 		}
 	}
 	t.Fatalf("expected %s call, got %q", methodMCPToggle, callMethods(calls))

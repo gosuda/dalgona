@@ -16,6 +16,6 @@ func TestDeclinedEditWireShowsEveryTargetAndReason(t *testing.T) {
 	}
 	m := newTestModel(nil, Options{})
 	m.screen.width = 80
-	live := liveItem{Item: rpc.Item{Type: rpc.KindFileChange, ID: "p"}}
+	live := liveItem{Type: rpc.KindFileChange, ID: "p"}
 	assertContains(t, stripANSI(settledText(&m, live.settle(item))), "Declined notes.md: declined by decider judge: outside scope", "Declined next.md: declined by decider judge: outside scope")
 }

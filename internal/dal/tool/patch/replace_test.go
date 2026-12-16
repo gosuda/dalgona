@@ -24,8 +24,7 @@ func TestPlanReplaceRefusesOmissionLine(t *testing.T) {
 	if plan.Apply != nil {
 		t.Fatal("refused PlanReplace returned an Apply function")
 	}
-	var refusal refusalError
-	if !errors.As(err, &refusal) {
+	if _, ok := errors.AsType[refusalError](err); !ok {
 		t.Fatalf("PlanReplace error = %T (%v), want refusalError", err, err)
 	}
 	if got := outcomeOf(err); got.Reason != tool.ReasonObserverBlocked || got.Class != tool.ErrClassBlocked {

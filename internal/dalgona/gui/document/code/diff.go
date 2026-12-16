@@ -166,10 +166,7 @@ func Compute(oldName, newName, before, after string) (File, error) {
 		return File{OldName: oldName, NewName: newName}, &SyntaxError{What: "invalid UTF-8 in diff input"}
 	}
 	if len(before) > MaxDiffBytes || len(after) > MaxDiffBytes {
-		biggest := len(before)
-		if len(after) > biggest {
-			biggest = len(after)
-		}
+		biggest := max(len(after), len(before))
 		return OmittedFile(oldName, newName, fmt.Sprintf("%d bytes over the %d-byte diff limit", biggest, MaxDiffBytes)),
 			&DiffBudgetError{OldName: oldName, NewName: newName, Bytes: biggest, Limit: MaxDiffBytes}
 	}
@@ -299,11 +296,11 @@ func parseHunk(header string, lines []string) (Hunk, int, error) {
 }
 
 func parseHunkRanges(header string) (Hunk, error) {
-	end := strings.Index(header, " @@")
-	if end < 0 {
+	before, _, ok := strings.Cut(header, " @@")
+	if !ok {
 		return Hunk{}, &SyntaxError{What: "malformed @@ hunk header"}
 	}
-	ranges := strings.Fields(header[:end])
+	ranges := strings.Fields(before)
 	if len(ranges) != 2 {
 		return Hunk{}, &SyntaxError{What: "malformed @@ hunk header"}
 	}

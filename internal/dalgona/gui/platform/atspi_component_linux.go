@@ -4,6 +4,7 @@ package platform
 
 import (
 	"image"
+	"slices"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
@@ -86,8 +87,8 @@ func atspiAccessibleAtPoint(o *atspiObject, args []any) ([]any, error) {
 }
 
 func atspiChildHit(s *SemanticSnapshot, children []NodeID, point image.Point) NodeID {
-	for i := len(children) - 1; i >= 0; i-- {
-		child, _ := s.Node(children[i])
+	for _, c := range slices.Backward(children) {
+		child, _ := s.Node(c)
 		if point.In(child.Bounds) {
 			return child.ID
 		}

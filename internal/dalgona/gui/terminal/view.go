@@ -23,10 +23,7 @@ type View struct {
 }
 
 func (r *Replica) span() (first, history int64) {
-	pushed := r.term.ScrollbackPushed()
-	if pushed > uint64(math.MaxInt64) {
-		pushed = uint64(math.MaxInt64)
-	}
+	pushed := min(r.term.ScrollbackPushed(), uint64(math.MaxInt64))
 	first = int64(pushed)
 	if r.term.AlternateScreen() {
 		return first, 0

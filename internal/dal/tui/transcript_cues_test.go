@@ -68,7 +68,7 @@ func TestDeclinedChangeKeepsProposedPath(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
 	m.screen.width = 60
-	live := liveItem{Item: rpc.Item{Type: "fileChange", Changes: []rpc.FileChange{{Path: "src/a.go", Kind: "update", Diff: "+unapplied"}}}}
+	live := liveItem{Type: "fileChange", Changes: []rpc.FileChange{{Path: "src/a.go", Kind: "update", Diff: "+unapplied"}}}
 	item := live.settle(rpc.Item{Type: "fileChange", Status: "declined", Arguments: jsontext.Value(`{"paths":["src/[masked].go"]}`), Output: "outside scope"})
 	text := stripANSI(settledText(&m, item))
 	if len(item.Changes) != 0 || strings.Contains(text, "+unapplied") {

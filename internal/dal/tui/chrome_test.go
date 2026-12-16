@@ -16,8 +16,8 @@ func labelColumn(t *testing.T, lines []string, label string) int {
 	t.Helper()
 	for _, line := range lines {
 		plain := stripANSI(line)
-		if at := strings.Index(plain, label); at >= 0 {
-			return len([]rune(plain[:at]))
+		if before, _, ok := strings.Cut(plain, label); ok {
+			return len([]rune(before))
 		}
 	}
 	t.Fatalf("no row holds %q:\n%s", label, stripANSI(strings.Join(lines, "\n")))

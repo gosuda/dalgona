@@ -167,8 +167,8 @@ func testPNG(t *testing.T, width, height int) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
 	var shade byte
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
+	for y := range height {
+		for x := range width {
 			img.SetNRGBA(x, y, color.NRGBA{R: shade, G: 0x80, B: shade ^ 0x55, A: 0xFF})
 			shade++
 		}

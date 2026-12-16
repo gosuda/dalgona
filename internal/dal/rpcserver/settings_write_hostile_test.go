@@ -175,9 +175,7 @@ func TestSettingsConcurrentVersionedWritersNeverLoseAnUpdate(t *testing.T) {
 	wins := make([]bool, writers)
 	var wg sync.WaitGroup
 	for i := range writers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			m := clients[i].call("config/batchWrite", map[string]any{
 				"expectedVersion": initial.Version,
 				"edits":           []any{batchEdit("theme", themes[i])},
@@ -186,7 +184,7 @@ func TestSettingsConcurrentVersionedWritersNeverLoseAnUpdate(t *testing.T) {
 			if m.Error != nil && m.Error.Code != rpc.CodeInvalidRequest {
 				t.Errorf("writer %d: code %d %q, want %d", i, m.Error.Code, m.Error.Message, rpc.CodeInvalidRequest)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	won := soleSettingsWinner(t, wins, initial.Version)

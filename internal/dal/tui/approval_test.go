@@ -177,7 +177,7 @@ func tenLineApproval() serverRequestMsg {
 
 func approvalBodyRows(m model) []string {
 	var rows []string
-	for _, line := range strings.Split(stripANSI(m.View().Content), "\n") {
+	for line := range strings.SplitSeq(stripANSI(m.View().Content), "\n") {
 		if body, ok := strings.CutPrefix(line, "│   "); ok {
 			rows = append(rows, strings.TrimRight(body, " "))
 		}

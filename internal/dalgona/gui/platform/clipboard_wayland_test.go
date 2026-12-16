@@ -124,11 +124,9 @@ func (f *fakeWayland) clipboard(t *testing.T) *WaylandClipboard {
 			return nil, err
 		}
 		client, server := fakeUnixConn(t, fds[0]), fakeUnixConn(t, fds[1])
-		f.running.Add(1)
-		go func() {
-			defer f.running.Done()
+		f.running.Go(func() {
 			(&fakeWaylandSession{fake: f, conn: server}).serve()
-		}()
+		})
 		return client, nil
 	}}
 }
@@ -247,15 +245,13 @@ func (s *fakeWaylandSession) receive(mime string) {
 	s.fake.mu.Lock()
 	s.fake.received = append(s.fake.received, mime)
 	s.fake.mu.Unlock()
-	s.fake.running.Add(1)
-	go func() {
-		defer s.fake.running.Done()
+	s.fake.running.Go(func() {
 		err := s.fake.source(pipe)
 		_ = pipe.Close()
 		s.fake.mu.Lock()
 		s.fake.sourceErr = append(s.fake.sourceErr, err)
 		s.fake.mu.Unlock()
-	}()
+	})
 }
 
 func (s *fakeWaylandSession) emit(event []byte) {

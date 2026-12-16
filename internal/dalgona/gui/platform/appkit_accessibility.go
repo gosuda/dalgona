@@ -7,6 +7,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"slices"
 	"unicode/utf16"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
@@ -211,8 +212,8 @@ func (e *appKitSnapshotEncoder) walk(s *SemanticSnapshot) {
 		e.stack = e.stack[:len(e.stack)-1]
 		e.order = append(e.order, id)
 		children := s.Children(id)
-		for i := len(children) - 1; i >= 0; i-- {
-			e.stack = append(e.stack, children[i])
+		for _, c := range slices.Backward(children) {
+			e.stack = append(e.stack, c)
 		}
 	}
 }

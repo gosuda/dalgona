@@ -202,8 +202,8 @@ func atspiWalk(snap *SemanticSnapshot, visit func(SemanticNode)) {
 		node, _ := snap.Node(id)
 		visit(node)
 		children := snap.Children(id)
-		for i := len(children) - 1; i >= 0; i-- {
-			pending = append(pending, children[i])
+		for _, c := range slices.Backward(children) {
+			pending = append(pending, c)
 		}
 	}
 }

@@ -94,7 +94,7 @@ func TestDeclinedEditKeepsTargetAndDecisionWithoutDiff(t *testing.T) {
 				t.Errorf("%d columns, %s: missing declined target or reason: %q", width, level, view)
 			}
 		}
-		live := liveItem{Item: rpc.Item{Type: rpc.KindFileChange, Arguments: jsontext.Value(`{"input":"*** Begin Patch\n*** Update File: notes.md\n@@\n-old line\n+new line\n*** End Patch\n"}`)}}
+		live := liveItem{Type: rpc.KindFileChange, Arguments: jsontext.Value(`{"input":"*** Begin Patch\n*** Update File: notes.md\n@@\n-old line\n+new line\n*** End Patch\n"}`)}
 		item.Arguments = jsontext.Value(`{"paths":["[masked].md"]}`)
 		settled := live.settle(item)
 		assertContains(t, stripANSI(settledText(&m, settled)), "Declined [masked].md: outside the requested scope")

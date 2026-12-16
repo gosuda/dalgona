@@ -163,7 +163,7 @@ func parseDesignDoc(text string) designSpec {
 		spec.colors[name] = map[string]string{}
 	}
 	mode := ""
-	for _, raw := range strings.Split(text, "\n") {
+	for raw := range strings.SplitSeq(text, "\n") {
 		cells := tableCells(raw)
 		if len(cells) == 0 {
 			mode = ""
@@ -405,12 +405,12 @@ func checkGioScales(scaleFile *ast.File, spec designSpec) []Finding {
 }
 
 func scaleNumericMatches(designVal, goExpr string) bool {
-	if strings.HasSuffix(designVal, "ms") {
-		wantMs, err := strconv.ParseFloat(strings.TrimSuffix(designVal, "ms"), 64)
+	if before, ok := strings.CutSuffix(designVal, "ms"); ok {
+		wantMs, err := strconv.ParseFloat(before, 64)
 		return err == nil && goExpr == fmt.Sprintf("%gms", wantMs)
 	}
-	if strings.HasSuffix(designVal, "s") {
-		wantS, err := strconv.ParseFloat(strings.TrimSuffix(designVal, "s"), 64)
+	if before, ok := strings.CutSuffix(designVal, "s"); ok {
+		wantS, err := strconv.ParseFloat(before, 64)
 		return err == nil && goExpr == fmt.Sprintf("%gms", wantS*1000)
 	}
 	trimmed := strings.TrimSuffix(strings.TrimSuffix(designVal, "px"), "em")

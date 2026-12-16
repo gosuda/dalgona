@@ -160,7 +160,7 @@ func TestCloudDownDestroysOnlyTheConfirmedBox(t *testing.T) {
 	if err := f.remotes.SaveRemote("work", config.RemoteSpec{Service: "fake", BoxID: id}); err != nil {
 		t.Fatal(err)
 	}
-	stale := CloudDownRequest{CloudRequest: CloudRequest{Endpoint: "work"}, Box: "box-0"}
+	stale := CloudDownRequest{Endpoint: "work", Box: "box-0"}
 	if err := f.remotes.CloudDown(t.Context(), stale); !errors.Is(err, ErrBoxChanged) || f.svc.DestroyCount() != 0 {
 		t.Fatalf("down with a stale confirmation = %v after %d destroys, want ErrBoxChanged and none", err, f.svc.DestroyCount())
 	}
@@ -245,15 +245,15 @@ func TestCloudOperationsRefuseDaemonAndCloudflareRemotes(t *testing.T) {
 	f := newCloudFixture(t, map[string]config.RemoteSpec{"work": {Kind: config.RemoteDaemon, URL: "https://work.example", TokenFile: "/unused"}})
 	daemon := "remote: work is a daemon remote and has no box; connect to it from the desktop client"
 	for name, err := range map[string]error{
-		"up":   second(f.remotes.CloudUp(t.Context(), CloudUpRequest{CloudRequest: CloudRequest{Endpoint: "work"}})),
-		"down": f.remotes.CloudDown(t.Context(), CloudDownRequest{CloudRequest: CloudRequest{Endpoint: "work"}}),
-		"pull": second(f.remotes.CloudPull(t.Context(), CloudPullRequest{CloudRequest: CloudRequest{Endpoint: "work"}})),
+		"up":   second(f.remotes.CloudUp(t.Context(), CloudUpRequest{Endpoint: "work"})),
+		"down": f.remotes.CloudDown(t.Context(), CloudDownRequest{Endpoint: "work"}),
+		"pull": second(f.remotes.CloudPull(t.Context(), CloudPullRequest{Endpoint: "work"})),
 	} {
 		if err == nil || err.Error() != daemon {
 			t.Fatalf("cloud %s on a daemon remote = %v, want %q", name, err, daemon)
 		}
 	}
-	_, err := f.remotes.CloudUp(t.Context(), CloudUpRequest{CloudRequest: CloudRequest{Endpoint: "edge"}})
+	_, err := f.remotes.CloudUp(t.Context(), CloudUpRequest{Endpoint: "edge"})
 	if err == nil || err.Error() != cloudflareRefusal || f.built != 0 {
 		t.Fatalf("cloud up on cloudflare = %v after %d service builds, want the refusal and none", err, f.built)
 	}

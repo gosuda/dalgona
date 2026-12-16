@@ -483,7 +483,7 @@ var monoFamilies = []string{"mono", "code", "courier", "consolas", "menlo"}
 
 func parseFontFamily(_ *styleContext, s, _ *style, v string) bool {
 	s.face = FaceSans
-	for _, family := range strings.Split(v, ",") {
+	for family := range strings.SplitSeq(v, ",") {
 		name := strings.ToLower(strings.Trim(strings.TrimSpace(family), `"'`))
 		for _, mono := range monoFamilies {
 			if strings.Contains(name, mono) {

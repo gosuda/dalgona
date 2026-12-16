@@ -693,8 +693,7 @@ func requireNoOutcome(t *testing.T, err error) {
 	if err == nil {
 		t.Fatal("the call succeeded")
 	}
-	var failure *tool.OutcomeError
-	if errors.As(err, &failure) {
+	if failure, ok := errors.AsType[*tool.OutcomeError](err); ok {
 		t.Fatalf("legacy error %q carries the outcome %+v", err, failure.Outcome)
 	}
 }

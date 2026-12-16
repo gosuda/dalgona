@@ -510,7 +510,7 @@ func TestFailureRetention(t *testing.T) {
 
 func seedRetentionHistory(t *testing.T, dir string, base time.Time) {
 	t.Helper()
-	for i := 0; i < 260; i++ {
+	for i := range 260 {
 		writeRawRecord(t, dir, fmt.Sprintf("%032x", i+1), base.Add(time.Duration(i)*time.Hour))
 	}
 }

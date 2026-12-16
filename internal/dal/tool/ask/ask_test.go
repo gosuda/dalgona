@@ -276,7 +276,7 @@ func TestFormatTimedOutMixedDefaults(t *testing.T) {
 	questions := []Question{
 		{Options: []Option{{Label: "SQLite"}, {Label: "Postgres"}}},
 		{MultiSelect: true, Options: []Option{{Label: "A"}, {Label: "B", Recommended: true}, {Label: "C", Recommended: true}}},
-		{Editor: Editor{Input: "number", Value: "7.0"}},
+		{Input: "number", Value: "7.0"},
 		{},
 	}
 	got := Format(questions, Reply{Outcome: OutcomeTimedOut, Answers: [][]string{{"Postgres"}}})
