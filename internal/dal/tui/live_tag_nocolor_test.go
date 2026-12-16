@@ -66,7 +66,12 @@ func requireColourOffLiveRow(t *testing.T, profile colorprofile.Profile, profile
 		return strings.Contains(screen, "Working") && strings.Contains(screen, "12s")
 	})
 	requireCellAttrs(t, run, "Working", emulatorBold|emulatorReverse, "tag")
-	requireCellAttrs(t, run, "12s", emulatorFaint, "elapsed")
+	y, x := liveRowCells(t, run, "12s")
+	for i, attrs := range liveRowAttrs(run, y, x, 3) {
+		if attrs&emulatorFaint != 0 {
+			t.Fatalf("elapsed cell %d is dimmed with colour off: %b", i, attrs)
+		}
+	}
 	if raw := run.raw(); colourSGR(t, raw) {
 		t.Fatalf("colour-off output holds a colour sequence:\n%q", raw)
 	}

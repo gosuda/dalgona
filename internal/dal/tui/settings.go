@@ -319,7 +319,6 @@ func (m *model) showSetting(key, text string) {
 	switch key {
 	case "theme":
 		m.screen.themeSetting = text
-		m.screen.theme = theme{}
 		m.screen.setTheme()
 	case "verbosity":
 		m.screen.verbosity = text

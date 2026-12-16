@@ -92,6 +92,9 @@ func TestEveryThreadHueHasLegibleInkAndVisibleFill(t *testing.T) {
 		p := name.Palette()
 		for index := range HueCount {
 			hue := name.hueAt(index)
+			if hue.Fill == p.AccentText {
+				t.Errorf("%v hue %d uses the accent as thread identity", name, index)
+			}
 			if r := wcagRatio(hue.Ink, hue.Fill); r < 4.5 {
 				t.Errorf("%v hue %d ink on fill = %.2f, want at least 4.5", name, index, r)
 			}

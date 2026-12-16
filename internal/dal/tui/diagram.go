@@ -186,8 +186,8 @@ func (m *model) commitDiagram(key string, b block) {
 func (m *model) diagramRequest(b block) diagram.Request {
 	maxCols := max(20, terminalWidth(m.screen.width)-len(rowGutter))
 	maxRows := reviewBodyRows(max(12, m.screen.height))
-	themeName := m.screen.dockTheme().name
-	dark := themeName == themeNight || themeName == themeSoftNight
+	palette := m.screen.dockTheme().name
+	dark := palette == themeNight || palette == themeSoftNight
 	proto := diagram.ImageProto(m.screen.imgProto)
 	return diagram.Request{
 		Kind:      diagram.Kind(b.diagram),
@@ -195,7 +195,7 @@ func (m *model) diagramRequest(b block) diagram.Request {
 		MaxCols:   maxCols,
 		MaxRows:   maxRows,
 		Dark:      dark,
-		Palette:   string(themeName),
+		Palette:   string(palette),
 		Proto:     proto,
 		WantImage: proto != diagram.ProtoNone,
 	}

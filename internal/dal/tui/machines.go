@@ -386,6 +386,7 @@ func copyTerminal(to, from *model) {
 	to.screen.method, to.screen.profile = from.screen.method, from.screen.profile
 	to.screen.color, to.screen.reported = from.screen.color, from.screen.reported
 	to.screen.dark, to.screen.hasDark = from.screen.dark, from.screen.hasDark
+	to.screen.background = from.screen.background
 	to.screen.env, to.screen.kittyWindow = from.screen.env, from.screen.kittyWindow
 	to.screen.kittyAsked, to.screen.kittyNerd = from.screen.kittyAsked, from.screen.kittyNerd
 	to.screen.imgProto = from.screen.imgProto

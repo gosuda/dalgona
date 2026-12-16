@@ -30,8 +30,9 @@ var pointCases = []struct {
 	terminal  []tea.Msg
 	fill, ink color.Color
 }{
-	{name: "auto before the background reply is night blue", setting: "auto", fill: nightFill, ink: nightInk},
-	{name: "auto-soft before the background reply is soft night blue", setting: "auto-soft", fill: nightFill, ink: nightInk},
+	{name: "auto before the background reply is bold reverse", setting: "auto"},
+	{name: "auto-soft before the background reply is bold reverse", setting: "auto-soft"},
+	{name: "auto after a dark reply is night blue", setting: "auto", terminal: []tea.Msg{tea.BackgroundColorMsg{Color: color.Black}}, fill: nightFill, ink: nightInk},
 	{name: "explicit day is day blue", setting: "day", fill: dayFill, ink: dayInk},
 	{name: "auto after a light reply is day blue", setting: "auto", terminal: []tea.Msg{tea.BackgroundColorMsg{Color: color.White}}, fill: dayFill, ink: dayInk},
 	{name: "NO_COLOR before the background reply is bold reverse", setting: "auto", terminal: []tea.Msg{
@@ -200,7 +201,7 @@ func TestQuestionActionsStayVisibleAcrossWidths(t *testing.T) {
 			row := submitRow(screen)
 			assertContains(t, row, "s submit · Esc dismiss")
 			assertContains(t, row, tc.row...)
-			assertPoint(t, view, "s submit", nightFill, nightInk)
+			assertPoint(t, view, "s submit", nil, nil)
 		})
 	}
 }

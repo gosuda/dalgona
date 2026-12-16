@@ -752,9 +752,9 @@ func assertDockHairlineAtSize(t *testing.T, width, height int) {
 	mNoColor, _ = drive(t, mNoColor, tea.EnvMsg([]string{"NO_COLOR=1", "TERM=xterm-256color"}))
 	mNoColor, _ = drive(t, mNoColor, tea.WindowSizeMsg{Width: width, Height: height})
 	ncLines := mNoColor.dockLines()
-	wantNoColor := "\x1b[2m" + wantPlain + "\x1b[0m"
+	wantNoColor := wantPlain
 	if colourSGR(t, strings.Join(ncLines, "\n")) || ncLines[0] != wantNoColor {
-		t.Fatalf("%dx%d NO_COLOR dock hairline = %q, want dim %q", width, height, ncLines[0], wantNoColor)
+		t.Fatalf("%dx%d NO_COLOR dock hairline = %q, want plain %q", width, height, ncLines[0], wantNoColor)
 	}
 }
 

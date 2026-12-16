@@ -99,11 +99,11 @@ func TestWelcomeUsesOnlyDefaultColours(t *testing.T) {
 	if len(welcome) != 1 {
 		t.Fatalf("welcome rows = %d, want 1", len(welcome))
 	}
-	allowed := []string{"", "0", "1", "2"}
+	allowed := []string{"", "0", "1"}
 	for _, match := range sgrPattern.FindAllStringSubmatch(welcome[0].text, -1) {
 		for param := range strings.SplitSeq(match[1], ";") {
 			if !slices.Contains(allowed, param) {
-				t.Errorf("welcome row holds SGR %q, want only bold, dim or reset", match[0])
+				t.Errorf("welcome row holds SGR %q, want only bold or reset", match[0])
 			}
 		}
 	}

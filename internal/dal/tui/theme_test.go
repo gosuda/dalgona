@@ -15,6 +15,15 @@ import (
 	"github.com/charmbracelet/colorprofile"
 )
 
+func newTheme(name themeName, colorEnabled bool) theme {
+	s := screenState{themeSetting: string(name), profile: colorprofile.ASCII}
+	if colorEnabled {
+		s.profile = colorprofile.TrueColor
+	}
+	s.setTheme()
+	return s.theme
+}
+
 var sgrPattern = regexp.MustCompile(`\x1b\[([0-9;]*)m`)
 
 func colourSGR(t *testing.T, s string) bool {
@@ -72,7 +81,7 @@ func TestNoColorFrameHasNoColourSequences(t *testing.T) {
 	assertContains(t, rendered, "Title", "docs")
 }
 
-func TestFewColourProfileDropsToDefaultForeground(t *testing.T) {
+func TestTerminalProfileSurvivesEnvOrder(t *testing.T) {
 	t.Parallel()
 	for _, profile := range []colorprofile.Profile{colorprofile.ANSI256, colorprofile.ANSI, colorprofile.ASCII} {
 		for _, profileFirst := range []bool{true, false} {
@@ -98,11 +107,14 @@ func requireFewColourFrame(t *testing.T, profile colorprofile.Profile, profileFi
 	}
 	m, _ = drive(t, m, tea.BackgroundColorMsg{Color: color.Black})
 	m, _ = drive(t, m, approvalRequest("make test"))
-	if m.screen.profile != colorprofile.ASCII {
-		t.Fatalf("profile %s writes as %s, want ASCII", profile, m.screen.profile)
+	if m.screen.profile != profile {
+		t.Fatalf("profile %s writes as %s", profile, m.screen.profile)
 	}
-	if view := m.dockView().Content; colourSGR(t, view) {
-		t.Fatalf("%s frame holds a colour sequence:\n%q", profile, view)
+	if view := m.dockView().Content; colourSGR(t, view) != (profile != colorprofile.ASCII) {
+		t.Fatalf("%s frame has wrong colour policy: %q", profile, view)
+	}
+	if profile != colorprofile.ASCII {
+		return
 	}
 	if rendered := m.screen.emit("\x1b[1;38;2;218;112;44mbold\x1b[0m"); colourSGR(t, rendered) || !strings.Contains(rendered, "\x1b[1m") {
 		t.Fatalf("%s output %q keeps colour or loses bold", profile, rendered)
@@ -161,7 +173,7 @@ func TestThemeFrameWidths(t *testing.T) {
 	}
 }
 
-func TestRowsBeforeThemeUseOnlyDefaultDimBold(t *testing.T) {
+func TestRowsBeforeThemeUseOnlyDefaultAndBold(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
 	before := m.screen.theme
@@ -229,7 +241,7 @@ func TestPaintBeforeThemeIsBoldForAccentAndFailedOnly(t *testing.T) {
 	bold := func(s string) string { return "\x1b[1m" + s + "\x1b[0m" }
 	want := map[role]string{
 		roleText:        "x",
-		roleDim:         "\x1b[2mx\x1b[0m",
+		roleDim:         "x",
 		roleFaint:       "x",
 		roleAccentText:  bold("x"),
 		roleFailedText:  bold("x"),
@@ -280,28 +292,6 @@ func TestThemeChangeKeepsWrittenRows(t *testing.T) {
 	}
 }
 
-func TestDockUsesNightUntilBackgroundReply(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		setting string
-		want    themeName
-	}{
-		{setting: "auto", want: themeNight},
-		{setting: "auto-soft", want: themeSoftNight},
-	}
-	for _, tc := range cases {
-		m := newModel(nil, Options{}, nil)
-		m.screen.themeSetting = tc.setting
-		m.screen.setTheme()
-		if m.screen.theme.known {
-			t.Fatalf("setting %s is known before the background reply", tc.setting)
-		}
-		if got := m.screen.dockTheme(); got.name != tc.want || !got.known {
-			t.Fatalf("setting %s: dock theme = %+v, want %s", tc.setting, got, tc.want)
-		}
-	}
-}
-
 func TestThreadHueMatchesFNV(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -343,6 +333,8 @@ func TestStatusTagFillAndNoColourReverse(t *testing.T) {
 func TestErrorNoticeIsBoldFailedText(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
+	m.applyColorProfile(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+	m.applyBackground(tea.BackgroundColorMsg{Color: color.Black})
 	m.errorf("boom")
 	if !strings.Contains(m.liveRow(), "\x1b[1;38;2;232;112;95mboom") {
 		t.Fatalf("error notice is not bold failed text: %q", m.liveRow())

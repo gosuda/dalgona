@@ -51,9 +51,9 @@ The two night themes take their grounds from Radix Colors 3.0.0 slate dark. Ever
 |`added-text`|#879A39|#A0AF54|#3D4C07|#3D4C07|Added lines and success text.|
 |`warning-text`|#D0A215|#D0A215|#664D01|#664D01|Warnings.|
 
-Only `canvas`, `surface`, `tone` and the point are fills. The text roles `failed-text`, `added-text` and `warning-text` are never fills. No colour outside this table may appear.
+Only `canvas`, `surface`, `tone` and the point are fills. The text roles `failed-text`, `added-text` and `warning-text` are never fills. Only the thread table and the terminal’s explicit ANSI256 and ANSI16 equivalents may extend these roles.
 
-When the terminal shows fewer colours, or when `NO_COLOR` is set, every colour role drops to the terminal's default foreground. Bold and dim stay. Every state keeps its word.
+Use explicit indexed roles on ANSI256 and redundant coloured marks with default text on ANSI16. Nonempty `NO_COLOR` or an ASCII colour profile removes colour but preserves bold and reverse. Never dim information with the faint attribute. Every state keeps its word.
 
 ## The point and the thread hue
 
@@ -65,10 +65,12 @@ Each thread has one hue: `fnv1a32(threadID) % 4`. `fnv1a32` is FNV-1a 32-bit ove
 
 |Index|Hue|Night and soft-night: fill|Night and soft-night: ink|Day and soft-day: fill|Day and soft-day: ink|
 |---|---|---|---|---|---|
-|0|Orange|#EC8B49|#100F0F|#9D4310|#FFFCF0|
+|0|Violet|#B4A1ED|#100F0F|#563790|#FFFCF0|
 |1|Cyan|#3AA99F|#100F0F|#1C6C66|#FFFCF0|
 |2|Blue|#66A0C8|#100F0F|#1A4F8C|#FFFCF0|
 |3|Magenta|#E47DA8|#100F0F|#87285E|#FFFCF0|
+
+Orange indicates emphasis, never thread identity. Informative ink, including point ink, needs at least 4.5:1 contrast. Interactive edges need 3:1. Truecolour and indexed thread hues need a CIE76 distance of at least 20 from failure red on each reference ground.
 
 In the browser, the hue fills the point and an 8 px dot beside each thread in the list. In the terminal, the hue fills the live tag and colours the prompt mark with the fill colour. The dot and the prompt mark carry no information that the text does not also carry.
 

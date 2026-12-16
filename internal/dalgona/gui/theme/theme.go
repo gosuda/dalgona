@@ -131,13 +131,13 @@ const HueCount = 4
 
 var (
 	nightHues = [HueCount]Hue{
-		{Fill: rgb(0xEC8B49), Ink: rgb(0x100F0F)},
+		{Fill: rgb(0xB4A1ED), Ink: rgb(0x100F0F)},
 		{Fill: rgb(0x3AA99F), Ink: rgb(0x100F0F)},
 		{Fill: rgb(0x66A0C8), Ink: rgb(0x100F0F)},
 		{Fill: rgb(0xE47DA8), Ink: rgb(0x100F0F)},
 	}
 	dayHues = [HueCount]Hue{
-		{Fill: rgb(0x9D4310), Ink: rgb(0xFFFCF0)},
+		{Fill: rgb(0x563790), Ink: rgb(0xFFFCF0)},
 		{Fill: rgb(0x1C6C66), Ink: rgb(0xFFFCF0)},
 		{Fill: rgb(0x1A4F8C), Ink: rgb(0xFFFCF0)},
 		{Fill: rgb(0x87285E), Ink: rgb(0xFFFCF0)},

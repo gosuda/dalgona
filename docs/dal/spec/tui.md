@@ -1017,10 +1017,12 @@ The `theme` setting MUST be `auto`, `auto-soft`, `day`, `soft-day`, `night`, or 
 `auto` MUST show `night` on a dark terminal and `day` on a light one.
 `auto-soft` MUST show `soft-night` on a dark terminal and `soft-day` on a light one.
 The client MUST learn the background from the terminal's reply to a background colour request.
-Until that reply arrives, `auto` and `auto-soft` MUST show the night theme.
+Until that reply arrives, `auto` and `auto-soft` MUST use default ink.
+The client MUST use default ink for unreadable pairs and apply new colours only to the dock and future rows.
 `NO_COLOR` with any non-empty value MUST turn colour off.
-A terminal that reports the `ANSI256`, `ANSI`, or `ASCII` colour profile MUST also turn colour off.
-With colour off, the client MUST keep bold, dim, and reverse video, and MUST NOT emit colour.
+The terminal MUST use explicit ANSI256 indices and restrict ANSI16 colour to redundant marks and signs.
+The ASCII profile MUST suppress colour.
+Without colour, the terminal MUST keep bold and reverse video and reserve the faint attribute for decoration.
 Without colour, Markdown MUST use the no-TTY style.
 Without colour, emphasis and strong text MUST use bold without visible markers.
 Asterisks MUST allow punctuation inside emphasis beside Chinese, Japanese, or Korean characters.

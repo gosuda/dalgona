@@ -115,7 +115,7 @@ func assertCodeBlockRhythm(t *testing.T, m *model, th theme) {
 	closeFence := m.renderBlock(block{code: true, fence: fenceClose, text: "```"})[0]
 	for _, line := range []string{open, code, closeFence} {
 		assertNoBackgroundSGR(t, "code block", line)
-		if !th.color && colourSGR(t, line) {
+		if !th.hasTextColour() && colourSGR(t, line) {
 			t.Fatalf("no-color code line emitted colour: %q", line)
 		}
 	}
@@ -135,7 +135,7 @@ func assertStyledLinesClean(t *testing.T, label string, th theme, lines []string
 	t.Helper()
 	for _, line := range lines {
 		assertNoBackgroundSGR(t, label, line)
-		if !th.color && colourSGR(t, line) {
+		if !th.hasTextColour() && colourSGR(t, line) {
 			t.Fatalf("no-color %s line emitted colour: %q", label, line)
 		}
 	}
@@ -166,7 +166,7 @@ func assertCommandAndFileRhythm(t *testing.T, m *model, th theme) {
 	cmdLines := m.renderItem(rpc.Item{Type: "commandExecution", Command: "go test", Status: "failed", ExitCode: &exitOne, Output: numberedOutput(12)}, verbosityMedium)
 	joined := strings.Join(cmdLines, "\n")
 	assertNoBackgroundSGR(t, "command row", joined)
-	if !th.color && colourSGR(t, joined) {
+	if !th.hasTextColour() && colourSGR(t, joined) {
 		t.Fatalf("no-color command row emitted colour: %q", joined)
 	}
 	if !strings.HasPrefix(cmdLines[0], th.paintBold(roleText, "$")) {

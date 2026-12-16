@@ -168,9 +168,9 @@ func (m *model) diffRowText(r diffRow, width int) string {
 func diffBodyPaint(t theme, r diffRow) string {
 	switch r.kind {
 	case diffAdded:
-		return t.paint(roleAddedText, r.text)
+		return t.paintChange(roleAddedText, r.text)
 	case diffRemoved:
-		return t.paint(roleFailedText, r.text)
+		return t.paintChange(roleFailedText, r.text)
 	case diffNote:
 		return t.paintSubtle(r.text)
 	case diffContext:

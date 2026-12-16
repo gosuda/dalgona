@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,7 +61,7 @@ func TestMarkdownRowsEndInText(t *testing.T) {
 func paletteTriples(name themeName) map[string]bool {
 	allowed := map[string]bool{}
 	for _, value := range palettes[name] {
-		allowed[strings.Join(rgbCodes("38", value)[2:], ";")] = true
+		allowed[fmt.Sprintf("%d;%d;%d", value>>16, value>>8&255, value&255)] = true
 	}
 	return allowed
 }

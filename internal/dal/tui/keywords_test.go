@@ -357,7 +357,7 @@ func TestKeywordReplyAfterPauseMarksTheDraft(t *testing.T) {
 		client := &keywordRecorder{answer: func(_ int, text string) keywordReply { return wordReply(text, len("ultrathink")) }}
 		run := startRecordedWith(client, 100, new(recordedOutput))
 		defer run.stop()
-		run.send(func(m *model) { m.screen.theme = newTheme(themeNight, false) })
+		run.send(func(m *model) { m.showSetting("theme", string(themeNight)) })
 		synctest.Wait()
 		typeBurst(run, "use ultrathink")
 		if spans, shown := composerMarks(run); len(spans) != 0 || shown != "" {

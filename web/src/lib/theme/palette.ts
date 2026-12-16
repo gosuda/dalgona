@@ -102,9 +102,9 @@ export interface Hue {
 
 export const hues: readonly Hue[] = [
 	{
-		name: "orange",
-		night: { point: "#EC8B49", onPoint: "#100F0F" },
-		day: { point: "#9D4310", onPoint: "#FFFCF0" },
+		name: "violet",
+		night: { point: "#B4A1ED", onPoint: "#100F0F" },
+		day: { point: "#563790", onPoint: "#FFFCF0" },
 	},
 	{
 		name: "cyan",

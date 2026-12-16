@@ -400,7 +400,7 @@ func (m *model) renderQuotaWindowRow(w rpc.QuotaWindow, now time.Time) string {
 	if w.ResetsAt != "" {
 		tail += " · resets " + relativeReset(w.ResetsAt, now)
 	}
-	return "    " + th.paint(roleText, label) + " " + th.paint(quotaRole(pct), quotaBar(pct)) + " " + th.paint(roleDim, tail)
+	return "    " + th.paint(roleText, label) + " " + th.paintSymbol(quotaRole(pct), quotaBar(pct)) + " " + th.paint(roleDim, tail)
 }
 
 func (m *model) renderScalarWindowRow(q rpc.ProviderQuotaSnapshot) string {
@@ -414,7 +414,7 @@ func (m *model) renderScalarWindowRow(q rpc.ProviderQuotaSnapshot) string {
 	if q.ResetsAt != "" {
 		tail += " · resets " + relativeReset(q.ResetsAt, m.now())
 	}
-	return "  " + th.paint(roleText, label) + " " + th.paint(quotaRole(pct), quotaBar(pct)) + " " + th.paint(roleDim, tail)
+	return "  " + th.paint(roleText, label) + " " + th.paintSymbol(quotaRole(pct), quotaBar(pct)) + " " + th.paint(roleDim, tail)
 }
 
 func (m *model) renderBalanceQuota(q rpc.ProviderQuotaSnapshot) string {
@@ -427,7 +427,7 @@ func (m *model) renderBalanceQuota(q rpc.ProviderQuotaSnapshot) string {
 	text := formatBalance(b)
 	if b.HasLimit && b.Limit > 0 {
 		pct := clampPct(b.Used / b.Limit * 100)
-		return "  " + th.paint(roleText, label) + " " + th.paint(quotaRole(pct), quotaBar(pct)) + " " + th.paint(roleDim, text)
+		return "  " + th.paint(roleText, label) + " " + th.paintSymbol(quotaRole(pct), quotaBar(pct)) + " " + th.paint(roleDim, text)
 	}
 	return "  " + th.paint(roleText, label) + " " + th.paint(roleAddedText, text)
 }

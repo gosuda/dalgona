@@ -810,7 +810,7 @@ func (m *model) rowCounts(additions, deletions int) string {
 	if !s.theme.known {
 		return s.theme.paint(roleDim, added+" "+removed)
 	}
-	return s.theme.paintBold(roleAddedText, added) + " " + s.theme.paint(roleFailedText, removed)
+	return s.theme.paintAddedCount(added) + " " + s.theme.paintChange(roleFailedText, removed)
 }
 
 func compactCount(n int) string {

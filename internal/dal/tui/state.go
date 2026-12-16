@@ -219,6 +219,7 @@ type screenState struct {
 	reported      colorprofile.Profile
 	dark          bool
 	hasDark       bool
+	background    uint32
 	motion        bool
 	spin          spinner.Model
 	ticking       bool

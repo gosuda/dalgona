@@ -14,7 +14,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
@@ -660,7 +659,7 @@ func (m *model) welcomeLines(modelName string) []string {
 	if tail := s.welcomeDirectory(cwd, room-s.cells(details+sep)); tail != "" {
 		details += sep + tail
 	}
-	return []string{lipgloss.NewStyle().Bold(true).Render(name) + lipgloss.NewStyle().Faint(true).Render(details)}
+	return []string{s.theme.paintBold(roleText, name) + s.theme.paint(roleDim, details)}
 }
 
 func (s *screenState) welcomeDirectory(path string, room int) string {

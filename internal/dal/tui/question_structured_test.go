@@ -3,6 +3,7 @@ package tui
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"image/color"
 	"io"
 	"os"
 	"strings"
@@ -106,6 +107,7 @@ func TestStructuredAskFocusDefaultAndPrimaryCells(t *testing.T) {
 	for _, width := range []int{40, 60, 80, 120} {
 		m, answer := openQuestion(t, input)
 		m.thread.id = "t1"
+		m, _ = drive(t, m, tea.BackgroundColorMsg{Color: color.Black})
 		m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: 24})
 		before := askScreen(t, m, "Storage", "1/3", "4:12", "Recommendations apply at timeout", "Choose where to keep this draft.", "1 ( ) Memory", "2 (x) Disk", "3 ( ) Other", "1-3", "Clears on exit.")
 		if strings.Contains(before, "Memory  Recommended") || strings.Contains(before, "Retention") {
@@ -923,6 +925,7 @@ func TestStructuredAskDeadlineRejectsSubmitAndDismissal(t *testing.T) {
 		{"escape", nil, "Remove the old format?", "esc"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			now := time.Unix(2_000_000_000, 0)
 			m := timedAskModel(t, &now)
 			answer := make(chan requestAnswer, 1)

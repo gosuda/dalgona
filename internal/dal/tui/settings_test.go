@@ -386,10 +386,10 @@ func TestSettingsPanelMarksCursorRow(t *testing.T) {
 	if !strings.HasPrefix(stripANSI(approval), "┃ ● Approval") {
 		t.Fatalf("focused Approval row = %q, want the rail and marker", approval)
 	}
-	if !strings.Contains(approval, "\x1b[1;") {
+	if !strings.Contains(approval, "\x1b[1m") {
 		t.Fatalf("focused Approval row is not bold: %q", approval)
 	}
-	if strings.HasPrefix(stripANSI(sandbox), "┃") || strings.Contains(sandbox, "\x1b[1;") {
+	if strings.HasPrefix(stripANSI(sandbox), "┃") || strings.Contains(sandbox, "\x1b[1m") {
 		t.Fatalf("unfocused Sandbox row carries focus marks: %q", sandbox)
 	}
 }

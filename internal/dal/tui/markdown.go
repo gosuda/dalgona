@@ -28,16 +28,16 @@ func paletteHex(t theme, r role) string {
 }
 
 func markdownStyle(t theme) ansi.StyleConfig {
-	if !t.known || !t.color {
+	if !t.hasTextColour() {
 		cfg := styles.NoTTYStyleConfig
 		cfg.Strong, cfg.Emph = styles.DarkStyleConfig.Strong, styles.DarkStyleConfig.Strong
 		return cfg
 	}
 	cfg := styles.DarkStyleConfig
-	text := paletteHex(t, roleText)
-	dim := paletteHex(t, roleDim)
-	faint := paletteHex(t, roleFaint)
-	accent := paletteHex(t, roleAccentText)
+	text := t.markdownColour(roleText)
+	dim := t.markdownColour(roleDim)
+	faint := t.markdownColour(roleFaint)
+	accent := t.markdownColour(roleAccentText)
 	bold := true
 	for _, heading := range []*ansi.StyleBlock{&cfg.H1, &cfg.H2, &cfg.H3, &cfg.H4, &cfg.H5, &cfg.H6} {
 		heading.Color = &text
@@ -80,7 +80,7 @@ func (k mdKey) render(text string) string {
 		renderer = k.renderer()
 	}
 	defer pool.Put(renderer)
-	return renderWith(renderer, text)
+	return k.theme.legibleMarkdown(renderWith(renderer, text))
 }
 
 func (m *model) renderMarkdown(text string) string {
@@ -90,7 +90,7 @@ func (m *model) renderMarkdown(text string) string {
 		renderer = key.renderer()
 		m.out.markdown[key] = renderer
 	}
-	return renderWith(renderer, text)
+	return key.theme.legibleMarkdown(renderWith(renderer, text))
 }
 
 const maxMarkdownNesting = 32

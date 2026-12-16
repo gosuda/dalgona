@@ -2,8 +2,8 @@ package tui
 
 import (
 	"hash/fnv"
-	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
@@ -52,11 +52,11 @@ var palettes = map[themeName][roleCount]uint32{
 }
 
 var nightHues = [4][2]uint32{
-	{0xEC8B49, 0x100F0F}, {0x3AA99F, 0x100F0F}, {0x66A0C8, 0x100F0F}, {0xE47DA8, 0x100F0F},
+	{0xB4A1ED, 0x100F0F}, {0x3AA99F, 0x100F0F}, {0x66A0C8, 0x100F0F}, {0xE47DA8, 0x100F0F},
 }
 
 var dayHues = [4][2]uint32{
-	{0x9D4310, 0xFFFCF0}, {0x1C6C66, 0xFFFCF0}, {0x1A4F8C, 0xFFFCF0}, {0x87285E, 0xFFFCF0},
+	{0x563790, 0xFFFCF0}, {0x1C6C66, 0xFFFCF0}, {0x1A4F8C, 0xFFFCF0}, {0x87285E, 0xFFFCF0},
 }
 
 var hues = map[themeName][4][2]uint32{
@@ -67,13 +67,12 @@ var hues = map[themeName][4][2]uint32{
 }
 
 type theme struct {
-	name  themeName
-	known bool
-	color bool
-}
-
-func newTheme(name themeName, color bool) theme {
-	return theme{name: name, known: true, color: color}
+	name         themeName
+	known        bool
+	profile      colorprofile.Profile
+	fallback     [roleCount]bool
+	plainPrompt  [4]bool
+	reversePoint [4]bool
 }
 
 func isExplicitTheme(setting string) bool {
@@ -112,31 +111,29 @@ func sgr(codes []string) string {
 
 const reset = "\x1b[0m"
 
-func rgbCodes(prefix string, value uint32) []string {
-	return []string{
-		prefix, "2",
-		strconv.Itoa(int((value >> 16) & 0xFF)),
-		strconv.Itoa(int((value >> 8) & 0xFF)),
-		strconv.Itoa(int(value & 0xFF)),
-	}
+func (t theme) hasTextColour() bool {
+	return t.profile == colorprofile.TrueColor || t.profile == colorprofile.ANSI256
 }
 
 func (t theme) codes(r role) []string {
-	if !t.known || !t.color {
-		if r == roleDim {
-			return []string{"2"}
-		}
+	if t.profile == colorprofile.ANSI && r == roleFaint {
+		return []string{"90"}
+	}
+	if !t.hasTextColour() || t.fallback[r] {
 		return nil
 	}
-	return rgbCodes("38", palettes[t.name][r])
+	return t.colourCodes("38", t.roleToken(r))
 }
 
 func (t theme) paint(r role, s string) string {
-	codes := t.codes(r)
-	if !t.known && (r == roleAccentText || r == roleFailedText) {
-		codes = []string{"1"}
+	if s == "" {
+		return ""
 	}
-	if len(codes) == 0 || s == "" {
+	codes := t.codes(r)
+	if len(codes) == 0 {
+		if t.fallback[r] || r == roleAccentText || !t.known && r == roleFailedText {
+			return "\x1b[1m" + s + reset
+		}
 		return s
 	}
 	return sgr(codes) + s + reset
@@ -147,46 +144,73 @@ func (t theme) paintBold(r role, s string) string {
 }
 
 func (t theme) paintHairline(s string) string {
-	if !t.color {
-		return t.paint(roleDim, s)
-	}
 	return t.paint(roleFaint, s)
 }
 
 func (t theme) paintSubtle(s string) string {
-	if !t.known {
-		return s
-	}
 	return t.paint(roleDim, s)
 }
 
-func (t theme) liveTag(hue int, s string) string {
-	if !t.known || !t.color {
-		return sgr([]string{"1", "7"}) + s + reset
+func (t theme) paintSymbol(r role, s string) string {
+	if t.profile == colorprofile.ANSI {
+		return "\x1b[" + t.terminalPalette().marks[r] + "m" + s + reset
 	}
-	pair := hues[t.name][hue]
-	codes := append([]string{"1"}, rgbCodes("38", pair[1])...)
-	codes = append(codes, rgbCodes("48", pair[0])...)
+	return t.paint(r, s)
+}
+
+func (t theme) paintChange(r role, text string) string {
+	if t.profile != colorprofile.ANSI {
+		return t.paint(r, text)
+	}
+	_, n := utf8.DecodeRuneInString(text)
+	return t.paintSymbol(r, text[:n]) + text[n:]
+}
+
+func (t theme) paintAddedCount(added string) string {
+	if t.profile == colorprofile.ANSI {
+		return t.paintSymbol(roleAddedText, "+") + t.paintBold(roleText, strings.TrimPrefix(added, "+"))
+	}
+	return t.paintBold(roleAddedText, added)
+}
+
+func (t theme) liveTag(hue int, s string) string {
+	if !t.hasTextColour() || t.reversePoint[hue] {
+		return "\x1b[1;7m" + s + reset
+	}
+	fill, ink := t.pointTokens(hue)
+	codes := append([]string{"1"}, t.colourCodes("38", ink)...)
+	codes = append(codes, t.colourCodes("48", fill)...)
 	return sgr(codes) + s + reset
 }
 
 func (t theme) promptMark(hue int) string {
-	if !t.known || !t.color {
-		return sgr([]string{"1"}) + "›" + reset
-	}
-	return sgr(append([]string{"1"}, rgbCodes("38", hues[t.name][hue][0])...)) + "›" + reset
+	return t.hueText(hue, "›")
 }
 
 func (t theme) hueText(hue int, s string) string {
-	if !t.known || !t.color {
-		return s
+	codes := []string{"1"}
+	switch {
+	case t.profile == colorprofile.ANSI:
+		codes = append(codes, t.terminalPalette().prompts[hue])
+	case t.hasTextColour() && !t.plainPrompt[hue]:
+		fill, _ := t.pointTokens(hue)
+		codes = append(codes, t.colourCodes("38", fill)...)
 	}
-	return sgr(rgbCodes("38", hues[t.name][hue][0])) + s + reset
+	return sgr(codes) + s + reset
 }
 
 func (s *screenState) setTheme() {
-	if isExplicitTheme(s.themeSetting) || s.hasDark {
-		s.theme = newTheme(resolveTheme(s.themeSetting, s.dark), s.color)
+	if !isExplicitTheme(s.themeSetting) && !s.hasDark {
+		s.theme = theme{}
+		return
+	}
+	s.theme = theme{name: resolveTheme(s.themeSetting, s.dark), known: true, profile: s.profile}
+	if s.theme.hasTextColour() {
+		ground := s.background
+		if !s.hasDark {
+			ground = referenceGround[s.theme.name]
+		}
+		s.theme.checkContrast(ground)
 	}
 }
 
@@ -194,7 +218,7 @@ func (s *screenState) dockTheme() theme {
 	if s.theme.known {
 		return s.theme
 	}
-	return newTheme(resolveTheme(s.themeSetting, true), s.color)
+	return theme{name: resolveTheme(s.themeSetting, true)}
 }
 
 func (t theme) mark(s string) string {
@@ -205,17 +229,16 @@ func (t theme) mark(s string) string {
 	return sgr(append(attrs, t.codes(roleAccentText)...)) + s + reset
 }
 
-func downsample(text string, profile colorprofile.Profile) string {
+func (s *screenState) emit(text string) string {
+	if s.profile == colorprofile.TrueColor {
+		return text
+	}
 	var out strings.Builder
-	writer := colorprofile.Writer{Forward: &out, Profile: profile}
+	writer := colorprofile.Writer{Forward: &out, Profile: s.profile}
 	if _, err := writer.WriteString(text); err != nil {
 		return ansi.Strip(text)
 	}
 	return out.String()
-}
-
-func (s *screenState) emit(text string) string {
-	return downsample(text, s.profile)
 }
 
 func asciiRenderer() tea.Msg {
@@ -223,8 +246,7 @@ func asciiRenderer() tea.Msg {
 }
 
 func (s *screenState) settleColour() {
-	few := s.reported == colorprofile.ASCII || s.reported == colorprofile.ANSI || s.reported == colorprofile.ANSI256
-	s.color = s.env.Getenv("NO_COLOR") == "" && !few
+	s.color = s.env.Getenv("NO_COLOR") == "" && s.reported != colorprofile.ASCII
 	switch {
 	case !s.color:
 		s.profile = colorprofile.ASCII
@@ -272,6 +294,10 @@ func (m *model) updateColour(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *model) applyBackground(msg tea.BackgroundColorMsg) {
+	if msg.Color == nil {
+		return
+	}
+	m.screen.background = colourRGB(msg.Color)
 	m.screen.dark = msg.IsDark()
 	m.screen.hasDark = true
 	m.screen.setTheme()
