@@ -346,11 +346,14 @@ func (c *questionCard) statusLines(status string) []string {
 func (c *questionCard) reopen(field string) {
 	c.sent = false
 	path, ok := strings.CutPrefix(field, "answers.")
-	cut := strings.LastIndex(path, ".answers[")
-	if !ok || cut < 0 {
+	if !ok {
 		return
 	}
-	q := slices.IndexFunc(c.params.Questions, func(q rpc.ToolRequestUserInputQuestion) bool { return q.ID == path[:cut] })
+	id, _, ok := strings.CutLast(path, ".answers[")
+	if !ok {
+		return
+	}
+	q := slices.IndexFunc(c.params.Questions, func(q rpc.ToolRequestUserInputQuestion) bool { return q.ID == id })
 	if q < 0 {
 		return
 	}
