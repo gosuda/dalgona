@@ -312,7 +312,7 @@ A hint row MUST write each hint as the key and then the action, and MUST join th
 It MUST name each key as the Keys table does, such as `Enter`, `Esc`, `Ctrl+O`, and `↑/↓`.
 The panel MUST wrap hints at ` · ` until all fit or another line would displace the last item or another hint row. A hint wider than the physical row MUST wrap at word boundaries when space permits. Only a word wider than the row MAY split at cell boundaries.
 Below 61 columns, an ordinary panel MUST use one footer with the actual `Esc` action first.
-The panel MUST show the focused description separately instead of repeating descriptions in the list.
+Below 61 columns, the panel MUST show only the focused description, separate from the list.
 A list panel MUST show at most its panel height minus two item rows.
 Page movement MUST count only visible item rows, excluding the preview and hints.
 The list MUST filter its items by the text of the input line.
@@ -1370,7 +1370,9 @@ When rows cannot hold every hint, the card MUST drop whole hints and keep both a
 A single-select question MUST drop `Space toggle` first, and a multi-select question MUST drop `Space toggle` last.
 The preview shows the description and first preview line, ending with `… <n> more lines · Ctrl+O` when truncated.
 For basic prompts, `ctrl+o` shows every question, option, and full preview, and `esc` returns at the same cursor without answering.
-The `s submit` hint carries the view fill in the thread hue (night or soft night before background reply, or bold reverse video without colour).
+The `s submit` hint MUST carry the view's only fill in the thread hue when contrast permits.
+Before the background reply, automatic themes MUST show the hint in bold reverse video with default ink.
+The same rule applies when colour is off or the thread hue is unreadable.
 
 A basic submit sends `{"answers":{"q1":{"answers":["chosen value"]}}}` and a dismiss sends `{"answers":{}}`.
 A complete basic response that passes local validation and enters the retained sender MUST append a local submission entry.
