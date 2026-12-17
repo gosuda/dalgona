@@ -155,6 +155,7 @@ No real browser or IME evidence is recorded.
 - Dismissing the drawer MUST restore Threads focus. Choosing or starting a thread MUST transfer focus to the composer or transcript.
 - The sidebar MUST group threads by working directory (`cwd`) and provide an inline filter field and a `Waiting` triage toggle.
 - Threads waiting on an approval or question MUST stay visible regardless of the sidebar filter and show a `Waiting` word tag with an attention cue.
+- An idle row MUST show its latest known finished turn as `Done`, `Failed`, or `Stopped`. It MUST show `Ready` before the first known finished turn.
 - Waiting attention from a known subagent thread MUST bubble up to its ancestor thread in the sidebar.
 - A waiting row MUST identify the first known reason as `needs approval` or `needs an answer`.
 - Child rows MUST preserve unknown status words and show `Status unavailable` when the child summary is missing.

@@ -41,7 +41,7 @@ function baseProps(
 		running: false,
 		threads: sampleThreads,
 		waitingThreadIds: new Set(["t-2"]),
-		completedThreadIds: new Set(["t-1"]),
+		threadTurnOutcomes: new Map([["t-1", "completed" as const]]),
 		onClose: vi.fn(),
 		onAction: vi.fn(),
 		onSelectThread: vi.fn(),

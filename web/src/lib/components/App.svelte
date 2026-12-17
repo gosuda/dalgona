@@ -435,7 +435,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		starting={session.startingThread}
 		waitingThreadIds={waitingThreadIds}
 		bubbledWaitingIds={bubbledWaitingIds}
-		completedThreadIds={session.completedThreadIds}
+		threadTurnOutcomes={session.threadTurnOutcomes}
 		onNew={startSidebarThread}
 		onSelect={selectSidebarThread}
 		onLoadMore={() => void session.loadMoreThreads()}
@@ -697,7 +697,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		running={session.running}
 		threads={session.threads}
 		waitingThreadIds={waitingThreadIds}
-		completedThreadIds={session.completedThreadIds}
+		threadTurnOutcomes={session.threadTurnOutcomes}
 		onClose={() => (paletteOpen = false)}
 		onAction={runPaletteAction}
 		onSelectThread={selectSidebarThread}

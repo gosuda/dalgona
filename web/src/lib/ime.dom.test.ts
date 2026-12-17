@@ -481,7 +481,7 @@ describe("IME composition Escape", () => {
 				running: false,
 				threads: [],
 				waitingThreadIds: new Set<string>(),
-				completedThreadIds: new Set<string>(),
+				threadTurnOutcomes: new Map(),
 				onClose,
 				onAction,
 				onSelectThread: vi.fn(),

@@ -6,6 +6,7 @@ import type {
 	ServerRequest,
 	ThreadDetail,
 	ThreadSummary,
+	ThreadTurnOutcomes,
 	TranscriptItem,
 	TranscriptState,
 	TurnStatus,
@@ -1138,20 +1139,17 @@ export function acceptThreadStatus(
 }
 
 export function recordThreadTurn(
-	completed: ReadonlySet<string>,
+	outcomes: ThreadTurnOutcomes,
 	threadId: string,
 	status: TurnStatus | null,
-): ReadonlySet<string> {
-	const done = status === "completed";
-	if (completed.has(threadId) === done) {
-		return completed;
+): ThreadTurnOutcomes {
+	if (status !== null && status !== "inProgress") {
+		if (outcomes.get(threadId) === status) return outcomes;
+		return new Map(outcomes).set(threadId, status);
 	}
-	const next = new Set(completed);
-	if (done) {
-		next.add(threadId);
-	} else {
-		next.delete(threadId);
-	}
+	if (!outcomes.has(threadId)) return outcomes;
+	const next = new Map(outcomes);
+	next.delete(threadId);
 	return next;
 }
 

@@ -1,8 +1,14 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import ThreadList from "#lib/components/ThreadList.svelte";
 import { threadHue } from "#lib/hue.ts";
-import type { ThreadSummary } from "#lib/types.ts";
+import type { ThreadSummary, ThreadTurnOutcomes } from "#lib/types.ts";
 
 const thread: ThreadSummary = {
 	id: "thread-1",
@@ -19,7 +25,7 @@ function props(
 	extra: {
 		activeId?: string | null;
 		waitingThreadIds?: ReadonlySet<string>;
-		completedThreadIds?: ReadonlySet<string>;
+		threadTurnOutcomes?: ThreadTurnOutcomes;
 	} = {},
 ) {
 	return {
@@ -31,7 +37,7 @@ function props(
 		disabled: false,
 		starting: false,
 		waitingThreadIds: extra.waitingThreadIds ?? new Set<string>(),
-		completedThreadIds: extra.completedThreadIds ?? new Set<string>(),
+		threadTurnOutcomes: extra.threadTurnOutcomes ?? new Map(),
 		onNew: vi.fn(),
 		onSelect: vi.fn(),
 		onLoadMore: vi.fn(),
@@ -96,16 +102,22 @@ describe("thread list states", () => {
 		cleanup();
 	});
 
-	test("shows Done for an idle thread whose last turn completed", () => {
+	test.each([
+		["completed", "Done"],
+		["failed", "Failed"],
+		["interrupted", "Stopped"],
+	] as const)("shows %s as %s for an idle thread", (outcome, word) => {
 		const { container } = render(ThreadList, {
-			props: props([thread], { completedThreadIds: new Set(["thread-1"]) }),
+			props: props([thread], {
+				threadTurnOutcomes: new Map([["thread-1", outcome]]),
+			}),
 		});
-		expect(container.querySelector("button.thread .tag")?.textContent).toBe(
-			"Done",
-		);
+		const row = container.querySelector("button.thread");
+		if (!(row instanceof HTMLElement)) throw new Error("missing thread row");
+		expect(within(row).getByText(word)).toBeTruthy();
 	});
 
-	test("shows Ready for an idle thread without a completed turn", () => {
+	test("shows Ready for an idle thread without a finished turn", () => {
 		const { container } = render(ThreadList, { props: props([thread]) });
 		expect(container.querySelector("button.thread .tag")?.textContent).toBe(
 			"Ready",

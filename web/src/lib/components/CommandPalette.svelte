@@ -9,7 +9,7 @@ import {
 	type PaletteEntry,
 } from "#lib/palette.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
-import type { ThreadSummary } from "#lib/types.ts";
+import type { ThreadSummary, ThreadTurnOutcomes } from "#lib/types.ts";
 
 interface Props {
 	readonly open: boolean;
@@ -18,7 +18,7 @@ interface Props {
 	readonly running: boolean;
 	readonly threads: readonly ThreadSummary[];
 	readonly waitingThreadIds: ReadonlySet<string>;
-	readonly completedThreadIds: ReadonlySet<string>;
+	readonly threadTurnOutcomes: ThreadTurnOutcomes;
 	readonly onClose: () => void;
 	readonly onAction: (action: PaletteAction) => void;
 	readonly onSelectThread: (threadId: string) => void;
@@ -31,7 +31,7 @@ let {
 	running,
 	threads,
 	waitingThreadIds,
-	completedThreadIds,
+	threadTurnOutcomes,
 	onClose,
 	onAction,
 	onSelectThread,
@@ -57,7 +57,7 @@ const groups = $derived(
 				running,
 				threads,
 				waitingThreadIds,
-				completedThreadIds,
+				threadTurnOutcomes,
 			})
 		: [],
 );

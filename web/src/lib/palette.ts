@@ -4,11 +4,16 @@ import {
 	slashCommands,
 } from "./commands";
 import type { Span } from "./completion";
-import { stateKey, threadTitle } from "./labels";
+import { threadTitle } from "./labels";
 import { stateWords } from "./language.generated";
 import { type Ranked, rankItems } from "./rank-items";
-import { isThreadWaiting, projectKey, projectLabels } from "./sidebar";
-import type { ThreadSummary } from "./types";
+import {
+	isThreadWaiting,
+	projectKey,
+	projectLabels,
+	threadStateKey,
+} from "./sidebar";
+import type { ThreadSummary, ThreadTurnOutcomes } from "./types";
 
 export interface TextSegment {
 	readonly text: string;
@@ -40,7 +45,7 @@ export interface PaletteContext {
 	readonly running: boolean;
 	readonly threads: readonly ThreadSummary[];
 	readonly waitingThreadIds: ReadonlySet<string>;
-	readonly completedThreadIds: ReadonlySet<string>;
+	readonly threadTurnOutcomes: ThreadTurnOutcomes;
 }
 
 export type PaletteEntry =
@@ -257,14 +262,11 @@ export function commandPrecondition(
 function threadStateWord(
 	thread: ThreadSummary,
 	waiting: boolean,
-	completedThreadIds: ReadonlySet<string>,
+	threadTurnOutcomes: ThreadTurnOutcomes,
 ): string {
 	if (waiting) return stateWords.awaitingApproval;
-	const key = stateKey(thread.status, thread.activeFlags);
+	const key = threadStateKey(thread, threadTurnOutcomes);
 	if (key === null) return thread.status;
-	if (key === "idle" && completedThreadIds.has(thread.id)) {
-		return stateWords.completed;
-	}
 	return stateWords[key];
 }
 
@@ -339,7 +341,7 @@ function threadEntries(
 		threadId: ranked.item.id,
 		title: threadTitle(ranked.item),
 		project: labels.get(projectKey(ranked.item.cwd)) ?? "Workspace",
-		stateWord: threadStateWord(ranked.item, waiting, ctx.completedThreadIds),
+		stateWord: threadStateWord(ranked.item, waiting, ctx.threadTurnOutcomes),
 		open,
 		waiting,
 		spans: titleSpans(ranked),

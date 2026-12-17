@@ -111,15 +111,66 @@ func (st *runState) checkWorktreeSnapshot(ctx context.Context, wt NodeWorktree) 
 	if err != nil {
 		return err
 	}
-	list, err := gitRun(ctx, st.workspace.Root, nil, "worktree", "list", "--porcelain", "-z")
+	matches, err := worktreeSnapshotMatches(ctx, st.workspace.Root, wt.Dir, dir, wt.Base)
 	if err != nil {
 		return err
 	}
-	entry := []byte("worktree " + filepath.ToSlash(dir) + "\x00HEAD " + wt.Base + "\x00detached\x00")
-	if !bytes.Contains(list, entry) {
+	if !matches {
 		return fmt.Errorf("worktree at %q no longer matches its snapshot", wt.Dir)
 	}
 	return checkWorktreeCreation(ctx, wt)
+}
+
+func worktreeSnapshotMatches(ctx context.Context, root, wtDir, dir, base string) (bool, error) {
+	head, err := gitRun(ctx, wtDir, nil, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return false, err
+	}
+	rootCommon, err := gitRevParsePath(ctx, root, "--git-common-dir")
+	if err != nil {
+		return false, err
+	}
+	worktreeCommon, err := gitRevParsePath(ctx, wtDir, "--git-common-dir")
+	if err != nil {
+		return false, err
+	}
+	admin, err := gitRevParsePath(ctx, wtDir, "--absolute-git-dir")
+	if err != nil {
+		return false, err
+	}
+	registered, err := readWorktreeGitdir(admin)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(head)) == base && rootCommon == worktreeCommon && registered == filepath.Join(dir, ".git"), nil
+}
+
+func gitRevParsePath(ctx context.Context, dir, arg string) (string, error) {
+	raw, err := gitRun(ctx, dir, nil, "rev-parse", arg)
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimSpace(string(raw))
+	if path == "" {
+		return "", fmt.Errorf("git rev-parse %s: empty path", arg)
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	return filepath.EvalSymlinks(path)
+}
+
+func readWorktreeGitdir(admin string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(admin, "gitdir"))
+	if err != nil {
+		return "", err
+	}
+	raw = bytes.TrimSuffix(raw, []byte("\n"))
+	path := filepath.Clean(filepath.FromSlash(string(raw)))
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(admin, path)
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 func checkWorktreeCreation(ctx context.Context, wt NodeWorktree) error {
