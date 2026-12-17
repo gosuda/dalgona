@@ -12,6 +12,7 @@ afterEach(cleanup);
 function workspace(thread: string | null) {
 	let version = "a".repeat(64);
 	let icons = "auto";
+	const expectedVersionKey = "expectedVersion";
 	const session = new Session(() => ({
 		open: () => Promise.withResolvers<void>().promise,
 		close: () => {},
@@ -29,7 +30,7 @@ function workspace(thread: string | null) {
 						typeof params === "object" &&
 						params !== null &&
 						"expectedVersion" in params &&
-						params["expectedVersion"] === version
+						params[expectedVersionKey] === version
 					)
 						icons = "unicode";
 					else throw new RpcError(-32600, "version mismatch");

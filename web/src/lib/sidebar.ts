@@ -1,6 +1,6 @@
-import { stateKey, threadTitle } from "./labels";
+import { type StateKey, stateKey, threadTitle } from "./labels";
 import type { KnownChildThreads } from "./reducer";
-import type { ServerRequest, ThreadSummary } from "./types";
+import type { ServerRequest, ThreadSummary, ThreadTurnOutcomes } from "./types";
 
 export interface WaitingAttention {
 	readonly waiting: ReadonlySet<string>;
@@ -29,6 +29,15 @@ export function isThreadWaiting(
 		waitingThreadIds.has(thread.id) ||
 		stateKey(thread.status, thread.activeFlags) === "awaitingApproval"
 	);
+}
+
+export function threadStateKey(
+	thread: Pick<ThreadSummary, "id" | "status" | "activeFlags">,
+	threadTurnOutcomes: ThreadTurnOutcomes,
+): StateKey | null {
+	const key = stateKey(thread.status, thread.activeFlags);
+	if (key !== "idle") return key;
+	return threadTurnOutcomes.get(thread.id) ?? key;
 }
 
 export function effectiveWaitingThreadIds(

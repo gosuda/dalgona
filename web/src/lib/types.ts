@@ -8,6 +8,10 @@ export type ConnectionState =
 
 export type TurnStatus = "completed" | "interrupted" | "failed" | "inProgress";
 
+export type TerminalTurnStatus = Exclude<TurnStatus, "inProgress">;
+
+export type ThreadTurnOutcomes = ReadonlyMap<string, TerminalTurnStatus>;
+
 export type ThreadActivity =
 	| "notLoaded"
 	| "idle"

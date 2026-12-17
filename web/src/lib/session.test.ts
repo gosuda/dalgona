@@ -33,6 +33,10 @@ const location = {
 	search: "",
 };
 
+function turnOutcome(session: Session, threadId: string) {
+	return session.threadTurnOutcomes.get(threadId);
+}
+
 function threadIdOf(params: JsonValue): string {
 	if (
 		typeof params !== "object" ||
@@ -2267,7 +2271,7 @@ function turnNotice(
 	return parsed;
 }
 
-describe("completed turns", () => {
+describe("terminal turn outcomes", () => {
 	beforeEach(() => {
 		vi.stubGlobal("history", { replaceState: vi.fn() });
 	});
@@ -2276,7 +2280,7 @@ describe("completed turns", () => {
 		vi.unstubAllGlobals();
 	});
 
-	test("marks a thread when its turn completes and clears the mark when the next turn starts", async () => {
+	test("tracks a completed turn and clears the outcome when the next turn starts", async () => {
 		const { dial, ports } = fakeDial("none");
 		const session = new Session(dial);
 		session.start(location);
@@ -2286,13 +2290,13 @@ describe("completed turns", () => {
 		const port = ports[0];
 		if (port === undefined) throw new Error("no port was dialled");
 		port.deliver(turnNotice("turn/completed", "t2", "completed"));
-		expect(session.completedThreadIds.has("t2")).toBe(true);
+		expect(turnOutcome(session, "t2")).toBe("completed");
 		port.deliver(turnNotice("turn/started", "t2", "inProgress"));
-		expect(session.completedThreadIds.has("t2")).toBe(false);
+		expect(turnOutcome(session, "t2")).toBeUndefined();
 		session.stop();
 	});
 
-	test("clears the mark when the last turn ends in another state", async () => {
+	test("replaces the outcome when the last turn ends in another state", async () => {
 		const { dial, ports } = fakeDial("none");
 		const session = new Session(dial);
 		session.start(location);
@@ -2303,11 +2307,11 @@ describe("completed turns", () => {
 		if (port === undefined) throw new Error("no port was dialled");
 		port.deliver(turnNotice("turn/completed", "t2", "completed"));
 		port.deliver(turnNotice("turn/completed", "t2", "interrupted"));
-		expect(session.completedThreadIds.has("t2")).toBe(false);
+		expect(turnOutcome(session, "t2")).toBe("interrupted");
 		session.stop();
 	});
 
-	test("reads the mark from the last turn of a loaded thread", async () => {
+	test("reads the outcome from the last turn of a loaded thread", async () => {
 		const completedResume: Answer = (params) => ({
 			thread: thread(threadIdOf(params), [
 				{ id: "turn-1", status: "completed", items: [] },
@@ -2326,7 +2330,7 @@ describe("completed turns", () => {
 			expect(session.connection).toBe("connected");
 		});
 		await session.selectThread("t2");
-		expect(session.completedThreadIds.has("t2")).toBe(true);
+		expect(turnOutcome(session, "t2")).toBe("completed");
 		session.stop();
 	});
 

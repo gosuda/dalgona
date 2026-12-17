@@ -82,8 +82,11 @@ type twoTierObserved struct {
 
 func seedFallbackStore(t *testing.T) *auth.Store {
 	t.Helper()
-	t.Setenv("ANTHROPIC_API_KEY", "")
-	t.Setenv("OPENAI_API_KEY", "")
+	for _, provider := range auth.Providers() {
+		for _, env := range auth.ProviderEnvNames(provider) {
+			t.Setenv(env, "")
+		}
+	}
 	store, err := auth.Load(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +100,7 @@ func seedFallbackStore(t *testing.T) *auth.Store {
 
 func twoTierOpener(attempts *[]string, captured *model.Request) fallback.StreamOpener {
 	return func(ctx context.Context, target fallback.Candidate, lease pool.Lease, req model.Request) (model.Stream, error) {
-		*attempts = append(*attempts, target.Selector()+":"+lease.Bearer)
+		*attempts = append(*attempts, target.Selector()+":"+twoTierBearerLabel(lease.Bearer))
 		switch len(*attempts) {
 		case 1:
 			return scriptedStream(ctx, model.Error{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"rate_limit_error"}}`), Err: errors.New("rate limit")}), nil
@@ -112,13 +115,28 @@ func twoTierOpener(attempts *[]string, captured *model.Request) fallback.StreamO
 	}
 }
 
+func twoTierBearerLabel(bearer string) string {
+	switch bearer {
+	case "sk-ant-slot-1":
+		return "anthropic-first"
+	case "sk-ant-slot-2":
+		return "anthropic-second"
+	case "sk-or-slot-1":
+		return "openrouter"
+	case "sk-oai-slot-1":
+		return "openai"
+	default:
+		return "unexpected"
+	}
+}
+
 func checkTwoTierResult(t *testing.T, got twoTierObserved) {
 	t.Helper()
 	wantOrder := []string{
-		"anthropic/claude-opus-5-5:sk-ant-slot-1",
-		"anthropic/claude-opus-5-5:sk-ant-slot-2",
-		"openrouter/claude-opus-5-5:sk-or-slot-1",
-		"openai/gpt-6.1-sol:sk-oai-slot-1",
+		"anthropic/claude-opus-5-5:anthropic-first",
+		"anthropic/claude-opus-5-5:anthropic-second",
+		"openrouter/claude-opus-5-5:openrouter",
+		"openai/gpt-6.1-sol:openai",
 	}
 	if strings.Join(got.attempts, ",") != strings.Join(wantOrder, ",") {
 		t.Fatalf("attempt order = %v, want %v", got.attempts, wantOrder)

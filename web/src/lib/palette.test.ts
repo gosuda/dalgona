@@ -30,7 +30,7 @@ const idle: PaletteContext = {
 	running: false,
 	threads: [],
 	waitingThreadIds: new Set(),
-	completedThreadIds: new Set(),
+	threadTurnOutcomes: new Map(),
 };
 
 function threadIds(query: string, titles: readonly string[]): string[] {
@@ -197,7 +197,7 @@ describe("palette command preconditions and grouping", () => {
 			running: true,
 			threads: [],
 			waitingThreadIds: new Set(),
-			completedThreadIds: new Set(),
+			threadTurnOutcomes: new Map(),
 		});
 		const commands = groups.find((group) => group.id === "commands");
 		expect(commands?.entries).toHaveLength(1);
@@ -215,7 +215,7 @@ describe("palette command preconditions and grouping", () => {
 			running: false,
 			threads: [],
 			waitingThreadIds: new Set<string>(),
-			completedThreadIds: new Set<string>(),
+			threadTurnOutcomes: new Map(),
 		};
 		const commandIds = (query: string) =>
 			buildPaletteGroups(query, ctx)
@@ -242,7 +242,7 @@ describe("palette command preconditions and grouping", () => {
 				thread("t3", { title: "Waiting task" }),
 			],
 			waitingThreadIds: new Set(["t3"]),
-			completedThreadIds: new Set(["t1"]),
+			threadTurnOutcomes: new Map([["t1", "completed" as const]]),
 		});
 		expect(groups.map((group) => group.label)).toEqual(["Commands", "Threads"]);
 		const threadEntries = groups[1]?.entries ?? [];

@@ -195,6 +195,11 @@ type rig struct {
 
 func newRig(t *testing.T, approval config.Approval) *rig {
 	t.Helper()
+	for _, provider := range auth.Providers() {
+		for _, env := range auth.ProviderEnvNames(provider) {
+			t.Setenv(env, "")
+		}
+	}
 	r := &rig{t: t, home: t.TempDir(), cwd: t.TempDir(), llm: newFakeLLM(t)}
 	t.Setenv("DAL_HOME", r.home)
 	if resolved, err := filepath.EvalSymlinks(r.cwd); err == nil {

@@ -2,17 +2,16 @@
 import StateTag from "#lib/components/StateTag.svelte";
 import { handoffFocus, messageOrTranscript } from "#lib/focus.ts";
 import { threadHue } from "#lib/hue.ts";
-import {
-	type StateKey,
-	stateKey,
-	threadTitle,
-	waitingReason,
-} from "#lib/labels.ts";
+import { type StateKey, threadTitle, waitingReason } from "#lib/labels.ts";
 import { oneLine } from "#lib/oneLine.ts";
-import { groupThreadsByProject, isThreadWaiting } from "#lib/sidebar.ts";
+import {
+	groupThreadsByProject,
+	isThreadWaiting,
+	threadStateKey,
+} from "#lib/sidebar.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import { faultNotices, textFault } from "#lib/text/fields.ts";
-import type { ThreadSummary } from "#lib/types.ts";
+import type { ThreadSummary, ThreadTurnOutcomes } from "#lib/types.ts";
 
 interface Props {
 	threads: readonly ThreadSummary[];
@@ -24,7 +23,7 @@ interface Props {
 	starting: boolean;
 	waitingThreadIds: ReadonlySet<string>;
 	bubbledWaitingIds?: ReadonlySet<string>;
-	completedThreadIds: ReadonlySet<string>;
+	threadTurnOutcomes: ThreadTurnOutcomes;
 	onNew: () => void;
 	onSelect: (threadId: string) => void;
 	onLoadMore: () => void;
@@ -44,7 +43,7 @@ let {
 	starting,
 	waitingThreadIds,
 	bubbledWaitingIds = emptySet,
-	completedThreadIds,
+	threadTurnOutcomes,
 	onNew,
 	onSelect,
 	onLoadMore,
@@ -93,10 +92,7 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 	if (isThreadWaiting(thread, waitingThreadIds)) {
 		return "awaitingApproval";
 	}
-	const key = stateKey(thread.status, thread.activeFlags);
-	return key === "idle" && completedThreadIds.has(thread.id)
-		? "completed"
-		: key;
+	return threadStateKey(thread, threadTurnOutcomes);
 }
 
 function clearFilters(): void {

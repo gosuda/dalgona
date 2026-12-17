@@ -152,6 +152,7 @@ import type {
 	ThreadExportResult,
 	ThreadListResult,
 	ThreadSummary,
+	ThreadTurnOutcomes,
 	TokenUsage,
 	TopologyReadResult,
 	TranscriptState,
@@ -319,7 +320,7 @@ export class Session {
 				),
 	);
 	reviewNote: string | null = $state(null);
-	completedThreadIds: ReadonlySet<string> = $state.raw(new Set());
+	threadTurnOutcomes: ThreadTurnOutcomes = $state.raw(new Map());
 	verbosity: Verbosity = $state("medium");
 	notificationsEnabled: boolean = $state(false);
 	settingsVersion: string = $state("");
@@ -2209,8 +2210,8 @@ export class Session {
 				parseThreadReadResponse,
 			);
 		if (selection !== this.selectionGeneration) return;
-		this.completedThreadIds = recordThreadTurn(
-			this.completedThreadIds,
+		this.threadTurnOutcomes = recordThreadTurn(
+			this.threadTurnOutcomes,
 			thread.summary.id,
 			lastTurnStatus(thread),
 		);
@@ -2246,10 +2247,10 @@ export class Session {
 	private upsertThread(thread: ThreadDetail): void {
 		const updated = upsertThreadDetail(
 			this.threads,
-			this.completedThreadIds,
+			this.threadTurnOutcomes,
 			thread,
 		);
-		this.completedThreadIds = updated.completedThreadIds;
+		this.threadTurnOutcomes = updated.threadTurnOutcomes;
 		this.threads = updated.threads;
 	}
 
@@ -2402,8 +2403,8 @@ export class Session {
 			notification.type === "turnStarted" ||
 			notification.type === "turnCompleted"
 		) {
-			this.completedThreadIds = recordThreadTurn(
-				this.completedThreadIds,
+			this.threadTurnOutcomes = recordThreadTurn(
+				this.threadTurnOutcomes,
 				notification.threadId,
 				notification.turn.status,
 			);

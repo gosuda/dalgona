@@ -11,6 +11,7 @@ import type {
 	ThreadDetail,
 	ThreadListResult,
 	ThreadSummary,
+	ThreadTurnOutcomes,
 } from "../types";
 import {
 	parseAdvisorStatusResponse,
@@ -94,14 +95,14 @@ export async function recoverOlderThreadPage(
 
 export function upsertThreadDetail(
 	threads: readonly ThreadSummary[],
-	completedThreadIds: ReadonlySet<string>,
+	threadTurnOutcomes: ThreadTurnOutcomes,
 	thread: ThreadDetail,
 ): {
 	readonly threads: readonly ThreadSummary[];
-	readonly completedThreadIds: ReadonlySet<string>;
+	readonly threadTurnOutcomes: ThreadTurnOutcomes;
 } {
-	const nextCompleted = recordThreadTurn(
-		completedThreadIds,
+	const nextOutcomes = recordThreadTurn(
+		threadTurnOutcomes,
 		thread.summary.id,
 		lastTurnStatus(thread),
 	);
@@ -110,14 +111,14 @@ export function upsertThreadDetail(
 	if (index < 0) {
 		return {
 			threads: [summary, ...threads],
-			completedThreadIds: nextCompleted,
+			threadTurnOutcomes: nextOutcomes,
 		};
 	}
 	const nextThreads = threads.slice();
 	nextThreads[index] = summary;
 	return {
 		threads: nextThreads,
-		completedThreadIds: nextCompleted,
+		threadTurnOutcomes: nextOutcomes,
 	};
 }
 
